@@ -1,5 +1,7 @@
 # TrailMate 出游助手 🏕️
 
+> 📡 本仓库还包含另一个独立应用 **业界动态监测**（关键词 → 监测范围 → 基线 → 每日检查与通知），见 [`news-monitor/`](news-monitor/README.md)。
+
 一款面向「朋友结伴出游」场景的 PWA（渐进式 Web 应用），用 React + Vite + TypeScript 构建，一次打开即可离线安装到手机主屏。包含五大功能：
 
 | 模块 | 说明 |

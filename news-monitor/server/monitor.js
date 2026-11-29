@@ -1,0 +1,296 @@
+// Baseline building and incremental checks for one monitoring source.
+import fs from 'node:fs';
+import path from 'node:path';
+import { all, get, run, now, parseJson } from './db.js';
+import { FILES_DIR, SHOTS_DIR, DATA_DIR } from './paths.js';
+import { getSettings } from './settings.js';
+import { log } from './log.js';
+import { tryTask } from './ai.js';
+import { notify } from './notify.js';
+import { takeScreenshot } from './screenshot.js';
+import {
+  createFetcher, extractPage, parseFeed, parseSitemap, isFeed, normalizeUrl, sameSite, isDocUrl, isSkippable,
+  looksNewsy, sha1, matchTerms, addedLines, pdfText, extractiveSummary,
+} from './crawler.js';
+
+export const SOCIAL = new Set(['linkedin', 'facebook', 'x', 'instagram', 'youtube', 'weibo', 'wechat']);
+export const FEED_TYPES = new Set(['rss', 'news_search']);
+
+export const termsOf = (topicId) => all('SELECT term FROM terms WHERE topic_id = ? AND enabled = 1 AND deleted_at IS NULL', topicId).map((t) => t.term);
+
+export function newsSearchUrl(terms, lang = 'en') {
+  const q = terms.slice(0, 8).map((t) => (/\s/.test(t) ? `"${t}"` : t)).join(' OR ');
+  const loc = lang === 'zh' ? 'hl=zh-CN&gl=CN&ceid=CN:zh-Hans' : 'hl=en-US&gl=US&ceid=US:en';
+  return `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&${loc}`;
+}
+
+const rel = (abs) => path.relative(DATA_DIR, abs).split(path.sep).join('/');
+
+function insertItem(src, it, ctx) {
+  const ts = now();
+  const r = run(`INSERT INTO items(source_id, topic_id, url, kind, title, published_at, text, text_hash, summary, summary_engine, matched_terms,
+      content_type, size, file_path, is_baseline, change_type, diff_excerpt, run_id, first_seen, last_seen)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_id, url) DO NOTHING`,
+  src.id, src.topic_id, it.url, it.kind || 'page', it.title || '', it.published || null, it.text || '', sha1(it.text || ''),
+  it.summary || '', it.summaryEngine || '', JSON.stringify(it.matched || []), it.contentType || '', it.size || 0, it.filePath || '',
+  it.isBaseline ? 1 : 0, it.changeType || '', it.diff || '', ctx.runId || null, ts, ts);
+  return r.changes ? Number(r.lastInsertRowid) : null;
+}
+
+const knownUrls = (sourceId) => new Set(all('SELECT url FROM items WHERE source_id = ?', sourceId).map((r) => r.url));
+
+async function saveDoc(src, url, fetcher, cfg, ctx) {
+  const r = await fetcher.get(url, { binary: true, maxBytes: cfg.maxDocMB * 1024 * 1024 });
+  if (r.blocked) return { skipped: 'robots' };
+  if (r.tooLarge) { ctx.feed('warn', `文档过大已跳过（${(r.size / 1048576).toFixed(1)} MB）`, url); return { skipped: 'size' }; }
+  if (!r.ok || !r.buffer) return { error: `HTTP ${r.status}` };
+  const ext = (url.match(/\.([a-z0-9]{2,5})(\?|#|$)/i)?.[1] || 'bin').toLowerCase();
+  const file = path.join(FILES_DIR, `s${src.id}`, `${sha1(url).slice(0, 16)}.${ext}`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, r.buffer);
+  const text = ext === 'pdf' ? await pdfText(r.buffer) : '';
+  return { file: rel(file), size: r.buffer.length, contentType: r.contentType, text };
+}
+
+function docTitle(url, linkText) {
+  const name = decodeURIComponent(new URL(url).pathname.split('/').pop() || url);
+  return linkText && linkText.length > 3 ? `${linkText}（${name}）` : name;
+}
+
+// ---------------------------------------------------------------- baseline
+export async function baselineSource(src, ctx) {
+  const cfg = { ...getSettings().crawl };
+  const maxPages = src.max_pages || cfg.maxPages; const maxDepth = src.max_depth ?? cfg.maxDepth;
+  const terms = termsOf(src.topic_id);
+  const lctx = { topicId: src.topic_id, sourceId: src.id };
+  const stats = { pages: 0, docs: 0, articles: 0, errors: 0, skipped: 0 };
+  run("UPDATE sources SET status = 'baselining', last_error = '' WHERE id = ?", src.id);
+
+  if (SOCIAL.has(src.type) && !src.feed_url) {
+    run("UPDATE sources SET status = 'restricted', status_note = ? WHERE id = ?", '社交平台需登录，无法公开抓取；可填写 RSS 订阅地址（如 RSSHub 桥接）后重建基线', src.id);
+    ctx.feed('warn', '社交平台未配置订阅地址，已标记为“受限”', src.url);
+    log('warn', 'baseline', `${src.name}：社交平台受限，跳过`, lctx);
+    return { ...stats, restricted: true };
+  }
+
+  const fetcher = createFetcher(cfg, ctx.signal);
+  const feedUrl = src.feed_url || (FEED_TYPES.has(src.type) ? src.url : '');
+  const watch = [];
+
+  if (feedUrl) {
+    const items = await readFeed(feedUrl, fetcher, ctx);
+    for (const it of items) {
+      const matched = matchTerms(`${it.title}\n${it.summary}`, terms);
+      if (insertItem(src, { url: it.url, kind: 'article', title: it.title, published: it.published, text: it.summary, summary: extractiveSummary(it.title, it.summary), summaryEngine: 'extract', matched, isBaseline: true }, ctx)) stats.articles++;
+    }
+    watch.push({ url: feedUrl, kind: 'feed' });
+    ctx.feed('ok', `订阅源基线：${items.length} 条`, feedUrl);
+  } else {
+    const known = knownUrls(src.id);
+    const queue = [{ url: normalizeUrl(src.url, src.url), depth: 0, text: src.name }];
+    const queued = new Set([queue[0].url]);
+    const docs = new Map();
+    // History from sitemaps: newest news-like URLs first.
+    try {
+      const robots = await fetcher.robotsFor(src.url);
+      const sm = await readSitemaps(robots.sitemaps.length ? robots.sitemaps : [new URL('/sitemap.xml', src.url).toString()], fetcher, ctx, 400);
+      const picks = sm.filter((u) => sameSite(u.loc, src.url) && (looksNewsy(u.loc) || isDocUrl(u.loc)))
+        .sort((a, b) => (b.lastmod || '').localeCompare(a.lastmod || '')).slice(0, Math.ceil(maxPages / 2));
+      for (const p of picks) { const u = normalizeUrl(p.loc, src.url); if (u && !queued.has(u)) { queued.add(u); (isDocUrl(u) ? docs.set(u, '') : queue.push({ url: u, depth: maxDepth, text: '' })); } }
+      if (picks.length) ctx.feed('info', `站点地图发现 ${picks.length} 个历史内容地址`, src.url);
+      if (sm.length) watch.push(...(robots.sitemaps.length ? robots.sitemaps : [new URL('/sitemap.xml', src.url).toString()]).slice(0, 3).map((u) => ({ url: u, kind: 'sitemap' })));
+    } catch (e) { if (ctx.signal?.aborted) throw e; }
+
+    while (queue.length && stats.pages < maxPages) {
+      ctx.checkPause?.();
+      // breadth-first, but news-like pages first
+      queue.sort((a, b) => a.depth - b.depth || Number(looksNewsy(b.url)) - Number(looksNewsy(a.url)));
+      const { url, depth } = queue.shift();
+      ctx.progress({ stage: '下载页面', current: url, pages: stats.pages, docs: stats.docs });
+      let r;
+      try { r = await fetcher.get(url); } catch (e) { if (ctx.signal?.aborted) throw e; stats.errors++; ctx.feed('error', `下载失败：${e.message}`, url); continue; }
+      if (r.blocked) { stats.skipped++; ctx.feed('info', 'robots.txt 不允许，已跳过', url); continue; }
+      if (!r.ok) { stats.errors++; ctx.feed('warn', `HTTP ${r.status}`, url); if (depth === 0) throw new Error(`入口页面无法访问（HTTP ${r.status}）`); continue; }
+      if (r.buffer) { if (isDocUrl(url) || /pdf|word|officedocument|powerpoint|excel/.test(r.contentType)) docs.set(url, ''); continue; }
+      if (isFeed(r.text, r.contentType)) { watch.push({ url, kind: 'feed' }); continue; }
+      const pg = extractPage(r.text, r.url);
+      const newsy = looksNewsy(url) && depth > 0;
+      const kind = depth === 0 ? 'page' : (pg.published || newsy) ? 'article' : 'page';
+      const matched = matchTerms(`${pg.title}\n${pg.text}`, terms);
+      if (!known.has(url)) {
+        insertItem(src, { url, kind, title: pg.title || url, published: pg.published, text: pg.text, summary: pg.description || extractiveSummary(pg.title, pg.text), summaryEngine: 'extract', matched, contentType: r.contentType, size: r.size, isBaseline: true }, ctx);
+      }
+      stats.pages++; if (kind === 'article') stats.articles++;
+      ctx.feed('ok', `${kind === 'article' ? '文章' : '页面'}：${pg.title || url}`, url);
+      for (const f of pg.feeds) if (!watch.some((w) => w.url === f)) watch.push({ url: f, kind: 'feed' });
+      // listing pages (entry + news sections) are what the daily check re-reads
+      if (depth === 0 || (depth === 1 && looksNewsy(url) && pg.links.length > 15)) watch.push({ url, kind: 'page' });
+      for (const l of pg.links) {
+        if (queued.has(l.url) || isSkippable(l.url)) continue;
+        if (isDocUrl(l.url)) { if (!docs.has(l.url)) docs.set(l.url, l.text); continue; }
+        if (depth + 1 <= maxDepth && sameSite(l.url, src.url)) { queued.add(l.url); queue.push({ url: l.url, depth: depth + 1 }); }
+      }
+    }
+
+    let n = 0;
+    for (const [url, linkText] of docs) {
+      if (n >= cfg.maxDocs) break;
+      ctx.checkPause?.();
+      if (knownUrls(src.id).has(url)) continue;
+      ctx.progress({ stage: '下载文档', current: url, pages: stats.pages, docs: stats.docs });
+      try {
+        const d = await saveDoc(src, url, fetcher, cfg, ctx);
+        if (d.file) {
+          insertItem(src, { url, kind: 'doc', title: docTitle(url, linkText), text: d.text, summary: extractiveSummary('', d.text), summaryEngine: 'extract', matched: matchTerms(d.text + linkText, terms), contentType: d.contentType, size: d.size, filePath: d.file, isBaseline: true }, ctx);
+          stats.docs++; n++; ctx.feed('ok', `文档：${docTitle(url, linkText)}（${(d.size / 1024).toFixed(0)} KB）`, url);
+        }
+      } catch (e) { if (ctx.signal?.aborted) throw e; stats.errors++; ctx.feed('error', `文档下载失败：${e.message}`, url); }
+    }
+  }
+
+  ctx.progress({ stage: '生成小结', current: src.name, pages: stats.pages, docs: stats.docs });
+  const summary = await sourceSummary(src, ctx);
+  const uniq = [...new Map(watch.map((w) => [w.url, w])).values()].slice(0, 12);
+  run("UPDATE sources SET status = 'ready', status_note = '', watch_urls = ?, summary = ?, baseline_at = ?, last_checked = ? WHERE id = ?", JSON.stringify(uniq), summary, now(), now(), src.id);
+  log('info', 'baseline', `${src.name} 基线完成：页面 ${stats.pages}，文章 ${stats.articles}，文档 ${stats.docs}，错误 ${stats.errors}`, lctx);
+  return stats;
+}
+
+async function readFeed(url, fetcher, ctx) {
+  const r = await fetcher.get(url);
+  if (r.blocked) throw new Error('robots.txt 不允许读取该订阅源');
+  if (!r.ok) throw new Error(`订阅源无法访问（HTTP ${r.status}）`);
+  if (!r.text || !isFeed(r.text, r.contentType)) throw new Error('地址不是 RSS/Atom 订阅源');
+  return parseFeed(r.text, url);
+}
+
+async function readSitemaps(urls, fetcher, ctx, limit) {
+  const out = []; const todo = [...urls]; let fetched = 0;
+  while (todo.length && fetched < 6 && out.length < limit) {
+    const u = todo.shift(); fetched++;
+    try {
+      const r = await fetcher.get(u);
+      if (!r.ok || !r.text || !/<(urlset|sitemapindex)/.test(r.text.slice(0, 2000))) continue;
+      const sm = parseSitemap(r.text);
+      out.push(...sm.urls);
+      // prefer news / post sitemaps in an index
+      todo.push(...sm.sitemaps.sort((a, b) => Number(looksNewsy(b)) - Number(looksNewsy(a))).slice(0, 4));
+    } catch (e) { if (ctx.signal?.aborted) throw e; }
+  }
+  return out.slice(0, limit);
+}
+
+export async function sourceSummary(src, ctx) {
+  const items = all('SELECT kind, title, published_at, summary FROM items WHERE source_id = ? ORDER BY COALESCE(published_at, first_seen) DESC LIMIT 60', src.id);
+  if (!items.length) return '';
+  const ai = await tryTask('summarizeSource', { name: src.name, url: src.url, items }, { signal: ctx.signal, ctx: { topicId: src.topic_id, sourceId: src.id } });
+  if (ai) { ctx.feed('ai', `AI 小结完成（${ai.engine}，${ai.ms} ms）`); return ai.result; }
+  const c = { page: 0, article: 0, doc: 0 }; for (const i of items) c[i.kind] = (c[i.kind] || 0) + 1;
+  return `【离线小结】已采集页面 ${c.page} 个、文章 ${c.article} 篇、文档 ${c.doc} 份。近期内容：\n` + items.filter((i) => i.kind !== 'page').slice(0, 8).map((i) => `· ${i.title}${i.published_at ? `（${i.published_at.slice(0, 10)}）` : ''}`).join('\n');
+}
+
+// ---------------------------------------------------------------- daily check
+export async function checkSource(src, ctx) {
+  const cfg = { ...getSettings().crawl };
+  const terms = termsOf(src.topic_id);
+  const lctx = { topicId: src.topic_id, sourceId: src.id };
+  const stats = { checked: 0, newItems: 0, changed: 0, filtered: 0, errors: 0 };
+  if (src.status !== 'ready') { ctx.feed('info', `尚未建立基线（${src.status}），跳过`, src.url); return { ...stats, skipped: true }; }
+  const fetcher = createFetcher(cfg, ctx.signal);
+  const watch = parseJson(src.watch_urls, []);
+  if (!watch.length) watch.push({ url: src.feed_url || src.url, kind: src.feed_url || FEED_TYPES.has(src.type) ? 'feed' : 'page' });
+  // anything already collected by any source of this topic is not news again
+  const known = new Set([...knownUrls(src.id), ...all('SELECT url FROM items WHERE topic_id = ?', src.topic_id).map((r) => r.url)]);
+  const candidates = new Map(); // url -> {kind, title, published, summary, linkText}
+
+  for (const w of watch) {
+    ctx.checkPause?.();
+    ctx.progress({ stage: '检查更新', current: w.url, newItems: stats.newItems });
+    try {
+      if (w.kind === 'feed') {
+        for (const it of await readFeed(w.url, fetcher, ctx)) if (!known.has(it.url)) candidates.set(it.url, { fromFeed: true, ...it });
+      } else if (w.kind === 'sitemap') {
+        const sm = await readSitemaps([w.url], fetcher, ctx, 2000);
+        for (const u of sm) { const n = normalizeUrl(u.loc, src.url); if (n && !known.has(n) && sameSite(n, src.url) && (looksNewsy(n) || isDocUrl(n))) candidates.set(n, { published: u.lastmod }); }
+      } else {
+        const r = await fetcher.get(w.url);
+        if (!r.ok || !r.text) { stats.errors++; ctx.feed('warn', `HTTP ${r.status}`, w.url); continue; }
+        const pg = extractPage(r.text, r.url);
+        for (const l of pg.links) {
+          if (known.has(l.url) || candidates.has(l.url) || isSkippable(l.url)) continue;
+          if (isDocUrl(l.url) || (sameSite(l.url, src.url) && looksNewsy(l.url) && l.url !== w.url)) candidates.set(l.url, { linkText: l.text });
+        }
+        // page content change
+        const prev = get('SELECT id, text FROM items WHERE source_id = ? AND url = ?', src.id, w.url);
+        if (prev && cfg.notifyPageChange) {
+          const added = addedLines(prev.text, pg.text);
+          if (added.length >= cfg.changeMinLines) {
+            const matched = matchTerms(added.join('\n'), terms);
+            if (!src.keyword_filter || matched.length) {
+              const id = insertItem(src, { url: `${w.url}#changed-${Date.now()}`, kind: 'change', title: `页面内容更新：${pg.title || w.url}`, text: pg.text, diff: added.slice(0, 40).join('\n'), summary: added.slice(0, 5).join('；').slice(0, 300), summaryEngine: 'diff', matched, isBaseline: false, changeType: 'changed' }, ctx);
+              if (id) { await finishUpdate(src, id, w.url, cfg, ctx); stats.changed++; ctx.feed('new', `页面有 ${added.length} 行新增内容`, w.url); }
+            }
+          }
+          run('UPDATE items SET text = ?, text_hash = ?, last_seen = ? WHERE id = ?', pg.text, sha1(pg.text), now(), prev.id);
+        }
+      }
+      stats.checked++;
+    } catch (e) {
+      if (ctx.signal?.aborted) throw e;
+      stats.errors++; ctx.feed('error', e.message, w.url); log('warn', 'check', `${src.name} 检查 ${w.url} 失败：${e.message}`, lctx);
+    }
+  }
+
+  const list = [...candidates.entries()].slice(0, 30);
+  if (list.length) ctx.feed('info', `发现 ${candidates.size} 个新地址${candidates.size > 30 ? '（本次处理前 30 个）' : ''}`, src.url);
+  const fresh = [];
+  for (const [url, meta] of list) {
+    ctx.checkPause?.();
+    ctx.progress({ stage: '读取新内容', current: url, newItems: stats.newItems });
+    try {
+      let item;
+      if (isDocUrl(url)) {
+        const d = await saveDoc(src, url, fetcher, cfg, ctx); if (!d.file) continue;
+        item = { url, kind: 'doc', title: docTitle(url, meta.linkText), text: d.text, filePath: d.file, size: d.size, contentType: d.contentType };
+      } else if (meta.fromFeed && src.type === 'news_search') {
+        item = { url, kind: 'article', title: meta.title, published: meta.published, text: [meta.summary, meta.source && `来源：${meta.source}`].filter(Boolean).join('\n') };
+      } else {
+        const r = await fetcher.get(url);
+        if (!r.ok || !r.text) { if (meta.fromFeed) item = { url, kind: 'article', title: meta.title, published: meta.published, text: meta.summary }; else continue; }
+        else { const pg = extractPage(r.text, r.url); item = { url, kind: 'article', title: pg.title || meta.title || url, published: pg.published || meta.published, text: pg.text || meta.summary, contentType: r.contentType, size: r.size }; }
+      }
+      item.matched = matchTerms(`${item.title}\n${item.text}\n${meta.linkText || ''}`, terms);
+      if (src.keyword_filter && !item.matched.length) {
+        insertItem(src, { ...item, summary: extractiveSummary(item.title, item.text), summaryEngine: 'extract', isBaseline: true, changeType: 'filtered' }, ctx);
+        stats.filtered++; ctx.feed('info', `未命中跟踪词，仅记录：${item.title}`, url); continue;
+      }
+      const id = insertItem(src, { ...item, isBaseline: false, changeType: 'new' }, ctx);
+      if (!id) continue;
+      const ai = await tryTask('summarize', { title: item.title, text: item.text || item.title, terms: item.matched }, { signal: ctx.signal, ctx: lctx });
+      run('UPDATE items SET summary = ?, summary_engine = ? WHERE id = ?', ai ? ai.result : extractiveSummary(item.title, item.text), ai ? ai.engine : 'extract', id);
+      if (ai) ctx.feed('ai', `AI 摘要（${ai.ms} ms，${ai.tokens} tokens）`, url);
+      await finishUpdate(src, id, url, cfg, ctx);
+      fresh.push({ id, title: item.title, matched: item.matched });
+      stats.newItems++; ctx.feed('new', `新${item.kind === 'doc' ? '文档' : '内容'}：${item.title}`, url);
+    } catch (e) { if (ctx.signal?.aborted) throw e; stats.errors++; ctx.feed('error', e.message, url); }
+  }
+
+  const topic = get('SELECT name FROM topics WHERE id = ?', src.topic_id);
+  if (fresh.length && fresh.length <= 5) {
+    for (const f of fresh) notify({ category: '新动态', level: 'success', topicId: src.topic_id, message: `【${topic?.name}】${src.name} 发布：${f.title}${f.matched.length ? `（命中：${f.matched.slice(0, 3).join('、')}）` : ''}`, target: { view: 'item', topicId: src.topic_id, itemId: f.id } });
+  } else if (fresh.length) {
+    notify({ category: '新动态', level: 'success', topicId: src.topic_id, message: `【${topic?.name}】${src.name} 发现 ${fresh.length} 条新内容`, target: { view: 'updates', topicId: src.topic_id, sourceId: src.id } });
+  }
+  if (stats.changed && !fresh.length) notify({ category: '页面更新', level: 'info', topicId: src.topic_id, message: `【${topic?.name}】${src.name} 页面内容有更新`, target: { view: 'updates', topicId: src.topic_id, sourceId: src.id } });
+  run("UPDATE sources SET last_checked = ?, last_error = ? WHERE id = ?", now(), stats.errors && !stats.checked ? '所有监测地址均检查失败' : '', src.id);
+  log('info', 'check', `${src.name} 检查完成：新内容 ${stats.newItems}，页面更新 ${stats.changed}，过滤 ${stats.filtered}，错误 ${stats.errors}`, lctx);
+  return stats;
+}
+
+async function finishUpdate(src, itemId, url, cfg, ctx) {
+  if (!cfg.screenshots || isDocUrl(url)) return;
+  ctx.progress({ stage: '截图', current: url });
+  const out = path.join(SHOTS_DIR, `s${src.id}`, `${itemId}.png`);
+  const ok = await takeScreenshot(url.replace(/#changed-\d+$/, ''), out, { userAgent: cfg.userAgent, timeoutSec: cfg.timeoutSec + 10 });
+  if (ok) { run('UPDATE items SET screenshot_path = ? WHERE id = ?', rel(out), itemId); ctx.feed('ok', '已截图', url); }
+}

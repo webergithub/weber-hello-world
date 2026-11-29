@@ -1,0 +1,156 @@
+// UI automation: drives the real app in Chromium against the local fixture site (mock AI).
+// Usage: node tests/ui-smoke.mjs [screenshotDir]
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { createFixture } from './fixture-site.mjs';
+
+const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'nm-ui-shots'));
+fs.mkdirSync(outDir, { recursive: true });
+process.env.NM_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ui-'));
+process.env.NM_AI_MOCK = '1';
+
+let chromium;
+try { ({ chromium } = await import('playwright')); } catch { ({ chromium } = createRequire(import.meta.url)('playwright')); }
+
+const { fixture, site } = createFixture();
+await new Promise((ok) => fixture.listen(0, '127.0.0.1', ok));
+const base = `http://127.0.0.1:${fixture.address().port}`;
+const { start } = await import('../server/index.js');
+const { saveSettings } = await import('../server/settings.js');
+saveSettings({ crawl: { delayMs: 0, timeoutSec: 10 }, schedule: { enabled: true, time: '08:17' } });
+const server = start(0); await new Promise((ok) => server.on('listening', ok));
+const app = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await chromium.launch();
+const errors = [];
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: Number(process.env.DSF || 1) });
+const page = await ctx.newPage();
+page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
+const shot = async (name) => { await page.waitForTimeout(350); await page.screenshot({ path: path.join(outDir, `${name}.png`) }); console.log('📸', name); };
+const step = (s) => console.log('→', s);
+const api = (p, body) => fetch(app + p, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then((r) => r.json());
+const waitRun = async (id) => { for (let i = 0; i < 200; i++) { const r = await api(`/api/runs/${id}`); if (['done', 'failed', 'cancelled'].includes(r.status)) return r; await new Promise((ok) => setTimeout(ok, 200)); } throw new Error('run timeout'); };
+
+try {
+  step('first launch shows welcome');
+  await page.goto(app);
+  await page.getByText('欢迎使用 业界动态监测').waitFor();
+  await shot('01-welcome');
+  await page.getByRole('button', { name: '新建第一个监测主题' }).click();
+
+  step('wizard: keyword → AI terms');
+  await page.getByPlaceholder('例如：土航').fill('土航');
+  await page.getByRole('button', { name: '开始解析' }).click();
+  await page.locator('.suggest-row input[value="Turkish Airlines"]').waitFor();
+  await page.getByPlaceholder('手工补充跟踪词，多个用逗号分隔，回车添加').fill('Turkish Cargo, AJet');
+  await page.keyboard.press('Enter');
+  await shot('02-wizard-terms');
+  await page.getByRole('button', { name: '保存并生成监测范围 →' }).click();
+
+  step('wizard: sources (replace AI urls with fixture)');
+  await page.locator('.suggest-row input[value*="news.google.com"]').first().waitFor();
+  await shot('03-wizard-sources');
+  await page.locator('.suggest-list input[type=checkbox]:checked').evaluateAll((els) => els.forEach((e) => e.click()));
+  const addSource = async (name, url, type) => {
+    await page.getByPlaceholder('名称（可空）').fill(name);
+    await page.getByPlaceholder('网址，如 https://www.redhat.com/en/about/newsroom').fill(url);
+    await page.locator('.card select.input').first().selectOption(type);
+    await page.getByRole('button', { name: '＋ 添加' }).click();
+  };
+  await addSource('土航官网（模拟）', base + '/', 'official');
+  await addSource('ICT 供应商新闻室（模拟）', base + '/vendor/', 'vendor');
+  await page.getByRole('button', { name: '保存监测范围 →' }).click();
+  await page.getByText('准备就绪').waitFor();
+  await page.getByRole('button', { name: '▶ 开始建立基线' }).click();
+
+  step('live run view');
+  await page.getByText('建立基线 #').waitFor();
+  await page.locator('.st', { hasText: '完成' }).first().waitFor({ timeout: 30000 });
+  await shot('04-run-baseline-done');
+
+  step('site publishes news → check');
+  site.extraNews.push({ slug: 'a3', title: 'Turkish Airlines orders 50 new wide-body aircraft', body: 'Turkish Airlines (THY) signed an order today for 50 new wide-body aircraft as part of its 2033 growth plan. Deliveries start in 2027.' });
+  site.homeExtra = '<p>Breaking: new lounge opening in Istanbul this winter season.</p><p>Second line of brand new content on the home page.</p><p>Third line of fresh information for travellers today.</p>';
+  site.vendorExtra.push({ slug: 'v3', title: 'Turkish Airlines selects hybrid cloud platform', body: 'Turkish Airlines selects the vendor hybrid cloud platform to modernise its reservation systems.' });
+  site.vendorExtra.push({ slug: 'v2', title: 'Vendor quarterly update', body: 'Nothing about airlines.' });
+  await page.locator('.sb-item', { hasText: '立即检查全部' }).click();
+  await page.getByText('检查更新 #').waitFor();
+  await page.locator('.page-head .st', { hasText: '完成' }).waitFor({ timeout: 60000 });
+  await shot('05-run-check-done');
+
+  step('topic overview');
+  await page.locator('.topic-card').first().click();
+  await page.locator('.page-head h1').waitFor();
+  await shot('06-topic-overview');
+
+  step('updates list → detail → back');
+  await page.locator('.scoped .sb-item', { hasText: '新动态' }).click();
+  await page.locator('tr.clickable').first().waitFor();
+  await shot('07-updates');
+  await page.locator('tr.clickable', { hasText: 'orders 50 new' }).click();
+  await page.getByText('网页截图').waitFor();
+  await shot('08-item-detail');
+  await page.getByRole('button', { name: '← 返回' }).click();
+  await page.locator('tr.last').waitFor();
+
+  step('column filter popover');
+  await page.locator('th[data-col="source_name"] .fbtn').click();
+  await page.getByText('条件筛选').waitFor();
+  await shot('09-filter-popover');
+  await page.keyboard.press('Escape');
+
+  step('sources, library, terms');
+  await page.locator('.scoped .sb-item', { hasText: '监测范围' }).click();
+  await page.locator('tr.clickable').first().waitFor();
+  await shot('10-sources');
+  await page.locator('.scoped .sb-item', { hasText: '基线资料库' }).click();
+  await page.locator('.src-row').nth(1).click();
+  await page.locator('tr.clickable').first().waitFor();
+  await shot('11-library');
+  await page.locator('.scoped .sb-item', { hasText: '跟踪词' }).click();
+  await page.locator('tr.clickable').first().waitFor();
+  await shot('12-terms');
+
+  step('dashboard, notifications, logs, settings, help');
+  await page.locator('.sb-item', { hasText: '仪表盘' }).click(); await page.locator('.chart-col').first().waitFor(); await shot('13-dashboard');
+  await page.locator('.sb-item', { hasText: '通知管理' }).click(); await page.locator('tr.clickable').first().waitFor(); await shot('14-notifications');
+  await page.locator('.sb-item', { hasText: '运行日志' }).click(); await page.locator('.feed-row').first().waitFor(); await shot('15-logs');
+  await page.locator('[data-tour="settings"]').click(); await page.getByText('允许连接模型接口').waitFor(); await shot('16-settings');
+  await page.getByRole('button', { name: '🔌 测试' }).click(); await page.waitForTimeout(400);
+  await page.locator('[data-tour="settings"]').click();
+  await page.locator('[data-tour="help"]').click(); await page.getByText('快速开始').first().waitFor(); await shot('17-help');
+  await page.locator('.tabs button', { hasText: '需求文档' }).click(); await shot('18-help-req');
+  await page.locator('[data-tour="help"]').click();
+
+  step('page help + tour');
+  await page.locator('.page-help').click(); await shot('19-page-help'); await page.keyboard.press('Escape');
+  await page.evaluate(() => window.dispatchEvent(new Event('nm-tour')));
+  await page.locator('.tour-card').waitFor(); await shot('20-tour');
+  await page.getByRole('button', { name: '跳过' }).click();
+
+  step('dark theme');
+  await api('/api/settings', null);
+  await fetch(app + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme: 'dark' }) });
+  await page.reload();
+  await page.locator('.sb-item', { hasText: '仪表盘' }).waitFor();
+  await page.locator('.topic-card').first().click();
+  await page.locator('.scoped .sb-item', { hasText: '新动态' }).click(); await page.locator('tr.clickable').first().waitFor(); await shot('21-dark-updates');
+  await page.locator('tr.clickable', { hasText: 'orders 50 new' }).click(); await page.getByText('网页截图').waitFor(); await shot('22-dark-detail');
+  await page.locator('.sb-item', { hasText: '仪表盘' }).click(); await page.locator('.chart-col').first().waitFor(); await shot('23-dark-dashboard');
+
+  step('narrow window');
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await page.locator('.sb-item', { hasText: '全部新动态' }).click(); await page.locator('tr.clickable').first().waitFor(); await shot('24-narrow');
+} catch (e) {
+  errors.push(`step failed: ${e.message.split('\n')[0]}`);
+  await page.screenshot({ path: path.join(outDir, 'zz-failure.png') }).catch(() => {});
+} finally {
+  await browser.close();
+  const { closeBrowser } = await import('../server/screenshot.js'); await closeBrowser();
+  server.close(); fixture.close();
+  if (errors.length) { console.error('❌ UI errors:\n' + errors.join('\n')); process.exitCode = 1; } else console.log(`✅ UI smoke passed; screenshots in ${outDir}`);
+  setTimeout(() => process.exit(), 100);
+}

@@ -1,0 +1,37 @@
+{
+  "name": "news-monitor",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "业界动态监测：跟踪词解析 → 监测范围 → 基线建立 → 每日增量检查与通知",
+  "scripts": {
+    "dev": "concurrently -n api,web -c magenta,cyan \"node --watch server/index.js\" \"vite\"",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "check-once": "node server/index.js --check-once",
+    "setup:screenshots": "npm i --no-save playwright && npx playwright install chromium",
+    "test:ui": "node tests/ui-smoke.mjs",
+    "test": "node --test tests/*.test.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "cheerio": "^1.2.0",
+    "express": "^5.3.0",
+    "marked": "^18.3.0",
+    "pdf-parse": "^1.1.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "concurrently": "^10.0.7",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21"
+  }
+}
