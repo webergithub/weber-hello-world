@@ -9,7 +9,15 @@ const EXAMPLES = ['航班过站保障介绍，包含封面、里程碑和 KPI', 
 // 智能生成：描述 → 自动匹配候选页面 → 纵向列出不同内容的页面、横向列出每页的相似页 → 用户挑选 → 生成 PPT
 export default function GenerateView({ state, setState }) {
   const app = useApp();
-  const { desc = '', data = null, threshold = 0.75, theme = 'any', rows = null, made = null, mode = 'ai', pages = 0, bySection = true } = state;
+  const { desc = '', data = null, threshold = 0.75, theme = 'any', rows = null, made = null, mode = 'ai', pages = 0, bySection = true, histId = null, showHist = false } = state;
+  // 生成历史（v3.19）：每次大纲 / 匹配结果都记录，可查询并恢复
+  const stripAi = (d) => (d && d.ai ? { ...d, ai: { ...d.ai, rows: undefined } } : d);
+  const saveHist = async (patch, fresh) => {
+    try {
+      if (fresh || !histId) { const id = await api.genHistorySave(patch); set({ histId: id }); return id; }
+      await api.genHistorySave({ id: histId, ...patch }); return histId;
+    } catch { return null; }
+  };
   const aiOk = !!(app.config && app.config.ai && app.config.ai.ok);
   const [deck, setDeck] = useState({ job: null, feed: [] });
   const [skills, setSkills] = useState([]);
@@ -24,21 +32,24 @@ export default function GenerateView({ state, setState }) {
   const timer = useRef(null);
   const set = (patch) => setState((s) => ({ ...s, ...patch }));
 
-  const run = async (text = input, th = threshold, th2 = theme) => {
+  const run = async (text = input, th = threshold, th2 = theme, fresh = true) => {
     if (!text.trim()) return;
     setBusy(true);
     try {
       const d = await api.smartCandidates(text.trim(), { threshold: th, theme: th2 });
-      set({ desc: text.trim(), data: d, rows: d.rows.map((r) => ({ ...r, on: true, picks: [r.pick] })) });
+      const rws = d.rows.map((r) => ({ ...r, on: true, picks: [r.pick] }));
+      set({ desc: text.trim(), data: d, rows: rws, made: null, showHist: false });
+      // 调整阈值 / 底色自动重新分组时更新同一条历史，主动匹配时新建一条
+      saveHist(fresh ? { mode: 'match', desc: text.trim(), title: d.intent.topic || text.trim().slice(0, 40), data: { data: d, rows: rws, threshold: th, theme: th2 } } : { data: { data: d, rows: rws, threshold: th, theme: th2 } }, fresh);
     } catch (e) { app.toast('匹配失败：' + e.message, 'error'); } finally { setBusy(false); }
   };
   // 调整相似阈值 / 底色偏好后自动重新分组
   const onThreshold = (v) => {
     set({ threshold: v });
     clearTimeout(timer.current);
-    if (desc) timer.current = setTimeout(() => run(desc, v, theme), 350);
+    if (desc) timer.current = setTimeout(() => run(desc, v, theme, false), 350);
   };
-  const onTheme = (v) => { set({ theme: v }); if (desc && mode !== 'ai') run(desc, threshold, v); };
+  const onTheme = (v) => { set({ theme: v }); if (desc && mode !== 'ai') run(desc, threshold, v, false); };
   // 大模型生成（v3.18）：PPT Skill + Wiki 资料 + 页面库 → 大纲与每页的选页（结果沿用下面的逐页挑选界面）
   const planAi = async (text = input) => {
     if (!text.trim()) return;
@@ -46,7 +57,10 @@ export default function GenerateView({ state, setState }) {
     try {
       const p = await api.deckPlan(text.trim(), { skillId: activeSkill && activeSkill.id, pages: Number(pages) || 0, theme });
       if (p.cancelled) { app.toast('已中止智能生成', 'info', { cat: '智能生成' }); return; }
-      set({ desc: text.trim(), data: { intent: { topic: p.title, formats: [] }, candidates: p.candidates, threshold: null, ai: p }, rows: p.rows.map((r) => ({ ...r, on: true, picks: [r.pick] })) });
+      const dd = { intent: { topic: p.title, formats: [] }, candidates: p.candidates, threshold: null, ai: p };
+      const rws = p.rows.map((r) => ({ ...r, on: true, picks: [r.pick] }));
+      set({ desc: text.trim(), data: dd, rows: rws, showHist: false });
+      saveHist({ mode: 'ai', desc: text.trim(), title: p.title, skill: p.skill.name, engine: p.engine, data: { data: stripAi(dd), rows: rws, pages } }, true);
       app.toast(`大纲已生成：${p.rows.length} 页（${p.skill.name}）`, 'info', { cat: '智能生成' });
     } catch (e) { app.toast(e.message, 'error', { cat: '智能生成', label: aiOk ? undefined : '去设置', link: aiOk ? undefined : { type: 'view', view: { type: 'settings', focus: 'agent' } } }); } finally { setBusy(false); }
   };
@@ -83,6 +97,7 @@ export default function GenerateView({ state, setState }) {
       }
       const secCount = bySection ? new Set(Object.values(sectionMap())).size : 0;
       set({ made: { path: out, size: r.size, slides: r.slides, ids: chosen, pages, outputs: {}, report, sections: secCount } });
+      saveHist({ out_path: out, report: report || null, slides: r.slides, sections: secCount, made_at: Date.now(), data: { data: stripAi(data), rows: list, pages: state.pages, threshold, theme, bySection } });
       app.toast(`已生成 PPT：${r.slides} 页 → ${out}${r.size ? '（' + fmtSize(r.size) + '）' : ''}`, 'info', { label: '打开', link: { type: 'open', path: out }, cat: '智能生成' });
     } catch (e) { app.toast('生成失败：' + e.message, 'error'); } finally { setMaking(false); }
   };
@@ -91,7 +106,9 @@ export default function GenerateView({ state, setState }) {
     setUnifying(to);
     try {
       const r = await api.unifyDeck(made.path, made.ids, to);
-      set({ made: { ...made, outputs: { ...made.outputs, [to]: { path: r.path, size: r.size, converted: r.converted, slides: r.slides } } } });
+      const outputs = { ...made.outputs, [to]: { path: r.path, size: r.size, converted: r.converted, slides: r.slides } };
+      set({ made: { ...made, outputs } });
+      if (histId) api.genHistorySave({ id: histId, outputs }).catch(() => {});
       app.toast(`已另存${to === 'light' ? '白底' : '黑底'}版本：${r.path}（转换 ${r.converted}/${r.slides} 页）`, 'info', { label: '打开', link: { type: 'open', path: r.path }, cat: '智能生成' });
     } catch (e) { app.toast('转换失败：' + e.message, 'error'); } finally { setUnifying(null); }
   };
@@ -104,6 +121,7 @@ export default function GenerateView({ state, setState }) {
       <div className="view-head">
         <div className="vh-title">✨ 智能生成</div>
         <div className="seg">{[['ai', '🤖 大模型生成'], ['match', '🧩 按页匹配（离线）']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => set({ mode: k, data: null, rows: null, made: null })}>{l}</button>)}</div>
+        <button className={`btn small ${showHist ? 'primary' : 'ghost'}`} onClick={() => set({ showHist: !showHist })}>🕘 生成历史</button>
         <div className="spacer" />
         {mode === 'match' && <div className="gen-ctl" title="相似度不低于该值的页面归为同一组（横向展示）">
           <span>相似阈值</span>
@@ -115,6 +133,14 @@ export default function GenerateView({ state, setState }) {
           <div className="seg small">{[['any', '不限'], ['light', '白底'], ['dark', '黑底']].map(([k, v]) => <button key={k} className={theme === k ? 'on' : ''} onClick={() => onTheme(k)}>{v}</button>)}</div>
         </div>
       </div>
+      {showHist && <GenHistory onClose={() => set({ showHist: false })} onOpen={(h) => {
+        const d = h.data || {};
+        const dd = d.data && d.data.ai ? { ...d.data, ai: { ...d.data.ai, rows: d.rows } } : d.data;
+        setInput(h.desc || '');
+        set({ showHist: false, histId: h.id, mode: h.mode === 'match' ? 'match' : 'ai', desc: h.desc, data: dd, rows: d.rows || [], threshold: d.threshold || threshold, theme: d.theme || theme, pages: d.pages || 0, bySection: d.bySection !== false,
+          made: h.out_path && h.exists ? { path: h.out_path, size: 0, slides: h.slides, ids: [], pages: [], outputs: h.outputs || {}, report: h.report, sections: h.sections } : null });
+      }} />}
+      {!showHist && <>
       <div className="search-bar">
         <textarea className="input big gen-input" rows={2} placeholder={mode === 'ai' ? '例如：给集团领导做一份航班过站保障年度汇报，约 12 页，突出准点率提升和下一步计划' : '例如：做一份航班过站保障介绍，包含封面、关键里程碑、KPI 统计和优化建议；或：需要一个对比格式的模板页面'} value={input}
           onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) (mode === 'ai' ? planAi() : run()); }} />
@@ -231,6 +257,7 @@ export default function GenerateView({ state, setState }) {
           </div>
         </>
       )}
+      </>}
     </div>
   );
 }
@@ -300,6 +327,39 @@ function SkillManager({ onClose }) {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** 生成历史（v3.19）：每次大纲规划 / 按页匹配的结果与生成的 PPT，可搜索、筛选、恢复到挑选界面继续调整或重新生成 */
+function GenHistory({ onClose, onOpen }) {
+  const app = useApp();
+  const [rows, setRows] = useState(null);
+  const [sel, setSel] = useState(() => new Set());
+  const load = () => api.genHistory().then(setRows).catch(() => setRows([]));
+  useEffect(() => { load(); }, []);
+  const name = (p) => String(p || '').split(/[\\/]/).pop();
+  const open = (r) => api.genHistoryGet(r.id).then((h) => h && onOpen({ ...h, exists: r.exists })).catch((e) => app.toast(e.message, 'error'));
+  const cols = [
+    { key: 'at', label: '时间', type: 'date', render: (r) => fmtTime(r.at) },
+    { key: 'mode', label: '方式', className: 'nowrap', filterValue: (r) => (r.mode === 'match' ? '按页匹配' : '大模型生成'), render: (r) => (r.mode === 'match' ? '🧩 按页匹配' : '🤖 大模型') },
+    { key: 'desc', label: '需求', render: (r) => <span className="link" title={r.desc} onClick={() => open(r)}>{r.desc}</span> },
+    { key: 'title', label: '标题 / 主题' },
+    { key: 'skill', label: 'PPT Skill', className: 'small' },
+    { key: 'rows', label: '页数', type: 'number' },
+    { key: 'out_path', label: '生成的 PPT', sort: (r) => r.made_at || 0, filterValue: (r) => (r.out_path ? '已生成' : '未生成'), render: (r) => (r.out_path ? <span title={r.out_path}>{r.exists ? '' : '（文件已不存在）'}{name(r.out_path)}{r.sections ? <span className="muted small"> · {r.sections} 节</span> : null}</span> : <span className="muted">未生成</span>) },
+    { key: 'made_at', label: '生成时间', type: 'date', hidden: true, render: (r) => (r.made_at ? fmtTime(r.made_at) : '') },
+    { key: 'ops', label: '操作', nosort: true, nofilter: true, className: 'nowrap', render: (r) => <>
+      <button className="btn tiny primary" onClick={() => open(r)}>↩ 打开</button>
+      {r.out_path && r.exists && <><button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(r.out_path)}>📂</button><button className="btn tiny" onClick={() => api.openPath(r.out_path)}>打开 PPT</button></>}
+      {r.report && <button className="btn tiny ghost" onClick={() => api.openPath(r.report)}>生成说明</button>}
+    </> },
+  ];
+  return (
+    <div className="gen-hist">
+      <div className="wf-head"><b>🕘 生成历史</b><span className="muted small">{rows ? `${rows.length} 条` : ''}</span><div className="spacer" /><button className="btn small ghost" onClick={onClose}>✕ 关闭</button></div>
+      <DataTable id="genHistory" columns={cols} rows={rows || []} rowKey={(r) => r.id} empty={rows ? '还没有生成记录' : '加载中…'} selectable selected={sel} onSelect={setSel}
+        actions={<button className="btn small" disabled={!sel.size} onClick={() => confirm(`删除所选的 ${sel.size} 条生成记录？（生成的 PPT 文件不会删除）`) && api.genHistoryDelete([...sel]).then(() => { setSel(new Set()); load(); })}>🗑 删除所选</button>} />
     </div>
   );
 }

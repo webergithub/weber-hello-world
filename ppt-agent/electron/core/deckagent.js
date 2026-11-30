@@ -232,6 +232,38 @@ class DeckAgent {
   }
   stop(t0) { this.step('warn', 'done', `已中止（用时 ${((Date.now() - t0) / 1000).toFixed(1)} 秒）`); return { cancelled: true, rows: [] }; }
 
+  // ---------- 生成历史（v3.19）：每次大纲规划 / 按页匹配的结果与生成的 PPT ----------
+  hdb() {
+    const db = this.svc.store.db;
+    if (!this.hready) {
+      db.exec('CREATE TABLE IF NOT EXISTS gen_history (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, mode TEXT, desc TEXT, title TEXT, skill TEXT, engine TEXT, rows INTEGER, data TEXT, out_path TEXT, report TEXT, slides INTEGER, sections INTEGER, made_at INTEGER, outputs TEXT)');
+      this.hready = true;
+    }
+    return db;
+  }
+  /** 保存：新记录返回 id；带 id 时更新（生成 PPT 后写入文件信息） */
+  historySave(h = {}) {
+    const db = this.hdb();
+    if (h.id) {
+      const sets = [], vals = [];
+      for (const k of ['out_path', 'report', 'slides', 'sections', 'made_at', 'title']) if (h[k] !== undefined) { sets.push(`${k} = ?`); vals.push(h[k]); }
+      if (h.outputs !== undefined) { sets.push('outputs = ?'); vals.push(JSON.stringify(h.outputs)); }
+      if (h.data !== undefined) { sets.push('data = ?, rows = ?'); vals.push(JSON.stringify(h.data), (h.data.rows || []).length); }
+      if (sets.length) db.prepare(`UPDATE gen_history SET ${sets.join(', ')} WHERE id = ?`).run(...vals, h.id);
+      return h.id;
+    }
+    const info = db.prepare('INSERT INTO gen_history(at, mode, desc, title, skill, engine, rows, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(Date.now(), h.mode || 'ai', h.desc || '', h.title || '', h.skill || '', h.engine || '', (h.data && h.data.rows || []).length, JSON.stringify(h.data || {}));
+    const id = Number(info.lastInsertRowid);
+    db.prepare('DELETE FROM gen_history WHERE id <= ?').run(id - 300); // 保留最近 300 条
+    return id;
+  }
+  history() {
+    return this.hdb().prepare('SELECT id, at, mode, desc, title, skill, engine, rows, out_path, report, slides, sections, made_at, outputs FROM gen_history ORDER BY id DESC').all()
+      .map((r) => ({ ...r, outputs: J(r.outputs, {}), exists: !!(r.out_path && fs.existsSync(r.out_path)) }));
+  }
+  historyGet(id) { const r = this.hdb().prepare('SELECT * FROM gen_history WHERE id = ?').get(id); return r ? { ...r, data: J(r.data, {}), outputs: J(r.outputs, {}) } : null; }
+  historyDelete(ids = []) { const db = this.hdb(); for (const id of ids) db.prepare('DELETE FROM gen_history WHERE id = ?').run(id); return { deleted: ids.length }; }
+
   /** 生成说明：在生成的 PPT 旁写一份 Markdown（需求、Skill、大纲、每页来源） */
   writeReport(pptPath, info = {}) {
     const out = pptPath.replace(/\.pptx$/i, '') + '_生成说明.md';

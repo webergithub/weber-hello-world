@@ -1495,6 +1495,14 @@ test('AI 智能生成（v3.18）：PPT Skill 管理与导入；大模型 + Wiki 
     assert.strictEqual((presX.match(/<p14:sldId /g) || []).length, plan.rows.length);
     const back2 = await require('../electron/core/pptx').parsePptx(out2, { mediaDir: tmp });
     assert.strictEqual(back2.slides.length, plan.rows.length, '分节后的 PPT 可正常解析');
+    // 生成历史（v3.19）
+    const hid = svc.genHistorySave({ mode: 'ai', desc: '航班过站保障', title: plan.title, skill: plan.skill.name, engine: plan.engine, data: { data: { intent: {} }, rows: plan.rows } });
+    svc.genHistorySave({ id: hid, out_path: out2, slides: plan.rows.length, sections: 2, made_at: Date.now() });
+    const hl = svc.genHistory();
+    assert.ok(hl[0].id === hid && hl[0].exists && hl[0].rows === plan.rows.length && hl[0].sections === 2);
+    assert.strictEqual(svc.genHistoryGet(hid).data.rows.length, plan.rows.length);
+    svc.genHistoryDelete([hid]);
+    assert.strictEqual(svc.genHistory().length, 0);
     const rep = svc.deckReport(out, { title: plan.title, desc: '航班过站保障', skill: plan.skill.name, engine: plan.engine, rows: plan.rows.map((r) => ({ ...r.items[0], section: r.section, title: r.title, purpose: r.purpose })), sources: plan.sources });
     assert.ok(fs.readFileSync(rep, 'utf8').includes('## ' + plan.rows[0].section));
     delete process.env.PPTA_FAKE_LLM;

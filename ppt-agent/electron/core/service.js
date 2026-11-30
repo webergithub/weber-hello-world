@@ -1596,6 +1596,10 @@ class AgentService extends EventEmitter {
   deckSetSkill(id) { return this.deck.setActive(id); }
   deckImportSkill(file) { return this.deck.importSkill(file); }
   deckReport(pptPath, info) { return this.deck.writeReport(pptPath, info || {}); }
+  genHistorySave(h) { return this.deck.historySave(h || {}); }
+  genHistory() { return this.deck.history(); }
+  genHistoryGet(id) { return this.deck.historyGet(id); }
+  genHistoryDelete(ids) { return this.deck.historyDelete(ids || []); }
 
   // ---------- 手动标签与标签管理（v3.14，见 usertags.js） ----------
   tagFiles(ids, change) { return this.utags.tagFiles(ids, change || {}); }
