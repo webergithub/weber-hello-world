@@ -346,7 +346,7 @@ function GenHistory({ onClose, onOpen }) {
     { key: 'desc', label: '需求', render: (r) => <span className="link" title={r.desc} onClick={() => open(r)}>{r.desc}</span> },
     { key: 'title', label: '标题 / 主题' },
     { key: 'skill', label: 'PPT Skill', className: 'small' },
-    { key: 'rows', label: '页数', type: 'number' },
+    { key: 'rows', label: '页数', type: 'number', sort: (r) => r.slides || r.rows, render: (r) => (r.slides ? `${r.slides}（${r.rows} 组）` : `${r.rows} 组`) },
     { key: 'out_path', label: '生成的 PPT', sort: (r) => r.made_at || 0, filterValue: (r) => (r.out_path ? '已生成' : '未生成'), render: (r) => (r.out_path ? <span title={r.out_path}>{r.exists ? '' : '（文件已不存在）'}{name(r.out_path)}{r.sections ? <span className="muted small"> · {r.sections} 节</span> : null}</span> : <span className="muted">未生成</span>) },
     { key: 'made_at', label: '生成时间', type: 'date', hidden: true, render: (r) => (r.made_at ? fmtTime(r.made_at) : '') },
     { key: 'ops', label: '操作', nosort: true, nofilter: true, className: 'nowrap', render: (r) => <>
