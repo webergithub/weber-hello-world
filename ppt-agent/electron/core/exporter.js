@@ -187,6 +187,16 @@ async function exportPptx(selections, outPath, opts = {}) {
     replaceOrInsert(/<p:notesMasterIdLst>[\s\S]*?<\/p:notesMasterIdLst>|<p:notesMasterIdLst\/>/, notesEntry, /<\/p:sldMasterIdLst>/);
     replaceOrInsert(/<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>|<p:sldIdLst\/>/, `<p:sldIdLst>${slideEntries.join('')}</p:sldIdLst>`, notesEntry ? /<\/p:notesMasterIdLst>/ : /<\/p:sldMasterIdLst>/);
     if (!/xmlns:r=/.test(pres)) pres = pres.replace(/<p:presentation\b/, `<p:presentation xmlns:r="${NS_R}"`);
+    // 分节（v3.19）：selections[i].section 相同且相邻的页面放在 PowerPoint 的同一节（p14:sectionLst）；未指定节名的页面归入“其他”
+    if (selections.some((x) => x.section)) {
+      const secs = [];
+      selections.forEach((sel, i) => { const name = String(sel.section || '其他').trim() || '其他'; const last = secs[secs.length - 1]; if (last && last.name === name) last.ids.push(256 + i); else secs.push({ name, ids: [256 + i] }); });
+      const guid = (k) => { const h = require('crypto').createHash('md5').update(`${outPath}|${k}|${secs[k].name}`).digest('hex').toUpperCase(); return `{${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}}`; };
+      const escAttr = (t) => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const lst = `<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">${secs.map((x, k) => `<p14:section name="${escAttr(x.name)}" id="${guid(k)}"><p14:sldIdLst>${x.ids.map((id) => `<p14:sldId id="${id}"/>`).join('')}</p14:sldIdLst></p14:section>`).join('')}</p14:sectionLst></p:ext></p:extLst>`;
+      pres = pres.replace(/<\/p:presentation>\s*$/, `${lst}</p:presentation>`);
+      log.info(`分节：${secs.length} 节（${secs.map((x) => `${x.name}×${x.ids.length}`).join('，')}）`);
+    }
 
     // 写出（[Content_Types].xml 放在最前）
     const ctOverrides = new Map([['/ppt/presentation.xml', CT.presentation], ['/docProps/core.xml', CT.core], ['/docProps/app.xml', CT.app]]);

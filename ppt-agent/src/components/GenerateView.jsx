@@ -9,7 +9,7 @@ const EXAMPLES = ['航班过站保障介绍，包含封面、里程碑和 KPI', 
 // 智能生成：描述 → 自动匹配候选页面 → 纵向列出不同内容的页面、横向列出每页的相似页 → 用户挑选 → 生成 PPT
 export default function GenerateView({ state, setState }) {
   const app = useApp();
-  const { desc = '', data = null, threshold = 0.75, theme = 'any', rows = null, made = null, mode = 'ai', pages = 0 } = state;
+  const { desc = '', data = null, threshold = 0.75, theme = 'any', rows = null, made = null, mode = 'ai', pages = 0, bySection = true } = state;
   const aiOk = !!(app.config && app.config.ai && app.config.ai.ok);
   const [deck, setDeck] = useState({ job: null, feed: [] });
   const [skills, setSkills] = useState([]);
@@ -54,7 +54,11 @@ export default function GenerateView({ state, setState }) {
 
   // 每组可多选（相似度高的页面也可以同时加入），按组顺序、组内按页面顺序生成
   const list = (rows || []).map((r) => (r.picks ? r : { ...r, picks: r.pick ? [r.pick] : [] }));
-  const chosen = list.filter((r) => r.on).flatMap((r) => r.items.filter((it) => r.picks.includes(it.id)).map((it) => it.id));
+  // 同一页面出现在多组（如大模型的备选）时只取第一次
+  const chosen = [...new Set(list.filter((r) => r.on).flatMap((r) => r.items.filter((it) => r.picks.includes(it.id)).map((it) => it.id)))];
+  // 按组分节（v3.19）：同一组（大模型生成为同一章节）的页面放在 PPT 的同一节
+  const sectionMap = () => { const m = {}; for (const r of list.filter((x) => x.on)) for (const id of r.picks) if (!(id in m)) m[id] = String(r.section || r.title || '其他').slice(0, 60); return m; };
+  const allPicked = list.length > 0 && list.every((r) => r.on && r.items.every((it) => r.picks.includes(it.id)));
   const togglePick = (i, id) => {
     const r = list[i];
     const picks = r.picks.includes(id) ? r.picks.filter((x) => x !== id) : [...r.picks, id];
@@ -69,7 +73,7 @@ export default function GenerateView({ state, setState }) {
     setMaking(true);
     try {
       // 第一步只生成新 PPT（保持原样）；之后在生成结果中逐页查看，并可另存统一为白底 / 黑底的版本
-      const r = await api.generateDeck(chosen, out);
+      const r = await api.generateDeck(chosen, out, { sections: bySection ? sectionMap() : null });
       const byId = new Map(list.flatMap((x) => x.items).map((it) => [it.id, it]));
       const pages = chosen.map((id) => byId.get(id)).filter((it) => it && (it.kind || 'ppt') === 'ppt'); // eslint-disable-line no-shadow
       let report = null;
@@ -77,7 +81,8 @@ export default function GenerateView({ state, setState }) {
         const rowOf = new Map(list.filter((x) => x.on).flatMap((x) => x.picks.map((id) => [id, x])));
         report = await api.deckReport(out, { title: data.ai.title, summary: data.ai.summary, desc, skill: data.ai.skill.name, engine: data.ai.engine, sources: data.ai.sources, rows: pages.map((it) => { const r = rowOf.get(it.id) || {}; return { ...it, section: r.section, title: r.title || it.title, purpose: r.purpose }; }) }).catch(() => null);
       }
-      set({ made: { path: out, size: r.size, slides: r.slides, ids: chosen, pages, outputs: {}, report } });
+      const secCount = bySection ? new Set(Object.values(sectionMap())).size : 0;
+      set({ made: { path: out, size: r.size, slides: r.slides, ids: chosen, pages, outputs: {}, report, sections: secCount } });
       app.toast(`已生成 PPT：${r.slides} 页 → ${out}${r.size ? '（' + fmtSize(r.size) + '）' : ''}`, 'info', { label: '打开', link: { type: 'open', path: out }, cat: '智能生成' });
     } catch (e) { app.toast('生成失败：' + e.message, 'error'); } finally { setMaking(false); }
   };
@@ -141,7 +146,7 @@ export default function GenerateView({ state, setState }) {
         <div className="gen-made">
           {steps}
           <div className="gm-head">
-            <div className="gm-title">✅ 已生成 <b title={made.path}>{fileName(made.path)}</b><span className="muted small"> · {made.slides} 页{made.size ? ` · ${fmtSize(made.size)}` : ''}</span></div>
+            <div className="gm-title">✅ 已生成 <b title={made.path}>{fileName(made.path)}</b><span className="muted small"> · {made.slides} 页{made.sections ? ` · ${made.sections} 节` : ''}{made.size ? ` · ${fmtSize(made.size)}` : ''}</span></div>
             <div className="spacer" />
             <button className="btn primary" disabled={!!unifying} onClick={() => unify('light')}>{unifying === 'light' ? '转换中…' : '⬜ 统一为白底'}</button>
             <button className="btn primary" disabled={!!unifying} onClick={() => unify('dark')}>{unifying === 'dark' ? '转换中…' : '⬛ 统一为黑底'}</button>
@@ -218,6 +223,8 @@ export default function GenerateView({ state, setState }) {
             {steps}
             <span className="badge">将生成 {chosen.length} 页</span>
             <div className="spacer" />
+            <label className="chk" title="生成的 PPT 中，同一组的页面放在同一节"><input type="checkbox" checked={bySection} onChange={(e) => set({ bySection: e.target.checked })} /> 按组分节</label>
+            <button className="btn" onClick={() => set({ rows: allPicked ? list.map((r) => ({ ...r, on: true, picks: [r.items[0].id], pick: r.items[0].id })) : list.map((r) => ({ ...r, on: true, picks: r.items.map((it) => it.id), pick: r.items[0].id })) })}>{allPicked ? '↩ 每组只选一页' : '✅ 全选所有页面'}</button>
             <button className="btn" onClick={() => set({ rows: list.map((r) => ({ ...r, on: true, picks: r.picks.length ? r.picks : [r.items[0].id] })) })}>每组都选上</button>
             <button className="btn" disabled={!chosen.length} onClick={() => app.basket.add(chosen)}>＋ 加入导出篮</button>
             <button className="btn primary" disabled={!chosen.length || making} onClick={make}>{making ? '生成中…' : '📄 生成新 PPT'}</button>

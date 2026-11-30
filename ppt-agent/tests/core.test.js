@@ -1483,6 +1483,18 @@ test('AI 智能生成（v3.18）：PPT Skill 管理与导入；大模型 + Wiki 
     const out = path.join(tmp, 'deck-out.pptx');
     const g = await svc.generateDeck(plan.rows.map((r) => r.pick), out);
     assert.strictEqual(g.slides, plan.rows.length);
+    // 按组分节（v3.19）：同一章节的页面放在同一节，节内页面相邻
+    const secMap = Object.fromEntries(plan.rows.map((r) => [r.pick, r.section]));
+    const out2 = path.join(tmp, 'deck-sec.pptx');
+    await svc.generateDeck(plan.rows.map((r) => r.pick), out2, { sections: secMap });
+    const { openZip } = require('../electron/core/zip');
+    const z2 = await openZip(out2);
+    const presX = await z2.text('ppt/presentation.xml'); z2.close();
+    const secNames = [...presX.matchAll(/<p14:section name="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepStrictEqual(secNames, [...new Set(plan.rows.map((r) => r.section))]);
+    assert.strictEqual((presX.match(/<p14:sldId /g) || []).length, plan.rows.length);
+    const back2 = await require('../electron/core/pptx').parsePptx(out2, { mediaDir: tmp });
+    assert.strictEqual(back2.slides.length, plan.rows.length, '分节后的 PPT 可正常解析');
     const rep = svc.deckReport(out, { title: plan.title, desc: '航班过站保障', skill: plan.skill.name, engine: plan.engine, rows: plan.rows.map((r) => ({ ...r.items[0], section: r.section, title: r.title, purpose: r.purpose })), sources: plan.sources });
     assert.ok(fs.readFileSync(rep, 'utf8').includes('## ' + plan.rows[0].section));
     delete process.env.PPTA_FAKE_LLM;

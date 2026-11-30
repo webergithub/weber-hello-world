@@ -1513,7 +1513,7 @@ class AgentService extends EventEmitter {
       let src = f.path;
       if (f.meta && f.meta.legacy && f.meta.convertedFrom && fs.existsSync(f.meta.convertedFrom)) src = f.meta.convertedFrom;
       if (!fs.existsSync(src)) throw new Error(`源文件不存在（可能已移动或删除）：${f.path}`);
-      sels.push({ path: src, idx: s.idx });
+      sels.push({ path: src, idx: s.idx, ...(opts.sections && opts.sections[s.id] ? { section: opts.sections[s.id] } : {}) });
     }
     if (/\.md$/i.test(outPath)) {
       return exportMarkdown(slides.map((s) => ({ md: s.md, idx: s.idx, filePath: (this.store.getFile(s.file_id) || {}).path })), outPath, opts.title);
@@ -1831,9 +1831,9 @@ class AgentService extends EventEmitter {
     const themes = pages.map((x) => x.theme);
     return this.convertFile(pptPath, { direction: theme === 'light' ? 'toLight' : 'toDark', outMode: 'suffix', themes: themes.length ? themes : null });
   }
-  async generateDeck(slideIds, outPath, { unifyTheme = 'none' } = {}) {
-    // 第一步：把选择的页面生成新 PPT（保持原样）
-    const base = await this.exportSlides(slideIds, outPath, { includeNotes: true });
+  async generateDeck(slideIds, outPath, { unifyTheme = 'none', sections = null } = {}) {
+    // 第一步：把选择的页面生成新 PPT（保持原样）；sections = { 页面 id: 节名 }（v3.19：同一组的页面放在同一节）
+    const base = await this.exportSlides(slideIds, outPath, { includeNotes: true, sections });
     if (unifyTheme !== 'light' && unifyTheme !== 'dark') return base;
     // 第二步：调用黑白底互转，再生成统一为白底 / 黑底的 PPT 文件（另存为 *_白底 / *_黑底，原 PPT 与第一步的文件都不改动）
     const byId = new Map(this.store.getSlides(slideIds).map((s) => [s.id, s]));
