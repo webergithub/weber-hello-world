@@ -5,7 +5,7 @@ import DataTable from './DataTable';
 import EtaLine from './Eta';
 import { StatCards } from './DrillDialog';
 
-const TABS = [['ingest', '⚗ 炼丹'], ['explore', '🧭 探索'], ['browse', '📖 浏览'], ['ask', '💬 问答'], ['lint', '🩺 体检'], ['log', '📜 日志'], ['schema', '📐 规则']];
+const TABS = [['ingest', '⚗ 炼丹'], ['explore', '🧭 探索'], ['browse', '📖 浏览'], ['ask', '💬 问答'], ['records', '📚 炼化记录'], ['lint', '🩺 体检'], ['log', '📜 日志'], ['schema', '📐 规则']];
 const TYPE_LABEL = { source: '资料', concept: '概念', tag: '标签', topic: '分类', query: '问答', index: '总目录', log: '日志', schema: '规则' };
 const LINT_LABEL = { removed: '已移出资料库', stale: '资料已更新', missing: '未炼化', broken: '断开的链接', orphan: '孤立页面', weak: '单一来源概念' };
 const FIXABLE = { stale: '重新炼化', missing: '炼化', removed: '删除资料页', broken: '重建页面', orphan: '重建页面' };
@@ -98,6 +98,7 @@ export default function LlmWikiView() {
         {tab === 'explore' && <ExplorePanel onOpen={open} onAsk={askNow} onIngest={() => setTab('ingest')} />}
         {tab === 'ask' && <AskPanel onOpen={open} />}
         {tab === 'lint' && <LintPanel onOpen={open} busy={!!job} />}
+        {tab === 'records' && <RecordsPanel onOpen={open} />}
         {tab === 'log' && <LogPanel onOpen={open} />}
         {tab === 'schema' && <SchemaPanel />}
       </div>
@@ -538,6 +539,117 @@ function QueuePanel({ queue, job, refresh }) {
         <button className="btn ghost small" disabled={!!job} onClick={() => confirm('清空待炼化队列？') && api.wikiQueueClear().then(refresh)}>清空</button>
       </div>
       <DataTable id="wikiQueue" columns={cols} rows={queue.items} rowKey={(x) => x.key} selectable selected={sel} onSelect={setSel} maxHeight={200} />
+    </div>
+  );
+}
+
+/**
+ * 体检（v3.19 重写）：打开时只显示上次体检的结果，点“开始体检”才执行（分片执行、显示进度，不卡界面）；
+ * 每类问题最多列 1000 条，修复按钮处理全部。
+ */
+function LintPanel({ onOpen, busy }) {
+  const app = useApp();
+  const [r, setR] = useState(MEMO.lint);
+  const [running, setRunning] = useState(false);
+  const [prog, setProg] = useState(null);
+  useEffect(() => { if (!r) api.wikiLastLint().then((x) => { if (x) { MEMO.lint = x; setR(x); } }).catch(() => {}); return on('wikiLint', setProg); }, []);
+  const run = async () => { setRunning(true); setProg(null); try { const x = await api.wikiLint(); MEMO.lint = x; setR(x); } catch (e) { app.toast(e.message, 'error'); } finally { setRunning(false); setProg(null); } };
+  const fix = async (kind) => {
+    setRunning(true);
+    try { const x = await api.wikiFix([kind]); MEMO.lint = x.lint; setR(x.lint); app.toast(`已修复：${LINT_LABEL[kind]}`, 'info', { cat: 'LLMWiki' }); } catch (e) { app.toast(e.message, 'error'); } finally { setRunning(false); setProg(null); }
+  };
+  const cols = [
+    { key: 'kind', label: '问题', className: 'nowrap', sort: (i) => i.kind, filterValue: (i) => LINT_LABEL[i.kind], render: (i) => <span className={`tag ${i.level === 'warn' ? 'warn' : ''}`}>{LINT_LABEL[i.kind]}</span> },
+    { key: 'title', label: '页面', render: (i) => (i.slug ? <span className="link" onClick={() => onOpen(i.slug)}>{i.title}</span> : i.title) },
+    { key: 'detail', label: '说明' },
+    { key: 'ops', label: '操作', nosort: true, nofilter: true, className: 'nowrap', render: (i) => (i.path ? <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(i.path)}>📂</button> : null) },
+  ];
+  const sum = (r && r.summary) || {};
+  return (
+    <div className="wiki-lint">
+      <div className="wiki-lint-bar">
+        <button className="btn primary" disabled={running || busy} onClick={run}>{running ? '体检中…' : r ? '🩺 重新体检' : '🩺 开始体检'}</button>
+        {Object.keys(FIXABLE).filter((k) => sum[k]).map((k) => <button key={k} className="btn small" disabled={running || busy} onClick={() => fix(k)}>🔧 {FIXABLE[k]}：{LINT_LABEL[k]}（{sum[k]}）</button>)}
+        <div className="spacer" />
+        {running && prog && <span className="small">{prog.label} {prog.done}/{prog.total}</span>}
+        {running && prog && <div className="progress" style={{ width: 160 }}><div style={{ width: `${prog.total ? (prog.done / prog.total) * 100 : 0}%` }} /></div>}
+        {r && !running && <span className="muted small">上次体检 {fmtTime(r.at)}</span>}
+      </div>
+      <DataTable id="wikiLint" columns={cols} rows={(r && r.issues) || []} rowKey={(i, k) => `${i.kind}-${i.slug}-${i.file_id || ''}-${k}`} empty={running ? '体检中…' : r ? '没有发现问题' : '还没有体检过：点“开始体检”'} />
+    </div>
+  );
+}
+
+const SRC_STATE = { ok: '最新', stale: '需更新', removed: '已移出' };
+const REC_MEMO = { view: 'sources' };
+/** 炼化记录（v3.19）：已炼化的资料（结果可点开查看）与每次炼丹的批次 */
+function RecordsPanel({ onOpen }) {
+  const app = useApp();
+  const [view, setViewS] = useState(REC_MEMO.view);
+  const setView = (v) => { REC_MEMO.view = v; setViewS(v); };
+  const [rows, setRows] = useState(null);
+  const [runs, setRuns] = useState(null);
+  const [detail, setDetail] = useState(null);
+  useEffect(() => { if (view === 'sources' && !rows) api.wikiSources().then(setRows).catch(() => setRows([])); if (view === 'runs' && !runs) api.wikiRuns().then(setRuns).catch(() => setRuns([])); }, [view]);
+  const show = (r) => api.wikiSourceDetail(r.file_id).then((d) => d && setDetail(d)).catch((e) => app.toast(e.message, 'error'));
+  const cols = [
+    { key: 'name', label: '文件', render: (r) => <span className="link" title={r.path} onClick={() => show(r)}>{r.name}</span> },
+    { key: 'title', label: '资料标题' },
+    { key: 'summary', label: '一句话概要', className: 'small' },
+    { key: 'points', label: '要点', type: 'number' },
+    { key: 'concepts', label: '概念', type: 'number' },
+    { key: 'tags', label: '标签', type: 'number', hidden: true },
+    { key: 'category', label: '分类', className: 'nowrap' },
+    { key: 'engine', label: '炼化方式', className: 'small nowrap', filterValue: (r) => r.engine },
+    { key: 'at', label: '炼化时间', type: 'date', render: (r) => fmtTime(r.at) },
+    { key: 'state', label: '状态', className: 'nowrap', sort: (r) => r.state, filterValue: (r) => SRC_STATE[r.state], render: (r) => <span className={`tag ${r.state === 'ok' ? 'ok' : 'warn'}`}>{SRC_STATE[r.state]}</span> },
+    { key: 'ops', label: '操作', nosort: true, nofilter: true, className: 'nowrap', render: (r) => <><button className="btn tiny" onClick={() => show(r)}>结果</button><button className="btn tiny ghost" onClick={() => onOpen(r.slug)}>📖</button><button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(r.path)}>📂</button></> },
+  ];
+  const runCols = [
+    { key: 'at', label: '时间', type: 'date', render: (r) => fmtTime(r.at) },
+    { key: 'title', label: '方式' },
+    { key: 'ok', label: '新增 / 更新', type: 'number' },
+    { key: 'failed', label: '失败', type: 'number' },
+    { key: 'removed', label: '移除', type: 'number' },
+    { key: 'ai', label: '炼化方式', sort: (r) => (r.ai ? 1 : 0), filterValue: (r) => (r.ai ? '大模型' : '离线提取'), render: (r) => (r.ai ? '大模型' : '离线提取') },
+    { key: 'cancelled', label: '状态', sort: (r) => (r.cancelled ? 1 : 0), filterValue: (r) => (r.cancelled ? '已中止' : '完成'), render: (r) => (r.cancelled ? <span className="tag warn">已中止</span> : <span className="tag ok">完成</span>) },
+    { key: 'detail', label: '详情', className: 'small' },
+  ];
+  const cnt = (k) => (rows || []).filter((r) => r.state === k).length;
+  return (
+    <div className="wiki-records">
+      <div className="wiki-lint-bar">
+        <div className="seg">{[['sources', `📄 已炼化资料${rows ? `（${rows.length}）` : ''}`], ['runs', `🕘 炼丹批次${runs ? `（${runs.length}）` : ''}`]].map(([k, l]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{l}</button>)}</div>
+        {view === 'sources' && rows && <span className="muted small">最新 {cnt('ok')} · 需更新 {cnt('stale')} · 已移出 {cnt('removed')}</span>}
+        <div className="spacer" />
+        <button className="btn small ghost" onClick={() => { if (view === 'sources') { setRows(null); api.wikiSources().then(setRows); } else { setRuns(null); api.wikiRuns().then(setRuns); } }}>↻ 刷新</button>
+      </div>
+      {view === 'sources' && <DataTable id="wikiSources" columns={cols} rows={rows || []} rowKey={(r) => r.file_id} onRowClick={show} rowClass={() => 'row-click'} defaultSort={{ k: 'at', d: -1 }} empty={rows ? '还没有炼化过资料' : '加载中…'} />}
+      {view === 'runs' && <DataTable id="wikiRuns" columns={runCols} rows={runs || []} rowKey={(r) => r.id} empty={runs ? '还没有炼丹记录' : '加载中…'} />}
+      {detail && (
+        <div className="overlay" onClick={() => setDetail(null)}>
+          <div className="modal tag-dialog log-detail src-detail" onClick={(e) => e.stopPropagation()}>
+            <div className="detail-head"><div className="dh-title">📄 炼化结果</div><span className="muted small">{detail.engine} · {fmtTime(detail.at)}</span><div className="spacer" /><button className="icon-btn" onClick={() => setDetail(null)}>✕</button></div>
+            <div className="tag-dialog-body">
+              <div className="ld-text"><b>{detail.title}</b></div>
+              <div className="muted small" title={detail.path}>{detail.name}{detail.slides ? ` · ${detail.slides} 页` : ''}{detail.category ? ` · 分类：${detail.category}` : ''}</div>
+              <blockquote className="sd-sum">{detail.summary}</blockquote>
+              {detail.points.length > 0 && <><div className="td-label">要点（{detail.points.length}）</div><ul className="sd-list">{detail.points.map((x, k) => <li key={k}>{x}</li>)}</ul></>}
+              {(detail.concepts.length + detail.entities.length) > 0 && <><div className="td-label">涉及概念</div><div className="td-current">{detail.concepts.map((x) => <span key={x} className="tag">{x}</span>)}{detail.entities.map((x) => <span key={x} className="tag accent">{x}</span>)}</div></>}
+              {detail.tags.length > 0 && <><div className="td-label">标签</div><div className="td-current">{detail.tags.map((x) => <span key={x} className="tag">#{x}</span>)}</div></>}
+              {detail.logs.length > 0 && <><div className="td-label">处理记录</div><div className="sd-logs">{detail.logs.map((l) => <div key={l.id} className={`wf-row lv-${l.level}`}><span className="wf-time">{fmtTime(l.at)}</span><span /><span className="wf-text">{l.title}{l.detail ? <span className="muted small"> · {String(l.detail).slice(0, 120)}</span> : null}</span></div>)}</div></>}
+            </div>
+            <div className="tag-dialog-foot">
+              <button className="btn primary" onClick={() => { const sl = detail.slug; setDetail(null); onOpen(sl); }}>📖 打开资料页</button>
+              <button className="btn ghost" title="在资源管理器中显示" onClick={() => api.showItem(detail.path)}>📂</button>
+              <button className="btn" onClick={() => api.openPath(detail.path)}>打开原文件</button>
+              <button className="btn" onClick={() => { setDetail(null); app.openFile(detail.file_id); }}>查看解析结果</button>
+              <div className="spacer" />
+              <button className="btn" onClick={() => setDetail(null)}>关闭</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

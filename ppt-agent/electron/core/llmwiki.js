@@ -526,13 +526,24 @@ class LlmWiki {
 
   // ---------- 浏览 ----------
   /** 页面清单（来自文件，含类型、标题、来源数、链接数、被链接数）；扫描结果缓存到下一次写入页面 */
+  // v3.19：改为异步分片读取（上万个页面文件时不再卡住主进程），同时只扫描一次（并发调用共用），可报告进度
   scan() {
+    if (!this.scanning) this.scanning = this.scanAsync().finally(() => { this.scanning = null; });
+    return this.scanning;
+  }
+  async scanAsync(onProg = null) {
     this.init();
     if (this.cache) return this.cache;
     const all = [];
     const back = new Map();
-    for (const d of ['', 'sources', 'concepts', 'tags', 'topics', 'queries']) {
-      for (const n of this.listDir(d)) {
+    const dirs = ['', 'sources', 'concepts', 'tags', 'topics', 'queries'].map((d) => [d, this.listDir(d)]);
+    const total = dirs.reduce((a, [, l]) => a + l.length, 0);
+    let done = 0;
+    const tk = ticker(15);
+    for (const [d, names] of dirs) {
+      for (const n of names) {
+        if ((++done & 31) === 0) { if (onProg || this.onScan) (onProg || this.onScan)(done, total); await new Promise((r) => setImmediate(r)); }
+        const p = tk(); if (p) await p;
         const slug = (d ? d + '/' : '') + n.replace(/\.md$/, '');
         const file = path.join(this.dir, slug + '.md');
         let text = '', st;
@@ -548,14 +559,14 @@ class LlmWiki {
     this.cache = { list: all.map((p) => ({ ...p, links: p.links.length, broken: p.links.filter((l) => !bySlug.has(l)), inbound: (back.get(p.slug) || []).length })), back, bySlug };
     return this.cache;
   }
-  pages() { return this.scan().list.map(({ broken, ...p }) => ({ ...p, broken: broken.length })); }
-  readPage(slug) {
+  async pages() { return (await this.scan()).list.map(({ broken, ...p }) => ({ ...p, broken: broken.length })); }
+  async readPage(slug) {
     this.init();
     slug = String(slug || 'index');
     const p = path.resolve(this.dir, slug + '.md');
     if (!p.startsWith(path.resolve(this.dir) + path.sep)) throw new Error('页面不存在');
     if (!fs.existsSync(p)) return null;
-    const sc = this.scan();
+    const sc = await this.scan();
     const back = (sc.back.get(slug) || []).slice(0, 200).map((s) => { const x = sc.bySlug.get(s); return { slug: s, title: x ? x.title : s, type: x ? x.type : '' }; });
     return { slug, text: fs.readFileSync(p, 'utf8'), path: p, backlinks: back };
   }
@@ -578,6 +589,38 @@ class LlmWiki {
   }
   /** 当前的无意义词语过滤器（智能生成挑页时跳过空白模板页） */
   filterFor() { const c = this.cfg(); return makeFilter(c.stopPhrases, this.boilerplate()); }
+
+  // ---------- 炼化记录（v3.19）：哪些文件已炼化、炼化结果是什么、每次炼丹批次 ----------
+  async sourcesList() {
+    this.init();
+    const cand = new Map(this.candidates({ all: true }).map((x) => [x.id, x.fp]));
+    const out = [];
+    const tk = ticker();
+    for (const r of this.db.prepare('SELECT s.file_id, s.slug, s.title, s.summary, s.points, s.concepts, s.extra, s.tags, s.category, s.engine, s.at, s.fp, s.path, f.name FROM wiki_sources s LEFT JOIN files f ON f.id = s.file_id').iterate()) {
+      const p = tk(); if (p) await p;
+      const pts = J(r.points, []), cs = J(r.concepts, []), es = J(r.extra, {}).entities || [];
+      out.push({ file_id: r.file_id, slug: r.slug, title: r.title, name: r.name || (r.path || '').split(/[\\/]/).pop(), path: r.path, summary: clip(r.summary, 120), points: pts.length, concepts: cs.length + es.length, tags: J(r.tags, []).length, category: r.category, engine: r.engine, at: r.at, state: !cand.has(r.file_id) ? 'removed' : cand.get(r.file_id) !== r.fp ? 'stale' : 'ok' });
+    }
+    return out;
+  }
+  /** 一份资料的炼化结果（概要、要点、概念、实体、标签、分类、方式、时间）与它的处理日志 */
+  sourceDetail(fileId) {
+    this.init();
+    const r = this.db.prepare('SELECT * FROM wiki_sources WHERE file_id = ?').get(fileId);
+    if (!r) return null;
+    const f = this.svc.store.getFile(fileId) || {};
+    return {
+      file_id: r.file_id, slug: r.slug, title: r.title, summary: r.summary, points: J(r.points, []), concepts: J(r.concepts, []).map((id) => (glossary.concepts[id] || {}).label).filter(Boolean),
+      entities: J(r.extra, {}).entities || [], tags: J(r.tags, []), category: r.category, engine: r.engine, at: r.at, path: r.path, name: f.name, slides: f.slide_count,
+      logs: this.db.prepare('SELECT id, at, level, title, detail FROM wiki_log WHERE file_id = ? ORDER BY id DESC LIMIT 100').all(fileId),
+    };
+  }
+  /** 炼丹批次：每次炼丹结束时写的汇总日志 */
+  runs() {
+    this.init();
+    return this.db.prepare("SELECT id, at, level, title, detail FROM wiki_log WHERE op = 'ingest' AND level IN ('info', 'warn') AND (title IN ('增量炼化', '全部重新炼化') OR title LIKE '炼化 % 份资料') ORDER BY id DESC LIMIT 500").all()
+      .map((r) => { const n = (re) => Number(((r.detail || '').match(re) || [])[1] || 0); return { ...r, ok: n(/新增 \/ 更新 (\d+) 份/), failed: n(/失败 (\d+) 份/), removed: n(/移除 (\d+) 份/), cancelled: /已中止/.test(r.detail || ''), ai: /大模型炼化/.test(r.detail || '') }; });
+  }
 
   // ---------- 待炼化队列（v3.17）：任务里多选的文件夹 / 文件 ----------
   queueItems() { try { return JSON.parse(this.meta('queue') || '[]'); } catch { return []; } }
@@ -810,13 +853,25 @@ class LlmWiki {
   async compileIndexOnly() { await this.compile({ touched: { concepts: new Set(), tags: new Set(), topics: new Set() } }); }
 
   // ---------- 体检（lint） ----------
+  /** 体检（v3.19：分片执行并报告进度，结果保存为“上次体检”；每类问题最多列 1000 条） */
   async lint() {
     this.init();
+    if (this.linting) return this.linting;
+    this.linting = this.lintRun().finally(() => { this.linting = null; this.lintProg = null; this.emit(); });
+    return this.linting;
+  }
+  lastLint() { try { return JSON.parse(this.meta('lastLint') || 'null'); } catch { return null; } }
+  lintProgress(done, total, label) { this.lintProg = { done, total, label }; if (Date.now() - (this.lintEmit || 0) > 300) { this.lintEmit = Date.now(); this.svc.emit('wikiLint', this.lintProg); } }
+  async lintRun() {
     const issues = [];
     const cand = new Map(this.candidates().map((x) => [x.id, x.fp]));
     const tk = ticker();
-    for (const r of this.db.prepare('SELECT file_id, slug, title, fp, path FROM wiki_sources').all()) {
+    const srcRows = this.db.prepare('SELECT file_id, slug, title, fp, path FROM wiki_sources').all();
+    this.lintProgress(0, srcRows.length, '检查资料是否过期');
+    let k = 0;
+    for (const r of srcRows) {
       const p = tk(); if (p) await p;
+      if ((++k & 255) === 0) this.lintProgress(k, srcRows.length, '检查资料是否过期');
       if (!cand.has(r.file_id)) issues.push({ kind: 'removed', level: 'warn', slug: r.slug, title: r.title, detail: '原始资料已移出资料库 / 不在炼丹范围内', file_id: r.file_id, path: r.path });
       else if (cand.get(r.file_id) !== r.fp) issues.push({ kind: 'stale', level: 'warn', slug: r.slug, title: r.title, detail: '原始资料已重新解析，资料页需要更新', file_id: r.file_id, path: r.path });
     }
@@ -824,16 +879,26 @@ class LlmWiki {
     const missing = [...cand.keys()].filter((id) => !have.has(id));
     if (missing.length) issues.push({ kind: 'missing', level: 'info', slug: '', title: `${missing.length} 份资料还没有炼化`, detail: '资料库中已解析、还没有资料页', ids: missing.slice(0, 5000), count: missing.length });
     this.cache = null;
-    for (const pg of this.scan().list) {
+    const sc = await this.scanAsync((d, t) => this.lintProgress(d, t, '读取 Wiki 页面'));
+    this.lintProgress(0, sc.list.length, '检查链接');
+    k = 0;
+    for (const pg of sc.list) {
       const p = tk(); if (p) await p;
+      if ((++k & 255) === 0) this.lintProgress(k, sc.list.length, '检查链接');
       const broken = pg.broken;
       if (broken.length) issues.push({ kind: 'broken', level: 'warn', slug: pg.slug, title: pg.title, detail: `断开的链接：${broken.slice(0, 5).join('、')}${broken.length > 5 ? ` 等 ${broken.length} 个` : ''}` });
       if (!['index', 'log', 'schema'].includes(pg.slug) && pg.inbound === 0) issues.push({ kind: 'orphan', level: 'info', slug: pg.slug, title: pg.title, detail: '孤立页面：除总目录外没有其他页面链接到它' });
       if (pg.type === 'concept' && pg.sources === 1) issues.push({ kind: 'weak', level: 'info', slug: pg.slug, title: pg.title, detail: '只有 1 份资料提到这个概念' });
     }
     const sum = issues.reduce((a, i) => ({ ...a, [i.kind]: (a[i.kind] || 0) + (i.count || 1) }), {});
+    // 每类最多列 1000 条（数量仍为全部）
+    const per = {};
+    const shown = issues.filter((i) => { per[i.kind] = (per[i.kind] || 0) + 1; return per[i.kind] <= 1000; });
+    for (const [kind, n] of Object.entries(per)) if (n > 1000) shown.push({ kind, level: 'info', slug: '', title: `……另有 ${n - 1000} 条${LINT_LABEL[kind]}`, detail: '只列出前 1000 条；修复按钮会处理全部' });
+    const res = { at: Date.now(), issues: shown, summary: sum };
+    try { this.meta('lastLint', JSON.stringify(res)); } catch { /* ignore */ }
     this.log('lint', '体检', Object.entries(sum).map(([k, n]) => `${LINT_LABEL[k]} ${n}`).join('，') || '没有发现问题', issues.some((i) => i.level === 'warn') ? 'warn' : 'info');
-    return { at: Date.now(), issues, summary: sum };
+    return res;
   }
 
   /** 修复：stale / missing → 重新炼化；removed → 删除资料页；broken / orphan → 重建页面 */

@@ -1656,6 +1656,10 @@ class AgentService extends EventEmitter {
   wikiFilterInfo() { return this.wiki.filterInfo(); }
   wikiDeleteQueries(ids) { return this.wiki.deleteQueries(ids || []); }
   wikiLint() { return this.wiki.lint(); }
+  wikiLastLint() { return this.wiki.lastLint(); }
+  wikiSources() { return this.wiki.sourcesList(); }
+  wikiSourceDetail(id) { return this.wiki.sourceDetail(id); }
+  wikiRuns() { return this.wiki.runs(); }
   async wikiFix(kinds) { if (this.wiki.job) throw new Error('炼丹正在进行中'); return this.wiki.fix(kinds || []); }
   wikiLogs(opts) { return this.wiki.logs(opts || {}); }
   wikiSchema() { return this.wiki.schema(); }

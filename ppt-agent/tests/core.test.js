@@ -1237,15 +1237,15 @@ test('LLMWiki 炼丹：增量吸收资料生成资料 / 概念 / 分类页与总
     const st = w.state();
     assert.strictEqual(st.counts.pending, 0);
     assert.ok(st.counts.concepts > 0, '生成概念页');
-    const pages = w.pages();
+    const pages = await w.pages();
     const src = pages.find((p) => p.type === 'source');
     assert.ok(src && src.inbound > 0, '资料页被概念 / 分类页链接');
-    const idx = w.readPage('index');
+    const idx = await w.readPage('index');
     assert.ok(idx.text.includes('# 总目录') && idx.text.includes(src.slug));
     assert.ok(fs.readFileSync(path.join(w.dir, 'log.md'), 'utf8').includes('炼丹 | 增量炼化'));
     assert.ok(fs.existsSync(path.join(w.dir, 'schema.md')));
     const concept = pages.find((p) => p.type === 'concept');
-    const cp = w.readPage(concept.slug);
+    const cp = await w.readPage(concept.slug);
     assert.ok(cp.backlinks.length > 0, '概念页有反向链接');
     // 日志等级（v3.14）：逐个文档为调试日志，汇总为信息；调试日志不写 log.md
     const lg = w.logs({ level: 'debug' });
@@ -1258,6 +1258,17 @@ test('LLMWiki 炼丹：增量吸收资料生成资料 / 概念 / 分类页与总
     const ex = w.explore();
     assert.ok(ex.concepts.length > 0 && ex.questions.length > 0 && fs.existsSync(path.join(w.dir, ex.concepts[0].slug + '.md')), '知识地图的概念页存在');
     assert.ok(svc.fileDetail(src.file_id, { record: false }).wiki === src.slug, '文件详情带 Wiki 资料页');
+    // 炼化记录（v3.19）：已炼化资料、每份的结果与处理记录、炼丹批次
+    const srcs = await w.sourcesList();
+    assert.strictEqual(srcs.length, st0.counts.candidates);
+    assert.ok(srcs.every((x) => x.state === 'ok' && x.summary && x.name));
+    const sd = w.sourceDetail(srcs[0].file_id);
+    assert.ok(sd.summary && Array.isArray(sd.points) && sd.logs.some((l) => /写入资料页/.test(l.title)));
+    const runs = w.runs();
+    assert.ok(runs.length >= 1 && runs[0].ok === st0.counts.candidates && !runs[0].cancelled);
+    // 体检结果保存为“上次体检”
+    const lt = await w.lint();
+    assert.deepStrictEqual(w.lastLint().summary, lt.summary);
     // 增量：没有变化时不重新炼化
     const r2 = await w.ingest();
     assert.strictEqual(r2.ok, 0);
@@ -1266,7 +1277,7 @@ test('LLMWiki 炼丹：增量吸收资料生成资料 / 概念 / 分类页与总
     assert.ok(q.pages.length > 0 && q.answer.includes('[['));
     const slug = await w.saveQuery(q.id);
     assert.ok(fs.existsSync(path.join(w.dir, slug + '.md')));
-    assert.ok(w.readPage('index').text.includes(slug), '问答页加入总目录');
+    assert.ok((await w.readPage('index')).text.includes(slug), '问答页加入总目录');
     // 体检：资料重新解析后标记为需要更新，修复后恢复
     let lint = await w.lint();
     assert.ok(!lint.issues.some((i) => ['stale', 'broken', 'removed', 'missing'].includes(i.kind)), JSON.stringify(lint.issues.filter((i) => i.kind === 'broken')));
@@ -1335,7 +1346,7 @@ test('LLMWiki 炼丹：增量吸收资料生成资料 / 概念 / 分类页与总
     w.setConfig({ useAi: true });
     const r3 = await w.ingest({ force: true });
     assert.strictEqual(r3.ok, st0.counts.candidates);
-    assert.ok(w.pages().some((p) => p.type === 'concept' && /测试实体/.test(p.title)), '大模型提取的实体生成概念页');
+    assert.ok((await w.pages()).some((p) => p.type === 'concept' && /测试实体/.test(p.title)), '大模型提取的实体生成概念页');
     const q2 = await w.query('航班过站');
     assert.strictEqual(q2.engine, '本地测试替身');
     delete process.env.PPTA_FAKE_LLM;

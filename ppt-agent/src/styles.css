@@ -1717,3 +1717,11 @@ tr.row-click { cursor: pointer; }
 /* v3.19 生成历史 */
 .gen-hist { margin: 0 16px 10px; flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg2); padding-bottom: 8px; }
 .gen-hist .wf-head { margin-bottom: 6px; }
+
+/* v3.19 炼化记录 */
+.wiki-records { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
+.modal.src-detail { width: min(820px, 96vw); max-height: 88vh; }
+.src-detail .tag-dialog-body { overflow: auto; }
+.sd-sum { margin: 4px 0; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--bg3); color: var(--fg2); }
+.sd-list { margin: 2px 0 4px; padding-left: 20px; line-height: 1.6; }
+.sd-logs { max-height: 200px; overflow: auto; font-size: 12px; }
