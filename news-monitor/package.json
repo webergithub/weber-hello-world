@@ -1,7 +1,7 @@
 {
   "name": "news-monitor",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "业界动态监测：跟踪词解析 → 监测范围 → 基线建立 → 每日增量检查与通知",
   "scripts": {
@@ -12,7 +12,8 @@
     "setup:screenshots": "npm i --no-save playwright && npx playwright install chromium",
     "test:ui": "node tests/ui-smoke.mjs",
     "test": "node --test tests/*.test.js",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "package": "python3 scripts/package.py"
   },
   "engines": {
     "node": ">=22.5"
@@ -22,7 +23,8 @@
     "cheerio": "^1.2.0",
     "express": "^5.3.0",
     "marked": "^18.3.0",
-    "pdf-parse": "^1.1.1"
+    "pdf-parse": "^1.1.1",
+    "playwright-core": "^1.63.0"
   },
   "devDependencies": {
     "@types/react": "^18.3.32",

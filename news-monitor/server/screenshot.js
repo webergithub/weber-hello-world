@@ -10,17 +10,23 @@ async function browser() {
   if (unavailable) return null;
   if (!browserP) {
     browserP = (async () => {
-      try {
-        let pw; try { pw = await import('playwright'); } catch { pw = createRequire(import.meta.url)('playwright'); }
-        const { chromium } = pw;
-        const opts = { headless: true };
-        if (process.env.NM_CHROMIUM) opts.executablePath = process.env.NM_CHROMIUM;
-        return await chromium.launch(opts);
-      } catch (e) {
-        unavailable = `截图不可用：${e.message.split('\n')[0]}（安装：npm i playwright && npx playwright install chromium）`;
-        log('warn', 'screenshot', unavailable);
-        browserP = null; return null;
+      let pw = null;
+      for (const load of [() => import('playwright'), () => createRequire(import.meta.url)('playwright'), () => import('playwright-core')]) {
+        try { pw = await load(); if (pw?.chromium) break; } catch { /* try next */ }
       }
+      if (!pw?.chromium) { unavailable = '截图不可用：未找到 Playwright（运行 npm run setup:screenshots）'; log('warn', 'screenshot', unavailable); browserP = null; return null; }
+      // own Chromium first, then the Edge / Chrome already installed on the machine
+      const attempts = [
+        ...(process.env.NM_CHROMIUM ? [{ executablePath: process.env.NM_CHROMIUM }] : []),
+        {}, { channel: 'msedge' }, { channel: 'chrome' },
+      ];
+      const errs = [];
+      for (const a of attempts) {
+        try { const b = await pw.chromium.launch({ headless: true, ...a }); log('info', 'screenshot', `截图浏览器：${a.channel || a.executablePath || 'Playwright Chromium'}`); return b; } catch (e) { errs.push(e.message.split('\n')[0]); }
+      }
+      unavailable = `截图不可用：未找到可用的浏览器（Edge / Chrome / Chromium）。${errs[0] || ''}`;
+      log('warn', 'screenshot', unavailable);
+      browserP = null; return null;
     })();
   }
   return browserP;

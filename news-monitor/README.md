@@ -1,4 +1,4 @@
-# 业界动态监测（News Monitor）v0.1.0
+# 业界动态监测（News Monitor）v0.1.1
 
 监测业界新闻与趋势：输入一个关键词（如“土航”），AI 补全跟踪词并生成监测范围，对每个来源建立基线，之后每天定时检查，发现新文章 / 新文档 / 页面更新时读取内容、截图保存，并在应用内通知。
 
@@ -7,6 +7,10 @@
 ```
 
 形态：本机运行的后台服务（Node.js）+ 浏览器界面，只监听 `127.0.0.1`，数据全部保存在本机。
+
+## 下载
+
+`npm run package` 生成 `release/` 下的两个包：Windows 便携版（内置 Node.js，解压后双击 `Start-NewsMonitor.cmd`）和通用版（需已安装 Node.js 22.5+）。
 
 ## 运行
 
@@ -24,7 +28,7 @@ npm run check-once
 
 ### 网页截图（可选）
 
-新动态截图使用 Playwright Chromium，需单独安装一次：
+截图优先使用本机已安装的 Microsoft Edge / Google Chrome（Windows 自带 Edge，通常无需任何操作）。都没有时可安装 Playwright Chromium：
 
 ```bash
 npm run setup:screenshots
