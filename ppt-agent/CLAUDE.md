@@ -23,7 +23,7 @@
 - **单机版，不联网**（v3.2）：`electron/core/offline.js` 的 `OFFLINE_ONLY = true` 时 `llm.client` / `embedder` 一律返回空，依赖大模型的功能给出 `OFFLINE_MSG`；v3.16 起删除了“其他大模型功能 / 语义向量”设置（旧的 `config.llm` 客户端不再使用）；`getConfig()` 带 `offlineOnly` 给界面判断。网络用途只有：用户主动发送的反馈邮件，以及 PPT_Agent（v3.11，用户在设置中打开“允许连接内网大模型”后才会向其设置的接口地址发请求，默认关闭）。新功能不得引入其他联网调用。
 - 外部大模型只走 PPT_Agent（`config.pptAgent.llm`；v3.16 起讲解词生成 / 翻译 / 资料库问答 RAG / 转换规则都经 `service.ai.require(task, input)`，不可用时抛出指向“设置 → PPT_Agent”的错误；界面按 `config.ai.ok` 判断可用；开关文案为“允许连接内网大模型”），不得在代码中内置任何 API Key。PPT_Agent 的 API Key 由 `ppt_agent/llm.js` 用 Electron `safeStorage` 加密保存为 `apiKeyEnc`，`getConfig()` 只给界面 `hasApiKey`，`setConfig` 拒绝界面传入的 apiKey / apiKeyEnc（只能经 `pptAgentSetConfig`）。
 - 所有解析过程不改动原文件（只读打开，输出写数据目录）；唯一例外是用户手动点击“写入 PPT 备注”（二次确认 + 先备份）。
-- 侧栏结构：解析任务（蓝；任务列表，点击任务后在该任务下方展开“任务详情”菜单，`SCOPED` 视图只显示所选任务 `curTask`：任务概览、解析过程；再次点击收起；不再有任务内的资料库浏览，统一用“所有资料库”）→ 总览分析（绿；智能搜索、总览分析、所有资料库、全部任务与历史、相似分组、标签管理）→ 智能模块（紫；导出篮、黑白底互转、字体统一、智能生成、智能合成〔建设中〕、LLMWiki 炼丹、PPT_Agent〔插件〕）→ 维护（橙；回收站、运行日志、通知管理）→ 帮助指南 → 用户信息（预留）/ ⚙ 设置。新视图要先决定属于“任务范围”还是“全部”，任务范围的接口都接受 `taskId`。
+- 侧栏结构：解析任务（蓝；任务列表，点击任务后在该任务下方展开“任务详情”菜单，`SCOPED` 视图只显示所选任务 `curTask`：任务概览、解析过程；再次点击收起；不再有任务内的资料库浏览，统一用“所有资料库”）→ 总览分析（绿；智能搜索、总览分析、所有资料库、全部任务与历史、相似分组、标签管理）→ 智能模块（紫；导出篮、黑白底互转、字体统一、智能生成（大模型 / 按页匹配）、智能合成〔建设中〕、LLMWiki 炼丹、PPT_Agent〔插件〕）→ 维护（橙；回收站、运行日志、通知管理）→ 帮助指南 → 用户信息（预留）/ ⚙ 设置。新视图要先决定属于“任务范围”还是“全部”，任务范围的接口都接受 `taskId`。
 - 凡是显示统计数字的地方（统计卡片、计数、分类 / 扩展名标签）都要能点击下钻：用 `DrillDialog.jsx` 的 `StatCards` / `app.drill({ key, title, rows | load, show })` 打开文件清单，不要只显示数字。
 - 从列表进入详情再返回，要回到原来的界面与条目：`DataTable` 按 `sessionKey`（默认 `id`）在会话内记住筛选、关键字、滚动位置与上次点击的行（`row-last` 高亮）；视图内的页签 / 筛选用模块级缓存保存；`app.openFile` 会记住当前视图与打开的下钻清单，返回时恢复。
 - 涉及文件的列表都提供“📂 在资源管理器中显示”（`api.showItem`）。
@@ -79,6 +79,7 @@
 - 黑白底互转每次转换写入 `convert_history`（含完整结果 JSON），转换页“🕘 转换历史”可重新查看。
 - 导出篮支持多选（Shift 连选），勾选时只导出所选页面。
 - 完善讲解词（总览分析）：应用内修改讲解词只写数据库（`notes_user`、`notes_kb`），默认不改原 PPT；`notesChanges` 列出待写回项，`writeBackNotesBatch` 按文件分组一次写回（`noteswriter.writeNotesBatch`，修正讲解词整段替换、译文追加【语言】段落，每个文件先备份），写回记录在 `notes_writeback`。
+- AI 智能生成（v3.18，`electron/core/deckagent.js` / `service.deck`）：大模型模式（默认）`deck.plan` = `ai.run('deckKeywords')` → `wiki.retrieve` → `searchQuery` + Wiki 资料所在文件的页面（候选 ≤150、跳过空白模板页）→ `ai.run('deckPlan')`（PPT Skill + 需求 + Wiki 概要 + 候选 `[S编号]`）→ 校验补全；输出的 `rows` 与按页匹配同结构（多 `section / purpose`），界面沿用 `GenerateView` 的挑选 / 生成 / 统一底色；`writeReport` 写“_生成说明.md”；过程 `deck` 事件（preload 白名单已加），`cancel` 中止。PPT Skill = SKILL.md（front matter name / description + 正文），内置 `builtin-report` 自动装载（`config.deck.skill`），自定义在 `dataDir/ppt-skills/<id>/SKILL.md`，内置不可改（复制后修改）；`SkillManager` 新建 / 编辑 / 复制 / 设为当前 / 导入（.md / .skill / .zip）/ 删除。离线模式保留为“按页匹配”。
 - 智能生成分三步：挑选页面 → “📄 生成新 PPT”（`generateDeck` 不带统一底色）→ 生成结果逐页拆解，抬头“统一为白底 / 统一为黑底”调用 `unifyDeck(path, ids, theme)`（沿用源页面底色，`convertFile` 加 `themes`）另存 `*_白底 / *_黑底`；原 PPT 与生成的 PPT 都不改；每组相似页面可多选。
 - 任务删除只在“全部任务与历史 → 任务队列”：多选（解析中 / 排队中不可选）→ “🗑 删除所选” → 确认 → `deleteTasks(ids, true)`；侧栏任务不放删除按钮。
 - 智能合成（`MergeView.jsx`，建设中）：上传多个文件（`selectFiles(title, 'docs')`）或从资料库选整个文件；分析 / 合并 / 冲突选择未实现，按钮保持禁用并标“建设中”。

@@ -1695,3 +1695,21 @@ tr.row-click { cursor: pointer; }
 .ld-text { font-size: 14px; line-height: 1.6; }
 .ld-detail { max-height: 50vh; overflow: auto; }
 .ld-file { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: var(--bg3); border-radius: var(--radius); margin-top: 4px; }
+
+/* v3.18 AI 智能生成 */
+.deck-opts { display: flex; align-items: center; gap: 8px; padding: 0 16px 8px; flex-wrap: wrap; }
+.deck-skill-desc { max-width: 420px; }
+.deck-feed { margin: 0 16px 10px; max-height: 260px; min-height: 120px; flex: none; }
+.deck-plan-head { margin: 0 16px 8px; padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--m-smart, var(--accent)); border-radius: var(--radius); background: var(--bg2); display: flex; flex-direction: column; gap: 4px; }
+.dp-title { font-size: 15px; }
+.dp-src { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dp-ops { display: flex; gap: 6px; }
+.gen-section { margin: 12px 0 4px; padding: 4px 10px; font-weight: 600; color: var(--m-smart, var(--accent)); border-left: 3px solid var(--m-smart, var(--accent)); background: var(--bg2); border-radius: 4px; }
+.gr-purpose { display: block; font-weight: normal; margin-top: 2px; white-space: normal; }
+.modal.skill-mgr { width: min(1100px, 96vw); height: 82vh; }
+.skill-body { display: grid; grid-template-columns: 340px 1fr; gap: 10px; padding: 10px 14px; flex: 1; min-height: 0; }
+.skill-list { min-height: 0; display: flex; flex-direction: column; }
+.skill-edit { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.skill-edit .row { display: flex; align-items: center; gap: 8px; }
+.skill-edit .row > label { width: 40px; color: var(--fg2); }
+.skill-text { flex: 1; min-height: 200px; resize: none; font-family: var(--mono, Consolas, monospace); font-size: 13px; line-height: 1.6; }

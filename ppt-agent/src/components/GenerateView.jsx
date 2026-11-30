@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api, fmtSize, THEME_LABEL } from '../api';
+import { api, fmtSize, fmtTime, on, THEME_LABEL } from '../api';
+import DataTable from './DataTable';
 import { useApp } from '../ctx';
 import SlidePreview from './SlidePreview';
 
@@ -8,7 +9,14 @@ const EXAMPLES = ['航班过站保障介绍，包含封面、里程碑和 KPI', 
 // 智能生成：描述 → 自动匹配候选页面 → 纵向列出不同内容的页面、横向列出每页的相似页 → 用户挑选 → 生成 PPT
 export default function GenerateView({ state, setState }) {
   const app = useApp();
-  const { desc = '', data = null, threshold = 0.75, theme = 'any', rows = null, made = null } = state;
+  const { desc = '', data = null, threshold = 0.75, theme = 'any', rows = null, made = null, mode = 'ai', pages = 0 } = state;
+  const aiOk = !!(app.config && app.config.ai && app.config.ai.ok);
+  const [deck, setDeck] = useState({ job: null, feed: [] });
+  const [skills, setSkills] = useState([]);
+  const [skillMgr, setSkillMgr] = useState(false);
+  const loadSkills = () => api.deckSkills().then(setSkills).catch(() => {});
+  useEffect(() => { loadSkills(); api.deckState().then(setDeck).catch(() => {}); return on('deck', setDeck); }, []);
+  const activeSkill = skills.find((x) => x.active) || skills[0];
   const [unifying, setUnifying] = useState(null);
   const [input, setInput] = useState(desc);
   const [busy, setBusy] = useState(false);
@@ -30,7 +38,18 @@ export default function GenerateView({ state, setState }) {
     clearTimeout(timer.current);
     if (desc) timer.current = setTimeout(() => run(desc, v, theme), 350);
   };
-  const onTheme = (v) => { set({ theme: v }); if (desc) run(desc, threshold, v); };
+  const onTheme = (v) => { set({ theme: v }); if (desc && mode !== 'ai') run(desc, threshold, v); };
+  // 大模型生成（v3.18）：PPT Skill + Wiki 资料 + 页面库 → 大纲与每页的选页（结果沿用下面的逐页挑选界面）
+  const planAi = async (text = input) => {
+    if (!text.trim()) return;
+    setBusy(true); set({ made: null });
+    try {
+      const p = await api.deckPlan(text.trim(), { skillId: activeSkill && activeSkill.id, pages: Number(pages) || 0, theme });
+      if (p.cancelled) { app.toast('已中止智能生成', 'info', { cat: '智能生成' }); return; }
+      set({ desc: text.trim(), data: { intent: { topic: p.title, formats: [] }, candidates: p.candidates, threshold: null, ai: p }, rows: p.rows.map((r) => ({ ...r, on: true, picks: [r.pick] })) });
+      app.toast(`大纲已生成：${p.rows.length} 页（${p.skill.name}）`, 'info', { cat: '智能生成' });
+    } catch (e) { app.toast(e.message, 'error', { cat: '智能生成', label: aiOk ? undefined : '去设置', link: aiOk ? undefined : { type: 'view', view: { type: 'settings', focus: 'agent' } } }); } finally { setBusy(false); }
+  };
   useEffect(() => () => clearTimeout(timer.current), []);
 
   // 每组可多选（相似度高的页面也可以同时加入），按组顺序、组内按页面顺序生成
@@ -45,15 +64,20 @@ export default function GenerateView({ state, setState }) {
   const move = (i, d) => { const n = [...list]; const j = i + d; if (j < 0 || j >= n.length) return; [n[i], n[j]] = [n[j], n[i]]; set({ rows: n }); };
   const make = async () => {
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-T:]/g, '');
-    const out = await api.saveFile(`智能生成_${(desc || 'PPT').slice(0, 20).replace(/[\\/:*?"<>|\s]+/g, '_')}_${stamp}.pptx`, 'pptx', 'generate');
+    const out = await api.saveFile(`智能生成_${((data && data.ai && data.ai.title) || desc || 'PPT').slice(0, 20).replace(/[\\/:*?"<>|\s]+/g, '_')}_${stamp}.pptx`, 'pptx', 'generate');
     if (!out) return;
     setMaking(true);
     try {
       // 第一步只生成新 PPT（保持原样）；之后在生成结果中逐页查看，并可另存统一为白底 / 黑底的版本
       const r = await api.generateDeck(chosen, out);
       const byId = new Map(list.flatMap((x) => x.items).map((it) => [it.id, it]));
-      const pages = chosen.map((id) => byId.get(id)).filter((it) => it && (it.kind || 'ppt') === 'ppt');
-      set({ made: { path: out, size: r.size, slides: r.slides, ids: chosen, pages, outputs: {} } });
+      const pages = chosen.map((id) => byId.get(id)).filter((it) => it && (it.kind || 'ppt') === 'ppt'); // eslint-disable-line no-shadow
+      let report = null;
+      if (data && data.ai) {
+        const rowOf = new Map(list.filter((x) => x.on).flatMap((x) => x.picks.map((id) => [id, x])));
+        report = await api.deckReport(out, { title: data.ai.title, summary: data.ai.summary, desc, skill: data.ai.skill.name, engine: data.ai.engine, sources: data.ai.sources, rows: pages.map((it) => { const r = rowOf.get(it.id) || {}; return { ...it, section: r.section, title: r.title || it.title, purpose: r.purpose }; }) }).catch(() => null);
+      }
+      set({ made: { path: out, size: r.size, slides: r.slides, ids: chosen, pages, outputs: {}, report } });
       app.toast(`已生成 PPT：${r.slides} 页 → ${out}${r.size ? '（' + fmtSize(r.size) + '）' : ''}`, 'info', { label: '打开', link: { type: 'open', path: out }, cat: '智能生成' });
     } catch (e) { app.toast('生成失败：' + e.message, 'error'); } finally { setMaking(false); }
   };
@@ -73,24 +97,41 @@ export default function GenerateView({ state, setState }) {
   return (
     <div className="view">
       <div className="view-head">
-        <div className="vh-title">✨ 智能生成 <span className="muted small">描述主题或版式要求 → 自动匹配最合适的页面 → 挑选后生成 PPT</span></div>
+        <div className="vh-title">✨ 智能生成</div>
+        <div className="seg">{[['ai', '🤖 大模型生成'], ['match', '🧩 按页匹配（离线）']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => set({ mode: k, data: null, rows: null, made: null })}>{l}</button>)}</div>
         <div className="spacer" />
-        <div className="gen-ctl" title="相似度不低于该值的页面归为同一组（横向展示）">
+        {mode === 'match' && <div className="gen-ctl" title="相似度不低于该值的页面归为同一组（横向展示）">
           <span>相似阈值</span>
           <input type="range" min="0.5" max="0.98" step="0.01" value={threshold} onChange={(e) => onThreshold(Number(e.target.value))} />
           <b>{Math.round(threshold * 100)}%</b>
-        </div>
+        </div>}
         <div className="gen-ctl">
           <span>默认选择</span>
           <div className="seg small">{[['any', '不限'], ['light', '白底'], ['dark', '黑底']].map(([k, v]) => <button key={k} className={theme === k ? 'on' : ''} onClick={() => onTheme(k)}>{v}</button>)}</div>
         </div>
       </div>
       <div className="search-bar">
-        <textarea className="input big gen-input" rows={2} placeholder="例如：做一份航班过站保障介绍，包含封面、关键里程碑、KPI 统计和优化建议；或：需要一个对比格式的模板页面" value={input}
-          onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) run(); }} />
-        <button className="btn primary big" disabled={busy} onClick={() => run()}>{busy ? '匹配中…' : '🔎 智能匹配'}</button>
+        <textarea className="input big gen-input" rows={2} placeholder={mode === 'ai' ? '例如：给集团领导做一份航班过站保障年度汇报，约 12 页，突出准点率提升和下一步计划' : '例如：做一份航班过站保障介绍，包含封面、关键里程碑、KPI 统计和优化建议；或：需要一个对比格式的模板页面'} value={input}
+          onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) (mode === 'ai' ? planAi() : run()); }} />
+        {mode === 'ai'
+          ? (deck.job ? <button className="btn big danger-outline" disabled={deck.job.cancelling} onClick={() => api.deckCancel()}>{deck.job.cancelling ? '正在中止…' : '⏹ 中止'}</button>
+            : <button className="btn primary big" disabled={busy || !aiOk} onClick={() => planAi()}>🤖 生成大纲</button>)
+          : <button className="btn primary big" disabled={busy} onClick={() => run()}>{busy ? '匹配中…' : '🔎 智能匹配'}</button>}
       </div>
-      {!data && (
+      {mode === 'ai' && !made && (
+        <div className="deck-opts">
+          <span className="muted small">PPT Skill</span>
+          <select className="input" value={(activeSkill && activeSkill.id) || ''} onChange={(e) => api.deckSetSkill(e.target.value).then(setSkills)}>{skills.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+          <button className="btn small ghost" onClick={() => setSkillMgr(true)}>⚙ 管理 Skill</button>
+          <span className="muted small">页数</span>
+          <input className="input split-par" type="number" min="0" max="60" value={pages || ''} placeholder="按 Skill" onChange={(e) => set({ pages: e.target.value })} />
+          {!aiOk && <><span className="tag warn">未配置大模型</span><button className="btn small" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>⚙ PPT_Agent 设置</button></>}
+          {activeSkill && <span className="muted small ellipsis deck-skill-desc" title={activeSkill.description}>{activeSkill.description}</span>}
+        </div>
+      )}
+      {mode === 'ai' && !made && (deck.job || (deck.feed.length > 0 && !data)) && <DeckFeed deck={deck} />}
+      {skillMgr && <SkillManager onClose={() => { setSkillMgr(false); loadSkills(); }} />}
+      {mode === 'match' && !data && (
         <div className="search-empty">
           <p>根据描述中的<b>主题</b>做中英文混合检索（本地 RAG），并识别<b>版式要求</b>（对比、目录、封面、时间线 / 路线图、流程、表格、图表、架构、总结、图片）。匹配结果按相似阈值分组：<b>纵向</b>每行是一种不同内容的页面，<b>横向</b>是与之相似的页面（如黑底 / 白底版本、不同版本副本），每行选择一页后生成 PPT。</p>
           <div className="chips">{EXAMPLES.map((x) => <span key={x} className="chip link" onClick={() => { setInput(x); run(x); }}>{x}</span>)}</div>
@@ -107,6 +148,7 @@ export default function GenerateView({ state, setState }) {
             <button className="btn small ghost" title="在资源管理器中显示并选中该文件" onClick={() => { api.showItem(made.path); }}>📂</button><button className="btn" onClick={() => api.openPath(made.path)}>打开</button>
             <button className="btn ghost" onClick={() => set({ made: null })}>← 返回继续挑选</button>
           </div>
+          {made.report && <div className="gm-out"><span className="tag">生成说明</span><b title={made.report}>{fileName(made.report)}</b><button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(made.report)}>📂</button><button className="btn tiny" onClick={() => api.openPath(made.report)}>打开</button></div>}
           {['light', 'dark'].filter((k) => made.outputs[k]).map((k) => (
             <div key={k} className="gm-out"><span className={`tag theme-${k}`}>{k === 'light' ? '白底版' : '黑底版'}</span><b title={made.outputs[k].path}>{fileName(made.outputs[k].path)}</b>
               <span className="muted small">转换 {made.outputs[k].converted}/{made.outputs[k].slides} 页{made.outputs[k].size ? ` · ${fmtSize(made.outputs[k].size)}` : ''}</span>
@@ -128,20 +170,30 @@ export default function GenerateView({ state, setState }) {
       )}
       {data && !made && (
         <>
+          {data.ai ? (
+            <div className="deck-plan-head">
+              <div><b className="dp-title">📑 {data.ai.title}</b>{data.ai.summary ? <span className="muted small"> · {data.ai.summary}</span> : null}</div>
+              <div className="small muted">PPT Skill：{data.ai.skill.name} · 大模型：{data.ai.engine} · 候选 {data.ai.candidates} 页 · 用时 {(data.ai.ms / 1000).toFixed(1)} 秒{data.ai.keywords.length ? ` · 关键词：${data.ai.keywords.join('、')}` : ''}</div>
+              {data.ai.sources.length > 0 && <div className="dp-src"><span className="muted small">参考 Wiki 资料</span>{data.ai.sources.map((x) => <span key={x.slug} className="chip link" onClick={() => app.go({ type: 'llmwiki', slug: x.slug })}>📖 {x.title}</span>)}</div>}
+              <div className="dp-ops"><button className="btn small" onClick={() => planAi(desc)}>↻ 重新规划</button><button className="btn small ghost" onClick={() => set({ data: null, rows: null })}>✎ 修改需求</button></div>
+            </div>
+          ) : (
           <div className="analysis">
             <span className="muted">理解：</span>
             {data.intent.topic && <span className="qgroup"><b>主题</b> {data.intent.topic}</span>}
             {data.intent.formats.map((f) => <span key={f} className="qgroup"><b>版式</b> {f}</span>)}
             <span className="muted small">候选 {data.candidates} 页 → {list.length} 组不同内容（阈值 {Math.round(data.threshold * 100)}%）</span>
-          </div>
+          </div>)}
           <div className="gen-rows">
             {!list.length && <div className="empty-tip">没有匹配的页面，换个描述或先解析更多 PPT</div>}
             {list.map((r, i) => (
-              <div key={r.items[0].id} className={`gen-row ${r.on ? '' : 'off'}`}>
+              <React.Fragment key={r.items[0].id}>
+              {r.section && (i === 0 || list[i - 1].section !== r.section) && <div className="gen-section">{r.section}</div>}
+              <div className={`gen-row ${r.on ? '' : 'off'}`}>
                 <div className="gr-head">
                   <label className="chk"><input type="checkbox" checked={r.on} onChange={() => patchRow(i, { on: !r.on })} /> <b>{i + 1}</b></label>
-                  <div className="gr-title" title={r.title}>{r.title}</div>
-                  <div className="gr-meta">{r.formats.map((f) => <span key={f} className="tag accent">{f}</span>)}<span className="muted small">相似页 {r.total}{r.picks.length > 1 ? ` · 已选 ${r.picks.length} 页` : ''}</span></div>
+                  <div className="gr-title" title={r.purpose || r.title}>{r.title}{r.purpose ? <span className="muted small gr-purpose">{r.purpose}</span> : null}</div>
+                  <div className="gr-meta">{r.formats.map((f) => <span key={f} className="tag accent">{f}</span>)}<span className="muted small">{data.ai ? `候选 ${r.total}` : `相似页 ${r.total}`}{r.picks.length > 1 ? ` · 已选 ${r.picks.length} 页` : ''}</span></div>
                   <div className="gr-ops"><button className="btn tiny" onClick={() => patchRow(i, { picks: r.items.map((it) => it.id), on: true })}>本组全选</button><button className="btn tiny ghost" disabled={r.picks.length <= 1} onClick={() => patchRow(i, { picks: [r.items[0].id], pick: r.items[0].id })}>只留代表页</button></div>
                   <div className="gr-ops"><button className="btn tiny" disabled={i === 0} onClick={() => move(i, -1)}>↑</button><button className="btn tiny" disabled={i === list.length - 1} onClick={() => move(i, 1)}>↓</button></div>
                 </div>
@@ -151,7 +203,7 @@ export default function GenerateView({ state, setState }) {
                       <SlidePreview slide={it} />
                       <div className="gc-info">
                         <div className="small ellipsis" title={it.filePath}>{it.fileName} · 第 {it.idx} 页</div>
-                        <div className="small"><span className={`tag theme-${it.theme}`}>{THEME_LABEL[it.theme]}</span>{k === 0 ? <span className="tag hit">代表页</span> : <span className="muted">相似 {Math.round(it.sim * 100)}%</span>}{it.notes ? <span className="muted"> · 有讲解词</span> : ''}</div>
+                        <div className="small"><span className={`tag theme-${it.theme}`}>{THEME_LABEL[it.theme]}</span>{k === 0 ? <span className="tag hit">{data.ai ? '大模型选择' : '代表页'}</span> : data.ai ? <span className="muted">备选</span> : <span className="muted">相似 {Math.round(it.sim * 100)}%</span>}{it.notes ? <span className="muted"> · 有讲解词</span> : ''}</div>
                       </div>
                       {r.picks.includes(it.id) && <span className="gc-check">✓ 已选{r.picks.length > 1 ? ` ${r.picks.indexOf(it.id) + 1}` : ''}</span>}
                       <button className="gc-zoom" title="逐页浏览" onClick={(e) => { e.stopPropagation(); app.openSlide(it.id, [...new Set(list.flatMap((x) => x.items.map((y) => y.file_id)))]); }}>⛶</button>
@@ -159,6 +211,7 @@ export default function GenerateView({ state, setState }) {
                   ))}
                 </div>
               </div>
+              </React.Fragment>
             ))}
           </div>
           <div className="gen-foot">
@@ -171,6 +224,75 @@ export default function GenerateView({ state, setState }) {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+const DECK_ICON = { start: '✨', understand: '💡', wiki: '📖', search: '🔎', send: '📤', reply: '📥', missing: '⚠', done: '✅', fail: '❌', cancel: '⏹' };
+/** 生成过程（v3.18）：理解需求 → 查 Wiki 资料 → 检索页面 → 发送给大模型 → 收到大纲 → 校验与补全 */
+function DeckFeed({ deck }) {
+  const [open, setOpen] = useState(null);
+  const ref = useRef(null);
+  useEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [deck.feed.length]);
+  return (
+    <div className="wiki-feed deck-feed">
+      <div className="wf-head"><b>🧪 生成过程</b>{deck.job ? <span className="small">{deck.job.label}…</span> : <span className="muted small">上次生成的过程</span>}</div>
+      <div className="wf-list" ref={ref}>
+        {deck.feed.map((x) => (
+          <div key={x.seq} className={`wf-row lv-${x.level} k-${x.kind}`} onClick={() => x.detail && setOpen(open === x.seq ? null : x.seq)}>
+            <span className="wf-time">{new Date(x.at).toLocaleTimeString()}</span>
+            <span className="wf-ic">{DECK_ICON[x.kind] || '•'}</span>
+            <span className="wf-text">{x.text}{x.detail ? <span className="wf-more">{open === x.seq ? '收起' : '详情 ›'}</span> : null}{open === x.seq && <pre className="wf-detail">{x.detail}</pre>}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** PPT Skill 管理（v3.18）：内置“通用汇报”自动装载；可新建、编辑、复制、导入（.md / .skill / .zip）、删除、设为当前 */
+function SkillManager({ onClose }) {
+  const app = useApp();
+  const [list, setList] = useState([]);
+  const [cur, setCur] = useState(null);
+  const [form, setForm] = useState(null);
+  const load = (pickId) => api.deckSkills().then((l) => { setList(l); const c = l.find((x) => x.id === (pickId || (cur && cur.id))) || l.find((x) => x.active) || l[0]; setCur(c); setForm(c ? { name: c.name, description: c.description || '', body: c.body } : null); });
+  useEffect(() => { load(); }, []);
+  const pick = (c) => { setCur(c); setForm({ name: c.name, description: c.description || '', body: c.body }); };
+  const err = (e) => app.toast(e.message, 'error', { cat: '智能生成' });
+  const save = () => api.deckSaveSkill({ id: cur && !cur.builtin && !cur.isNew ? cur.id : undefined, ...form }).then((s) => { app.toast(`已保存 Skill：${s.name}`, 'info', { cat: '智能生成' }); load(s.id); }).catch(err);
+  const changed = cur && form && (cur.isNew || form.name !== cur.name || form.description !== (cur.description || '') || form.body !== cur.body);
+  const cols = [
+    { key: 'name', label: 'Skill', render: (x) => <span>{x.active ? '✅ ' : ''}{x.name}</span> },
+    { key: 'builtin', label: '类型', className: 'nowrap', sort: (x) => (x.builtin ? 0 : 1), filterValue: (x) => (x.builtin ? '内置' : '自定义'), render: (x) => (x.builtin ? <span className="tag">内置</span> : '自定义') },
+    { key: 'mtime', label: '修改时间', type: 'date', render: (x) => (x.mtime ? fmtTime(x.mtime) : '') },
+  ];
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="modal skill-mgr" onClick={(e) => e.stopPropagation()}>
+        <div className="detail-head"><div className="dh-title">⚙ PPT Skill</div><span className="muted small">{list.length} 个</span><div className="spacer" />
+          <button className="btn small" onClick={() => api.deckSkillTemplate().then((t) => { setCur({ id: null, isNew: true, builtin: false, name: '新 Skill' }); const m = t.match(/^---[\s\S]*?---\n?([\s\S]*)$/); setForm({ name: '新 Skill', description: '', body: (m ? m[1] : t).trim() }); })}>＋ 新建</button>
+          <button className="btn small" onClick={() => api.deckImportSkill().then((s) => { if (s) { app.toast(`已导入 Skill：${s.name}`, 'info', { cat: '智能生成' }); load(s.id); } }).catch(err)}>📥 导入…</button>
+          <button className="icon-btn" onClick={onClose}>✕</button></div>
+        <div className="skill-body">
+          <div className="skill-list"><DataTable id="deckSkills" columns={cols} rows={list} rowKey={(x) => x.id} onRowClick={pick} rowClass={(x) => (cur && x.id === cur.id ? 'row-sel' : '')} /></div>
+          {form && (
+            <div className="skill-edit">
+              <div className="row"><label>名称</label><input className="input grow" value={form.name} disabled={cur.builtin} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+              <div className="row"><label>说明</label><input className="input grow" value={form.description} disabled={cur.builtin} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
+              <textarea className="input skill-text" value={form.body} readOnly={cur.builtin} spellCheck={false} onChange={(e) => setForm({ ...form, body: e.target.value })} />
+              <div className="row">
+                {!cur.builtin && <button className="btn primary" disabled={!changed} onClick={save}>💾 保存</button>}
+                {!cur.isNew && <button className="btn" disabled={cur.active} onClick={() => api.deckSetSkill(cur.id).then(() => { app.toast(`当前 Skill：${cur.name}`, 'info', { cat: '智能生成' }); load(cur.id); }).catch(err)}>{cur.active ? '✅ 当前使用' : '设为当前'}</button>}
+                {!cur.isNew && <button className="btn" onClick={() => api.deckCopySkill(cur.id).then((s) => load(s.id)).catch(err)}>⧉ 复制</button>}
+                {cur.path && <button className="btn ghost" title="在资源管理器中显示" onClick={() => api.showItem(cur.path)}>📂</button>}
+                <div className="spacer" />
+                {!cur.builtin && !cur.isNew && <button className="btn ghost" onClick={() => confirm(`删除 Skill「${cur.name}」？`) && api.deckDeleteSkill(cur.id).then(() => load()).catch(err)}>🗑 删除</button>}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
