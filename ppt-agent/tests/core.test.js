@@ -1436,3 +1436,55 @@ test('PPT_Agent（v3.15）：不默认任何服务商；OpenAI 兼容协议走�
     assert.strictEqual(svc.ai.llm.status().ok, true, '本机服务不需要 API Key');
   } finally { svc.close(); srv.close(); }
 });
+
+test('AI 智能生成（v3.18）：PPT Skill 管理与导入；大模型 + Wiki + 页面库规划大纲并选页；生成说明', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const svc = new AgentService(path.join(tmp, 'data-deck'));
+  svc.setConfig({ thumbnails: 'off' });
+  try {
+    const lib = path.join(tmp, 'lib-deck');
+    fs.cpSync(P('机场运营'), path.join(lib, '机场运营'), { recursive: true });
+    fs.cpSync(P('技术方案'), path.join(lib, '技术方案'), { recursive: true });
+    const id = svc.addTask(lib);
+    const done = new Promise((res) => svc.on('task', (t) => { if (t.id === id && ['done', 'failed'].includes(t.status)) res(t); }));
+    svc.startTask(id);
+    await done;
+    // Skill：内置自动装载；新建 / 复制 / 设为当前 / 导入 .md 与 .skill / 删除；内置不能改
+    let sk = svc.deckSkills();
+    assert.ok(sk.length === 1 && sk[0].builtin && sk[0].active);
+    assert.throws(() => svc.deckSaveSkill({ id: 'builtin-report', name: 'x', body: 'y' }), /内置/);
+    const mine = svc.deckSaveSkill({ text: svc.deckSkillTemplate().replace('我的 PPT Skill', '培训课件') });
+    assert.strictEqual(mine.name, '培训课件');
+    const cp = svc.deckCopySkill('builtin-report');
+    assert.ok(/副本/.test(cp.name) && cp.body.includes('## 结构'));
+    svc.deckSetSkill(mine.id);
+    assert.ok(svc.deckSkills().find((x) => x.id === mine.id).active);
+    const md = path.join(tmp, 'imp-SKILL.md');
+    fs.writeFileSync(md, '---\nname: 导入的 Skill\ndescription: 测试\n---\n# 规则\n- 10 页\n');
+    assert.strictEqual((await svc.deck.importSkill(md)).name, '导入的 Skill');
+    const { ZipWriter } = require('../electron/core/zipwriter');
+    const zp = path.join(tmp, 'imp.skill');
+    const zw = new ZipWriter(zp); zw.addBuffer('my-skill/SKILL.md', Buffer.from('---\nname: 压缩包 Skill\n---\n正文')); zw.finish();
+    assert.strictEqual((await svc.deck.importSkill(zp)).name, '压缩包 Skill');
+    svc.deckDeleteSkill(mine.id);
+    assert.ok(svc.deckSkills().find((x) => x.id === 'builtin-report').active, '删除当前 Skill 后回到内置');
+    // 没有大模型时给出去设置的提示
+    delete process.env.PPTA_FAKE_LLM;
+    await assert.rejects(svc.deckPlan('航班过站保障汇报'), /智能生成需要大模型/);
+    // 测试替身：理解需求 → Wiki → 检索 → 规划 → 校验
+    process.env.PPTA_FAKE_LLM = '1';
+    await svc.wiki.ingest();
+    const plan = await svc.deckPlan('航班过站保障 汇报 准点率', { pages: 5 });
+    assert.ok(plan.rows.length >= 3 && plan.rows.every((r) => r.items.length >= 1 && r.pick === r.items[0].id));
+    assert.ok(plan.rows[0].section && plan.title && plan.sources.length > 0, '用到了 Wiki 资料');
+    assert.strictEqual(new Set(plan.rows.map((r) => r.pick)).size, plan.rows.length, '每页只用一次');
+    const feed = svc.deckState().feed.map((x) => x.kind);
+    for (const k of ['start', 'understand', 'wiki', 'search', 'reply', 'missing', 'done']) assert.ok(feed.includes(k), k);
+    const out = path.join(tmp, 'deck-out.pptx');
+    const g = await svc.generateDeck(plan.rows.map((r) => r.pick), out);
+    assert.strictEqual(g.slides, plan.rows.length);
+    const rep = svc.deckReport(out, { title: plan.title, desc: '航班过站保障', skill: plan.skill.name, engine: plan.engine, rows: plan.rows.map((r) => ({ ...r.items[0], section: r.section, title: r.title, purpose: r.purpose })), sources: plan.sources });
+    assert.ok(fs.readFileSync(rep, 'utf8').includes('## ' + plan.rows[0].section));
+    delete process.env.PPTA_FAKE_LLM;
+  } finally { svc.close(); }
+});

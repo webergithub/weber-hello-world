@@ -398,7 +398,7 @@ export default function App() {
     { key: 'basket', icon: '🧺', label: '导出篮', badge: basket.length || '' },
     { key: 'convert', icon: '🌓', label: 'PPT 黑白底互转' },
     { key: 'fontunify', icon: '🔤', label: '字体统一' },
-    { key: 'generate', icon: '✨', label: '智能生成', wip: true },
+    { key: 'generate', icon: '✨', label: '智能生成' },
     { key: 'merge', icon: '🧬', label: '智能合成', wip: true },
     { key: 'llmwiki', icon: '⚗', label: 'LLMWiki 炼丹' },
     { key: 'plugins', icon: '🤖', label: 'PPT_Agent', plugin: true }, // 插件位（v3.5）；v3.11 PPT_Agent：大模型解析入库

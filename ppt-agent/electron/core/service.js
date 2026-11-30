@@ -130,6 +130,7 @@ class AgentService extends EventEmitter {
     this.ai = new AiGateway(this); // AI 调用模块：智能总结、搜索查询扩展、智能生成共用
     this.wiki = new (require('./llmwiki').LlmWiki)(this); // LLMWiki 炼丹（v3.13）
     this.utags = new (require('./usertags').UserTags)(this); // 手动标签与标签管理（v3.14）
+    this.deck = new (require('./deckagent').DeckAgent)(this); // AI 智能生成 PPT（v3.18）
     this.utags.init();
     this.search = new SearchEngine(this.store, () => this.config, logger.child('search'), () => this.ai);
     this.queue = [];
@@ -1582,6 +1583,19 @@ class AgentService extends EventEmitter {
     } catch (e) { log.warn('保存转换历史失败', e); }
     return result;
   }
+
+  // ---------- AI 智能生成 PPT（v3.18，见 deckagent.js） ----------
+  deckState() { return this.deck.state(); }
+  deckPlan(desc, opts) { return this.deck.plan(desc, opts || {}); }
+  deckCancel() { return this.deck.cancel(); }
+  deckSkills() { return this.deck.skills(); }
+  deckSkillTemplate() { return this.deck.template(); }
+  deckSaveSkill(s) { return this.deck.saveSkill(s || {}); }
+  deckCopySkill(id) { return this.deck.copySkill(id); }
+  deckDeleteSkill(id) { return this.deck.deleteSkill(id); }
+  deckSetSkill(id) { return this.deck.setActive(id); }
+  deckImportSkill(file) { return this.deck.importSkill(file); }
+  deckReport(pptPath, info) { return this.deck.writeReport(pptPath, info || {}); }
 
   // ---------- 手动标签与标签管理（v3.14，见 usertags.js） ----------
   tagFiles(ids, change) { return this.utags.tagFiles(ids, change || {}); }

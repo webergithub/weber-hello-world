@@ -560,6 +560,25 @@ class LlmWiki {
     return { slug, text: fs.readFileSync(p, 'utf8'), path: p, backlinks: back };
   }
 
+  /** 检索 Wiki 资料（v3.18 智能生成用）：按总目录（数据表）打分，返回最相关的资料概要与要点 */
+  async retrieve(q, limit = 10) {
+    this.init();
+    const qt = terms(q);
+    if (!qt.size) return [];
+    const out = [];
+    const tk = ticker();
+    for (const r of this.db.prepare('SELECT file_id, slug, title, summary, points, concepts, tags FROM wiki_sources').iterate()) {
+      const p = tk(); if (p) await p;
+      const t = terms(`${r.title}\n${r.summary}\n${J(r.points, []).join('\n')}\n${J(r.tags, []).join(' ')}`);
+      for (const c of J(r.concepts, [])) t.add('c:' + c);
+      let hit = 0; for (const x of qt) if (t.has(x)) hit += x.startsWith('c:') ? 3 : x.length > 2 ? 1.5 : 1;
+      if (hit) out.push({ file_id: r.file_id, slug: r.slug, title: r.title, summary: r.summary, points: J(r.points, []), score: hit / Math.sqrt(4 + t.size / 20) });
+    }
+    return out.sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+  /** 当前的无意义词语过滤器（智能生成挑页时跳过空白模板页） */
+  filterFor() { const c = this.cfg(); return makeFilter(c.stopPhrases, this.boilerplate()); }
+
   // ---------- 待炼化队列（v3.17）：任务里多选的文件夹 / 文件 ----------
   queueItems() { try { return JSON.parse(this.meta('queue') || '[]'); } catch { return []; } }
   /** 加入队列：items = [{ type: 'dir', path, taskId } | { type: 'file', id }]；文件夹展开为其中已解析的文档 */

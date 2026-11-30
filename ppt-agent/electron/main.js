@@ -345,6 +345,7 @@ app.whenReady().then(async () => {
   service.on('library', (e) => send('library', e));
   service.on('searchProgress', (p) => send('searchProgress', p));
   service.on('wiki', (w) => send('wiki', w));
+  service.on('deck', (d) => send('deck', d));
   service.on('notice', (n) => send('appNotice', n)); // 解析任务的提示（空间不足等，v3.11）
   service.on('spaceEstimate', (e) => {
     try {
@@ -420,6 +421,17 @@ app.whenReady().then(async () => {
     tagOps: () => service.tagOps(),
     tagUndo: (id) => service.tagUndo(id),
     tagFileRows: (n) => service.tagFileRows(n),
+    deckState: () => service.deckState(),
+    deckPlan: (d, o) => service.deckPlan(d, o),
+    deckCancel: () => service.deckCancel(),
+    deckSkills: () => service.deckSkills(),
+    deckSkillTemplate: () => service.deckSkillTemplate(),
+    deckSaveSkill: (x) => service.deckSaveSkill(x),
+    deckCopySkill: (id) => service.deckCopySkill(id),
+    deckDeleteSkill: (id) => service.deckDeleteSkill(id),
+    deckSetSkill: (id) => service.deckSetSkill(id),
+    deckReport: (p, i) => service.deckReport(p, i),
+    deckImportSkill: async () => { const r = await dialog.showOpenDialog(win, { title: '导入 PPT Skill', properties: ['openFile'], filters: [{ name: 'PPT Skill', extensions: ['md', 'skill', 'zip'] }] }); return r.canceled || !r.filePaths[0] ? null : service.deckImportSkill(r.filePaths[0]); },
     wikiState: () => service.wikiState(),
     wikiSetConfig: (p) => service.wikiSetConfig(p),
     wikiIngest: (o) => service.wikiIngest(o),

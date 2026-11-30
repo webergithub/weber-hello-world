@@ -13,7 +13,7 @@ const path = require('path');
 const runner = require('./plugins/scriptRunner');
 const { PptAgentLlm } = require('./ppt_agent/llm');
 
-const TASKS = { summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', convertRules: '转换规则' };
+const TASKS = { summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', convertRules: '转换规则', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲' };
 const isFake = () => process.env.PPTA_FAKE_LLM === '1';
 
 class AiGateway {
@@ -139,6 +139,9 @@ const PROMPTS = {
   translate: { system: '你是专业的演讲稿翻译。把用户给出的 PPT 讲解词翻译成目标语言，保持口语化与原有分段，专业术语准确，不要增删内容，不要解释。只输出译文。', maxTokens: 4000, user: (i) => `目标语言：${i.langName}\n\n${String(i.text || '').slice(0, 8000)}` },
   ragAnswer: { system: '你是 PPT 资料库问答助手。只依据给定的检索片段回答，用中文，条理清晰，并在句末用 [编号] 标注出处；资料不足时直接说明。', maxTokens: 2000, user: (i) => `问题：${i.q}\n\n检索片段：\n${(i.contexts || []).map((c, k) => `[${k + 1}] ${c.file} 第 ${c.idx} 页 ${c.title}\n${c.text}${c.notes ? `\n讲解词：${c.notes}` : ''}`).join('\n\n')}` },
   convertRules: { system: '你是 PPT 配色转换规则助手。根据用户要求修改给定的 JSON 规则，只输出修改后的完整 JSON。颜色使用 6 位十六进制（不带#），null 表示无/透明。', maxTokens: 3000, user: (i) => `当前规则：${JSON.stringify(i.current)}\n修改要求：${i.request}` },
+  // v3.18 智能生成：理解需求 → 规划大纲并从候选页面中选页（候选页编号 [S数字]）
+  deckKeywords: { system: '你是 PPT 资料检索助手。把用户对新 PPT 的需求整理为检索用的 JSON：{"topic":"主题（10 字以内）","keywords":["中英文检索关键词，8~16 个，含同义词与英文术语"]}。只输出 JSON。', maxTokens: 800, user: (i) => `需求：${i.description}\n\n参考的 PPT 结构（Skill）：\n${String(i.skill || '').slice(0, 1500)}` },
+  deckPlan: { system: '你是资深 PPT 策划。按给定的 PPT Skill（结构与规则），根据用户需求与 Wiki 资料，规划一份新 PPT 的大纲，并为每一页从“候选页面”中选出最合适的一页（用它的编号，例如 S123），可再给出最多 3 个备选。只能使用候选页面中的编号，不要编造；每页只用一次；没有合适页面时 slide 留空并在 purpose 中说明缺什么。只输出 JSON：{"title":"PPT 标题","summary":"一句话说明这份 PPT","sections":[{"name":"章节名","pages":[{"title":"本页标题","purpose":"本页要讲什么 / 为什么选这页","slide":"S123","alternatives":["S45"]}]}]}', maxTokens: 6000, user: (i) => `# 需求\n${i.description}\n${i.pages ? `\n目标页数：约 ${i.pages} 页\n` : ''}${i.theme === 'light' ? '\n底色：优先白底页面\n' : i.theme === 'dark' ? '\n底色：优先黑底页面\n' : ''}\n# PPT Skill\n${String(i.skill || '').slice(0, 6000)}\n\n# Wiki 资料（概要与要点）\n${String(i.knowledge || '（无）').slice(0, 12000)}\n\n# 候选页面（编号｜来源｜标题｜底色｜内容摘要）\n${String(i.candidates || '').slice(0, 40000)}` },
   wikiIngest: { system: '你是 LLM Wiki 的维护者，按下面的 Wiki 规则把一份原始资料提炼为资料页。只依据给定内容，不要编造。只输出 JSON：{"summary":"一句话概要（不超过 60 字）","points":["要点（3~10 条，每条不超过 40 字）"],"entities":["资料中的关键实体 / 概念名称（人名、系统、项目、产品、术语，最多 10 个）"]}', maxTokens: 1500, user: (input) => `# Wiki 规则\n${String(input.schema || '').slice(0, 4000)}\n\n# 原始资料\n${pagesText(input).slice(0, 40000)}` },
   wikiQuery: { system: '你是 LLM Wiki 的问答助手。只根据给定的 Wiki 页面回答问题，用中文 Markdown；引用页面时用 [[页面路径|标题]] 的格式写出来源；页面中没有的信息要明确说明“Wiki 中没有相关内容”，不要编造；不同页面说法冲突时并列列出。', maxTokens: 3000, user: (input) => `${(input.history || []).length ? `# 之前的问答（追问的上下文）\n${input.history.map((h) => `问：${h.q}\n答：${h.a}`).join('\n\n')}\n\n` : ''}# 问题\n${input.question}\n\n# Wiki 页面\n${(input.pages || []).map((p) => `## [[${p.slug}|${p.title}]]\n${p.content}`).join('\n\n').slice(0, 60000)}` },
 };
@@ -158,6 +161,12 @@ function fakeRun(task, input) {
   if (task === 'expandQuery') return JSON.stringify({ zh: [String(input.query || '')], en: [], synonyms: [] });
   if (task === 'generate') return JSON.stringify({ keywords: String(input.description || '').split(/[\s，,、]+/).filter(Boolean), topic: input.description || '' });
   if (task === 'wikiIngest') { const ps = input.pages || []; return JSON.stringify({ summary: `${(input.file && input.file.name) || ''}：共 ${ps.length} 页`, points: ps.slice(0, 5).map((p) => p.title).filter(Boolean), entities: ['测试实体'] }); }
+  if (task === 'deckKeywords') return JSON.stringify({ topic: String(input.description || '').slice(0, 10), keywords: String(input.description || '').split(/[\s，,、。；;]+/).filter((x) => x.length >= 2).slice(0, 8) });
+  if (task === 'deckPlan') {
+    const ids = String(input.candidates || '').match(/\[S(\d+)\]/g) || [];
+    const pick = ids.slice(0, Math.max(3, Math.min(Number(input.pages) || 6, ids.length))).map((x) => x.slice(1, -1));
+    return JSON.stringify({ title: `${String(input.description || '').slice(0, 12)}（测试）`, summary: '本地测试替身生成的大纲', sections: [{ name: '开篇', pages: pick.slice(0, 1).map((s) => ({ title: '封面', purpose: '点题', slide: s })) }, { name: '主体', pages: pick.slice(1).map((s, k) => ({ title: `要点 ${k + 1}`, purpose: '展开说明', slide: s, alternatives: ids.slice(-2).map((x) => x.slice(1, -1)) })) }, { name: '缺页示例', pages: [{ title: '不存在的页', purpose: '资料库中没有', slide: '' }] }] });
+  }
   if (task === 'speakerNotes') return `这一页讲的是“${input.title || ''}”。`;
   if (task === 'translate') return `[${input.langName}] ${input.text}`;
   if (task === 'ragAnswer') return `根据资料：${(input.contexts || []).map((c, k) => `${c.title} [${k + 1}]`).join('；')}`;
