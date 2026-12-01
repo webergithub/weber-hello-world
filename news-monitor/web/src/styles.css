@@ -262,3 +262,15 @@ label.check { display: inline-flex; gap: 6px; align-items: center; cursor: point
 .tour-spot { position: fixed; z-index: 1300; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(10, 14, 22, .55); pointer-events: none; transition: all .25s; }
 .tour-card { position: fixed; z-index: 1301; width: 340px; background: var(--panel); border-radius: var(--r-modal); box-shadow: var(--shadow-l); padding: 14px 16px; }
 .kbd { border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 5px; padding: 0 6px; font-size: 12px; background: var(--subtle); white-space: nowrap; }
+
+/* ---------- agent-model ModelSettings panel: map its classes / variables onto our tokens ---------- */
+.mc-panel { --line: var(--border); --accent: var(--brand); --radius: 10px; --bg2: var(--subtle); --ok: var(--ok); --danger: var(--danger); }
+.mc-panel .row { margin: 8px 0; flex-wrap: wrap; }
+.mc-panel .row > label { min-width: 84px; color: var(--text-2); flex-shrink: 0; }
+.mc-panel .row > label + .input, .mc-panel .row > label + .seg { flex-shrink: 0; }
+.mc-panel .input.grow { flex: 1; min-width: 240px; }
+.mc-panel .spacer, .spacer { flex: 1; }
+.tag.ok { background: var(--ok-soft); color: var(--ok); }
+.tag.warn { background: var(--warn-soft); color: var(--warn); }
+.btn.small { height: 28px; padding: 0 10px; font-size: 12px; }
+.mc-panel .agent-test { margin-left: 92px; }

@@ -122,21 +122,21 @@ try {
   await page.locator('[data-tour="settings"]').click(); await page.getByText('采集参数').first().waitFor(); await shot('16-settings');
   await page.locator('[data-tour="settings"]').click();
 
-  step('model connection: preset, test against fake endpoint, save');
+  step('model connection: preset, test against a local OpenAI-compatible endpoint, save');
   const llm = http.createServer((req, res) => { let b = ''; req.on('data', (d) => { b += d; }); req.on('end', () => {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(req.url.endsWith('/models') ? '{"data":[{"id":"qwen2.5:14b"},{"id":"llama3.1"}]}' : JSON.stringify({ choices: [{ message: { content: 'OK' } }], usage: { total_tokens: 9 } }));
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
   }); });
   await new Promise((ok) => llm.listen(0, '127.0.0.1', ok));
   await page.locator('.sb-item', { hasText: '模型连接' }).click();
-  await page.getByText('允许连接模型接口').waitFor();
-  await page.locator('.field select.input').first().selectOption('ollama');
-  await page.locator('.field', { hasText: '接口地址' }).locator('input').fill(`http://127.0.0.1:${llm.address().port}/v1`);
-  await page.getByRole('button', { name: '获取模型列表' }).click(); await page.waitForTimeout(300);
+  await page.getByText('允许连接大模型').first().waitFor();
+  await page.locator('.mc-panel select.input').first().selectOption('ollama');
+  await page.locator('.mc-panel input[placeholder="https://…/v1"]').fill(`http://127.0.0.1:${llm.address().port}/v1`);
+  page.once('dialog', (d) => d.accept()); // “只为这次测试连接一次”
   await page.getByRole('button', { name: '🔌 测试' }).click();
-  await page.getByText('模型回复').waitFor();
-  await page.getByRole('button', { name: '保存', exact: true }).click();
-  await page.locator('.src-row', { hasText: 'Ollama' }).waitFor();
+  await page.getByText('连接成功').waitFor();
+  await page.getByRole('button', { name: '💾 保存' }).click();
+  await page.getByText('模型连接已保存').first().waitFor();
   await shot('16b-model-connection');
   llm.close();
   await page.locator('[data-tour="help"]').click(); await page.getByText('快速开始').first().waitFor(); await shot('17-help');

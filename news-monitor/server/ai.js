@@ -1,11 +1,27 @@
-// The app's AI features, all routed through the shared agent-model-connection module.
-import { createModelConnection, extractJson } from './model-connection/index.js';
-import { getSettings, getSecret } from './settings.js';
-import { DATA_DIR } from './paths.js';
+// The app's AI features. All model calls go through the agent-model module (skill agent-model-connection):
+// DeepSeek Harness transport (provider-neutral: OpenAI-compatible or Anthropic-Messages-compatible endpoints,
+// no default vendor) + ModelConnection + TaskGateway, plus host extras (per-feature switches, call log).
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+import { getSettings, setSection, getSecret, setSecret } from './settings.js';
+import { DATA_DIR, APP_ROOT } from './paths.js';
 import { log } from './log.js';
 import { emit } from './events.js';
 
-export { extractJson };
+const require = createRequire(import.meta.url);
+const am = require('./agent-model');
+const { createAesBox } = require('./agent-model-host/aes-box.cjs');
+const { createModelService } = require('./agent-model-host/service.cjs');
+const VERSION = JSON.parse(fs.readFileSync(path.join(APP_ROOT, 'package.json'), 'utf8')).version;
+
+/** First JSON object or array in a model reply (tolerates ```json fences and prose). */
+export function extractJson(text) {
+  const j = am.parseJson(text);
+  if (j === null || j === undefined) throw new Error('模型未返回 JSON');
+  return j;
+}
 
 // ---------------- tasks ----------------
 const TASKS = {
@@ -55,16 +71,76 @@ const TASKS = {
 const LABELS = { expandTerms: '跟踪词解析', proposeSources: '监测范围生成', summarize: '新内容摘要', summarizeSource: '来源基线小结' };
 const DESCS = { expandTerms: '新建主题 / 跟踪词页的“AI 解析补全”', proposeSources: '监测范围页的“AI 生成/补充”', summarize: '每日检查发现的新内容', summarizeSource: '建立基线后为每个来源生成小结' };
 
-export const mc = createModelConnection({ dataDir: DATA_DIR, log, mock: () => process.env.NM_AI_MOCK === '1' });
-for (const [name, def] of Object.entries(TASKS)) mc.defineTask(name, { ...def, label: LABELS[name], description: DESCS[name] });
-mc.onCall((entry) => emit('model.call', entry));
+const amLog = { info: (m) => log('info', 'model', m), warn: (m) => log('warn', 'model', m) };
+const getConfig = () => getSettings().ai || {};
+const saveConfig = (next) => setSection('ai', next);
 
-// v0.1 kept one model in settings.ai + .secrets.json → import it once as the first connection profile
-{
-  const legacy = getSettings().ai; const key = getSecret('aiKey');
-  if (legacy && (key || legacy.enabled) && mc.importLegacy({ ...legacy, name: legacy.provider }, key)) log('info', 'model', '已将旧版 AI 设置导入为模型连接');
+export const connection = new am.ModelConnection({ getConfig, log: amLog, userAgent: `NewsMonitor/${VERSION}`, text: { name: '大模型', where: '工具 → 模型连接', network: '允许连接大模型' } });
+// keys are sealed as "safe:" with AES-256-GCM; the desktop app passes a master key protected by Windows DPAPI (safeStorage)
+connection.box = createAesBox({ masterKey: process.env.MC_MASTER_KEY, keyFile: path.join(DATA_DIR, '.mc-master.key') });
+
+export const gateway = new am.TaskGateway({
+  connection, log: amLog, fake: () => process.env.NM_AI_MOCK === '1',
+  fakeRun: (task, input) => { const r = TASKS[task].mock(input); return typeof r === 'string' ? r : JSON.stringify(r); },
+}).register(Object.fromEntries(Object.entries(TASKS).map(([k, t]) => [k, { label: LABELS[k], system: t.system, user: t.user, maxTokens: t.maxTokens || 4096 }])));
+
+export const models = createModelService({ connection, gateway, getConfig, saveConfig, log: amLog, tasks: Object.fromEntries(Object.keys(TASKS).map((k) => [k, { label: LABELS[k], description: DESCS[k] }])) });
+models.onCall((entry) => emit('model.call', entry));
+
+// ---------------- one-time migration of v0.1 / v0.2 settings into ai = { allowNetwork, llm, features } ----------------
+function migrate() {
+  const cur = getConfig();
+  if (cur.llm) return;
+  const isLocal = (u) => am.isLocal(u || '');
+  const mapProvider = (id) => (['anthropic', 'deepseek', 'qwen', 'zhipu', 'kimi', 'doubao', 'openai', 'ollama'].includes(id) ? id : 'custom');
+  let llm = {}; let allowNetwork = false; let features = {}; let from = '';
+  const mcFile = path.join(DATA_DIR, 'model-connection.json'); const mcSecrets = path.join(DATA_DIR, 'model-connection.secrets.json');
+  if (fs.existsSync(mcFile)) {
+    try {
+      const c = JSON.parse(fs.readFileSync(mcFile, 'utf8'));
+      for (const [k, v] of Object.entries(c.features || {})) if (v && v.enabled === false) features[k] = false;
+      const p = (c.profiles || []).find((x) => x.id === c.defaultProfile) || (c.profiles || [])[0];
+      const key = p ? v02Secret(mcSecrets, p.id) : '';
+      if (p && p.protocol !== 'command' && (key || isLocal(p.baseUrl))) {
+        llm = { provider: mapProvider(p.provider), protocol: p.protocol === 'anthropic' ? 'messages' : 'openai', baseURL: p.baseUrl, model: p.model, timeoutSec: Math.max(Number(p.timeoutSec) || 300, 60), apiKeyEnc: key ? connection.seal(key) : '' };
+        allowNetwork = !!c.networkAllowed; from = 'v0.2 模型连接';
+      }
+    } catch (e) { log('warn', 'model', `读取旧版模型连接失败：${e.message}`); }
+  } else if (getSecret('aiKey') && cur.baseUrl) {
+    llm = { provider: mapProvider(cur.provider), protocol: cur.protocol === 'anthropic' ? 'messages' : 'openai', baseURL: cur.baseUrl, model: cur.model, timeoutSec: Math.max(Number(cur.timeoutSec) || 300, 60), apiKeyEnc: connection.seal(getSecret('aiKey')) };
+    allowNetwork = !!cur.enabled; from = 'v0.1 AI 设置';
+  }
+  // old defaults (a DeepSeek address without any saved key) are dropped: no vendor is preselected
+  setSection('ai', { allowNetwork, llm, features });
+  setSecret('aiKey', '');
+  for (const f of [mcSecrets, mcFile]) if (fs.existsSync(f)) fs.renameSync(f, `${f}.migrated`);
+  if (from) log('info', 'model', `已从${from}导入大模型连接（${llm.baseURL}，${llm.model}）`);
+}
+function v02Secret(file, id) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'))[id]; if (!raw) return '';
+    const mk = process.env.MC_MASTER_KEY && /^[0-9a-f]{64}$/i.test(process.env.MC_MASTER_KEY) ? process.env.MC_MASTER_KEY : fs.readFileSync(path.join(DATA_DIR, '.mc-master.key'), 'utf8').trim();
+    const [, iv, tag, data] = String(raw).split(':');
+    const d = crypto.createDecipheriv('aes-256-gcm', Buffer.from(mk, 'hex'), Buffer.from(iv, 'base64')); d.setAuthTag(Buffer.from(tag, 'base64'));
+    return Buffer.concat([d.update(Buffer.from(data, 'base64')), d.final()]).toString('utf8');
+  } catch { return ''; }
+}
+migrate();
+
+// ---------------- what the rest of the app calls ----------------
+export class ModelNotReady extends Error { constructor(reason) { super(reason); this.code = 'MODEL_NOT_READY'; } }
+export const aiStatus = (task) => models.status(task);
+
+/** Features that need the model (AI buttons): throws ModelNotReady (UI shows “去设置”) or a described failure. */
+export async function runTask(task, input, { signal } = {}) {
+  const r = await models.require(task, input, { signal });
+  return { result: TASKS[task].parse(r.text), engine: r.engine, ms: r.ms, tokens: r.tokens };
 }
 
-export const aiStatus = (task) => mc.status(task);
-export const runTask = (task, input, opts) => mc.run(task, input, opts);
-export const tryTask = (task, input, opts) => mc.tryRun(task, input, opts);
+/** Optional enhancement: null on any failure so callers fall back to the offline method. */
+export async function tryTask(task, input, { signal, ctx } = {}) {
+  const r = await models.run(task, input, { signal });
+  if (!r.ok) { if (!r.aborted && r.error && !/关闭大模型|还没有配置|未允许联网/.test(r.error)) log('warn', 'model', `${LABELS[task]}失败，改用离线方法：${r.error}`, ctx); return null; }
+  try { return { result: TASKS[task].parse(r.text), engine: models.status(task).engine || r.engine, ms: r.ms, tokens: r.usage ? (r.usage.inputTokens || 0) + (r.usage.outputTokens || 0) : 0 }; }
+  catch (e) { log('warn', 'model', `${LABELS[task]}返回无法解析：${e.message}`, ctx); return null; }
+}

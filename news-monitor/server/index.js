@@ -8,8 +8,7 @@ import { APP_ROOT, DATA_DIR, LOG_FILE } from './paths.js';
 import { addClient, emit } from './events.js';
 import { log, readLog, clearLog } from './log.js';
 import { getSettings, saveSettings, publicSettings, setSecret } from './settings.js';
-import { aiStatus, runTask, mc } from './ai.js';
-import { createModelRouter } from './model-connection/index.js';
+import { aiStatus, runTask, models } from './ai.js';
 import { enqueue, pauseRun, resumeRun, cancelRun, listRuns, getRun, runFeed, recoverRuns } from './jobs.js';
 import { startScheduler, nextRunAt, scheduledSources } from './scheduler.js';
 import { newsSearchUrl, termsOf } from './monitor.js';
@@ -223,7 +222,7 @@ app.put('/api/settings', wrap((req) => {
   saveSettings(patch); log('info', 'settings', '设置已保存'); emit('settings', publicSettings());
   return publicSettings();
 }));
-app.use('/api/model', createModelRouter(mc, express));
+app.use('/api/model', models.router(express));
 
 // ---------------------------------------------------------------- recycle bin
 app.get('/api/recycle', wrap(() => [

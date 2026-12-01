@@ -1,4 +1,4 @@
-// The app uses the agent-model-connection skill's module verbatim; keep the two copies identical.
+// The app uses the agent-model-connection skill's module verbatim; keep the copies identical.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -6,12 +6,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const skill = path.resolve(here, '../../.claude/skills/agent-model-connection/assets');
+const ref = path.resolve(here, '../../.claude/skills/agent-model-connection/reference');
+const core = ['connection.js', 'gateway.js', 'index.js', 'keys.js', 'transport.cjs'];
 const pairs = [
-  ...fs.readdirSync(path.join(skill, 'server/model-connection')).map((f) => [`server/model-connection/${f}`, `server/model-connection/${f}`]),
-  ['web/src/model-connection/ModelConnectionPanel.tsx', 'web/ModelConnectionPanel.tsx'],
-  ['tests/model-connection.test.js', 'tests/model-connection.test.js'],
+  ...core.map((f) => [`server/agent-model/${f}`, `electron/agent-model/${f}`]),
+  ['server/agent-model/LICENSE-deepseek-harness.txt', 'LICENSE-deepseek-harness.txt'],
+  ['server/agent-model-host/aes-box.cjs', 'node-host/aes-box.cjs'],
+  ['server/agent-model-host/service.cjs', 'node-host/service.cjs'],
+  ['web/src/agent-model/ModelSettings.jsx', 'react/ModelSettings.jsx'],
+  ['web/src/agent-model/model-settings.css', 'react/model-settings.css'],
 ];
-test('app copy of the model-connection module matches the skill', { skip: !fs.existsSync(skill) && 'skill folder not present' }, () => {
-  for (const [app, sk] of pairs) assert.equal(fs.readFileSync(path.resolve(here, '..', app), 'utf8'), fs.readFileSync(path.join(skill, sk), 'utf8'), `${app} differs from the skill copy — copy changes back into the skill`);
+test('app copy of agent-model matches the skill', { skip: !fs.existsSync(ref) && 'skill folder not present' }, () => {
+  for (const [app, sk] of pairs) assert.equal(fs.readFileSync(path.resolve(here, '..', app), 'utf8'), fs.readFileSync(path.join(ref, sk), 'utf8'), `${app} differs from the skill copy — change the skill and copy it back`);
 });

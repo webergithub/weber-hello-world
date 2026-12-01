@@ -40,7 +40,7 @@ try {
   check(await win.getByText('开机自动启动').first().isVisible(), 'desktop settings bridge (tray / auto start) is available');
   await win.screenshot({ path: path.join(out, 'e2-desktop-settings.png') });
   await win.locator('.sb-item', { hasText: '模型连接' }).click();
-  await win.getByText('允许连接模型接口').waitFor();
+  await win.getByText('允许连接大模型').first().waitFor();
   await win.screenshot({ path: path.join(out, 'e3-model.png') });
 
   // close → tray: window hidden, service still running

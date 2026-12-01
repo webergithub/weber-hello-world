@@ -5,7 +5,6 @@ import { SECRET_FILE } from './paths.js';
 export const DEFAULTS = {
   theme: 'system',
   welcome: { showOnStart: true },
-  ai: { enabled: false, provider: 'deepseek', protocol: 'openai', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', timeoutSec: 90 },
   schedule: { enabled: true, time: '08:17', mode: 'check', lastRunDate: '' },
   crawl: {
     delayMs: 1000, maxPages: 40, maxDepth: 2, maxDocs: 30, maxDocMB: 20, timeoutSec: 25,
@@ -43,7 +42,16 @@ export function setSecret(name, value) {
   fs.writeFileSync(SECRET_FILE, JSON.stringify(s), { mode: 0o600 });
 }
 
+/** Replace one top-level section entirely (no merge) — used for ai = { allowNetwork, llm, features }. */
+export function setSection(key, value) {
+  const row = get('SELECT value FROM settings WHERE key = ?', 'app');
+  const saved = row ? JSON.parse(row.value) : {};
+  saved[key] = value;
+  run('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', 'app', JSON.stringify(saved));
+}
+
+/** Settings for the UI: the model section is served by /api/model only, never with key material. */
 export function publicSettings() {
-  const s = getSettings();
-  return { ...s, ai: { ...s.ai, hasKey: !!getSecret('aiKey') } };
+  const { ai, ...rest } = getSettings();
+  return rest;
 }

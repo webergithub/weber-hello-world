@@ -1,4 +1,4 @@
-# 业界动态监测（News Monitor）v0.2.0
+# 业界动态监测（News Monitor）v0.3.0
 
 监测业界新闻与趋势：输入一个关键词（如“土航”），AI 补全跟踪词并生成监测范围，对每个来源建立基线，之后每天定时检查，发现新文章 / 新文档 / 页面更新时读取内容、截图保存，并在应用内通知。
 
@@ -40,7 +40,8 @@ npm run setup:screenshots
 
 ### 大模型（可选）
 
-侧栏“工具 → 🔌 模型连接”。连接模块来自共用技能 [`agent-model-connection`](../.claude/skills/agent-model-connection/SKILL.md)，`server/model-connection/` 与 `web/src/model-connection/` 是技能代码的原样拷贝（`tests/skill-sync.test.js` 保证一致），改进请同步回技能。未配置时，跟踪词与监测范围可以手工维护，摘要使用离线摘录。
+侧栏“工具 → 🔌 模型连接”。连接模块来自技能 [`agent-model-connection`](../.claude/skills/agent-model-connection/SKILL.md)（PPT智能体 的 agent-model：DeepSeek Harness 连接框架，支持任意 OpenAI 兼容 / Anthropic Messages 兼容接口，不绑定任何模型）。
+`server/agent-model/`、`server/agent-model-host/`、`web/src/agent-model/` 是技能代码的原样拷贝（`tests/skill-sync.test.js` 保证一致），改进请改技能再拷回。未配置时，跟踪词与监测范围可手工维护，摘要使用离线摘录。
 
 ### 代理
 
