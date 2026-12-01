@@ -1,0 +1,61 @@
+name: 业界动态监测 · Windows 安装包
+
+# 在 Windows 上原生构建桌面安装包 NewsMonitor-Setup-<版本>-x64.exe，
+# 产物在本次 Actions run 页面底部的 Artifacts 中下载（需登录 GitHub）。
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'news-monitor/**'
+      - '.claude/skills/agent-model-connection/**'
+      - '.github/workflows/news-monitor-windows.yml'
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Windows installer
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: news-monitor
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: news-monitor/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Tests (backend, model connection, skill sync)
+        env:
+          NM_NO_SHOTS: '1'
+        run: npm test
+
+      - name: Ensure NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) { choco install nsis -y --no-progress }
+
+      - name: Build installer
+        run: node scripts/build-win.mjs
+
+      - name: Smoke-check packaged app files
+        shell: pwsh
+        run: |
+          $app = 'release/electron/win-unpacked/resources/app'
+          foreach ($f in 'electron/main.cjs','server/index.js','web/dist/index.html','node_modules/express/package.json') {
+            if (-not (Test-Path "$app/$f")) { throw "missing $f" }
+          }
+          Get-Item release/electron/*.exe | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NewsMonitor-Setup-windows-x64
+          path: news-monitor/release/electron/NewsMonitor-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 90
