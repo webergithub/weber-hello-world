@@ -1519,3 +1519,49 @@ test('AI 智能生成（v3.18）：PPT Skill 管理与导入；大模型 + Wiki 
     delete process.env.PPTA_FAKE_LLM;
   } finally { svc.close(); }
 });
+
+test('agent-model（v3.20）：通用大模型连接模块可脱离应用单独使用（配置 / 加密 Key / 联网开关 / 测试 / 任务网关 / 测试替身）', async () => {
+  const http = require('http');
+  const am = require('../electron/core/agent-model');
+  let hits = 0;
+  const srv = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+    hits++;
+    if (req.headers.authorization !== 'Bearer k-1') { res.writeHead(401, { 'content-type': 'application/json' }); res.end('{"error":{"message":"bad"}}'); return; }
+    const body = JSON.parse(b);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: body.messages[0].role === 'system' ? `[${body.messages[0].content.slice(0, 6)}]${body.messages[1].content}` : 'OK' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+  }); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    const store = { ai: { llm: {}, allowNetwork: false } };
+    const logs = [];
+    const conn = new am.ModelConnection({ getConfig: () => store.ai, log: { info: (m) => logs.push(m), warn: (m) => logs.push(m) }, userAgent: 'demo/1', text: { name: '演示大模型', where: '设置 → 模型' } });
+    assert.match(conn.status().reason, /还没有配置演示大模型.*设置 → 模型/, '不默认任何服务商');
+    // 界面提交：明文 Key 加密、apiKeyEnc 不可由界面写入
+    const { patch } = am.sanitizePatch(conn, { llm: { provider: 'custom', protocol: 'openai', baseURL: `http://127.0.0.1:${srv.address().port}/v1`, model: 'm1', apiKey: 'k-1', apiKeyEnc: 'evil' } });
+    assert.ok(patch.llm.apiKeyEnc.startsWith('b64:') && !('apiKey' in patch.llm));
+    store.ai = { ...store.ai, ...patch, llm: { ...store.ai.llm, ...patch.llm } };
+    assert.ok(!JSON.stringify(am.publicConfig(store.ai)).includes(patch.llm.apiKeyEnc) && am.publicConfig(store.ai).llm.hasApiKey);
+    // 默认不联网：不发请求；测试可“仅本次”
+    assert.strictEqual(conn.status().ok, false);
+    assert.strictEqual((await conn.chat({ user: 'x' })).code, 'NOT_CONFIGURED');
+    assert.strictEqual(hits, 0);
+    const t = await conn.test({ once: true });
+    assert.ok(t.ok && t.checks.length === 5 && hits === 1, JSON.stringify(t));
+    store.ai.allowNetwork = true;
+    // 任务网关：注册任务 → require
+    const gw = new am.TaskGateway({ connection: conn, log: { info() {}, warn() {} } }).register({ echo: { label: '回声', system: 'SYSTEM-echo', maxTokens: 50, user: (i) => i.text } });
+    const r = await gw.require('echo', { text: '你好' });
+    assert.ok(r.text === '[SYSTEM]你好' && /127\.0\.0\.1.* · m1/.test(r.model), JSON.stringify(r));
+    await assert.rejects(gw.require('nope', {}), /未知的 AI 任务/);
+    // 中止
+    const ac = new AbortController(); ac.abort();
+    assert.ok((await gw.run('echo', { text: 'a' }, { signal: ac.signal })).ok === false);
+    // 测试替身
+    store.ai.allowNetwork = false;
+    const fakeGw = new am.TaskGateway({ connection: conn, fake: () => true, fakeRun: (task, i) => `fake:${i.text}`, log: { info() {}, warn() {} } }).register({ echo: { system: 's', user: (i) => i.text } });
+    assert.strictEqual((await fakeGw.require('echo', { text: 'b' })).text, 'fake:b');
+    assert.ok(am.PROVIDERS.length >= 8 && am.parseJson('xx {"a":1} yy').a === 1);
+    assert.ok(logs.every((m) => !m.includes('k-1')), '日志中不出现明文 Key');
+  } finally { srv.close(); }
+});

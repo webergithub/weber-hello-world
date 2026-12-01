@@ -16,11 +16,26 @@ const { PptAgentLlm } = require('./ppt_agent/llm');
 const TASKS = { summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', convertRules: '转换规则', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲' };
 const isFake = () => process.env.PPTA_FAKE_LLM === '1';
 
-class AiGateway {
+// v3.20：引擎选择、按任务调用、require / 测试替身都在通用模块 agent-model 的 TaskGateway 中；这里只补充 PPT智能体 自己的
+// “AI 调用脚本”引擎、提示词与便捷方法。
+const am = require('./agent-model');
+
+class AiGateway extends am.TaskGateway {
   constructor(service) {
+    const llm = new PptAgentLlm(service); // PPT_Agent 大模型接入层（agent-model 的 ModelConnection）
+    super({
+      connection: llm,
+      log: { info: (...a) => service.log.info(...a), warn: (...a) => service.log.warn(...a) },
+      fake: isFake,
+      fakeRun,
+      // 额外引擎：AI 调用脚本（设置 → PPT_Agent → 调用方式 = AI 调用脚本）
+      extra: { active: () => this.mode() === 'script', engine: () => this.scriptEngine(), run: (task, input, opts) => this.runScript(task, input, opts) },
+      // 文档总结的系统提示词可在设置中自定义
+      systemOverride: (task) => (task === 'summarize' ? String((service.config.pptAgent || {}).prompt || '').trim() || null : null),
+    });
     this.svc = service;
-    this.calls = { ok: 0, failed: 0 };
-    this.llm = new PptAgentLlm(service); // PPT_Agent 大模型接入层
+    this.llm = llm;
+    this.register(Object.fromEntries(Object.entries(PROMPTS).map(([k, v]) => [k, { label: TASKS[k] || k, ...v }])));
   }
 
   /** 调用方式：llm | script */
@@ -33,21 +48,13 @@ class AiGateway {
 
   cfg() { return ((this.svc.config.plugins || {}).summary) || {}; }
 
-  /** 当前可用的引擎：{ ok, engine, model, reason } */
-  engine() {
+  scriptEngine() {
     const c = this.cfg();
-    if (this.mode() === 'script') {
-      if (c.enabled && c.script) {
-        const err = runner.validate(c);
-        return err ? { ok: false, engine: 'script', reason: `AI 调用脚本不可用：${err}` } : { ok: true, engine: 'script', model: `脚本：${path.basename(c.script)}` };
-      }
-      if (isFake()) return { ok: true, engine: 'fake', model: '本地测试替身' };
-      return { ok: false, engine: 'script', reason: c.script ? 'AI 调用脚本已设置但未生效：请在“设置 → PPT_Agent → AI 调用脚本”中点“生效”' : '还没有设置 AI 调用脚本：请在“设置 → PPT_Agent → AI 调用脚本”中选择脚本并点“生效”' };
+    if (c.enabled && c.script) {
+      const err = runner.validate(c);
+      return err ? { ok: false, engine: 'script', reason: `AI 调用脚本不可用：${err}` } : { ok: true, engine: 'script', model: `脚本：${path.basename(c.script)}` };
     }
-    const s = this.llm.status();
-    if (s.ok) return { ok: true, engine: 'llm', model: `${s.providerName} · ${s.model}`, host: s.host };
-    if (isFake()) return { ok: true, engine: 'fake', model: '本地测试替身' };
-    return { ok: false, engine: 'llm', reason: s.reason };
+    return { ok: false, engine: 'script', reason: c.script ? 'AI 调用脚本已设置但未生效：请在“设置 → PPT_Agent → AI 调用脚本”中点“生效”' : '还没有设置 AI 调用脚本：请在“设置 → PPT_Agent → AI 调用脚本”中选择脚本并点“生效”' };
   }
 
   /** 某项任务能否使用 AI：summarize 只要引擎可用；expandQuery / generate 还要在设置中勾选“用于智能搜索 / 智能生成” */
@@ -58,21 +65,6 @@ class AiGateway {
     if (task === 'expandQuery') return e.engine === 'fake' ? true : !!c.useForSearch;
     if (task === 'generate') return e.engine === 'fake' ? true : !!c.useForGenerate;
     return true;
-  }
-
-  /** 通用调用：返回 { ok, text, ms, error, engine } */
-  async run(task, input, { timeoutMs, onSpawn, signal } = {}) {
-    const e = this.engine();
-    if (!e.ok) return { ok: false, error: e.reason, ms: 0 };
-    const t0 = Date.now();
-    let r;
-    if (e.engine === 'script') r = await this.runScript(task, input, { timeoutMs, onSpawn });
-    else if (e.engine === 'fake') { await new Promise((res) => setTimeout(res, 120)); r = { ok: true, text: fakeRun(task, input) }; } // 测试替身：模拟一点耗时
-    else r = await this.runLlm(task, input, { timeoutMs, signal }).catch((err) => ({ ok: false, error: String(err.message || err) }));
-    r = { ...r, ms: Date.now() - t0, engine: e.engine };
-    this.calls[r.ok ? 'ok' : 'failed']++;
-    this.svc.log[r.ok ? 'info' : 'warn'](`[AI] ${TASKS[task] || task}：${r.ok ? `完成（${r.ms}ms，${e.model}）` : `失败：${r.error}`}`);
-    return r;
   }
 
   async runScript(task, input, { timeoutMs, onSpawn } = {}) {
@@ -88,28 +80,8 @@ class AiGateway {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
 
-  /** PPT_Agent 大模型接口（复用 DeepSeek Harness 的连接框架，服务商由用户选择）：按任务组织提示词 */
-  async runLlm(task, input, { timeoutMs, signal } = {}) {
-    const p = PROMPTS[task];
-    if (!p) return { ok: false, error: `未知的 AI 任务：${task}` };
-    const custom = task === 'summarize' ? String((this.svc.config.pptAgent || {}).prompt || '').trim() : '';
-    const r = await this.llm.chat({ system: custom || p.system, user: p.user(input), maxTokens: p.maxTokens, timeoutMs, signal });
-    return r.ok ? { ok: true, text: r.text, usage: r.usage } : { ok: false, error: r.error, aborted: r.aborted };
-  }
-
   // ---------- 各功能使用的便捷方法（失败时返回 null，不影响调用方的正常流程） ----------
   async summarize(doc, opts) { const r = await this.run('summarize', doc, opts); return r; }
-
-  /** 需要大模型才能完成的功能（讲解词生成、翻译、问答等）：不可用时抛出带原因的错误（指向“设置 → PPT_Agent”） */
-  async require(task, input, opts = {}) {
-    const e = this.engine();
-    if (!e.ok) throw new Error(`${TASKS[task] || task}需要大模型：${e.reason || '请在“设置 → PPT_Agent”中配置并允许连接内网大模型'}`);
-    const r = await this.run(task, input, { timeoutMs: 120000, ...opts });
-    if (!r.ok) throw new Error(`${TASKS[task] || task}失败：${r.error}`);
-    const text = String(r.text || '').trim();
-    if (!text) throw new Error(`${TASKS[task] || task}：大模型没有返回内容`);
-    return { text, model: e.model, engine: e.engine, ms: r.ms };
-  }
 
   async expandQuery(query) {
     if (!this.can('expandQuery')) return null;
@@ -146,11 +118,7 @@ const PROMPTS = {
   wikiQuery: { system: '你是 LLM Wiki 的问答助手。只根据给定的 Wiki 页面回答问题，用中文 Markdown；引用页面时用 [[页面路径|标题]] 的格式写出来源；页面中没有的信息要明确说明“Wiki 中没有相关内容”，不要编造；不同页面说法冲突时并列列出。', maxTokens: 3000, user: (input) => `${(input.history || []).length ? `# 之前的问答（追问的上下文）\n${input.history.map((h) => `问：${h.q}\n答：${h.a}`).join('\n\n')}\n\n` : ''}# 问题\n${input.question}\n\n# Wiki 页面\n${(input.pages || []).map((p) => `## [[${p.slug}|${p.title}]]\n${p.content}`).join('\n\n').slice(0, 60000)}` },
 };
 
-function parseJson(text) {
-  const m = String(text || '').match(/\{[\s\S]*\}|\[[\s\S]*\]/);
-  if (!m) return null;
-  try { return JSON.parse(m[0]); } catch { return null; }
-}
+const parseJson = am.parseJson;
 
 function pagesText(input) {
   return `文件：${(input.file && input.file.name) || ''}\n\n${(input.pages || []).map((p) => `## 第 ${p.idx} 页 ${p.title || ''}\n${p.text || ''}${p.notes ? `\n讲解词：${p.notes}` : ''}`).join('\n\n')}`;

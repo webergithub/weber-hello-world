@@ -2498,10 +2498,9 @@ class AgentService extends EventEmitter {
   // ================= PPT_Agent（v3.11） =================
   /** 保存 PPT_Agent 设置；apiKey 为明文时加密保存（空字符串 = 清除） */
   pptAgentSetConfig(patch = {}) {
-    const p = { ...patch, llm: { ...(patch.llm || {}) } };
-    const key = p.llm.apiKey;
-    delete p.llm.apiKey; delete p.llm.apiKeyEnc; delete p.llm.hasApiKey;
-    if (key !== undefined) p.llm.apiKeyEnc = key ? this.ai.llm.seal(key) : '';
+    // v3.20：明文 Key → 加密、丢弃界面传来的 apiKeyEnc / hasApiKey，统一由通用模块 agent-model 处理
+    const { patch: p, keyChanged } = require('./agent-model').sanitizePatch(this.ai.llm, patch);
+    const key = keyChanged ? (p.llm.apiKeyEnc ? 'x' : '') : undefined;
     const r = this.setConfig({ pptAgent: p, __internal: true });
     if (p.allowNetwork !== undefined) this.log.info(`[PPT_Agent] ${p.allowNetwork ? '已允许' : '已关闭'}连接内网大模型${p.allowNetwork ? `（${this.ai.llm.status().host}）` : ''}`);
     if (key !== undefined) this.log.info(`[PPT_Agent] API Key 已${key ? '更新（加密保存）' : '清除'}`);
