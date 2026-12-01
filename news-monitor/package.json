@@ -1,7 +1,7 @@
 {
   "name": "news-monitor",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "description": "业界动态监测：跟踪词解析 → 监测范围 → 基线建立 → 每日增量检查与通知",
   "scripts": {
@@ -13,7 +13,10 @@
     "test:ui": "node tests/ui-smoke.mjs",
     "test": "node --test tests/*.test.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "package": "python3 scripts/package.py"
+    "package": "python3 scripts/package.py",
+    "desktop": "vite build && electron .",
+    "dist:win": "node scripts/build-win.mjs",
+    "dist:linux": "vite build && electron-builder --linux --x64"
   },
   "engines": {
     "node": ">=22.5"
@@ -31,9 +34,83 @@
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.7.0",
     "concurrently": "^10.0.7",
+    "electron": "39.8.10",
+    "electron-builder": "26.18.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "resedit": "3.1.1",
     "typescript": "^5.9.3",
     "vite": "^5.4.21"
+  },
+  "main": "electron/main.cjs",
+  "author": {
+    "name": "News Monitor"
+  },
+  "build": {
+    "appId": "com.newsmonitor.desktop",
+    "productName": "业界动态监测",
+    "executableName": "NewsMonitor",
+    "copyright": "© 2026 News Monitor",
+    "directories": {
+      "output": "release/electron",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**",
+      "server/**",
+      "web/dist/**",
+      "docs/**",
+      "build/icon.png",
+      "build/icon.ico",
+      "package.json",
+      "!**/*.map",
+      "!node_modules/pdf-parse/test/**",
+      "!**/*.d.ts",
+      "!**/*.d.mts",
+      "!**/*.md"
+    ],
+    "asar": false,
+    "afterPack": "build/afterPack.mjs",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "业界动态监测",
+      "artifactName": "NewsMonitor-Setup-${version}-x64.${ext}",
+      "installerLanguages": [
+        "zh_CN"
+      ],
+      "language": "2052",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "build/icon.png",
+      "category": "Office",
+      "artifactName": "NewsMonitor-${version}-x86_64.${ext}"
+    },
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ]
   }
 }

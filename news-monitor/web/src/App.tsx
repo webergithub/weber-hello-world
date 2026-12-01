@@ -10,15 +10,20 @@ import { RunDetail, RunsPage } from './pages/RunPages';
 import { Dashboard, LogsPage, NotificationsPage, RecyclePage } from './pages/MaintPages';
 import { SettingsPage } from './pages/Settings';
 import { HelpPage } from './pages/Help';
+import { ModelPage } from './pages/ModelPage';
 import { ls } from './lib/format';
 
 export function App() {
-  const { view, state, slow, dialog, back, canGoBack } = useApp();
+  const { view, state, slow, dialog, back, canGoBack, openTarget } = useApp();
   const [feedback, setFeedback] = useState(false);
   const [welcome, setWelcome] = useState(false);
   const [tour, setTour] = useState(false);
 
   useEffect(() => { if (state && (state.settings.welcome.showOnStart && !ls.get('welcomeSeen', false))) setWelcome(true); }, [state?.version]); // eslint-disable-line
+  useEffect(() => {
+    const h = (e: Event) => openTarget((e as CustomEvent).detail); // desktop notification / tray clicks
+    window.addEventListener('nm-open-target', h); return () => window.removeEventListener('nm-open-target', h);
+  }, [openTarget]);
   useEffect(() => {
     const t = () => setTour(true); const w = () => setWelcome(true);
     window.addEventListener('nm-tour', t); window.addEventListener('nm-welcome', w);
@@ -48,6 +53,7 @@ export function App() {
     case 'recycle': page = <RecyclePage />; break;
     case 'settings': page = <SettingsPage params={p} />; break;
     case 'help': page = <HelpPage params={p} />; break;
+    case 'model': page = <ModelPage />; break;
     default: page = <Dashboard />;
   }
   return (

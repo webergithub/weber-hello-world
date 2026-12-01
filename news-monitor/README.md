@@ -1,4 +1,4 @@
-# 业界动态监测（News Monitor）v0.1.1
+# 业界动态监测（News Monitor）v0.2.0
 
 监测业界新闻与趋势：输入一个关键词（如“土航”），AI 补全跟踪词并生成监测范围，对每个来源建立基线，之后每天定时检查，发现新文章 / 新文档 / 页面更新时读取内容、截图保存，并在应用内通知。
 
@@ -10,6 +10,8 @@
 
 ## 下载
 
+- **Windows 桌面版（推荐）**：`npm run dist:win` 生成 `release/electron/NewsMonitor-Setup-<版本>-x64.exe`。双击安装（按用户安装，无需管理员），带托盘图标，关闭窗口后继续在后台每日检查。构建不需要 Wine：electron-builder 打包程序，`build/afterPack.mjs` 设置 exe 图标，`makensis` 编译 `build/installer.nsi`。
+- 便携版 / 通用版：
 `npm run package` 生成 `release/` 下的两个包：Windows 便携版（内置 Node.js，解压后双击 `Start-NewsMonitor.cmd`）和通用版（需已安装 Node.js 22.5+）。
 
 ## 运行
@@ -36,9 +38,9 @@ npm run setup:screenshots
 
 未安装时其余功能正常，设置页会提示截图不可用。
 
-### AI 接口（可选）
+### 大模型（可选）
 
-在“设置 → AI 接口”选择服务商（DeepSeek、通义千问、Kimi、智谱、OpenAI、Anthropic Claude、Ollama 本地、自定义），填入 API Key，点“🔌 测试”。未配置 AI 时，跟踪词与监测范围可以手工维护，摘要使用离线摘录。
+侧栏“工具 → 🔌 模型连接”。连接模块来自共用技能 [`agent-model-connection`](../.claude/skills/agent-model-connection/SKILL.md)，`server/model-connection/` 与 `web/src/model-connection/` 是技能代码的原样拷贝（`tests/skill-sync.test.js` 保证一致），改进请同步回技能。未配置时，跟踪词与监测范围可以手工维护，摘要使用离线摘录。
 
 ### 代理
 
@@ -62,6 +64,8 @@ npm install
 npm run dev          # 后端 :5320 + 前端 :5321（热更新）
 npm test             # 后端端到端测试
 npm run test:ui      # 界面自动化（需要 Playwright）
+npm run desktop      # 以桌面版运行（Electron）
+xvfb-run -a node tests/electron-smoke.mjs   # 桌面版冒烟测试（Linux 无显示器时）
 npm run typecheck
 ```
 

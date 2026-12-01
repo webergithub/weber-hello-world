@@ -12,7 +12,7 @@ export function useAiCall() {
   const call = async <T,>(path: string, body: any = {}): Promise<T | null> => {
     setBusy(true); setMissing(null); setError('');
     try { return await POST<T>(path, body); } catch (e: any) {
-      if (e instanceof ApiError && e.code === 'AI_NOT_READY') setMissing(e.message); else setError(e.message); return null;
+      if (e instanceof ApiError && e.code === 'MODEL_NOT_READY') setMissing(e.message); else setError(e.message); return null;
     } finally { setBusy(false); }
   };
   const status = busy ? <div className="callout">⏳ AI 正在分析，请稍候…</div> : missing ? <AiMissing reason={missing} /> : error ? <div className="callout warn">AI 调用失败：{error}</div> : null;

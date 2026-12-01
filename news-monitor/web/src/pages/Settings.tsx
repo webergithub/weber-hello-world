@@ -1,24 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { GET, POST, Provider, Settings, api } from '../api';
+import { GET, POST, Settings, api } from '../api';
 import { useApp } from '../store';
 import { PageHelp, Switch } from '../components/ui';
 import { fmtTime } from '../lib/format';
 import { DEFAULT_KEYS } from './ItemPages';
 
-const SECTIONS = [['ai', '🤖 AI 接口'], ['schedule', '🕘 定时任务'], ['crawl', '🕸 采集参数'], ['theme', '🎨 外观'], ['shortcuts', '⌨ 快捷键'], ['data', '💾 数据目录'], ['welcome', '👋 欢迎与引导'], ['feedback', '💬 反馈邮箱']];
+const SECTIONS = [['desktop', '🖥 桌面与托盘'], ['ai', '🔌 大模型'], ['schedule', '🕘 定时任务'], ['crawl', '🕸 采集参数'], ['theme', '🎨 外观'], ['shortcuts', '⌨ 快捷键'], ['data', '💾 数据目录'], ['welcome', '👋 欢迎与引导'], ['feedback', '💬 反馈邮箱']];
 const KEY_LABEL: Record<string, string> = { prevItem: '详情页：上一条', nextItem: '详情页：下一条', back: '返回上一页' };
 
 const F = ({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) => <div className="field"><label>{label}</label><div>{children}{hint && <div className="hint">{hint}</div>}</div></div>;
 
 export function SettingsPage({ params = {} }: { params?: Record<string, any> }) {
-  const { state, refresh, toast, confirm } = useApp();
+  const { state, refresh, toast, go } = useApp();
   const [s, setS] = useState<Settings | null>(null);
-  const [providers, setProviders] = useState<Provider[]>([]);
-  const [key, setKey] = useState('');
-  const [test, setTest] = useState<{ ok: boolean; checks: { name: string; ok: boolean; detail: string }[] } | null>(null);
-  const [testing, setTesting] = useState(false);
   const [recording, setRecording] = useState<string | null>(null);
-  useEffect(() => { GET<Settings>('/api/settings').then(setS); GET<Provider[]>('/api/ai/providers').then(setProviders); }, []);
+  useEffect(() => { GET<Settings>('/api/settings').then(setS); }, []);
   useEffect(() => { if (params.section) setTimeout(() => document.getElementById('sec-' + params.section)?.scrollIntoView({ behavior: 'smooth' }), 50); }, [params.section, s === null]); // eslint-disable-line
   useEffect(() => {
     if (!recording) return;
@@ -29,16 +25,8 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
   const up = <K extends keyof Settings>(k: K, v: Partial<Settings[K]>) => setS({ ...s, [k]: { ...(s[k] as any), ...v } });
   const save = async () => {
     await api('PUT', '/api/settings', s);
-    if (key) { await POST('/api/settings/ai-key', { key }); setKey(''); }
     await refresh(); toast('success', '设置已保存', { category: '设置' });
   };
-  const pickProvider = (id: string) => { const p = providers.find((x) => x.id === id); if (!p) return; up('ai', { provider: id, protocol: p.protocol, baseUrl: p.baseUrl || s.ai.baseUrl, model: p.models[0] || s.ai.model }); };
-  const enableAi = async (v: boolean) => {
-    if (v && !(await confirm(`启用 AI 后，跟踪词、监测源名称以及采集到的网页正文会发送到：\n${s.ai.baseUrl || '（未填写接口地址）'}\n用于解析与摘要。确定启用？`))) return;
-    up('ai', { enabled: v });
-  };
-  const runTest = async () => { setTesting(true); setTest(null); try { setTest(await POST('/api/ai/test', { ai: s.ai, key: key || undefined })); } finally { setTesting(false); } };
-  const prov = providers.find((x) => x.id === s.ai.provider);
   const keys = { ...DEFAULT_KEYS, ...(s.shortcuts || {}) };
   const num = (v: number, on: (n: number) => void, w = 100) => <input className="input" type="number" style={{ width: w }} value={v} onChange={(e) => on(Number(e.target.value))} />;
 
@@ -50,25 +38,12 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
           {SECTIONS.map(([k, l]) => <a key={k} onClick={() => document.getElementById('sec-' + k)?.scrollIntoView({ behavior: 'smooth' })}>{l}</a>)}
         </div>
         <div style={{ flex: 1, minWidth: 0, maxWidth: 860 }}>
-          <div className="card" id="sec-ai">
-            <div className="section-rule" style={{ marginTop: 0 }}>AI 接口</div>
-            <F label="允许连接模型接口"><div className="row"><Switch on={s.ai.enabled} onChange={enableAi} /><span className="muted small">{state?.ai.ready ? `就绪：${state.ai.engine}` : state?.ai.reason}</span></div></F>
-            <F label="服务商"><select className="input" value={s.ai.provider} onChange={(e) => pickProvider(e.target.value)}>{providers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></F>
-            <F label="接口协议"><div className="seg">{(['openai', 'anthropic'] as const).map((p) => <button key={p} className={s.ai.protocol === p ? 'on' : ''} onClick={() => up('ai', { protocol: p })}>{p === 'openai' ? 'OpenAI 兼容' : 'Anthropic Messages'}</button>)}</div></F>
-            <F label="接口地址"><input className="input" style={{ width: '100%' }} value={s.ai.baseUrl} onChange={(e) => up('ai', { baseUrl: e.target.value })} /></F>
-            <F label="模型"><input className="input" list="models" style={{ width: 280 }} value={s.ai.model} onChange={(e) => up('ai', { model: e.target.value })} /><datalist id="models">{prov?.models.map((m) => <option key={m} value={m} />)}</datalist></F>
-            <F label="API Key" hint={prov?.local ? '本地接口无需 Key' : 'Key 仅保存在本机数据目录，不会显示或回传到界面'}>
-              <div className="row"><input className="input" type="password" style={{ width: 280 }} placeholder={s.ai.hasKey ? '已保存（留空则不修改）' : '粘贴 API Key'} value={key} onChange={(e) => setKey(e.target.value)} />
-                {s.ai.hasKey && <button className="btn sm" onClick={async () => { await POST('/api/settings/ai-key', { key: '' }); setS({ ...s, ai: { ...s.ai, hasKey: false } }); refresh(); }}>清除</button>}
-                <button className="btn sm" onClick={runTest} disabled={testing}>🔌 {testing ? '测试中…' : '测试'}</button></div>
-            </F>
-            <F label="超时（秒）">{num(s.ai.timeoutSec, (n) => up('ai', { timeoutSec: n }))}</F>
-            {test && (
-              <div className={`callout ${test.ok ? '' : 'warn'}`} style={{ display: 'block' }}>
-                {test.checks.map((c) => <div key={c.name}>{c.ok ? '✅' : '❌'} <b>{c.name}</b>：{c.detail}</div>)}
-                <div className="small muted" style={{ marginTop: 4 }}>测试使用当前表单中的值（未保存也可测试）。</div>
-              </div>
-            )}
+          <DesktopSection />
+
+          <div className="card" id="sec-ai" style={{ marginTop: 12 }}>
+            <div className="section-rule" style={{ marginTop: 0 }}>大模型</div>
+            <F label="当前状态"><span className={`st ${state?.ai.ready ? 'st-ok' : 'st-wait'}`}>{state?.ai.ready ? `可用：${state.ai.engine}` : state?.ai.reason}</span></F>
+            <F label="模型连接" hint="服务商、API Key、测试、按功能分配模型、调用记录"><button className="btn sm primary" onClick={() => go({ name: 'model' })}>打开“模型连接”</button></F>
           </div>
 
           <div className="card" id="sec-schedule" style={{ marginTop: 12 }}>
@@ -109,7 +84,7 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
 
           <div className="card" id="sec-data" style={{ marginTop: 12 }}>
             <div className="section-rule" style={{ marginTop: 0 }}>数据目录</div>
-            <F label="当前目录"><div className="row"><code className="small">{state?.dataDir}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '' })}>📂 在资源管理器中显示</button></div></F>
+            <F label="当前目录"><div className="row"><code className="small">{state?.dataDir}</code><button className="btn xs" onClick={() => (window.desktop ? window.desktop.openDataDir() : POST('/api/reveal', { path: '' }))}>📂 在资源管理器中显示</button></div></F>
             <F label="切换目录" hint="当前版本可在启动前设置环境变量 NM_DATA_DIR 指定目录"><span className="wip">建设中</span></F>
           </div>
 
@@ -127,8 +102,22 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
         </div>
       </div>
       <PageHelp title="设置" guideAnchor="设置">
-        <ul><li>修改后点击右上角“保存设置”；主题切换立即生效。</li><li>AI 接口支持 OpenAI 兼容协议（DeepSeek、通义千问、Kimi、智谱、OpenAI、Ollama 等）与 Anthropic Messages 协议；“测试”使用当前未保存的表单值。</li><li>定时检查依赖后台服务保持运行。</li></ul>
+        <ul><li>修改后点击右上角“保存设置”；主题切换立即生效。</li><li>大模型的服务商、Key 与测试在侧栏“工具 → 🔌 模型连接”。</li><li>定时检查依赖后台服务保持运行。</li></ul>
       </PageHelp>
+    </div>
+  );
+}
+
+function DesktopSection() {
+  const [d, setD] = useState<{ closeAction: 'ask' | 'tray' | 'quit'; openAtLogin: boolean } | null>(null);
+  useEffect(() => { window.desktop?.info().then(setD); }, []);
+  if (!window.desktop) return <div className="card" id="sec-desktop"><div className="section-rule" style={{ marginTop: 0 }}>桌面与托盘</div><div className="muted small">当前在浏览器中运行。安装桌面版后可设置托盘、开机自启动。</div></div>;
+  if (!d) return null;
+  return (
+    <div className="card" id="sec-desktop">
+      <div className="section-rule" style={{ marginTop: 0 }}>桌面与托盘</div>
+      <F label="关闭窗口时" hint="最小化到托盘后，定时检查继续运行；单击托盘图标重新打开"><div className="seg">{(['ask', 'tray', 'quit'] as const).map((k) => <button key={k} className={d.closeAction === k ? 'on' : ''} onClick={async () => { await window.desktop!.setCloseAction(k); setD({ ...d, closeAction: k }); }}>{{ ask: '每次询问', tray: '最小化到托盘', quit: '退出应用' }[k]}</button>)}</div></F>
+      <F label="开机自动启动" hint="开机后在托盘中静默运行，保证每日定时检查"><Switch on={d.openAtLogin} onChange={async (v) => { await window.desktop!.setOpenAtLogin(v); setD({ ...d, openAtLogin: v }); }} /></F>
     </div>
   );
 }

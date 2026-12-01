@@ -80,11 +80,11 @@ export function BackButton() {
 
 /** Shown wherever an AI feature is used without a configured model. */
 export function AiMissing({ reason, compact }: { reason?: string; compact?: boolean }) {
-  const { toggle } = useApp();
+  const { go } = useApp();
   return (
     <div className="callout warn">
-      <span>🤖 {reason || 'AI 未配置'}，无法自动解析。{!compact && '可先手工添加，或配置 AI 接口后重试。'}</span>
-      <button className="btn sm primary" onClick={() => toggle('settings', { section: 'ai' })}>去设置</button>
+      <span>🤖 {reason || '大模型未配置'}，无法自动解析。{!compact && '可先手工添加，或配置模型连接后重试。'}</span>
+      <button className="btn sm primary" onClick={() => go({ name: 'model' }, { remember: true })}>去设置</button>
     </div>
   );
 }

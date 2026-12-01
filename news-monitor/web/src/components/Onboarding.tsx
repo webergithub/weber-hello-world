@@ -41,6 +41,7 @@ const STEPS: Step[] = [
   { sel: '[data-tour="scoped"]', title: '主题菜单', todo: '选中主题后，菜单展开在主题下方。', see: '概览、跟踪词、监测范围、基线资料库、新动态、运行记录——只显示该主题的数据。' },
   { sel: '[data-tour="overview"]', title: '总览', todo: '查看仪表盘或全部新动态。', see: '跨所有主题的统计，数字和柱子都可点击下钻。', view: { name: 'dashboard' } },
   { sel: '[data-tour="check-all"]', title: '立即检查', todo: '不想等定时任务时，点这里检查全部已建基线的来源。', see: '自动进入实时进度页。' },
+  { sel: '[data-tour="model"]', title: '模型连接', todo: '选择服务商、粘贴 API Key，点“🔌 测试”后保存。', see: '每项检查的结果与修复建议；可按功能关闭大模型或指定不同模型。' },
   { sel: '[data-tour="maint"]', title: '通知与日志', todo: '新动态、任务完成都会进入“通知管理”。', see: '运行日志记录每一步操作，可筛选、导出。' },
   { sel: '[data-tour="settings"]', title: '设置', todo: '配置 AI 接口、定时检查时间、采集参数、主题外观。', see: 'AI 未配置时，可手工完成全部步骤。' },
   { sel: '[data-tour="page-help"]', title: '本页说明', todo: '每个页面左下角都有“?”。', see: '点开查看本页的操作说明和快捷键。' },

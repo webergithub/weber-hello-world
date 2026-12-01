@@ -8,7 +8,8 @@ import { APP_ROOT, DATA_DIR, LOG_FILE } from './paths.js';
 import { addClient, emit } from './events.js';
 import { log, readLog, clearLog } from './log.js';
 import { getSettings, saveSettings, publicSettings, setSecret } from './settings.js';
-import { PROVIDERS, aiStatus, runTask, testConnection } from './ai.js';
+import { aiStatus, runTask, mc } from './ai.js';
+import { createModelRouter } from './model-connection/index.js';
 import { enqueue, pauseRun, resumeRun, cancelRun, listRuns, getRun, runFeed, recoverRuns } from './jobs.js';
 import { startScheduler, nextRunAt, scheduledSources } from './scheduler.js';
 import { newsSearchUrl, termsOf } from './monitor.js';
@@ -21,7 +22,7 @@ app.use(express.json({ limit: '2mb' }));
 
 const wrap = (fn) => async (req, res) => {
   try { const out = await fn(req, res); if (out !== undefined) res.json(out); } catch (e) {
-    if (e.code === 'AI_NOT_READY') return res.status(409).json({ error: e.message, code: 'AI_NOT_READY' });
+    if (e.code === 'MODEL_NOT_READY') return res.status(409).json({ error: e.message, code: 'MODEL_NOT_READY' });
     log('error', 'api', `${req.method} ${req.path}: ${e.message}`);
     res.status(e.status || 500).json({ error: e.message });
   }
@@ -218,14 +219,11 @@ app.get('/api/log/export', (req, res) => {
 // ---------------------------------------------------------------- settings & AI
 app.get('/api/settings', wrap(() => publicSettings()));
 app.put('/api/settings', wrap((req) => {
-  const { ai, ...rest } = req.body; const patch = { ...rest };
-  if (ai) { const { hasKey, ...a } = ai; patch.ai = a; }
+  const { ai, ...patch } = req.body;
   saveSettings(patch); log('info', 'settings', '设置已保存'); emit('settings', publicSettings());
   return publicSettings();
 }));
-app.post('/api/settings/ai-key', wrap((req) => { setSecret('aiKey', String(req.body.key || '').trim()); log('info', 'settings', req.body.key ? 'API Key 已更新' : 'API Key 已清除'); return publicSettings(); }));
-app.get('/api/ai/providers', wrap(() => PROVIDERS));
-app.post('/api/ai/test', wrap(async (req) => { const r = await testConnection({ ...getSettings().ai, ...req.body.ai }, req.body.key); log(r.ok ? 'info' : 'warn', 'ai', `测试连接：${r.ok ? '成功' : '失败'}`); return r; }));
+app.use('/api/model', createModelRouter(mc, express));
 
 // ---------------------------------------------------------------- recycle bin
 app.get('/api/recycle', wrap(() => [

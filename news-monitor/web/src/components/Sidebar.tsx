@@ -103,6 +103,7 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
         </Section>
         <Section k="tools" icon="🛠" title="工具" mc="var(--m-tool)">
           <Item icon="▶" label="立即检查全部" onClick={checkAll} mc="var(--m-tool)" tour="check-all" />
+          <Item icon="🔌" label="模型连接" name="model" mc="var(--m-tool)" tour="model" />
           <Item icon="🕘" label={`定时任务 ${state?.settings.schedule.enabled ? state.settings.schedule.time : '（关）'}`} onClick={() => toggle('settings', { section: 'schedule' })} mc="var(--m-tool)" />
           <Item icon="🧠" label="趋势分析" mc="var(--m-tool)" wip onClick={() => toast('info', '趋势分析（跨来源话题聚类、热度曲线）正在建设中')} />
         </Section>

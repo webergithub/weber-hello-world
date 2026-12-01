@@ -1,70 +1,11 @@
-// One AI gateway: every feature calls run(task, input). Vendor-neutral:
-// OpenAI-compatible chat/completions, or Anthropic Messages (official SDK).
-import Anthropic from '@anthropic-ai/sdk';
+// The app's AI features, all routed through the shared agent-model-connection module.
+import { createModelConnection, extractJson } from './model-connection/index.js';
 import { getSettings, getSecret } from './settings.js';
+import { DATA_DIR } from './paths.js';
 import { log } from './log.js';
+import { emit } from './events.js';
 
-export const PROVIDERS = [
-  { id: 'deepseek', name: 'DeepSeek', protocol: 'openai', baseUrl: 'https://api.deepseek.com', models: ['deepseek-chat', 'deepseek-reasoner'] },
-  { id: 'qwen', name: '通义千问', protocol: 'openai', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', models: ['qwen-plus', 'qwen-max', 'qwen-turbo'] },
-  { id: 'kimi', name: 'Kimi（月之暗面）', protocol: 'openai', baseUrl: 'https://api.moonshot.cn/v1', models: ['moonshot-v1-32k', 'kimi-k2-0905-preview'] },
-  { id: 'zhipu', name: '智谱 GLM', protocol: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', models: ['glm-4-plus', 'glm-4-flash'] },
-  { id: 'openai', name: 'OpenAI', protocol: 'openai', baseUrl: 'https://api.openai.com/v1', models: ['gpt-4o-mini', 'gpt-4o'] },
-  { id: 'anthropic', name: 'Anthropic Claude', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] },
-  { id: 'ollama', name: 'Ollama（本地）', protocol: 'openai', baseUrl: 'http://localhost:11434/v1', models: ['qwen2.5:14b', 'llama3.1'], local: true },
-  { id: 'custom', name: '自定义', protocol: 'openai', baseUrl: '', models: [] },
-];
-
-const isLocal = (url) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(url || '');
-const isMock = () => process.env.NM_AI_MOCK === '1';
-
-export function aiStatus(cfg = getSettings().ai, key = getSecret('aiKey')) {
-  if (isMock()) return { ready: true, engine: 'mock' };
-  if (!cfg.enabled) return { ready: false, reason: 'AI 未启用' };
-  if (!cfg.baseUrl || !cfg.model) return { ready: false, reason: '未填写接口地址或模型' };
-  if (!key && !isLocal(cfg.baseUrl)) return { ready: false, reason: '未配置 API Key' };
-  return { ready: true, engine: `${cfg.provider}/${cfg.model}` };
-}
-
-export class AiNotReady extends Error { constructor(reason) { super(reason); this.code = 'AI_NOT_READY'; } }
-
-async function chat({ system, user, maxTokens = 4000, signal, cfg, key }) {
-  cfg ||= getSettings().ai; key ??= getSecret('aiKey');
-  const timeout = AbortSignal.timeout((cfg.timeoutSec || 90) * 1000);
-  const sig = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const started = Date.now();
-  if (cfg.protocol === 'anthropic') {
-    const client = new Anthropic({ apiKey: key || 'none', baseURL: cfg.baseUrl || undefined, maxRetries: 1 });
-    const official = !cfg.baseUrl || /api\.anthropic\.com/.test(cfg.baseUrl);
-    const body = { model: cfg.model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] };
-    // On the official API, opt into server-side refusal fallbacks.
-    const resp = official
-      ? await client.beta.messages.create({ ...body, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal: sig })
-      : await client.messages.create(body, { signal: sig });
-    if (resp.stop_reason === 'refusal') throw new Error('模型拒绝回答（refusal）');
-    const text = resp.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-    return { text, ms: Date.now() - started, tokens: (resp.usage?.input_tokens || 0) + (resp.usage?.output_tokens || 0) };
-  }
-  const url = cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions';
-  const res = await fetch(url, {
-    method: 'POST', signal: sig,
-    headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-    body: JSON.stringify({ model: cfg.model, temperature: 0.2, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const data = await res.json();
-  return { text: data.choices?.[0]?.message?.content || '', ms: Date.now() - started, tokens: data.usage?.total_tokens || 0 };
-}
-
-export function extractJson(text) {
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const body = fenced ? fenced[1] : text;
-  const start = body.search(/[[{]/);
-  if (start < 0) throw new Error('模型未返回 JSON');
-  const open = body[start]; const close = open === '[' ? ']' : '}';
-  const end = body.lastIndexOf(close);
-  return JSON.parse(body.slice(start, end + 1));
-}
+export { extractJson };
 
 // ---------------- tasks ----------------
 const TASKS = {
@@ -110,46 +51,20 @@ const TASKS = {
   },
 };
 
-/** Run an AI task. Throws AiNotReady when no model is configured (callers show "去设置"). */
-export async function runTask(task, input, { signal, ctx = {} } = {}) {
-  const def = TASKS[task];
-  if (!def) throw new Error(`unknown AI task ${task}`);
-  if (isMock()) return { result: def.mock(input), engine: 'mock', ms: 0, tokens: 0 };
-  const st = aiStatus();
-  if (!st.ready) throw new AiNotReady(st.reason);
-  const user = def.user(input);
-  log('debug', 'ai', `发送 ${task}（${user.length} 字）`, ctx);
-  const r = await chat({ system: def.system, user, signal });
-  log('info', 'ai', `${task} 返回：${r.ms} ms，${r.tokens} tokens`, ctx);
-  return { result: def.parse(r.text), engine: st.engine, ms: r.ms, tokens: r.tokens };
+
+const LABELS = { expandTerms: '跟踪词解析', proposeSources: '监测范围生成', summarize: '新内容摘要', summarizeSource: '来源基线小结' };
+const DESCS = { expandTerms: '新建主题 / 跟踪词页的“AI 解析补全”', proposeSources: '监测范围页的“AI 生成/补充”', summarize: '每日检查发现的新内容', summarizeSource: '建立基线后为每个来源生成小结' };
+
+export const mc = createModelConnection({ dataDir: DATA_DIR, log, mock: () => process.env.NM_AI_MOCK === '1' });
+for (const [name, def] of Object.entries(TASKS)) mc.defineTask(name, { ...def, label: LABELS[name], description: DESCS[name] });
+mc.onCall((entry) => emit('model.call', entry));
+
+// v0.1 kept one model in settings.ai + .secrets.json → import it once as the first connection profile
+{
+  const legacy = getSettings().ai; const key = getSecret('aiKey');
+  if (legacy && (key || legacy.enabled) && mc.importLegacy({ ...legacy, name: legacy.provider }, key)) log('info', 'model', '已将旧版 AI 设置导入为模型连接');
 }
 
-/** Same as runTask but returns null on any failure so callers can fall back. */
-export async function tryTask(task, input, opts) {
-  try { return await runTask(task, input, opts); } catch (e) {
-    if (e.code !== 'AI_NOT_READY' && e.name !== 'AbortError') log('warn', 'ai', `${task} 失败，改用离线方法：${e.message}`, opts?.ctx);
-    return null;
-  }
-}
-
-/** Test the (possibly unsaved) form values. Returns per-check results. */
-export async function testConnection(cfg, keyOverride) {
-  const key = keyOverride || getSecret('aiKey');
-  const checks = [];
-  const add = (name, ok, detail) => checks.push({ name, ok, detail });
-  add('接口地址与协议', !!cfg.baseUrl, cfg.baseUrl ? `${cfg.protocol === 'anthropic' ? 'Anthropic Messages' : 'OpenAI 兼容'} · ${cfg.baseUrl}` : '请填写接口地址');
-  add('API Key', !!key || isLocal(cfg.baseUrl), key ? '已填写' : isLocal(cfg.baseUrl) ? '本地接口无需 Key' : '未填写');
-  add('模型', !!cfg.model, cfg.model || '请填写模型名');
-  if (checks.some((c) => !c.ok)) return { ok: false, checks };
-  try {
-    const r = await chat({ system: '只回复 OK', user: 'ping', maxTokens: 50, cfg: { ...cfg, timeoutSec: 30 }, key });
-    add('网络与模型回复', true, `“${r.text.trim().slice(0, 40)}”`);
-    add('耗时', true, `${r.ms} ms`);
-    return { ok: true, checks };
-  } catch (e) {
-    const msg = String(e.message || e);
-    const hint = /401|403|auth/i.test(msg) ? 'Key 无效或无权限' : /404/.test(msg) ? '接口地址或模型名不正确' : /fetch failed|ENOTFOUND|ECONN|timeout/i.test(msg) ? '网络不通或被代理拦截' : '';
-    add('网络与模型回复', false, `${msg.slice(0, 200)}${hint ? `（建议：${hint}）` : ''}`);
-    return { ok: false, checks };
-  }
-}
+export const aiStatus = (task) => mc.status(task);
+export const runTask = (task, input, opts) => mc.run(task, input, opts);
+export const tryTask = (task, input, opts) => mc.tryRun(task, input, opts);

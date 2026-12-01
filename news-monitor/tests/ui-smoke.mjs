@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import http from 'node:http';
 import { createFixture } from './fixture-site.mjs';
 
 const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'nm-ui-shots'));
@@ -118,9 +119,26 @@ try {
   await page.locator('.sb-item', { hasText: '仪表盘' }).click(); await page.locator('.chart-col').first().waitFor(); await shot('13-dashboard');
   await page.locator('.sb-item', { hasText: '通知管理' }).click(); await page.locator('tr.clickable').first().waitFor(); await shot('14-notifications');
   await page.locator('.sb-item', { hasText: '运行日志' }).click(); await page.locator('.feed-row').first().waitFor(); await shot('15-logs');
-  await page.locator('[data-tour="settings"]').click(); await page.getByText('允许连接模型接口').waitFor(); await shot('16-settings');
-  await page.getByRole('button', { name: '🔌 测试' }).click(); await page.waitForTimeout(400);
+  await page.locator('[data-tour="settings"]').click(); await page.getByText('采集参数').first().waitFor(); await shot('16-settings');
   await page.locator('[data-tour="settings"]').click();
+
+  step('model connection: preset, test against fake endpoint, save');
+  const llm = http.createServer((req, res) => { let b = ''; req.on('data', (d) => { b += d; }); req.on('end', () => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(req.url.endsWith('/models') ? '{"data":[{"id":"qwen2.5:14b"},{"id":"llama3.1"}]}' : JSON.stringify({ choices: [{ message: { content: 'OK' } }], usage: { total_tokens: 9 } }));
+  }); });
+  await new Promise((ok) => llm.listen(0, '127.0.0.1', ok));
+  await page.locator('.sb-item', { hasText: '模型连接' }).click();
+  await page.getByText('允许连接模型接口').waitFor();
+  await page.locator('.field select.input').first().selectOption('ollama');
+  await page.locator('.field', { hasText: '接口地址' }).locator('input').fill(`http://127.0.0.1:${llm.address().port}/v1`);
+  await page.getByRole('button', { name: '获取模型列表' }).click(); await page.waitForTimeout(300);
+  await page.getByRole('button', { name: '🔌 测试' }).click();
+  await page.getByText('模型回复').waitFor();
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page.locator('.src-row', { hasText: 'Ollama' }).waitFor();
+  await shot('16b-model-connection');
+  llm.close();
   await page.locator('[data-tour="help"]').click(); await page.getByText('快速开始').first().waitFor(); await shot('17-help');
   await page.locator('.tabs button', { hasText: '需求文档' }).click(); await shot('18-help-req');
   await page.locator('[data-tour="help"]').click();
