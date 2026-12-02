@@ -107,6 +107,45 @@ test('abort stops an in-flight request immediately', async () => {
   assert.equal(r.ok, false); assert.ok(r.aborted); assert.ok(Date.now() - t0 < 3000);
 });
 
+test('relay gateway (New API / One API) upstream failures are explained, and errors name the saved connection', async () => {
+  const { svc, conn } = setup({ provider: 'custom', protocol: 'openai', baseURL: 'https://relay.example.com/v1', model: 'gpt-4o-mini', apiKey: 'k' }, { allowNetwork: true });
+  conn.fetchImpl = async () => new Response(JSON.stringify({ error: { message: 'upstream error: do request failed (request id: 202612021151)', type: 'new_api_error', param: '', code: 'do_request_failed' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+  const t = await conn.test({});
+  assert.equal(t.code, 'RELAY_UPSTREAM');
+  assert.match(t.error, /中转服务连接上游模型失败（中转返回：upstream error: do request failed \(request id: 202612021151\)）/);
+  assert.match(t.hint, /中转后台/);
+  await assert.rejects(svc.require('ping'), (e) => /Ping失败（连接：relay\.example\.com · gpt-4o-mini · relay\.example\.com）：中转服务连接上游模型失败/.test(e.message));
+  assert.match(svc.calls()[0].model, /gpt-4o-mini · relay\.example\.com/);
+});
+
+test('diagnose: test OK but real calls fail — shows saved vs tested request and the size effect', async () => {
+  const store = { ai: { allowNetwork: true, llm: {}, features: {} } };
+  const conn = new am.ModelConnection({ getConfig: () => store.ai, log: quiet, userAgent: 'test/1' });
+  conn.box = createAesBox({ masterKey: crypto.randomBytes(32).toString('hex') });
+  // a relay that answers small requests but fails large ones, and only accepts key k-test
+  conn.fetchImpl = async (url, init) => {
+    const key = (init.headers.authorization || '').replace('Bearer ', '');
+    if (key !== 'k-test' || init.body.length > 3000) return new Response(JSON.stringify({ error: { message: 'upstream error: do request failed (request id: RID42)', type: 'new_api_error', code: 'do_request_failed' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+    return new Response(sseOpenAIBody(), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  const gw = new am.TaskGateway({ connection: conn, log: quiet }).register({ big: { label: '大任务', system: 's', user: (i) => i.text } });
+  const svc = createModelService({ connection: conn, gateway: gw, getConfig: () => store.ai, saveConfig: (n) => { store.ai = n; }, tasks: { big: {} }, log: quiet });
+  svc.setConfig({ llm: { provider: 'custom', protocol: 'openai', baseURL: 'https://relay.example.com/v1', model: 'm1', apiKey: 'k-saved' } });
+  const t = await svc.test({ apiKey: 'k-test' });            // tested with an unsaved key → OK
+  assert.equal(t.ok, true);
+  assert.equal(svc.calls()[0].label, '🔌 连接测试'); assert.equal(svc.calls()[0].unsaved, true); assert.equal(svc.calls()[0].requests[0].key, '…test');
+  const d = await svc.diagnose({ task: 'big', input: { text: 'x'.repeat(5000) } });
+  assert.equal(d.steps[0].ok, false, 'saved key fails even for a short request');
+  assert.ok(d.compare.diff.some((x) => /API Key：测试 …test ≠ 实际 …aved/.test(x)), JSON.stringify(d.compare));
+  svc.setConfig({ llm: { apiKey: 'k-test' } });              // save the tested key
+  const d2 = await svc.diagnose({ task: 'big', input: { text: 'x'.repeat(5000) } });
+  assert.equal(d2.steps[0].ok, true);
+  assert.equal(d2.steps[1].ok, false, 'large real request still fails at the relay');
+  assert.equal(d2.steps[1].requests.at(-1).requestId, 'RID42');
+  assert.ok(d2.steps[1].requests.at(-1).bytes > 5000);
+  assert.deepEqual(d2.compare.diff, []);
+});
+
 // ---------------------------------------------------------------- every preset, with its real address
 // conn.fetchImpl captures the request (no network): URL, headers and body must be what each real service expects.
 const sseOpenAIBody = () => `data: ${JSON.stringify({ choices: [{ delta: { content: 'OK' } }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 1 } })}\n\ndata: [DONE]\n\n`;

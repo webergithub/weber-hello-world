@@ -29,13 +29,11 @@ export type LogEntry = { time: string; level: string; module: string; message: s
 export type Settings = {
   theme: 'light' | 'dark' | 'system';
   welcome: { showOnStart: boolean };
-  ai: { enabled: boolean; provider: string; protocol: 'openai' | 'anthropic'; baseUrl: string; model: string; timeoutSec: number; hasKey?: boolean };
   schedule: { enabled: boolean; time: string; mode: string; lastRunDate: string };
   crawl: { delayMs: number; maxPages: number; maxDepth: number; maxDocs: number; maxDocMB: number; timeoutSec: number; respectRobots: boolean; screenshots: boolean; notifyPageChange: boolean; changeMinLines: number; userAgent: string };
   shortcuts?: Record<string, string>;
 };
 export type AppState = { logFile?: { file: string; fallbackFrom: string | null }; version: string; settings: Settings; ai: { ready: boolean; reason?: string; engine?: string }; screenshot: { ok: boolean; reason?: string }; schedule: { next: string | null; sources: number }; unread: number; dataDir: string };
-export type Provider = { id: string; name: string; protocol: 'openai' | 'anthropic'; baseUrl: string; models: string[]; local?: boolean };
 
 export class ApiError extends Error { code?: string; status: number; constructor(m: string, status: number, code?: string) { super(m); this.status = status; this.code = code; } }
 

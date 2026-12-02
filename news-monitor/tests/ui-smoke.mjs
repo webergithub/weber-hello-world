@@ -136,7 +136,8 @@ try {
   page.once('dialog', (d) => d.accept()); // “只为这次测试连接一次”
   await page.getByRole('button', { name: '🔌 测试' }).click();
   await page.getByText('连接成功').waitFor();
-  await page.getByRole('button', { name: '💾 保存' }).click();
+  // a successful test of unsaved values offers to save them (features always use the saved connection)
+  await page.locator('.modal').getByRole('button', { name: '保存', exact: true }).click();
   await page.getByText('模型连接已保存').first().waitFor();
   await shot('16b-model-connection');
   llm.close();

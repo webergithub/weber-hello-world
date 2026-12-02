@@ -229,6 +229,11 @@ app.put('/api/settings', wrap((req) => {
   saveSettings(patch); log('info', 'settings', '设置已保存'); emit('settings', publicSettings());
   return publicSettings();
 }));
+// 🩺 诊断：用已保存的设置，按实际功能的方式调用（真实大小的摘要任务），并与最近一次成功的测试对比请求
+app.post('/api/model/diagnose', wrap(async () => {
+  const para = '土耳其航空（Turkish Airlines, THY）今日宣布与多家技术供应商签署合作协议，计划在未来三年内完成订座、离港与常旅客系统的云化改造，并在伊斯坦布尔新机场部署新一代自助值机与行李追踪系统。公司表示，此举将提升运营效率与旅客体验，同时满足欧洲数据合规要求。';
+  return models.diagnose({ task: 'summarize', label: '新内容摘要（约 4000 字正文）', input: { title: 'Turkish Airlines 数字化转型合作公告', text: Array.from({ length: 30 }, () => para).join('\n'), terms: ['土耳其航空', 'Turkish Airlines', 'THY'] } });
+}));
 app.use('/api/model', models.router(express));
 
 // ---------------------------------------------------------------- recycle bin

@@ -17,9 +17,19 @@ const protocolOf = (c) => (PROTOCOLS.includes(c.protocol) ? c.protocol : /anthro
 const isLocal = (u) => { try { return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(new URL(u).hostname); } catch { return false; } };
 const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
 
-const CODE_TEXT = { AUTH: 'API Key 无效或没有权限', QUOTA: '账户余额 / 额度不足', RATE_LIMIT: '请求过于频繁（已按策略重试）', CONTEXT_WINDOW_EXCEEDED: '内容超过模型上下文长度', INVALID_REQUEST: '请求被拒绝', SERVER: '大模型服务暂时不可用（已按策略重试）', TIMEOUT: '大模型响应超时', TRANSPORT: '网络连接失败', ABORTED: '已取消', EMPTY_RESPONSE: '大模型没有返回内容', MALFORMED_RESPONSE: '大模型返回的数据格式不正确', MISSING_CREDENTIAL: '没有 API Key' };
-const HINT = { AUTH: '检查 API Key 是否正确、是否已过期', QUOTA: '到服务商平台充值或检查额度', RATE_LIMIT: '稍后再试', CONTEXT_WINDOW_EXCEEDED: '', INVALID_REQUEST: '检查模型名称与接口协议是否与服务商一致', SERVER: '服务商暂时不可用，稍后再试', TIMEOUT: '检查网络、代理或接口地址；也可调大超时', TRANSPORT: '检查网络连接、公司代理 / 防火墙，以及接口地址是否正确', MISSING_CREDENTIAL: '请先填写 API Key' };
+const CODE_TEXT = { RELAY_UPSTREAM: '中转服务连接上游模型失败', AUTH: 'API Key 无效或没有权限', QUOTA: '账户余额 / 额度不足', RATE_LIMIT: '请求过于频繁（已按策略重试）', CONTEXT_WINDOW_EXCEEDED: '内容超过模型上下文长度', INVALID_REQUEST: '请求被拒绝', SERVER: '大模型服务暂时不可用（已按策略重试）', TIMEOUT: '大模型响应超时', TRANSPORT: '网络连接失败', ABORTED: '已取消', EMPTY_RESPONSE: '大模型没有返回内容', MALFORMED_RESPONSE: '大模型返回的数据格式不正确', MISSING_CREDENTIAL: '没有 API Key' };
+const HINT = { RELAY_UPSTREAM: '这是中转服务（New API / One API 等）自己连接上游模型时失败，不是本机网络或本应用的问题：请在中转后台检查该模型所在渠道（上游地址、上游 Key / 余额、网络或代理）是否可用，或换一个模型名 / 稍后再试', AUTH: '检查 API Key 是否正确、是否已过期', QUOTA: '到服务商平台充值或检查额度', RATE_LIMIT: '稍后再试', CONTEXT_WINDOW_EXCEEDED: '', INVALID_REQUEST: '检查模型名称与接口协议是否与服务商一致', SERVER: '服务商暂时不可用，稍后再试', TIMEOUT: '检查网络、代理或接口地址；也可调大超时', TRANSPORT: '检查网络连接、公司代理 / 防火墙，以及接口地址是否正确', MISSING_CREDENTIAL: '请先填写 API Key' };
+// 中转网关（New API / One API 及其分支）连接上游失败时返回的特征
+const RELAY_RE = /new_api_error|one_api_error|do_request_failed|upstream error/i;
+function relayMessage(e) {
+  const chain = transport.errorChain(e);
+  if (!RELAY_RE.test(chain)) return null;
+  const m = chain.match(/"message"\s*:\s*"([^"]{1,300})"/) || chain.match(/(upstream error[^{}"]{0,200})/i);
+  return (m ? m[1] : chain).slice(0, 300);
+}
 function describe(e) {
+  const relay = relayMessage(e);
+  if (relay) return `${CODE_TEXT.RELAY_UPSTREAM}（中转返回：${relay}）`;
   const base = CODE_TEXT[e && e.code] || '大模型调用失败';
   const detail = e && e.message && !/^(DeepSeek Messages|Model) request failed/.test(String(e.message)) ? `：${transport.errorChain(e).slice(0, 300)}` : e && e.failure && e.failure.status ? `（HTTP ${e.failure.status}）` : '';
   return `${base}${detail}`;
@@ -92,7 +102,7 @@ class ModelConnection {
     } catch (e) {
       this.calls.failed++;
       const timedOut = !!(timer && timer.aborted) && !(signal && signal.aborted);
-      const code = timedOut ? 'TIMEOUT' : e.code || 'ERROR';
+      const code = timedOut ? 'TIMEOUT' : relayMessage(e) ? 'RELAY_UPSTREAM' : e.code || 'ERROR';
       return { ok: false, error: timedOut ? `大模型请求超时（${Math.round(limit / 1000)} 秒）` : describe(e), code, ms: Date.now() - t0, aborted: !!(signal && signal.aborted) };
     }
   }
