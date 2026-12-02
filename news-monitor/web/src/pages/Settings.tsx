@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { GET, POST, Settings, api } from '../api';
 import { useApp } from '../store';
 import { PageHelp, Switch } from '../components/ui';
+import { DataTable, Col } from '../components/DataTable';
 import { fmtTime } from '../lib/format';
 import { DEFAULT_KEYS } from './ItemPages';
 
@@ -82,11 +83,7 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
             <F label="预设"><div className="row"><button className="btn xs" onClick={() => setS({ ...s, shortcuts: { ...DEFAULT_KEYS } })}>← → 切换条目（默认）</button><button className="btn xs" onClick={() => setS({ ...s, shortcuts: { prevItem: 'ArrowUp', nextItem: 'ArrowDown', back: 'Backspace' } })}>↑ ↓ 切换条目</button></div></F>
           </div>
 
-          <div className="card" id="sec-data" style={{ marginTop: 12 }}>
-            <div className="section-rule" style={{ marginTop: 0 }}>数据目录</div>
-            <F label="当前目录"><div className="row"><code className="small">{state?.dataDir}</code><button className="btn xs" onClick={() => (window.desktop ? window.desktop.openDataDir() : POST('/api/reveal', { path: '' }))}>📂 在资源管理器中显示</button></div></F>
-            <F label="切换目录" hint="当前版本可在启动前设置环境变量 NM_DATA_DIR 指定目录"><span className="wip">建设中</span></F>
-          </div>
+          <DataDirSection dataDir={state?.dataDir || ''} />
 
           <div className="card" id="sec-welcome" style={{ marginTop: 12 }}>
             <div className="section-rule" style={{ marginTop: 0 }}>欢迎与引导</div>
@@ -102,7 +99,7 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
         </div>
       </div>
       <PageHelp title="设置" guideAnchor="设置">
-        <ul><li>修改后点击右上角“保存设置”；主题切换立即生效。</li><li>大模型的服务商、Key 与测试在侧栏“工具 → 🔌 模型连接”。</li><li>定时检查依赖后台服务保持运行。</li></ul>
+        <ul><li>修改后点击右上角“保存设置”；主题切换立即生效。</li><li>大模型的服务商、Key 与测试在侧栏“工具 → 🔌 模型连接”。</li><li>数据目录：可切换到其他目录或把数据迁移到新目录（应用会重新启动一次）；使用过多个目录时，启动前会询问本次使用哪个。</li><li>定时检查依赖后台服务保持运行。</li></ul>
       </PageHelp>
     </div>
   );
@@ -118,6 +115,74 @@ function DesktopSection() {
       <div className="section-rule" style={{ marginTop: 0 }}>桌面与托盘</div>
       <F label="关闭窗口时" hint="最小化到托盘后，定时检查继续运行；单击托盘图标重新打开"><div className="seg">{(['ask', 'tray', 'quit'] as const).map((k) => <button key={k} className={d.closeAction === k ? 'on' : ''} onClick={async () => { await window.desktop!.setCloseAction(k); setD({ ...d, closeAction: k }); }}>{{ ask: '每次询问', tray: '最小化到托盘', quit: '退出应用' }[k]}</button>)}</div></F>
       <F label="开机自动启动" hint="开机后在托盘中静默运行，保证每日定时检查"><Switch on={d.openAtLogin} onChange={async (v) => { await window.desktop!.setOpenAtLogin(v); setD({ ...d, openAtLogin: v }); }} /></F>
+    </div>
+  );
+}
+
+const fmtBytes = (n?: number | null) => (n == null ? '—' : n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const dirState = (d: DirInfo) => (!d.exists ? '不存在（将新建）' : d.hasData ? '已有数据' : d.empty ? '空目录' : '无监测数据');
+
+/** 数据目录：当前目录（大小 / 可用空间）、切换、迁移、历史、启动时询问。桌面版功能；浏览器 / 命令行模式用 NM_DATA_DIR。 */
+function DataDirSection({ dataDir }: { dataDir: string }) {
+  const { confirm, toast } = useApp();
+  type Dirs = Awaited<ReturnType<NonNullable<Window['desktop']>['dataDirs']>>;
+  const [d, setD] = useState<Dirs | null>(null);
+  const [busy, setBusy] = useState('');
+  const load = () => window.desktop?.dataDirs().then(setD);
+  useEffect(() => { load(); }, []);
+  if (!window.desktop) {
+    return (
+      <div className="card" id="sec-data" style={{ marginTop: 12 }}>
+        <div className="section-rule" style={{ marginTop: 0 }}>数据目录</div>
+        <F label="当前目录"><div className="row"><code className="small">{dataDir}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '' })}>📂 在资源管理器中显示</button></div></F>
+        <F label="切换目录" hint="浏览器 / 命令行模式下，启动前设置环境变量 NM_DATA_DIR 指定目录；桌面版可在这里直接切换">—</F>
+      </div>
+    );
+  }
+  if (!d) return <div className="card" id="sec-data" style={{ marginTop: 12 }}><div className="muted">正在读取数据目录…</div></div>;
+
+  const go = async (dir: string, mode: 'open' | 'copy') => {
+    setBusy(mode);
+    try {
+      const p = await window.desktop!.planDataDir(dir, mode);
+      if (!p.ok) { toast('warn', p.reason || '不能使用该目录', { category: '数据目录' }); return; }
+      const text = mode === 'copy'
+        ? `把当前数据（${fmtBytes(p.size)}）复制到：\n${p.target}\n\n复制完成后使用新目录；原目录保留不删除。\n应用将重新启动。`
+        : p.hasData ? `切换到已有数据的目录：\n${p.target}\n\n当前目录的数据保留，可随时切换回来。应用将重新启动。`
+          : `该目录还没有监测数据：\n${p.target}\n\n切换后将从空白开始（当前数据保留，可随时切换回来）。应用将重新启动。`;
+      if (!(await confirm(text, { ok: mode === 'copy' ? '迁移并重启' : '切换并重启' }))) return;
+      const r = await window.desktop!.switchDataDir(dir, mode);
+      if (r.ok) toast('info', '正在重新启动…', { category: '数据目录' }); else toast('warn', r.reason || '切换失败', { category: '数据目录' });
+    } finally { setBusy(''); }
+  };
+  const pickThen = async (mode: 'open' | 'copy') => { const t = await window.desktop!.pickDir(); if (t) await go(t.path, mode); };
+  const cols: Col<Dirs['history'][number]>[] = [
+    { key: 'path', title: '目录', width: 300, render: (r) => <span className="cell-clip" style={{ display: 'block' }} title={r.path}>{r.current ? <b>{r.path}</b> : r.path}</span> },
+    { key: 'state', title: '状态', width: 120, value: (r) => (r.current ? '当前使用' : dirState(r)), render: (r) => <span className={`st ${r.current ? 'st-run' : r.hasData ? 'st-ok' : 'st-wait'}`}>{r.current ? '当前使用' : dirState(r)}</span> },
+    { key: 'lastUsed', title: '最近使用', width: 140, type: 'date', render: (r) => fmtTime(r.lastUsed) },
+    { key: 'free', title: '可用空间', width: 100, type: 'number', render: (r) => fmtBytes(r.free) },
+    { key: 'act', title: '操作', width: 150, noSort: true, noFilter: true, render: (r) => (r.current ? null : <span className="row" style={{ gap: 4 }}>
+      <button className="btn xs" disabled={!!busy} onClick={(e) => { e.stopPropagation(); go(r.path, 'open'); }}>切换</button>
+      <button className="btn xs ghost" onClick={async (e) => { e.stopPropagation(); await window.desktop!.forgetDataDir(r.path); load(); }}>移除记录</button>
+    </span>) },
+  ];
+  return (
+    <div className="card" id="sec-data" style={{ marginTop: 12 }}>
+      <div className="section-rule" style={{ marginTop: 0 }}>数据目录</div>
+      <F label="当前目录"><div className="row"><code className="small">{d.current.path}</code><button className="btn xs" onClick={() => window.desktop!.openDataDir()}>📂 在资源管理器中显示</button></div></F>
+      <F label="占用 / 可用"><span>{fmtBytes(d.current.size)} <span className="muted">/ 磁盘可用 {fmtBytes(d.current.free)}</span></span></F>
+      <F label="切换目录" hint="打开另一个数据目录（已有数据则直接使用，空目录则从空白开始）；当前数据保留，可随时切换回来">
+        <button className="btn sm" disabled={!!busy} onClick={() => pickThen('open')}>📁 切换到其他目录…</button>
+      </F>
+      <F label="迁移数据" hint="把当前全部数据复制到新目录并改用它（例如换到空间更大的磁盘）；原目录保留">
+        <button className="btn sm" disabled={!!busy} onClick={() => pickThen('copy')}>📦 迁移到新目录…</button>
+      </F>
+      <F label="启动时询问" hint="使用过两个以上目录时，启动前让你选择本次使用哪个"><Switch on={d.askOnStart} onChange={async (v) => { await window.desktop!.setAskDataDir(v); load(); }} /></F>
+      {d.history.length > 0 && (
+        <div style={{ height: Math.min(300, 74 + d.history.length * 38), display: 'flex', marginTop: 8 }}>
+          <DataTable id="data-dirs" rows={d.history} columns={cols} rowKey={(r) => r.path} />
+        </div>
+      )}
     </div>
   );
 }

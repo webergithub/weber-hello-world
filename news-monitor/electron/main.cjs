@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
+const { createDataDirs } = require('./datadir.cjs');
 
 const APP_NAME = '业界动态监测';
 const ROOT = path.join(__dirname, '..');
@@ -23,7 +24,9 @@ const userData = () => app.getPath('userData');
 const prefsFile = () => path.join(userData(), 'desktop.json');
 const prefs = () => { try { return JSON.parse(fs.readFileSync(prefsFile(), 'utf8')); } catch { return {}; } };
 const setPref = (k, v) => fs.writeFileSync(prefsFile(), JSON.stringify({ ...prefs(), [k]: v }, null, 2));
-const dataDir = () => prefs().dataDir || path.join(userData(), 'data');
+const setPrefSafe = (k, v) => { fs.mkdirSync(userData(), { recursive: true }); setPref(k, v); };
+const dd = createDataDirs({ prefs, setPref: setPrefSafe, defaultDir: () => path.join(userData(), 'data'), log: (level, msg, err) => mainLog(level, msg, err) });
+const dataDir = () => dd.current();
 
 // ---------------------------------------------------------------- the one log file, next to the application
 // installed: beside NewsMonitor.exe; development: the app folder. The service (same process) writes the same file.
@@ -188,6 +191,9 @@ function createTray() {
 }
 
 function quit() { quitting = true; stopServer(); app.quit(); }
+/** restart once so the service opens the newly chosen data folder */
+function relaunch() { mainLog('info', '重新启动以使用新的数据目录'); quitting = true; stopServer(); app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--hidden') }); app.exit(0); }
+dd.registerIpc({ relaunch });
 
 ipcMain.handle('desktop:info', () => ({ dataDir: dataDir(), version: app.getVersion(), closeAction: prefs().closeAction || 'ask', openAtLogin: app.getLoginItemSettings().openAtLogin }));
 ipcMain.handle('desktop:set-close-action', (_e, v) => { setPref('closeAction', v === 'ask' ? undefined : v); updateTray(); });
@@ -215,6 +221,13 @@ app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') mainLog
 app.whenReady().then(async () => {
   stampShortcut();
   mainLog('info', `桌面版 v${app.getVersion()} 启动（日志 ${LOG}）`);
-  try { await startServer(); } catch (e) { mainLog('error', '后台服务启动失败', e); dialog.showErrorBox(APP_NAME, `${String(e.message || e)}\n\n详细信息见日志：${LOG}`); quitting = true; stopServer(); app.exit(1); return; }
+  await dd.runPendingMove();
+  // UI conventions: ask which data folder to use before anything is opened (when there is a real choice)
+  if (!START_HIDDEN && dd.askOnStart() && dd.history().length >= 2) {
+    const chosen = await dd.choose(path.join(__dirname, 'chooser-preload.cjs'), path.join(__dirname, 'chooser.html'));
+    if (!chosen) { mainLog('info', '未选择数据目录，退出'); app.exit(0); return; }
+    setPrefSafe('dataDir', chosen);
+  }
+  try { await startServer(); dd.markUsed(dataDir()); } catch (e) { mainLog('error', '后台服务启动失败', e); dialog.showErrorBox(APP_NAME, `${String(e.message || e)}\n\n详细信息见日志：${LOG}`); quitting = true; stopServer(); app.exit(1); return; }
   createWindow(); createTray(); listenEvents();
 }).catch((e) => { mainLog('error', '启动失败', e); dialog.showErrorBox(APP_NAME, `${String(e)}\n\n详细信息见日志：${LOG}`); app.exit(1); });

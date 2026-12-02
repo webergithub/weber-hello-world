@@ -6,5 +6,13 @@ interface Window {
     setOpenAtLogin: (v: boolean) => Promise<void>;
     openDataDir: () => Promise<void>;
     revealLog: () => Promise<void>;
+    dataDirs: () => Promise<{ current: DirInfo & { size: number }; askOnStart: boolean; history: (DirInfo & { lastUsed: string; current: boolean })[] }>;
+    pickDir: () => Promise<DirInfo | null>;
+    planDataDir: (dir: string, mode: 'open' | 'copy') => Promise<DirPlan>;
+    switchDataDir: (dir: string, mode: 'open' | 'copy', restart?: boolean) => Promise<DirPlan & { restarting?: boolean }>;
+    forgetDataDir: (dir: string) => Promise<boolean>;
+    setAskDataDir: (v: boolean) => Promise<boolean>;
   };
 }
+type DirInfo = { path: string; exists: boolean; hasData: boolean; empty: boolean; writable: boolean; free: number | null };
+type DirPlan = { ok: boolean; reason?: string; mode?: 'open' | 'copy'; target?: string; hasData?: boolean; exists?: boolean; size?: number; free?: number | null };

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+<title>选择数据目录 · 业界动态监测</title>
+<style>
+  :root { --canvas: #f4f6f9; --panel: #fff; --subtle: #eef1f5; --border: #dde2ea; --text: #1c2330; --text-2: #4a5466; --text-3: #7a8496; --brand: #2f6bff; --brand-soft: #e7eeff; --ok: #1f9d55; --ok-soft: #e3f5ea; --warn: #c27a00; --warn-soft: #fff1dc; --danger: #d23c3c; }
+  @media (prefers-color-scheme: dark) { :root { --canvas: #12151b; --panel: #1a1e26; --subtle: #222733; --border: #2e3442; --text: #e6e9ef; --text-2: #b4bccb; --text-3: #8089a0; --brand: #5b8cff; --brand-soft: #23304f; --ok: #3cc47a; --ok-soft: #173826; --warn: #e6a23c; --warn-soft: #3a2c12; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--canvas); color: var(--text); font: 13px/1.5 "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; display: flex; flex-direction: column; padding: 18px 20px 16px; gap: 10px; }
+  h1 { font-size: 16px; margin: 0; }
+  .sub { color: var(--text-3); }
+  .list { flex: 1; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+  .item { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .item:last-child { border-bottom: 0; }
+  .item:hover { background: var(--subtle); }
+  .item.on { background: var(--brand-soft); box-shadow: inset 3px 0 0 var(--brand); }
+  .item .p { font-weight: 600; word-break: break-all; }
+  .meta { color: var(--text-3); font-size: 12px; margin-top: 2px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .tag { border-radius: 5px; padding: 0 6px; font-size: 11.5px; line-height: 19px; background: var(--subtle); color: var(--text-2); white-space: nowrap; }
+  .tag.ok { background: var(--ok-soft); color: var(--ok); } .tag.warn { background: var(--warn-soft); color: var(--warn); } .tag.cur { background: var(--brand-soft); color: var(--brand); }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .grow { flex: 1; }
+  .btn { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; white-space: nowrap; font: inherit; }
+  .btn:hover { background: var(--subtle); }
+  .btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .err { color: var(--danger); min-height: 18px; }
+  label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; color: var(--text-2); }
+</style>
+</head>
+<body>
+  <div><h1>选择数据目录</h1><div class="sub">监测主题、采集的页面与文档、截图和设置都保存在数据目录中。</div></div>
+  <div class="list" id="list"></div>
+  <div class="row"><button class="btn" id="browse">📁 选择其他目录…</button><span class="grow"></span><label><input type="checkbox" id="remember" />记住，以后不再询问</label></div>
+  <div class="err" id="err"></div>
+  <div class="row"><span class="sub grow">可在“设置 → 数据目录”中重新打开此询问。</span><button class="btn" id="quit">退出</button><button class="btn primary" id="open" disabled>打开</button></div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const mb = (n) => (n == null ? '' : n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : (n / 1048576).toFixed(0) + ' MB');
+  const fmt = (s) => { if (!s) return ''; const d = new Date(s); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+  let items = []; let sel = null; let current = '';
+  function render() {
+    const list = $('list'); list.textContent = '';
+    for (const it of items) {
+      const el = document.createElement('div'); el.className = 'item' + (sel === it.path ? ' on' : '');
+      const radio = document.createElement('input'); radio.type = 'radio'; radio.name = 'dir'; radio.checked = sel === it.path;
+      const box = document.createElement('div'); box.className = 'grow';
+      const p = document.createElement('div'); p.className = 'p'; p.textContent = it.path;
+      const meta = document.createElement('div'); meta.className = 'meta';
+      const tag = (t, c) => { const s = document.createElement('span'); s.className = 'tag ' + (c || ''); s.textContent = t; meta.appendChild(s); };
+      if (it.path === current) tag('上次使用', 'cur');
+      if (!it.exists) tag('不存在（将新建）', 'warn'); else if (it.hasData) tag('已有数据', 'ok'); else tag('空目录（从空白开始）', 'warn');
+      if (!it.writable) tag('没有写入权限', 'warn');
+      if (it.free != null) tag('可用 ' + mb(it.free));
+      if (it.lastUsed) tag('最近使用 ' + fmt(it.lastUsed));
+      box.append(p, meta); el.append(radio, box);
+      el.onclick = () => { sel = it.path; $('err').textContent = ''; render(); };
+      el.ondblclick = () => { sel = it.path; open(); };
+      list.appendChild(el);
+    }
+    $('open').disabled = !sel;
+  }
+  async function open() {
+    if (!sel) return;
+    const r = await window.chooser.done(sel, $('remember').checked);
+    if (!r.ok) $('err').textContent = r.reason;
+  }
+  $('browse').onclick = async () => { const it = await window.chooser.browse(); if (!it) return; if (!items.some((x) => x.path === it.path)) items.push(it); sel = it.path; render(); };
+  $('open').onclick = open;
+  $('quit').onclick = () => window.close();
+  document.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); if (e.key === 'Escape') window.close(); });
+  window.chooser.list().then((r) => { items = r.items; current = r.current; sel = r.current; render(); });
+</script>
+</body>
+</html>

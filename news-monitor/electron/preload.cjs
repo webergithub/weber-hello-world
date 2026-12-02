@@ -6,4 +6,10 @@ contextBridge.exposeInMainWorld('desktop', {
   setOpenAtLogin: (v) => ipcRenderer.invoke('desktop:set-open-at-login', v),
   openDataDir: () => ipcRenderer.invoke('desktop:open-data-dir'),
   revealLog: () => ipcRenderer.invoke('desktop:reveal-log'),
+  dataDirs: () => ipcRenderer.invoke('desktop:data-dirs'),
+  pickDir: () => ipcRenderer.invoke('desktop:pick-dir'),
+  planDataDir: (dir, mode) => ipcRenderer.invoke('desktop:plan-data-dir', { dir, mode }),
+  switchDataDir: (dir, mode, restart = true) => ipcRenderer.invoke('desktop:switch-data-dir', { dir, mode, restart }),
+  forgetDataDir: (dir) => ipcRenderer.invoke('desktop:forget-data-dir', dir),
+  setAskDataDir: (v) => ipcRenderer.invoke('desktop:set-ask-data-dir', v),
 });
