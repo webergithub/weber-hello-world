@@ -6,7 +6,7 @@ import express from 'express';
 import { all, get, run, now, tx, parseJson } from './db.js';
 import { APP_ROOT, DATA_DIR, LOG_FILE } from './paths.js';
 import { addClient, emit } from './events.js';
-import { log, readLog, clearLog } from './log.js';
+import { log, logError, logFile, readLog, clearLog } from './log.js';
 import { getSettings, saveSettings, publicSettings, setSecret } from './settings.js';
 import { aiStatus, runTask, models } from './ai.js';
 import { enqueue, pauseRun, resumeRun, cancelRun, listRuns, getRun, runFeed, recoverRuns } from './jobs.js';
@@ -22,7 +22,7 @@ app.use(express.json({ limit: '2mb' }));
 const wrap = (fn) => async (req, res) => {
   try { const out = await fn(req, res); if (out !== undefined) res.json(out); } catch (e) {
     if (e.code === 'MODEL_NOT_READY') return res.status(409).json({ error: e.message, code: 'MODEL_NOT_READY' });
-    log('error', 'api', `${req.method} ${req.path}: ${e.message}`);
+    if ((e.status || 500) >= 500) logError('api', e, `${req.method} ${req.path}`); else log('warn', 'api', `${req.method} ${req.path}: ${e.message}`);
     res.status(e.status || 500).json({ error: e.message });
   }
 };
@@ -38,6 +38,7 @@ app.get('/api/state', wrap(() => ({
   schedule: { next: nextRunAt(), sources: scheduledSources().length },
   unread: get('SELECT COUNT(*) n FROM notifications WHERE read = 0').n,
   dataDir: DATA_DIR,
+  logFile: logFile(),
 })));
 app.get('/api/events', (req, res) => addClient(res));
 
@@ -206,6 +207,12 @@ app.post('/api/notifications/read', wrap((req) => {
 app.post('/api/notifications/delete', wrap((req) => { tx(() => { for (const i of req.body.ids || []) run('DELETE FROM notifications WHERE id = ?', i); }); emit('notifications.changed', {}); return { ok: true }; }));
 
 // ---------------------------------------------------------------- log
+// errors raised in the UI (renderer) land in the same single log
+app.post('/api/log/client', wrap((req) => {
+  const b = req.body || {};
+  log(b.level === 'warn' ? 'warn' : 'error', 'ui', String(b.message || '界面错误').slice(0, 2000), { stack: String(b.stack || '').slice(0, 8000), view: b.view, url: b.url });
+  return { ok: true };
+}));
 app.get('/api/log', wrap((req) => readLog({ level: req.query.level, q: req.query.q, topicId: req.query.topicId })));
 app.delete('/api/log', wrap(() => { clearLog(); log('info', 'log', '日志已清空'); return { ok: true }; }));
 app.get('/api/log/export', (req, res) => {
@@ -259,8 +266,8 @@ app.get('/api/docs/:name', (req, res) => {
   res.type('text/markdown').send(fs.readFileSync(path.join(APP_ROOT, f), 'utf8'));
 });
 app.post('/api/reveal', wrap((req) => {
-  const p = path.resolve(DATA_DIR, String(req.body.path || ''));
-  if (!p.startsWith(DATA_DIR)) throw bad('路径无效');
+  const p = req.body.path === '@log' ? logFile().file : path.resolve(DATA_DIR, String(req.body.path || ''));
+  if (req.body.path !== '@log' && !p.startsWith(DATA_DIR)) throw bad('路径无效');
   const dir = fs.existsSync(p) && fs.statSync(p).isFile() ? path.dirname(p) : p;
   const cmd = process.platform === 'win32' ? ['explorer', [`/select,${p}`]] : process.platform === 'darwin' ? ['open', ['-R', p]] : ['xdg-open', [dir]];
   try { spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); } catch { /* no desktop */ }
@@ -274,7 +281,25 @@ app.use(express.static(dist));
 app.get(/^\/(?!api|data).*/, (req, res) => (fs.existsSync(path.join(dist, 'index.html')) ? res.sendFile(path.join(dist, 'index.html')) : res.status(503).send('前端未构建：请先运行 npm run build（开发模式用 npm run dev）')));
 
 // ---------------------------------------------------------------- start
+/** Desktop: run inside Electron's main process. Resolves with the listening server; never exits the process. */
+function catchProcessErrors() {
+  process.on('uncaughtException', (e) => logError('process', e, '未捕获的异常'));
+  process.on('unhandledRejection', (e) => logError('process', e, '未处理的 Promise 拒绝'));
+}
+
+export function startEmbedded(port) {
+  catchProcessErrors();
+  recoverRuns();
+  startScheduler();
+  return new Promise((resolve, reject) => {
+    const server = app.listen(port, '127.0.0.1', () => { log('info', 'app', `业界动态监测 v${pkg.version}（桌面版）已启动：http://127.0.0.1:${port}（数据目录 ${DATA_DIR}，日志 ${logFile().file}）`); resolve(server); });
+    server.on('error', reject);
+  });
+}
+export const shutdown = () => closeBrowser();
+
 export function start(port = Number(process.env.PORT || 5320)) {
+  catchProcessErrors();
   recoverRuns();
   startScheduler();
   const server = app.listen(port, '127.0.0.1', () => {

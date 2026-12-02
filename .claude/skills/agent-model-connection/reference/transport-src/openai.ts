@@ -25,7 +25,8 @@ function body(opts: ClientOptions, input: ChatInput) {
   ]
   return {
     model: opts.model, stream: true, messages,
-    max_tokens: input.maxTokens ?? opts.maxTokens ?? 4096,
+    // 没有设置时不发 max_tokens：由服务商按模型上限决定（新版 OpenAI 推理模型不接受 max_tokens）
+    ...(input.maxTokens ?? opts.maxTokens) ? { max_tokens: input.maxTokens ?? opts.maxTokens } : {},
     stream_options: { include_usage: true },
     ...effort === 'off' ? {} : { reasoning_effort: effort === 'max' ? 'high' : effort },
     ...input.temperature === undefined ? {} : { temperature: input.temperature },

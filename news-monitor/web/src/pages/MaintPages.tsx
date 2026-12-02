@@ -114,7 +114,7 @@ export function LogsPage({ topicId }: { topicId?: number }) {
   const topicName = (id?: number) => topics.find((t) => t.id === id)?.name;
   return (
     <div className="page fill">
-      <div className="page-head"><h1>运行日志</h1><span className="sub">整个应用只有一个日志文件，记录全部操作</span></div>
+      <div className="page-head"><h1>运行日志</h1><span className="sub" title={state?.logFile?.fallbackFrom ? `应用目录不可写（${state.logFile.fallbackFrom}），已改写到数据目录` : ''}>{state?.logFile?.file}</span></div>
       <div className="dt-toolbar">
         <div className="seg">{[['', '全部'], ['info', '信息+'], ['warn', '警告+'], ['error', '错误']].map(([k, l]) => <button key={k} className={level === k ? 'on' : ''} onClick={() => setLevel(k)}>{l}</button>)}</div>
         <span className="muted small">错误 {counts.error || 0} · 警告 {counts.warn || 0} · 信息 {counts.info || 0}</span>
@@ -122,7 +122,7 @@ export function LogsPage({ topicId }: { topicId?: number }) {
         <select className="input sm" value={scope} onChange={(e) => setScope(e.target.value ? Number(e.target.value) : '')}><option value="">所有主题</option>{topics.map((t) => <option key={t.id} value={t.id}>仅：{t.name}</option>)}</select>
         <label className="check small"><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />自动滚动</label>
         <span className="grow" />
-        <button className="btn sm" onClick={() => POST('/api/reveal', { path: 'app.log' })} title={state?.dataDir}>📂 打开日志位置</button>
+        <button className="btn sm" onClick={() => (window.desktop ? window.desktop.revealLog() : POST('/api/reveal', { path: '@log' }))} title={state?.logFile?.file}>📂 打开日志位置</button>
         <a className="btn sm" href={`/api/log/export?filtered=1&${qs}`}>导出筛选结果</a>
         <a className="btn sm" href="/api/log/export">导出全部</a>
         <button className="btn sm danger" onClick={async () => { if (await confirm('清空日志文件？', { danger: true })) { await api('DELETE', '/api/log'); load(); } }}>清空</button>

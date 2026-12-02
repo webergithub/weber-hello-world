@@ -108,7 +108,7 @@ export async function baselineSource(src, ctx) {
       const { url, depth } = queue.shift();
       ctx.progress({ stage: '下载页面', current: url, pages: stats.pages, docs: stats.docs });
       let r;
-      try { r = await fetcher.get(url); } catch (e) { if (ctx.signal?.aborted) throw e; stats.errors++; ctx.feed('error', `下载失败：${e.message}`, url); continue; }
+      try { r = await fetcher.get(url); } catch (e) { if (ctx.signal?.aborted) throw e; stats.errors++; ctx.feed('error', `下载失败：${e.message}`, url, e); continue; }
       if (r.blocked) { stats.skipped++; ctx.feed('info', 'robots.txt 不允许，已跳过', url); continue; }
       if (!r.ok) { stats.errors++; ctx.feed('warn', `HTTP ${r.status}`, url); if (depth === 0) throw new Error(`入口页面无法访问（HTTP ${r.status}）`); continue; }
       if (r.buffer) { if (isDocUrl(url) || /pdf|word|officedocument|powerpoint|excel/.test(r.contentType)) docs.set(url, ''); continue; }
@@ -144,7 +144,7 @@ export async function baselineSource(src, ctx) {
           insertItem(src, { url, kind: 'doc', title: docTitle(url, linkText), text: d.text, summary: extractiveSummary('', d.text), summaryEngine: 'extract', matched: matchTerms(d.text + linkText, terms), contentType: d.contentType, size: d.size, filePath: d.file, isBaseline: true }, ctx);
           stats.docs++; n++; ctx.feed('ok', `文档：${docTitle(url, linkText)}（${(d.size / 1024).toFixed(0)} KB）`, url);
         }
-      } catch (e) { if (ctx.signal?.aborted) throw e; stats.errors++; ctx.feed('error', `文档下载失败：${e.message}`, url); }
+      } catch (e) { if (ctx.signal?.aborted) throw e; stats.errors++; ctx.feed('error', `文档下载失败：${e.message}`, url, e); }
     }
   }
 
@@ -237,7 +237,7 @@ export async function checkSource(src, ctx) {
       stats.checked++;
     } catch (e) {
       if (ctx.signal?.aborted) throw e;
-      stats.errors++; ctx.feed('error', e.message, w.url); log('warn', 'check', `${src.name} 检查 ${w.url} 失败：${e.message}`, lctx);
+      stats.errors++; ctx.feed('error', e.message, w.url, e);
     }
   }
 
@@ -272,7 +272,7 @@ export async function checkSource(src, ctx) {
       await finishUpdate(src, id, url, cfg, ctx);
       fresh.push({ id, title: item.title, matched: item.matched });
       stats.newItems++; ctx.feed('new', `新${item.kind === 'doc' ? '文档' : '内容'}：${item.title}`, url);
-    } catch (e) { if (ctx.signal?.aborted) throw e; stats.errors++; ctx.feed('error', e.message, url); }
+    } catch (e) { if (ctx.signal?.aborted) throw e; stats.errors++; ctx.feed('error', e.message, url, e); }
   }
 
   const topic = get('SELECT name FROM topics WHERE id = ?', src.topic_id);

@@ -830,7 +830,7 @@ function body$1(opts, input) {
 		model: opts.model,
 		stream: true,
 		messages,
-		max_tokens: input.maxTokens ?? opts.maxTokens ?? 4096,
+		...input.maxTokens ?? opts.maxTokens ? { max_tokens: input.maxTokens ?? opts.maxTokens } : {},
 		stream_options: { include_usage: true },
 		...effort === "off" ? {} : { reasoning_effort: effort === "max" ? "high" : effort },
 		...input.temperature === void 0 ? {} : { temperature: input.temperature }
@@ -941,6 +941,7 @@ const DEFAULT_BASE_URL = "";
 const DEFAULT_MODELS = [];
 function body(opts, input) {
 	const effort = opts.reasoningEffort ?? "off";
+	const official = /(^|\.)anthropic\.com$/u.test(new URL(opts.baseURL).host);
 	const messages = [];
 	for (const m of input.messages) {
 		const previous = messages.at(-1);
@@ -960,9 +961,14 @@ function body(opts, input) {
 		model: opts.model,
 		stream: true,
 		messages,
-		max_tokens: input.maxTokens ?? opts.maxTokens ?? 4096,
-		thinking: { type: effort === "off" ? "disabled" : "enabled" },
-		...effort === "off" ? {} : { output_config: { effort } },
+		max_tokens: input.maxTokens ?? opts.maxTokens ?? (official ? 32e3 : 8192),
+		...official ? effort === "off" ? {} : {
+			thinking: { type: "adaptive" },
+			output_config: { effort }
+		} : {
+			thinking: { type: effort === "off" ? "disabled" : "enabled" },
+			...effort === "off" ? {} : { output_config: { effort } }
+		},
 		...input.system ? { system: input.system } : {},
 		...input.temperature === void 0 ? {} : { temperature: input.temperature }
 	};

@@ -63,7 +63,7 @@ class TaskGateway {
   async require(task, input, opts = {}) {
     const e = this.engine();
     if (!e.ok) throw new Error(`${this.label(task)}需要大模型：${e.reason}`);
-    const r = await this.run(task, input, { timeoutMs: 120000, ...opts });
+    const r = await this.run(task, input, opts);
     if (!r.ok) throw new Error(`${this.label(task)}失败：${r.error}`);
     const text = String(r.text || '').trim();
     if (!text) throw new Error(`${this.label(task)}：大模型没有返回内容`);

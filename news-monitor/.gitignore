@@ -3,3 +3,4 @@ data/
 web/dist/
 *.log
 release/
+NewsMonitor.log

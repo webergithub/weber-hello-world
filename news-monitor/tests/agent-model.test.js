@@ -112,7 +112,7 @@ test('abort stops an in-flight request immediately', async () => {
 });
 
 test('v0.2 settings migrate into ai = { allowNetwork, llm, features } and old DeepSeek defaults without a key are dropped', () => {
-  const run = (dir) => execFileSync(process.execPath, ['--input-type=module', '-e', `import('${path.resolve('server/ai.js').replace(/\\/g, '/')}').then(async () => { const s = await import('${path.resolve('server/settings.js').replace(/\\/g, '/')}'); console.log(JSON.stringify(s.getSettings().ai)); })`], { env: { ...process.env, NM_DATA_DIR: dir, NM_AI_MOCK: '' } }).toString().trim().split('\n').pop();
+  const run = (dir) => execFileSync(process.execPath, ['--input-type=module', '-e', `import('${path.resolve('server/ai.js').replace(/\\/g, '/')}').then(async () => { const s = await import('${path.resolve('server/settings.js').replace(/\\/g, '/')}'); console.log(JSON.stringify(s.getSettings().ai)); })`], { env: { ...process.env, NM_DATA_DIR: dir, NM_AI_MOCK: '', NM_LOG_FILE: path.join(dir, 'NewsMonitor.log') } }).toString().trim().split('\n').pop();
   // v0.2: profile + key encrypted with the data-dir master key
   const d1 = fs.mkdtempSync(path.join(os.tmpdir(), 'am-mig-'));
   const mk = crypto.randomBytes(32); fs.writeFileSync(path.join(d1, '.mc-master.key'), mk.toString('hex'));
@@ -126,4 +126,75 @@ test('v0.2 settings migrate into ai = { allowNetwork, llm, features } and old De
   const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'am-mig-'));
   const b = JSON.parse(run(d2));
   assert.equal(b.llm.baseURL, undefined); assert.equal(b.allowNetwork, false);
+});
+
+// ---------------------------------------------------------------- every preset, with its real address
+// conn.fetchImpl captures the request (no network): URL, headers and body must be what each real service expects.
+const sseOpenAIBody = () => `data: ${JSON.stringify({ choices: [{ delta: { content: 'OK' } }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 1 } })}\n\ndata: [DONE]\n\n`;
+const sseMessagesBody = () => [
+  ['message_start', { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: null, usage: { input_tokens: 3, output_tokens: 0 } } }],
+  ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
+  ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'OK' } }],
+  ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+  ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } }],
+  ['message_stop', { type: 'message_stop' }],
+].map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('');
+
+const EXPECTED_URL = {
+  anthropic: 'https://api.anthropic.com/v1/messages',
+  deepseek: 'https://api.deepseek.com/anthropic/v1/messages',
+  qwen: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+  zhipu: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+  kimi: 'https://api.moonshot.cn/v1/chat/completions',
+  doubao: 'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
+  siliconflow: 'https://api.siliconflow.cn/v1/chat/completions',
+  openai: 'https://api.openai.com/v1/chat/completions',
+  ollama: 'http://localhost:11434/v1/chat/completions',
+};
+
+for (const preset of am.PROVIDERS.filter((p) => p.baseURL)) {
+  test(`preset ${preset.id}: connection test + task call reach ${EXPECTED_URL[preset.id] || preset.baseURL}`, async () => {
+    const local = am.isLocal(preset.baseURL);
+    const { svc, conn } = setup({ provider: preset.id, protocol: preset.protocol, baseURL: preset.baseURL, model: preset.models[0] || 'claude-opus-5-5', ...(local ? {} : { apiKey: 'k-real' }) }, { allowNetwork: true });
+    const seen = [];
+    conn.fetchImpl = async (url, init) => {
+      seen.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      return new Response(preset.protocol === 'messages' ? sseMessagesBody() : sseOpenAIBody(), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    const t = await svc.test({});
+    assert.equal(t.ok, true, JSON.stringify(t));
+    const r = await svc.require('ping');
+    assert.equal(r.text, 'OK');
+    for (const s of seen) {
+      assert.equal(s.url, EXPECTED_URL[preset.id]);
+      assert.equal(s.body.model, preset.models[0] || 'claude-opus-5-5');
+      assert.equal(s.body.stream, true);
+      if (preset.protocol === 'openai') {
+        assert.ok(!('max_tokens' in s.body), 'no artificial output cap on OpenAI-compatible services');
+        assert.equal(s.headers.authorization, local ? undefined : 'Bearer k-real');
+      } else if (preset.id === 'anthropic') {
+        assert.ok(!('thinking' in s.body), 'Claude: no thinking:disabled (rejected by current models)');
+        assert.equal(s.headers['x-api-key'], 'k-real'); assert.equal(s.headers.authorization, undefined);
+        assert.equal(s.headers['anthropic-version'], '2023-06-01');
+      } else {
+        assert.deepEqual(s.body.thinking, { type: 'disabled' });
+        assert.equal(s.headers['x-api-key'], 'k-real'); assert.equal(s.headers.authorization, 'Bearer k-real');
+      }
+    }
+    if (preset.protocol === 'messages') {
+      assert.equal(seen[0].body.max_tokens, 1024, 'connection test leaves room for reasoning models');
+      assert.equal(seen.at(-1).body.max_tokens, preset.id === 'anthropic' ? 32000 : 8192);
+    }
+  });
+}
+
+test('Claude with reasoning on: adaptive thinking + effort; no whole-request timeout by default', async () => {
+  const { conn } = setup({ provider: 'anthropic', protocol: 'messages', baseURL: 'https://api.anthropic.com', model: 'claude-opus-5-5', reasoningEffort: 'high', apiKey: 'k' }, { allowNetwork: true });
+  let body; conn.fetchImpl = async (u, init) => { body = JSON.parse(init.body); return new Response(sseMessagesBody(), { status: 200, headers: { 'content-type': 'text/event-stream' } }); };
+  assert.equal((await conn.chat({ user: 'x' })).ok, true);
+  assert.deepEqual(body.thinking, { type: 'adaptive' }); assert.deepEqual(body.output_config, { effort: 'high' });
+  assert.equal(am.DEFAULTS.timeoutSec, 0); assert.equal(am.DEFAULTS.maxTokens, 0);
+  // a slow (2.5 s) but healthy stream completes: no whole-request cut-off
+  conn.fetchImpl = async () => new Response(new ReadableStream({ async start(c) { await new Promise((r) => setTimeout(r, 2500)); c.enqueue(new TextEncoder().encode(sseMessagesBody())); c.close(); } }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  assert.equal((await conn.chat({ user: 'x' })).ok, true);
 });

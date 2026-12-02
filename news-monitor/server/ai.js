@@ -71,18 +71,25 @@ const TASKS = {
 const LABELS = { expandTerms: '跟踪词解析', proposeSources: '监测范围生成', summarize: '新内容摘要', summarizeSource: '来源基线小结' };
 const DESCS = { expandTerms: '新建主题 / 跟踪词页的“AI 解析补全”', proposeSources: '监测范围页的“AI 生成/补充”', summarize: '每日检查发现的新内容', summarizeSource: '建立基线后为每个来源生成小结' };
 
-const amLog = { info: (m) => log('info', 'model', m), warn: (m) => log('warn', 'model', m) };
+// model failures are errors in the single log (with the provider's reason), other notices warnings
+const amLog = { info: (m) => log('info', 'model', m), warn: (m) => log(/失败/.test(m) ? 'error' : 'warn', 'model', m) };
 const getConfig = () => getSettings().ai || {};
 const saveConfig = (next) => setSection('ai', next);
 
 export const connection = new am.ModelConnection({ getConfig, log: amLog, userAgent: `NewsMonitor/${VERSION}`, text: { name: '大模型', where: '工具 → 模型连接', network: '允许连接大模型' } });
-// keys are sealed as "safe:" with AES-256-GCM; the desktop app passes a master key protected by Windows DPAPI (safeStorage)
-connection.box = createAesBox({ masterKey: process.env.MC_MASTER_KEY, keyFile: path.join(DATA_DIR, '.mc-master.key') });
+// Desktop (service runs inside Electron's main process): exactly as in the PPT agent — keys sealed with safeStorage
+// (Windows DPAPI) and requests through net.fetch (system proxy + Windows certificate store).
+// Browser / portable mode: AES-256-GCM box with an owner-only key file.
+const desktop = globalThis.__nmDesktop || null;
+const aesBox = createAesBox({ masterKey: (desktop && desktop.masterKey) || process.env.MC_MASTER_KEY, keyFile: path.join(DATA_DIR, '.mc-master.key') });
+const osBox = desktop && desktop.box && desktop.box.isEncryptionAvailable() ? desktop.box : null;
+connection.box = osBox || aesBox;
+if (desktop && desktop.fetch) connection.fetchImpl = desktop.fetch;
 
 export const gateway = new am.TaskGateway({
   connection, log: amLog, fake: () => process.env.NM_AI_MOCK === '1',
   fakeRun: (task, input) => { const r = TASKS[task].mock(input); return typeof r === 'string' ? r : JSON.stringify(r); },
-}).register(Object.fromEntries(Object.entries(TASKS).map(([k, t]) => [k, { label: LABELS[k], system: t.system, user: t.user, maxTokens: t.maxTokens || 4096 }])));
+}).register(Object.fromEntries(Object.entries(TASKS).map(([k, t]) => [k, { label: LABELS[k], system: t.system, user: t.user }])));
 
 export const models = createModelService({ connection, gateway, getConfig, saveConfig, log: amLog, tasks: Object.fromEntries(Object.keys(TASKS).map((k) => [k, { label: LABELS[k], description: DESCS[k] }])) });
 models.onCall((entry) => emit('model.call', entry));
@@ -90,7 +97,17 @@ models.onCall((entry) => emit('model.call', entry));
 // ---------------- one-time migration of v0.1 / v0.2 settings into ai = { allowNetwork, llm, features } ----------------
 function migrate() {
   const cur = getConfig();
-  if (cur.llm) return;
+  if (cur.llm) {
+    // v0.3.0 desktop sealed keys with the AES box; now the OS keychain is used → re-seal once
+    const enc = cur.llm.apiKeyEnc || '';
+    if (osBox && enc && !am.unseal(osBox, enc)) {
+      const plain = am.unseal(aesBox, enc);
+      if (plain) { setSection('ai', { ...cur, llm: { ...cur.llm, apiKeyEnc: am.seal(osBox, plain) } }); log('info', 'model', 'API Key 已改为由系统钥匙串加密保存'); }
+    }
+    // limits written by v0.3.0 (timeout / max tokens) are no longer applied
+    if (cur.llm.timeoutSec || cur.llm.maxTokens) { const { timeoutSec, maxTokens, ...llm } = getConfig().llm; setSection('ai', { ...getConfig(), llm }); }
+    return;
+  }
   const isLocal = (u) => am.isLocal(u || '');
   const mapProvider = (id) => (['anthropic', 'deepseek', 'qwen', 'zhipu', 'kimi', 'doubao', 'openai', 'ollama'].includes(id) ? id : 'custom');
   let llm = {}; let allowNetwork = false; let features = {}; let from = '';
@@ -102,12 +119,12 @@ function migrate() {
       const p = (c.profiles || []).find((x) => x.id === c.defaultProfile) || (c.profiles || [])[0];
       const key = p ? v02Secret(mcSecrets, p.id) : '';
       if (p && p.protocol !== 'command' && (key || isLocal(p.baseUrl))) {
-        llm = { provider: mapProvider(p.provider), protocol: p.protocol === 'anthropic' ? 'messages' : 'openai', baseURL: p.baseUrl, model: p.model, timeoutSec: Math.max(Number(p.timeoutSec) || 300, 60), apiKeyEnc: key ? connection.seal(key) : '' };
+        llm = { provider: mapProvider(p.provider), protocol: p.protocol === 'anthropic' ? 'messages' : 'openai', baseURL: p.baseUrl, model: p.model, apiKeyEnc: key ? connection.seal(key) : '' };
         allowNetwork = !!c.networkAllowed; from = 'v0.2 模型连接';
       }
     } catch (e) { log('warn', 'model', `读取旧版模型连接失败：${e.message}`); }
   } else if (getSecret('aiKey') && cur.baseUrl) {
-    llm = { provider: mapProvider(cur.provider), protocol: cur.protocol === 'anthropic' ? 'messages' : 'openai', baseURL: cur.baseUrl, model: cur.model, timeoutSec: Math.max(Number(cur.timeoutSec) || 300, 60), apiKeyEnc: connection.seal(getSecret('aiKey')) };
+    llm = { provider: mapProvider(cur.provider), protocol: cur.protocol === 'anthropic' ? 'messages' : 'openai', baseURL: cur.baseUrl, model: cur.model, apiKeyEnc: connection.seal(getSecret('aiKey')) };
     allowNetwork = !!cur.enabled; from = 'v0.1 AI 设置';
   }
   // old defaults (a DeepSeek address without any saved key) are dropped: no vendor is preselected

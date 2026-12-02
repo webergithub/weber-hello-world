@@ -34,9 +34,10 @@ DeepSeek 只是服务商预设之一，和通义千问、Ollama 等并列，只�
    保留 `LICENSE-deepseek-harness.txt`（MIT 要求保留版权声明）。项目 `package.json` 是 `"type": "module"` 时，在复制到的目录里放 `{ "type": "commonjs" }`（脚本会自动放）。
 2. 配置结构（宿主保存，默认全空、默认不联网）：
    ```js
-   ai: { allowNetwork: false, llm: { provider: '', protocol: '', baseURL: '', model: '', apiKeyEnc: '', reasoningEffort: 'off', maxTokens: 4096, timeoutSec: 300 }, features: {} }
+   ai: { allowNetwork: false, llm: { provider: '', protocol: '', baseURL: '', model: '', apiKeyEnc: '', reasoningEffort: 'off' }, features: {} }
    ```
    `features` 是宿主扩展的按功能开关（`{ 任务名: false }` 表示该功能不用大模型）。
+   不要给用户加“超时 / 最大 tokens”之类的设置项：默认不限制（`maxTokens` / `timeoutSec` 为 0）——OpenAI 兼容接口不发 `max_tokens`，由服务商按模型上限决定；Messages 协议必须带 `max_tokens`，未设置时 Anthropic 官方 32000、其他兼容接口 8192；请求没有整次超时，卡住由空闲看门狗（5 分钟无数据）结束，用户可随时“中止”。
 3. 主进程创建连接与网关：
    ```js
    const am = require('./agent-model');
@@ -62,7 +63,7 @@ DeepSeek 只是服务商预设之一，和通义千问、Ollama 等并列，只�
 - **两种协议**：`openai`（Chat Completions 兼容，Bearer）与 `messages`（Anthropic Messages 兼容；非 anthropic.com 同时带 `x-api-key` 与 Bearer）；没选时按地址推断。本机地址（localhost / 127.0.0.1）可不填 Key。
 - **默认不联网**：`allowNetwork` 为假时任何请求都不发（`chat` 返回 `NOT_CONFIGURED` / `NOT_ALLOWED`）；开关文案用宿主的说法（如“允许连接内网大模型”）。“🔌 测试”随时可点：未允许联网时确认“只为这次测试连接一次”（`test({ ..., once: true })`），不改开关。
 - **Key 安全**：只存 `apiKeyEnc`（`safe:` / `b64:`），不写日志、不发界面、不进配置文件明文；代码里不得内置任何 Key。没有 safeStorage 的进程用 `node-host/aes-box.cjs`，不要停在 `b64:`。
-- **超时 / 重试 / 中止**：每次调用有整次超时（`timeoutSec`）与空闲看门狗；限流 / 服务繁忙按策略自动重试；用户中止立即生效。
+- **超时 / 重试 / 中止**：不设整次超时（`timeoutSec` 默认 0），由空闲看门狗兜底；限流 / 服务繁忙按策略自动重试；用户中止立即生效。
 - **测试**：用 `fake`（环境变量开启的测试替身）跑界面与流程测试，用本地 http 模拟接口跑协议测试（见模板）；两种协议都要测，未允许联网时必须断言“没有发出请求”。
 - **界面**：失败提示带服务商错误码的中文说明与建议（Key 无效、额度不足、模型名不对、网络 / 代理不通）；测试结果显示接口地址与协议、Key、模型、联网、模型回复与耗时；不在界面堆说明文字（放帮助）。
 - **一个应用只有一个连接配置**：所有大模型功能共用同一个 `ModelConnection` / `TaskGateway`，不要每个功能各配一套。按功能只做“用 / 不用大模型”的开关。
@@ -71,9 +72,12 @@ DeepSeek 只是服务商预设之一，和通义千问、Ollama 等并列，只�
 
 `transport.cjs` 由 DeepSeek Harness 的 `llm-deepseek`（原样拷贝的 upstream）+ 适配层（`transport-src/`）用 rolldown 打包而成。需要改动协议细节时修改适配层源码并重新打包（参考 PPT智能体 仓库 `scripts/build-dsh-llm.mjs` 与 `vendor/dsh-llm/SOURCE.md`），然后跑单元测试。不要修改上游原样拷贝的文件。
 
-## 4. 宿主扩展：Node 后台服务 / Web 应用 / Electron 子进程
+## 4. 宿主扩展：Node 后台服务 / Web 应用
 
-当大模型调用发生在 Node 服务里（Express、Electron 用 `ELECTRON_RUN_AS_NODE` 启动的子进程），没有 `safeStorage`、也没有 IPC，用 `reference/node-host/`：
+**Electron 应用里，把后台服务直接放在主进程中运行**（不要用 `ELECTRON_RUN_AS_NODE` 子进程）：这样 `conn.box = safeStorage`、`conn.fetchImpl = net.fetch` 与 PPT智能体完全一致——`net.fetch` 走系统代理、信任 Windows 证书库（公司网络常用的 HTTPS 拦截证书），子进程里的 Node fetch 做不到，常见的“公司电脑连不上大模型”就是这个原因。
+注意：`net.fetch` 返回的 `response.url` 可能为空，宿主自己的抓取代码要用 `response.url || 请求地址`。
+
+纯 Node 服务（没有 Electron）里，没有 `safeStorage`、也没有 IPC，用 `reference/node-host/`：
 
 ```js
 const am = require('./agent-model');
@@ -93,22 +97,24 @@ await svc.require('summarize', input, { signal }); // 必须用：未配置 / �
 const r = await svc.run('summarize', input);       // 可选增强：r.ok 为假时走离线逻辑
 ```
 
-主进程侧（Electron）生成主密钥：
-```js
-const f = path.join(app.getPath('userData'), 'master.key.enc');
-const mk = fs.existsSync(f) ? safeStorage.decryptString(fs.readFileSync(f)) : (() => { const k = crypto.randomBytes(32).toString('hex'); fs.writeFileSync(f, safeStorage.encryptString(k)); return k; })();
-spawn(process.execPath, [serverEntry], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', MC_MASTER_KEY: mk } });
-```
-子进程拿不到 `net.fetch`：需要公司代理时让 Node 读环境变量（启动时设 `NODE_USE_ENV_PROXY=1`，由用户设置 `HTTPS_PROXY`）。
+Electron 主进程里运行同一个服务时，在加载服务前注入：`conn.box = safeStorage; conn.fetchImpl = (u, o) => net.fetch(u, o);`（业界动态监测通过 `globalThis.__nmDesktop` 传入）。
+纯 Node 服务需要公司代理时，启动时设 `NODE_USE_ENV_PROXY=1`，由用户设置 `HTTPS_PROXY`。
 
-界面：`ModelSettings` 放在“🔌 模型连接”页（或设置页的“大模型”分组）上，下面加宿主行：超时 / 最大输出、“功能使用”（每个任务一个“使用大模型”开关 + 状态）、“调用记录”（时间、功能、模型、结果、耗时、Tokens、错误 / 回复预览，用宿主的统一表格）。所有“AI 未配置”提示的“去设置”都跳到这一页。
+界面：`ModelSettings` 放在“🔌 模型连接”页（或设置页的“大模型”分组）上，下面加宿主行：“功能使用”（每个任务一个“使用大模型”开关 + 状态）、“调用记录”（时间、功能、模型、结果、耗时、Tokens、错误 / 回复预览，用宿主的统一表格）。所有“AI 未配置”提示的“去设置”都跳到这一页。
 
 ## 5. 参考接入
 
 - **PPT智能体 v3.20**：Electron 主进程直接用核心模块 + IPC（第 1 节）。
-- **业界动态监测 v0.3**（仓库 `news-monitor/`）：Electron 外壳 + 子进程 Express 服务，用宿主扩展（第 4 节）；`server/ai.js` 注册 4 个任务并把旧版配置一次性迁移成 `ai = { allowNetwork, llm, features }`；`web/src/pages/ModelPage.tsx` 是页面示例；`tests/skill-sync.test.js` 保证应用里的模块与本技能逐字一致。
+- **业界动态监测 v0.3.1**（仓库 `news-monitor/`）：Electron 主进程内运行 Express 服务（`safeStorage` + `net.fetch`），用宿主扩展（第 4 节）；`server/ai.js` 注册 4 个任务并把旧版配置一次性迁移成 `ai = { allowNetwork, llm, features }`；`web/src/pages/ModelPage.tsx` 是页面示例；`tests/skill-sync.test.js` 保证应用里的模块与本技能逐字一致。
 
 ## 6. 版本记录
+
+- **2026-12（连接修正）**：
+  - Anthropic 官方接口：推理“关闭”时不再发送 `thinking: {type: "disabled"}`（Claude Opus 5.5 / Sonnet 5.5 等当前模型会直接返回 400，导致连不上）；开启时用 `thinking: {type: "adaptive"}` + `output_config.effort`。其他 Messages 兼容接口（如 DeepSeek）保持原写法。
+  - “🔌 测试”的 `maxTokens: 16` 会让推理模型（DeepSeek-R1、Qwen3、Claude 自适应思考）只思考不回答而判为失败：改为 OpenAI 兼容不限、Messages 1024，测试超时 90 秒。
+  - 去掉默认限制：`maxTokens` / `timeoutSec` 默认 0（不限）；OpenAI 兼容不再默认发 `max_tokens: 4096`（新版 OpenAI 推理模型不接受该参数）；`gateway.require` 不再强加 120 秒超时。
+  - transport 的改动只在适配层（`src/openai.ts`、`src/client.ts` 对应段），`transport-src/` 已同步；上游原样代码未改。
+  - 测试：全部 9 个服务商预设按真实地址校验请求 URL / 头 / 请求体；真实调用 api.anthropic.com 验证到鉴权（错误 Key → “API Key 无效或没有权限”）。
 
 - **合并版（2026-12）**：以 PPT智能体 的实现为核心（原样保留 transport / connection / gateway / keys / ModelSettings）；并入业界动态监测的宿主扩展（`node-host/`：AES 加密盒、按功能开关、调用记录、REST 路由）与测试；`parseJson` 修正：回复是对象数组（`[{…},{…}]`）时原匹配会取到 `{…},{…}` 而解析失败，现在按第一个 `{` 或 `[` 取完整 JSON（原写法保留为回退）。业界动态监测早先自写的多连接 / 自有传输 / 厂商 SDK 方案已废弃，不再使用。
 - **PPT智能体 v3.20**：初版。

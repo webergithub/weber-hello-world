@@ -11,6 +11,7 @@ const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'nm-ui-sho
 fs.mkdirSync(outDir, { recursive: true });
 process.env.NM_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ui-'));
 process.env.NM_AI_MOCK = '1';
+process.env.NM_LOG_FILE = path.join(process.env.NM_DATA_DIR, 'NewsMonitor.log');
 
 let chromium;
 try { ({ chromium } = await import('playwright')); } catch { ({ chromium } = createRequire(import.meta.url)('playwright')); }

@@ -1,7 +1,7 @@
-// Desktop shell: runs the local service in a child process (Electron's own Node), shows it in a
-// window, and keeps it alive in the system tray so the daily check keeps running.
-const { app, BrowserWindow, Tray, Menu, nativeImage, dialog, shell, safeStorage, Notification, ipcMain } = require('electron');
-const { spawn } = require('node:child_process');
+// Desktop shell: runs the local service inside the main process, shows it in a window, and keeps it
+// alive in the system tray so the daily check keeps running.
+const { app, BrowserWindow, Tray, Menu, nativeImage, dialog, shell, safeStorage, Notification, ipcMain, net: electronNet } = require('electron');
+const { pathToFileURL } = require('node:url');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -18,12 +18,21 @@ if (process.platform === 'win32') app.setAppUserModelId('com.newsmonitor.desktop
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
-let win = null; let tray = null; let server = null; let port = 0; let quitting = false; let serverLog = '';
+let win = null; let tray = null; let server = null; let serverMod = null; let port = 0; let quitting = false;
 const userData = () => app.getPath('userData');
 const prefsFile = () => path.join(userData(), 'desktop.json');
 const prefs = () => { try { return JSON.parse(fs.readFileSync(prefsFile(), 'utf8')); } catch { return {}; } };
 const setPref = (k, v) => fs.writeFileSync(prefsFile(), JSON.stringify({ ...prefs(), [k]: v }, null, 2));
 const dataDir = () => prefs().dataDir || path.join(userData(), 'data');
+
+// ---------------------------------------------------------------- the one log file, next to the application
+// installed: beside NewsMonitor.exe; development: the app folder. The service (same process) writes the same file.
+const LOG = process.env.NM_LOG_FILE || (app.isPackaged ? path.join(path.dirname(app.getPath('exe')), 'NewsMonitor.log') : path.join(ROOT, 'NewsMonitor.log'));
+process.env.NM_LOG_FILE = LOG;
+function mainLog(level, message, err) {
+  const e = { time: new Date().toISOString(), level, module: 'desktop', message: err ? `${message}：${err.message || err}` : message, ...(err && err.stack ? { stack: err.stack } : {}) };
+  try { fs.mkdirSync(path.dirname(LOG), { recursive: true }); fs.appendFileSync(LOG, JSON.stringify(e) + '\n'); } catch { try { fs.mkdirSync(dataDir(), { recursive: true }); fs.appendFileSync(path.join(dataDir(), 'NewsMonitor.log'), JSON.stringify(e) + '\n'); } catch { /* nowhere to write */ } }
+}
 
 // ---------------------------------------------------------------- master key for model API keys (OS keychain / DPAPI)
 function masterKey() {
@@ -44,23 +53,14 @@ const freePort = (preferred) => new Promise((resolve) => {
 async function startServer() {
   port = await freePort(5320);
   fs.mkdirSync(dataDir(), { recursive: true });
-  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_USE_ENV_PROXY: '1', PORT: String(port), NM_DATA_DIR: dataDir(), NM_DESKTOP: '1' };
-  const mk = masterKey(); if (mk) env.MC_MASTER_KEY = mk;
-  server = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], { cwd: ROOT, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-  const keep = (d) => { serverLog = (serverLog + d).slice(-8000); };
-  server.stdout.on('data', keep); server.stderr.on('data', keep);
-  server.on('exit', (code) => {
-    server = null;
-    if (!quitting) {
-      dialog.showErrorBox(APP_NAME, `后台服务意外退出（代码 ${code}）。\n\n${serverLog.slice(-1500)}`);
-      app.quit();
-    }
-  });
-  for (let i = 0; i < 150; i++) {
-    if (await ping()) return;
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  throw new Error(`后台服务启动超时\n\n${serverLog.slice(-1500)}`);
+  process.env.NM_DATA_DIR = dataDir();
+  process.env.NM_DESKTOP = '1';
+  // the model connection runs exactly as in the PPT agent: keys sealed by safeStorage, requests through net.fetch
+  // (system proxy + Windows certificate store); the site crawler uses net.fetch as well
+  globalThis.__nmDesktop = { box: safeStorage, fetch: (u, o) => electronNet.fetch(u, o), masterKey: masterKey() };
+  const mod = await import(pathToFileURL(path.join(ROOT, 'server', 'index.js')).href);
+  serverMod = mod;
+  server = await mod.startEmbedded(port);
 }
 const ping = () => new Promise((resolve) => { const r = http.get({ host: '127.0.0.1', port, path: '/api/state', timeout: 1000 }, (res) => { res.resume(); resolve(res.statusCode === 200); }); r.on('error', () => resolve(false)); r.on('timeout', () => { r.destroy(); resolve(false); }); });
 const api = (method, p, body) => new Promise((resolve, reject) => {
@@ -73,8 +73,9 @@ const api = (method, p, body) => new Promise((resolve, reject) => {
 
 function stopServer() {
   if (!server) return;
-  const pid = server.pid;
-  try { if (process.platform === 'win32') spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }); else server.kill('SIGTERM'); } catch { /* already gone */ }
+  try { server.closeAllConnections?.(); server.close(); } catch { /* already closed */ }
+  server = null;
+  serverMod?.shutdown?.().catch(() => {});
 }
 
 // ---------------------------------------------------------------- desktop notifications for new items (when the window is hidden)
@@ -125,6 +126,8 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(origin)) { e.preventDefault(); shell.openExternal(url); } });
+  win.webContents.on('did-fail-load', (_e, code, desc, url) => { if (code !== -3) mainLog('error', `页面加载失败 ${url}：${desc}（${code}）`); });
+  win.on('unresponsive', () => mainLog('warn', '窗口无响应'));
   win.webContents.on('before-input-event', (e, input) => { if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools(); if (input.type === 'keyDown' && input.key === 'F5') win.reload(); });
   const saveBounds = () => { if (!win.isMaximized() && !win.isMinimized()) setPref('bounds', win.getBounds()); setPref('maximized', win.isMaximized()); };
   win.on('resize', saveBounds); win.on('move', saveBounds);
@@ -165,6 +168,7 @@ async function updateTray() {
     { type: 'separator' },
     { label: '立即检查全部', click: async () => { try { await api('POST', '/api/runs', { type: 'check' }); } catch (e) { dialog.showMessageBox({ type: 'info', title: APP_NAME, message: e.message }); } } },
     { label: '打开数据目录', click: () => shell.openPath(dataDir()) },
+    { label: '打开日志文件位置', click: () => shell.showItemInFolder(LOG) },
     { type: 'separator' },
     { label: '开机自动启动（在托盘中运行）', type: 'checkbox', checked: login, click: (m) => { app.setLoginItemSettings({ openAtLogin: m.checked, args: ['--hidden'] }); updateTray(); } },
     { label: '关闭窗口时', submenu: [
@@ -189,6 +193,7 @@ ipcMain.handle('desktop:info', () => ({ dataDir: dataDir(), version: app.getVers
 ipcMain.handle('desktop:set-close-action', (_e, v) => { setPref('closeAction', v === 'ask' ? undefined : v); updateTray(); });
 ipcMain.handle('desktop:set-open-at-login', (_e, v) => { app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] }); updateTray(); });
 ipcMain.handle('desktop:open-data-dir', () => shell.openPath(dataDir()));
+ipcMain.handle('desktop:reveal-log', () => shell.showItemInFolder(LOG));
 
 app.on('second-instance', showWindow);
 app.on('before-quit', () => { quitting = true; stopServer(); });
@@ -202,8 +207,14 @@ function stampShortcut() {
   try { shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'update' : 'create', { target: process.execPath, appUserModelId: 'com.newsmonitor.desktop', icon: process.execPath, iconIndex: 0 }); } catch { /* shortcut not writable */ }
 }
 
+process.on('uncaughtException', (e) => { console.error('[main] uncaught', e); mainLog('error', '主进程未捕获的异常', e); });
+process.on('unhandledRejection', (e) => { console.error('[main] unhandled', e); mainLog('error', '主进程未处理的 Promise 拒绝', e); });
+app.on('render-process-gone', (_e, _wc, d) => mainLog('error', `界面进程退出：${d.reason}（代码 ${d.exitCode}）`));
+app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') mainLog('error', `${d.type} 进程退出：${d.reason}（代码 ${d.exitCode}）`); });
+
 app.whenReady().then(async () => {
   stampShortcut();
-  try { await startServer(); } catch (e) { dialog.showErrorBox(APP_NAME, String(e.message || e)); quitting = true; stopServer(); app.exit(1); return; }
+  mainLog('info', `桌面版 v${app.getVersion()} 启动（日志 ${LOG}）`);
+  try { await startServer(); } catch (e) { mainLog('error', '后台服务启动失败', e); dialog.showErrorBox(APP_NAME, `${String(e.message || e)}\n\n详细信息见日志：${LOG}`); quitting = true; stopServer(); app.exit(1); return; }
   createWindow(); createTray(); listenEvents();
-}).catch((e) => { dialog.showErrorBox(APP_NAME, String(e)); app.exit(1); });
+}).catch((e) => { mainLog('error', '启动失败', e); dialog.showErrorBox(APP_NAME, `${String(e)}\n\n详细信息见日志：${LOG}`); app.exit(1); });

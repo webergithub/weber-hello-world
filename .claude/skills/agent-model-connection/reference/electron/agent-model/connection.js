@@ -7,7 +7,8 @@
 const transport = require('./transport.cjs');
 const { seal, unseal } = require('./keys');
 
-const DEFAULTS = { provider: '', protocol: '', baseURL: '', model: '', reasoningEffort: 'off', maxTokens: 4096, timeoutSec: 300 };
+// maxTokens / timeoutSec 为 0 = 不限制：输出上限由服务商按模型决定，请求不设整次超时（仍有空闲看门狗与“中止”）
+const DEFAULTS = { provider: '', protocol: '', baseURL: '', model: '', reasoningEffort: 'off', maxTokens: 0, timeoutSec: 0 };
 const PROTOCOLS = ['messages', 'openai'];
 const EFFORTS = ['off', 'low', 'high', 'max'];
 /** 协议：设置中选的；没选时按地址推断（含 anthropic → Messages，否则 OpenAI 兼容） */
@@ -67,7 +68,7 @@ class ModelConnection {
 
   options(override = {}) {
     const c = { ...this.cfg(), ...override };
-    return { baseURL: c.baseURL, protocol: protocolOf(c), apiKey: override.apiKey !== undefined ? override.apiKey : this.key(), model: c.model, fetch: this.fetchImpl || undefined, userAgent: this.userAgent, maxTokens: Number(c.maxTokens) || DEFAULTS.maxTokens, reasoningEffort: c.reasoningEffort };
+    return { baseURL: c.baseURL, protocol: protocolOf(c), apiKey: override.apiKey !== undefined ? override.apiKey : this.key(), model: c.model, fetch: this.fetchImpl || undefined, userAgent: this.userAgent, maxTokens: Number(c.maxTokens) || undefined, reasoningEffort: c.reasoningEffort };
   }
 
   /**
@@ -78,19 +79,19 @@ class ModelConnection {
     if (!force) { const s = this.status(); if (!s.ok) return { ok: false, error: s.reason, code: 'NOT_CONFIGURED', ms: 0 }; }
     else if (!this.allowed() && !once) return { ok: false, error: `${this.text.name}未允许联网`, code: 'NOT_ALLOWED', ms: 0 };
     const opts = this.options(override);
-    const limit = timeoutMs || Math.max(10, Number(this.cfg().timeoutSec) || DEFAULTS.timeoutSec) * 1000;
-    const sigs = [AbortSignal.timeout(limit)];
-    if (signal) sigs.push(signal);
+    const limit = timeoutMs || (Number(this.cfg().timeoutSec) > 0 ? Math.max(10, Number(this.cfg().timeoutSec)) * 1000 : 0);
+    const timer = limit ? AbortSignal.timeout(limit) : null;
+    const sigs = [...(timer ? [timer] : []), ...(signal ? [signal] : [])];
     const t0 = Date.now();
     this.log.info(`[模型连接] 请求 ${hostOf(opts.baseURL)}（${opts.protocol}，模型 ${opts.model}）`);
     try {
-      const r = await transport.complete(opts, { system, messages: messages || [{ role: 'user', text: String(user || '') }], maxTokens, signal: AbortSignal.any(sigs) });
+      const r = await transport.complete(opts, { system, messages: messages || [{ role: 'user', text: String(user || '') }], maxTokens, signal: sigs.length ? AbortSignal.any(sigs) : undefined });
       this.calls.ok++;
       if (r.usage) { this.calls.inputTokens += r.usage.inputTokens || 0; this.calls.outputTokens += r.usage.outputTokens || 0; }
       return { ok: true, text: r.text, ms: Date.now() - t0, usage: r.usage, attempts: r.attempts };
     } catch (e) {
       this.calls.failed++;
-      const timedOut = sigs[0].aborted && !(signal && signal.aborted);
+      const timedOut = !!(timer && timer.aborted) && !(signal && signal.aborted);
       const code = timedOut ? 'TIMEOUT' : e.code || 'ERROR';
       return { ok: false, error: timedOut ? `大模型请求超时（${Math.round(limit / 1000)} 秒）` : describe(e), code, ms: Date.now() - t0, aborted: !!(signal && signal.aborted) };
     }
@@ -115,7 +116,8 @@ class ModelConnection {
     ];
     const bad = checks.find((x) => !x.ok);
     if (bad) return { ...base, ok: false, checks, error: `${bad.item}：${bad.detail}`, code: 'PRECHECK', hint: bad.item === '联网' ? `确认“仅本次测试连接”，或打开“${this.text.network}”` : `请先填写${bad.item}` };
-    const r = await this.chat({ system: '只回复 OK', user: 'ping', maxTokens: 16, timeoutMs: 30000, override, force: true, once: !!patch.once });
+    // 推理模型（DeepSeek-R1、Qwen3、Claude 自适应思考等）的思考也计入输出：不能用很小的 maxTokens，否则只有思考没有回复
+    const r = await this.chat({ system: '只回复 OK', user: 'ping', maxTokens: protocolOf(c) === 'messages' ? 1024 : undefined, timeoutMs: 90000, override, force: true, once: !!patch.once });
     this.log.info(`[模型连接] 测试 ${host}（模型 ${c.model}）：${r.ok ? `成功 ${r.ms}ms` : `失败 ${r.error}`}`);
     checks.push({ item: '模型回复', ok: r.ok, detail: r.ok ? `${r.text.trim().slice(0, 60)}（${r.ms}ms）` : r.error });
     return r.ok ? { ...base, ok: true, ms: r.ms, reply: r.text.trim().slice(0, 60), usage: r.usage || null, checks } : { ...base, ok: false, ms: r.ms, error: r.error, code: r.code, checks, hint: HINT[r.code] || '' };

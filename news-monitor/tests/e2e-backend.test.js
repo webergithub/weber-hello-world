@@ -8,6 +8,7 @@ import path from 'node:path';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-test-'));
 process.env.NM_DATA_DIR = tmp;
 process.env.NM_AI_MOCK = '1';
+process.env.NM_LOG_FILE = path.join(tmp, 'NewsMonitor.log');
 
 import { createFixture } from './fixture-site.mjs';
 const { fixture, site } = createFixture();
@@ -133,4 +134,17 @@ test('recycle bin: delete and restore a source', async () => {
 test('log records operations', async () => {
   const lines = await call('GET', '/api/log?q=基线完成');
   assert.ok(lines.length >= 1);
+});
+
+test('one log file: server errors are recorded with their stack', async () => {
+  const r = await fetch(api + '/api/topics/999999/expand', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(r.status, 500);
+  await fetch(api + '/api/log/client', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'ui boom', stack: 'Error: ui boom\n at x' }) });
+  const lines = fs.readFileSync(process.env.NM_LOG_FILE, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const apiErr = lines.find((l) => l.level === 'error' && l.module === 'api' && l.message.includes('/api/topics/999999/expand'));
+  assert.ok(apiErr && apiErr.stack && apiErr.stack.includes('at '), 'api error with stack');
+  assert.ok(lines.some((l) => l.module === 'ui' && l.message === 'ui boom' && l.stack));
+  assert.ok(!fs.existsSync(path.join(tmp, 'app.log')), 'no second log file in the data folder');
+  const st = await (await fetch(api + '/api/state')).json();
+  assert.equal(st.logFile.file, process.env.NM_LOG_FILE);
 });

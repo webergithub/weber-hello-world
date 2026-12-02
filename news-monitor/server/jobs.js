@@ -98,10 +98,10 @@ async function execute(id) {
     const ctx = {
       runId: id, signal: controller.signal,
       progress: (p) => { Object.assign(progress, p); save(); },
-      feed: (level, message, url) => {
+      feed: (level, message, url, err) => {
         const e = { seq: (feed.at(-1)?.seq || 0) + 1, time: now(), level, message, url, source: src.name, sourceId: sid };
         feed.push(e); if (feed.length > 400) feed.shift(); emit('run.feed', { runId: id, ...e });
-        if (level === 'error') log('error', r.type, `${src.name}: ${message} ${url || ''}`, { topicId: src.topic_id, sourceId: sid });
+        if (level === 'error') log('error', r.type, `${src.name}: ${message} ${url || ''}`, { topicId: src.topic_id, sourceId: sid, ...(err && err.stack ? { stack: err.stack } : {}) });
         else log('debug', r.type, `${src.name}: ${message} ${url || ''}`, { topicId: src.topic_id, sourceId: sid });
       },
     };
@@ -121,7 +121,7 @@ async function execute(id) {
         current = null; push(id); return;
       }
       stats.errors = (stats.errors || 0) + 1;
-      ctx.feed('error', e.message, src.url);
+      ctx.feed('error', e.message, src.url, e);
       run("UPDATE sources SET status = CASE WHEN ? = 'baseline' THEN 'error' ELSE status END, last_error = ? WHERE id = ?", r.type, e.message, sid);
       progress.doneIds = [...(progress.doneIds || []), sid]; progress.done = progress.doneIds.length;
       save(true);

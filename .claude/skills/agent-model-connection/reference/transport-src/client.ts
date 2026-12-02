@@ -62,6 +62,7 @@ export interface ChatResult {
 
 function body(opts: ClientOptions, input: ChatInput): WireRequest {
   const effort = opts.reasoningEffort ?? 'off'
+  const official = /(^|\.)anthropic\.com$/u.test(new URL(opts.baseURL).host)
   const messages: WireMessage[] = []
   for (const m of input.messages) {
     const previous = messages.at(-1)
@@ -70,9 +71,13 @@ function body(opts: ClientOptions, input: ChatInput): WireRequest {
   }
   return {
     model: opts.model, stream: true, messages,
-    max_tokens: input.maxTokens ?? opts.maxTokens ?? 4096,
-    thinking: { type: effort === 'off' ? 'disabled' : 'enabled' },
-    ...effort === 'off' ? {} : { output_config: { effort } },
+    // Messages 协议必须带 max_tokens；没有设置时 Anthropic 官方 32000，其他兼容接口 8192
+    max_tokens: input.maxTokens ?? opts.maxTokens ?? (official ? 32000 : 8192),
+    // Anthropic 官方新模型（Opus 5.5 / Sonnet 5.5 等）拒绝 thinking: disabled 和不带 budget 的 enabled：
+    // 关闭推理时不发 thinking（用模型默认），开启时用 adaptive + effort；其他兼容接口保持原来的写法
+    ...official
+      ? (effort === 'off' ? {} : { thinking: { type: 'adaptive' }, output_config: { effort } })
+      : { thinking: { type: effort === 'off' ? 'disabled' : 'enabled' }, ...effort === 'off' ? {} : { output_config: { effort } } },
     ...input.system ? { system: input.system } : {},
     ...input.temperature === undefined ? {} : { temperature: input.temperature },
   }

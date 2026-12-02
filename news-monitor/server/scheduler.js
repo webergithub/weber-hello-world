@@ -2,7 +2,7 @@
 import { all } from './db.js';
 import { getSettings, saveSettings } from './settings.js';
 import { enqueue } from './jobs.js';
-import { log } from './log.js';
+import { log, logError } from './log.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 export const localDate = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -35,7 +35,7 @@ export function tick({ force = false } = {}) {
 }
 
 export function startScheduler() {
-  const t = setInterval(() => { try { tick(); } catch (e) { log('error', 'schedule', e.message); } }, 30000);
+  const t = setInterval(() => { try { tick(); } catch (e) { logError('schedule', e, '定时检查'); } }, 30000);
   t.unref?.();
   return t;
 }

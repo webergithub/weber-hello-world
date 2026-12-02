@@ -8,7 +8,7 @@ import { fmtTime } from '../lib/format';
 import ModelSettings from '../agent-model/ModelSettings.jsx';
 import '../agent-model/model-settings.css';
 
-type Llm = { provider: string; protocol: string; baseURL: string; model: string; reasoningEffort: string; maxTokens: number; timeoutSec: number; hasApiKey?: boolean };
+type Llm = { provider: string; protocol: string; baseURL: string; model: string; reasoningEffort: string; hasApiKey?: boolean };
 type Feature = { name: string; label: string; description: string; enabled: boolean; status: { ready: boolean; reason?: string; engine?: string } };
 type ModelState = {
   config: { allowNetwork: boolean; llm: Llm };
@@ -18,7 +18,7 @@ type ModelState = {
 };
 type Call = { id: string; time: string; label: string; model: string; engine: string; ok: boolean; ms: number; tokens: number; inChars: number; preview: string; error: string };
 
-const EMPTY: Llm = { provider: '', protocol: '', baseURL: '', model: '', reasoningEffort: 'off', maxTokens: 4096, timeoutSec: 300 };
+const EMPTY: Llm = { provider: '', protocol: '', baseURL: '', model: '', reasoningEffort: 'off' };
 const callCols: Col<Call>[] = [
   { key: 'time', title: '时间', width: 140, type: 'date', render: (r) => fmtTime(r.time) },
   { key: 'label', title: '功能', width: 120 },
@@ -52,8 +52,8 @@ export function ModelPage() {
     return s;
   };
   const save = async () => {
-    const { hasApiKey, ...llm } = form;
-    await put({ llm: { ...llm, maxTokens: Number(llm.maxTokens) || 4096, timeoutSec: Number(llm.timeoutSec) || 300, ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) } }, '模型连接已保存');
+    const { provider, protocol, baseURL, model, reasoningEffort } = form;
+    await put({ llm: { provider, protocol, baseURL, model, reasoningEffort, ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) } }, '模型连接已保存');
     setApiKey(''); await load(true);
   };
   if (!st) return <div className="page"><div className="muted">正在加载…</div></div>;
@@ -62,6 +62,7 @@ export function ModelPage() {
   return (
     <div className="page">
       <div className="page-head"><h1>🔌 模型连接</h1><span className="sub">所有使用大模型的功能共用这一个连接</span><span className="spacer" />
+        {dirty || apiKey ? <span className="tag warn">有未保存的修改</span> : null}
         <button className="btn primary" onClick={save} disabled={!dirty && !apiKey}>💾 保存</button>
       </div>
       <div className="card mc-panel">
@@ -74,10 +75,6 @@ export function ModelPage() {
           status={{ ok: st.engine.ok, model: st.engine.model, reason: st.engine.reason }}
           labels={{ network: '允许连接大模型', sendWhat: '关键词、网页正文等要处理的内容' }}
         />
-        <div className="row"><label>超时（秒）</label><input className="input" type="number" style={{ width: 100 }} value={form.timeoutSec} onChange={(e) => { setFormState({ ...form, timeoutSec: Number(e.target.value) }); setDirty(true); }} />
-          <label>最大输出</label><input className="input" type="number" style={{ width: 100 }} value={form.maxTokens} onChange={(e) => { setFormState({ ...form, maxTokens: Number(e.target.value) }); setDirty(true); }} /><span className="muted small">tokens</span>
-          <span className="spacer" />{dirty || apiKey ? <span className="tag warn">有未保存的修改</span> : null}
-        </div>
       </div>
 
       <div className="section-rule">功能使用</div>

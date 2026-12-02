@@ -58,7 +58,9 @@ export function createFetcher(cfg, signal) {
     if (wait > 0) await sleep(wait);
     lastHit.set(host, Date.now());
     const sig = AbortSignal.any([AbortSignal.timeout(cfg.timeoutSec * 1000), ...(signal ? [signal] : [])]);
-    return fetch(url, { signal: sig, redirect: 'follow', headers: { 'User-Agent': cfg.userAgent, Accept: accept || 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language': 'en,zh-CN;q=0.9,tr;q=0.8' } });
+    // desktop: Electron net.fetch (system proxy, Windows certificate store); otherwise Node fetch
+    const doFetch = (globalThis.__nmDesktop && globalThis.__nmDesktop.fetch) || fetch;
+    return doFetch(url, { signal: sig, redirect: 'follow', headers: { 'User-Agent': cfg.userAgent, Accept: accept || 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8', 'Accept-Language': 'en,zh-CN;q=0.9,tr;q=0.8' } });
   }
 
   async function robotsFor(url) {
@@ -80,14 +82,14 @@ export function createFetcher(cfg, signal) {
       const res = await raw(url);
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
       const len = Number(res.headers.get('content-length') || 0);
-      if (maxBytes && len > maxBytes) { res.body?.cancel(); return { ok: false, status: res.status, url: res.url, contentType, size: len, tooLarge: true }; }
+      if (maxBytes && len > maxBytes) { res.body?.cancel(); return { ok: false, status: res.status, url: (res.url || url), contentType, size: len, tooLarge: true }; }
       if (binary || !/text|html|xml|json|rss|atom/.test(contentType)) {
         const buffer = Buffer.from(await res.arrayBuffer());
-        if (maxBytes && buffer.length > maxBytes) return { ok: false, status: res.status, url: res.url, contentType, size: buffer.length, tooLarge: true };
-        return { ok: res.ok, status: res.status, url: res.url, contentType, buffer, size: buffer.length };
+        if (maxBytes && buffer.length > maxBytes) return { ok: false, status: res.status, url: (res.url || url), contentType, size: buffer.length, tooLarge: true };
+        return { ok: res.ok, status: res.status, url: (res.url || url), contentType, buffer, size: buffer.length };
       }
       const text = await res.text();
-      return { ok: res.ok, status: res.status, url: res.url, contentType, text, size: text.length };
+      return { ok: res.ok, status: res.status, url: (res.url || url), contentType, text, size: text.length };
     },
   };
 }

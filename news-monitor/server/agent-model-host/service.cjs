@@ -45,7 +45,7 @@ function createModelService({ connection, gateway, getConfig, saveConfig, tasks 
   async function require_(task, input = {}, opts = {}) {
     const s = status(task);
     if (!s.ready) throw Object.assign(new Error(s.reason), { code: 'MODEL_NOT_READY' });
-    const r = await run(task, input, { timeoutMs: 120000, ...opts });
+    const r = await run(task, input, opts);
     if (!r.ok) throw Object.assign(new Error(`${gateway.label(task)}失败：${r.error}`), { aborted: !!r.aborted });
     const text = String(r.text || '').trim();
     if (!text) throw new Error(`${gateway.label(task)}：大模型没有返回内容`);
