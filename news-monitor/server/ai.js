@@ -16,6 +16,9 @@ const { createAesBox } = require('./agent-model-host/aes-box.cjs');
 const { createModelService } = require('./agent-model-host/service.cjs');
 const VERSION = JSON.parse(fs.readFileSync(path.join(APP_ROOT, 'package.json'), 'utf8')).version;
 
+export const LANGS = [['zh', '中文'], ['en', '英语'], ['tr', '土耳其语'], ['fr', '法语'], ['es', '西班牙语'], ['de', '德语'], ['ar', '阿拉伯语'], ['ru', '俄语'], ['pt', '葡萄牙语'], ['it', '意大利语'], ['ja', '日语'], ['ko', '韩语'], ['nl', '荷兰语'], ['pl', '波兰语'], ['id', '印尼语'], ['ms', '马来语'], ['th', '泰语'], ['vi', '越南语'], ['hi', '印地语'], ['fa', '波斯语'], ['he', '希伯来语'], ['el', '希腊语'], ['sv', '瑞典语'], ['uk', '乌克兰语']];
+export const LANG_NAMES = Object.fromEntries(LANGS);
+
 /** First JSON object or array in a model reply (tolerates ```json fences and prose). */
 export function extractJson(text) {
   const j = am.parseJson(text);
@@ -26,31 +29,52 @@ export function extractJson(text) {
 // ---------------- tasks ----------------
 const TASKS = {
   expandTerms: {
-    system: '你是业界情报分析助手。用户给出一个监测对象的简称或关键词（可能是公司、品牌、产品、技术或事件），你需要识别它指代的实体，并给出用于新闻与网站监测的完整跟踪词清单。只输出 JSON。',
-    user: ({ input, hint }) => `关键词：${input}${hint ? `\n补充说明：${hint}` : ''}
-请输出 JSON：{"canonical":"标准中文全称","description":"一句话说明这是什么","terms":[{"term":"跟踪词","lang":"zh|en|tr|...","kind":"全称|简称|代码|别名|产品|子品牌|人物|相关","note":"简短说明"}]}
-要求：覆盖中英文及本地语言全称、常用简称/缩写、行业代码（如航司 IATA/ICAO 代码、股票代码）、主要子品牌；剔除过于通用、易误报的词；10~25 个。`,
-    mock: ({ input }) => input.includes('土航') || /turkish/i.test(input)
-      ? { canonical: '土耳其航空', description: '土耳其国家航空公司（Türk Hava Yolları），星空联盟成员', terms: [
-          { term: '土耳其航空', lang: 'zh', kind: '全称' }, { term: 'Turkish Airlines', lang: 'en', kind: '全称' },
-          { term: 'Türk Hava Yolları', lang: 'tr', kind: '全称' }, { term: 'THY', lang: 'en', kind: '简称' },
-          { term: 'TK', lang: 'en', kind: '代码', note: 'IATA 代码' }, { term: 'Turkish Technic', lang: 'en', kind: '子品牌' }] }
-      : { canonical: input, description: `${input}（模拟引擎）`, terms: [{ term: input, lang: 'zh', kind: '全称' }, { term: input.toUpperCase(), lang: 'en', kind: '别名' }] },
+    system: '你是业界情报分析助手。用户给出一个监测对象的简称或关键词（可能是公司、品牌、产品、技术或事件），你需要识别它指代的实体、它所属的国家 / 地区，并给出用于新闻与网站监测的多语言跟踪词清单，以及与它有业务往来、值得一并监测的相关厂商。只输出 JSON。',
+    user: ({ input, hint, languages = [], only = false, existing = [], manual = [] }) => `关键词：${input}${hint ? `\n补充说明：${hint}` : ''}
+${languages.length ? `需要的语言：${languages.map((c) => `${LANG_NAMES[c] || c}（${c}）`).join('、')}${only ? '（本次只补充这些语言的跟踪词）' : ''}` : '需要的语言：中文、英文，以及该对象所属国家的本地语言'}
+${existing.length ? `已有跟踪词（不要重复）：${existing.slice(0, 80).join('、')}` : ''}
+${manual.length ? `用户手工补充的词（请理解其含义，并给出这些词在所需语言中的对应写法）：${manual.join('、')}` : ''}
+请输出 JSON：{"canonical":"标准中文全称","description":"一句话说明这是什么","country":"所属国家或地区（中文）","countryCode":"ISO 3166-1 两位代码","suggestedLanguages":["建议监测的语言代码（ISO 639-1，含本地官方语言及主要业务语言）"],"terms":[{"term":"跟踪词","lang":"语言代码","kind":"全称|简称|代码|别名|产品|子品牌|人物|相关","note":"简短说明"}],"vendors":[{"name":"厂商名称","category":"ICT|航空技术|咨询|金融|其他","relation":"与监测对象的关系（如：网络设备供应商、客户案例）","website":"https://厂商官网或新闻页"}]}
+要求：
+- terms 覆盖所需语言的全称、常用简称 / 缩写、行业代码（如航司 IATA/ICAO、股票代码）、主要子品牌；每个词的 lang 填对应语言代码；剔除过于通用、易误报的词；每种语言 2~8 个。
+- vendors 列出与其有合作或采购关系、值得监测的厂商（如 ICT 厂商 Cisco、Huawei、IBM、Microsoft、Red Hat、SAP、Amadeus、SITA 等，按实际关系选择，不确定的不要编造），5~15 个。${only ? '本次可以不返回 vendors。' : ''}`,
+    mock: ({ input, languages = [], only = false }) => {
+      const thy = input.includes('土航') || /turkish/i.test(input);
+      const all = thy ? [
+        { term: '土耳其航空', lang: 'zh', kind: '全称' }, { term: 'Turkish Airlines', lang: 'en', kind: '全称' },
+        { term: 'Türk Hava Yolları', lang: 'tr', kind: '全称' }, { term: 'THY', lang: 'en', kind: '简称' },
+        { term: 'TK', lang: 'en', kind: '代码', note: 'IATA 代码' }, { term: 'Turkish Technic', lang: 'en', kind: '子品牌' },
+        { term: 'Turkish Airlines (compagnie)', lang: 'fr', kind: '全称' }, { term: 'Aerolíneas Turcas', lang: 'es', kind: '全称' }, { term: 'Türkische Fluggesellschaft', lang: 'de', kind: '全称' },
+      ] : [{ term: input, lang: 'zh', kind: '全称' }, { term: input.toUpperCase(), lang: 'en', kind: '别名' }];
+      return {
+        canonical: thy ? '土耳其航空' : input, description: thy ? '土耳其国家航空公司（Türk Hava Yolları），星空联盟成员' : `${input}（模拟引擎）`,
+        country: thy ? '土耳其' : '中国', countryCode: thy ? 'TR' : 'CN', suggestedLanguages: thy ? ['zh', 'en', 'tr'] : ['zh', 'en'],
+        terms: only ? all.filter((x) => languages.includes(x.lang)) : all.filter((x) => ['zh', 'en', 'tr'].includes(x.lang)),
+        vendors: only ? [] : thy ? [
+          { name: 'Cisco', category: 'ICT', relation: '网络设备供应商', website: 'https://newsroom.cisco.com/' },
+          { name: 'Red Hat', category: 'ICT', relation: '混合云平台', website: 'https://www.redhat.com/en/about/newsroom' },
+          { name: 'SITA', category: '航空技术', relation: '机场与航司 IT 服务', website: 'https://www.sita.aero/pressroom/' },
+        ] : [],
+      };
+    },
     parse: (t) => extractJson(t),
   },
   proposeSources: {
     system: '你是业界情报分析助手，帮助用户为一个监测对象确定需要持续跟踪的公开信息来源。只输出 JSON，URL 必须真实存在且可公开访问，不确定的不要编造。',
-    user: ({ canonical, description, terms }) => `监测对象：${canonical}（${description || ''}）
+    user: ({ canonical, description, country, languages = [], terms = [], manual = [], vendors = [] }) => `监测对象：${canonical}（${description || ''}）${country ? `\n所属国家 / 地区：${country}` : ''}
+监测语言：${(languages.length ? languages : ['zh', 'en']).map((c) => `${LANG_NAMES[c] || c}（${c}）`).join('、')}
 跟踪词：${terms.join('、')}
-请列出监测范围（12~25 个来源），输出 JSON 数组：[{"name":"来源名称","url":"https://...","type":"official|newsroom|linkedin|facebook|x|youtube|news|vendor|regulator|rss|other","category":"官方|官方社媒|行业媒体|ICT 供应商|合作伙伴|监管机构|其他","reason":"为什么要跟踪","keyword_filter":true|false}]
-要求：包含官网与官网新闻/投资者关系页、官方 LinkedIn/Facebook/X 账号、主要行业媒体，以及与其有合作的 ICT/技术供应商官网新闻页（如 Red Hat、IBM、Microsoft、Amadeus、SITA 等，按实际合作选择）。官方来源 keyword_filter=false；供应商、媒体等非官方来源 keyword_filter=true（只在内容提到跟踪词时才通知）。`,
-    mock: () => [
-      { name: '土耳其航空官网', url: 'https://www.turkishairlines.com/', type: 'official', category: '官方', reason: '官方公告', keyword_filter: false },
-      { name: 'Turkish Airlines 投资者关系', url: 'https://investor.turkishairlines.com/', type: 'newsroom', category: '官方', reason: '财报与公告', keyword_filter: false },
-      { name: 'Turkish Airlines LinkedIn', url: 'https://www.linkedin.com/company/turkish-airlines/', type: 'linkedin', category: '官方社媒', reason: '官方动态', keyword_filter: false },
-      { name: 'Turkish Airlines Facebook', url: 'https://www.facebook.com/turkishairlines', type: 'facebook', category: '官方社媒', reason: '官方动态', keyword_filter: false },
-      { name: 'Red Hat 新闻室', url: 'https://www.redhat.com/en/about/newsroom', type: 'vendor', category: 'ICT 供应商', reason: '客户案例与合作', keyword_filter: true },
-    ],
+${manual.length ? `其中用户手工补充的跟踪词（务必覆盖，为它们找到对应的官方或权威来源）：${manual.join('、')}` : ''}
+${vendors.length ? `相关厂商（为每个厂商给出其新闻室 / 新闻稿页面）：${vendors.map((v) => `${v.term}${v.note ? `（${v.note}）` : ''}${v.website ? ` ${v.website}` : ''}`).join('；')}` : ''}
+请列出监测范围（15~30 个来源），输出 JSON：{"sources":[{"name":"来源名称","url":"https://...","type":"official|newsroom|linkedin|facebook|x|youtube|news|vendor|regulator|rss|other","category":"官方|官方社媒|行业媒体|ICT 供应商|合作伙伴|监管机构|其他","lang":"该来源的主要语言代码","reason":"为什么要跟踪","keyword_filter":true|false}]}
+要求：包含官网与官网新闻 / 投资者关系页、官方 LinkedIn/Facebook/X 账号、各监测语言的主要行业媒体与本地媒体、上面每个相关厂商的新闻页。官方来源 keyword_filter=false；厂商、媒体等非官方来源 keyword_filter=true（只在内容提到跟踪词时才通知）。`,
+    mock: ({ vendors = [] }) => ({ sources: [
+      { name: '土耳其航空官网', url: 'https://www.turkishairlines.com/', type: 'official', category: '官方', lang: 'en', reason: '官方公告', keyword_filter: false },
+      { name: 'Turkish Airlines 投资者关系', url: 'https://investor.turkishairlines.com/', type: 'newsroom', category: '官方', lang: 'en', reason: '财报与公告', keyword_filter: false },
+      { name: 'Turkish Airlines LinkedIn', url: 'https://www.linkedin.com/company/turkish-airlines/', type: 'linkedin', category: '官方社媒', lang: 'en', reason: '官方动态', keyword_filter: false },
+      { name: 'Turkish Airlines Facebook', url: 'https://www.facebook.com/turkishairlines', type: 'facebook', category: '官方社媒', lang: 'en', reason: '官方动态', keyword_filter: false },
+      ...vendors.filter((v) => v.website).map((v) => ({ name: `${v.term} 新闻室`, url: v.website, type: 'vendor', category: 'ICT 供应商', lang: 'en', reason: v.note || '相关厂商', keyword_filter: true })),
+    ] }),
     parse: (t) => { const j = extractJson(t); return Array.isArray(j) ? j : j.sources || []; },
   },
   summarize: {
@@ -93,6 +117,7 @@ export const gateway = new am.TaskGateway({
 
 export const models = createModelService({ connection, gateway, getConfig, saveConfig, log: amLog, tasks: Object.fromEntries(Object.keys(TASKS).map((k) => [k, { label: LABELS[k], description: DESCS[k] }])) });
 models.onCall((entry) => emit('model.call', entry));
+models.onTrace((e) => emit('ai.trace', e));
 
 // ---------------- one-time migration of v0.1 / v0.2 settings into ai = { allowNetwork, llm, features } ----------------
 function migrate() {
@@ -149,10 +174,19 @@ export class ModelNotReady extends Error { constructor(reason) { super(reason); 
 export const aiStatus = (task) => models.status(task);
 
 /** Features that need the model (AI buttons): throws ModelNotReady (UI shows “去设置”) or a described failure. */
-export async function runTask(task, input, { signal } = {}) {
-  const r = await models.require(task, input, { signal });
-  return { result: TASKS[task].parse(r.text), engine: r.engine, ms: r.ms, tokens: r.tokens };
+export async function runTask(task, input, { signal, traceId } = {}) {
+  try {
+    const r = await models.require(task, input, { signal, traceId });
+    models.trace(traceId, { phase: 'parse' });
+    const result = TASKS[task].parse(r.text);
+    models.trace(traceId, { phase: 'done', ok: true, ms: r.ms, summary: describeResult(result) });
+    return { result, engine: r.engine, ms: r.ms, tokens: r.tokens };
+  } catch (e) {
+    models.trace(traceId, { phase: 'done', ok: false, error: e.message });
+    throw e;
+  }
 }
+const describeResult = (r) => (Array.isArray(r) ? `${r.length} 条` : r && typeof r === 'object' ? Object.entries(r).map(([k, v]) => (Array.isArray(v) ? `${k} ${v.length} 条` : null)).filter(Boolean).join('，') : '');
 
 /** Optional enhancement: null on any failure so callers fall back to the offline method. */
 export async function tryTask(task, input, { signal, ctx } = {}) {

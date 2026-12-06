@@ -99,6 +99,19 @@ test('Anthropic-Messages-compatible endpoint (non-Anthropic host) + JSON array r
   assert.ok(svc.calls()[0].tokens > 0);
 });
 
+test('trace: run(task, input, { traceId }) reports request → stream → reply for the AI progress / interaction log', async () => {
+  const { svc } = setup({ provider: 'custom', protocol: 'messages', baseURL: base, model: 'any-model', apiKey: 'k-good' }, { allowNetwork: true });
+  const seen = []; const off = svc.onTrace((e) => seen.push(e));
+  const r = await svc.run('list', null, { traceId: 'tr-1' });
+  assert.equal(r.ok, true);
+  const phases = seen.filter((e) => e.traceId === 'tr-1').map((e) => e.phase);
+  assert.equal(phases[0], 'request'); assert.ok(phases.includes('reply'), phases.join(','));
+  const req = seen.find((e) => e.phase === 'request'); assert.equal(req.system, '只输出 JSON'); assert.match(req.model, /any-model/);
+  const rep = seen.find((e) => e.phase === 'reply'); assert.equal(rep.text, '[{"a":1},{"b":2}]'); assert.equal(rep.ok, true);
+  const n = seen.length; await svc.run('list'); assert.equal(seen.length, n, 'no trace events without a traceId');
+  off();
+});
+
 test('abort stops an in-flight request immediately', async () => {
   const { svc } = setup({ provider: 'custom', protocol: 'openai', baseURL: `${base}/hang/v1`, model: 'm', apiKey: 'k-good' }, { allowNetwork: true });
   const ac = new AbortController(); setTimeout(() => ac.abort(), 200);

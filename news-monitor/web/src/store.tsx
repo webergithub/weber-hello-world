@@ -12,6 +12,7 @@ type Ctx = {
   openTarget: (t: Target) => void; dismissToast: (id: number) => void;
   on: (type: string, fn: (data: any) => void) => () => void;
   confirm: (message: string, opts?: { ok?: string; danger?: boolean }) => Promise<boolean>;
+  prompt: (message: string, initial?: string) => Promise<string | null>;
   dialog: React.ReactNode;
 };
 const C = createContext<Ctx>(null as any);
@@ -88,6 +89,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
   }), []);
 
+  const prompt: Ctx['prompt'] = useCallback((message, initial = '') => new Promise<string | null>((resolve) => {
+    let value = initial;
+    const done = (v: string | null) => { setDialog(null); resolve(v); };
+    setDialog(
+      <div className="modal-back" onMouseDown={() => done(null)}>
+        <div className="modal small" onMouseDown={(e) => e.stopPropagation()}>
+          <div className="modal-body"><div style={{ marginBottom: 8 }}>{message}</div>
+            <input className="input" style={{ width: '100%' }} autoFocus defaultValue={initial} onChange={(e) => { value = e.target.value; }} onKeyDown={(e) => { if (e.key === 'Enter') done(value.trim() || null); if (e.key === 'Escape') done(null); }} /></div>
+          <div className="modal-foot"><button className="btn" onClick={() => done(null)}>取消</button><button className="btn primary" onClick={() => done(value.trim() || null)}>确定</button></div>
+        </div>
+      </div>,
+    );
+  }), []);
+
   useEffect(() => { onSlowRequest(setSlow); refresh(); refreshTopics(); }, [refresh, refreshTopics]);
 
   useEffect(() => {
@@ -110,8 +125,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!th || th === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', th);
   }, [state?.settings.theme]);
 
-  const value = useMemo<Ctx>(() => ({ state, topics, view, canGoBack: stack.length > 0, slow, toasts, runs, refresh, refreshTopics, go, back, toggle, toast, openTarget, dismissToast, on, confirm, dialog }),
-    [state, topics, view, stack.length, slow, toasts, runs, refresh, refreshTopics, go, back, toggle, toast, openTarget, dismissToast, on, confirm, dialog]);
+  const value = useMemo<Ctx>(() => ({ state, topics, view, canGoBack: stack.length > 0, slow, toasts, runs, refresh, refreshTopics, go, back, toggle, toast, openTarget, dismissToast, on, confirm, prompt, dialog }),
+    [state, topics, view, stack.length, slow, toasts, runs, refresh, refreshTopics, go, back, toggle, toast, openTarget, dismissToast, on, confirm, prompt, dialog]);
   return <C.Provider value={value}>{children}</C.Provider>;
 }
 

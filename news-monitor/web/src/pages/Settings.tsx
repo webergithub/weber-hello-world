@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { GET, POST, Settings, api } from '../api';
 import { useApp } from '../store';
 import { PageHelp, Switch } from '../components/ui';
@@ -6,7 +6,7 @@ import { DataTable, Col } from '../components/DataTable';
 import { fmtTime } from '../lib/format';
 import { DEFAULT_KEYS } from './ItemPages';
 
-const SECTIONS = [['desktop', '🖥 桌面与托盘'], ['ai', '🔌 大模型'], ['schedule', '🕘 定时任务'], ['crawl', '🕸 采集参数'], ['theme', '🎨 外观'], ['shortcuts', '⌨ 快捷键'], ['data', '💾 数据目录'], ['welcome', '👋 欢迎与引导'], ['feedback', '💬 反馈邮箱']];
+const SECTIONS = [['desktop', '🖥', '桌面与托盘'], ['ai', '🔌', '大模型'], ['schedule', '🕘', '定时任务'], ['crawl', '🕸', '采集参数'], ['theme', '🎨', '外观'], ['shortcuts', '⌨', '快捷键'], ['workspace', '🗂', '任务工作区'], ['data', '💾', '数据目录'], ['welcome', '👋', '欢迎与引导'], ['feedback', '💬', '反馈邮箱']];
 const KEY_LABEL: Record<string, string> = { prevItem: '详情页：上一条', nextItem: '详情页：下一条', back: '返回上一页' };
 
 const F = ({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) => <div className="field"><label>{label}</label><div>{children}{hint && <div className="hint">{hint}</div>}</div></div>;
@@ -15,8 +15,25 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
   const { state, refresh, toast, go } = useApp();
   const [s, setS] = useState<Settings | null>(null);
   const [recording, setRecording] = useState<string | null>(null);
+  const [active, setActive] = useState(params.section || 'desktop');
+  const clicked = useRef<{ k: string; until: number } | null>(null);
+  // highlight the section in view (scroll spy); a nav click wins until its smooth scroll has settled
+  useEffect(() => {
+    const page = document.querySelector('.settings-page'); if (!page) return;
+    const onScroll = () => {
+      const c = clicked.current; if (c && Date.now() < c.until) return;
+      if (c && page.scrollTop + page.clientHeight >= page.scrollHeight - 2) return; // at the bottom: keep the clicked one
+      clicked.current = null;
+      const top = page.getBoundingClientRect().top + 80; let cur = SECTIONS[0][0];
+      for (const [k] of SECTIONS) { const el = document.getElementById('sec-' + k); if (el && el.getBoundingClientRect().top <= top) cur = k; }
+      if (page.scrollTop + page.clientHeight >= page.scrollHeight - 2) cur = SECTIONS[SECTIONS.length - 1][0];
+      setActive(cur);
+    };
+    page.addEventListener('scroll', onScroll); return () => page.removeEventListener('scroll', onScroll);
+  });
+  const jump = (k: string) => { clicked.current = { k, until: Date.now() + 900 }; setActive(k); document.getElementById('sec-' + k)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   useEffect(() => { GET<Settings>('/api/settings').then(setS); }, []);
-  useEffect(() => { if (params.section) setTimeout(() => document.getElementById('sec-' + params.section)?.scrollIntoView({ behavior: 'smooth' }), 50); }, [params.section, s === null]); // eslint-disable-line
+  useEffect(() => { if (params.section) setTimeout(() => jump(params.section), 50); }, [params.section, s === null]); // eslint-disable-line
   useEffect(() => {
     if (!recording) return;
     const h = (e: KeyboardEvent) => { e.preventDefault(); e.stopPropagation(); if (e.key !== 'Escape') setS((x) => x && ({ ...x, shortcuts: { ...(x.shortcuts || {}), [recording]: e.key } })); setRecording(null); };
@@ -32,12 +49,12 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
   const num = (v: number, on: (n: number) => void, w = 100) => <input className="input" type="number" style={{ width: w }} value={v} onChange={(e) => on(Number(e.target.value))} />;
 
   return (
-    <div className="page">
+    <div className="page settings-page">
       <div className="page-head"><h1>设置</h1><span className="spacer" /><button className="btn primary" onClick={save}>保存设置</button></div>
       <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start' }}>
-        <div className="card toc" style={{ position: 'sticky', top: 0, width: 170, flexShrink: 0, padding: 8 }}>
-          {SECTIONS.map(([k, l]) => <a key={k} onClick={() => document.getElementById('sec-' + k)?.scrollIntoView({ behavior: 'smooth' })}>{l}</a>)}
-        </div>
+        <nav className="side-nav card">
+          {SECTIONS.map(([k, ic, l]) => <a key={k} className={active === k ? 'on' : ''} onClick={() => jump(k)}><span className="ic">{ic}</span><span className="tx">{l}</span></a>)}
+        </nav>
         <div style={{ flex: 1, minWidth: 0, maxWidth: 860 }}>
           <DesktopSection />
 
@@ -84,6 +101,8 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
           </div>
 
           <DataDirSection dataDir={state?.dataDir || ''} />
+
+          <WorkspaceSection />
 
           <div className="card" id="sec-welcome" style={{ marginTop: 12 }}>
             <div className="section-rule" style={{ marginTop: 0 }}>欢迎与引导</div>
@@ -183,6 +202,27 @@ function DataDirSection({ dataDir }: { dataDir: string }) {
           <DataTable id="data-dirs" rows={d.history} columns={cols} rowKey={(r) => r.path} />
         </div>
       )}
+    </div>
+  );
+}
+
+/** 任务工作区：每个监测任务在磁盘上的文件夹放在哪里；以及全局设置文件的位置 */
+function WorkspaceSection() {
+  const { state, toast, prompt, refresh } = useApp();
+  const [root, setRoot] = useState('');
+  const load = () => GET<{ root: string }>('/api/workspace-root').then((r) => setRoot(r.root));
+  useEffect(() => { load(); }, []);
+  const change = async () => {
+    const dir = window.desktop ? (await window.desktop.pickDir())?.path : await prompt('任务工作区的根目录（每个任务在其中建一个子文件夹）', root);
+    if (!dir) return;
+    await api('PUT', '/api/settings', { workspace: { root: dir } }); await load(); refresh();
+    toast('success', `新建任务的工作区将放在 ${dir}；已有任务的工作区位置不变`, { category: '设置' });
+  };
+  return (
+    <div className="card" id="sec-workspace" style={{ marginTop: 12 }}>
+      <div className="section-rule" style={{ marginTop: 0 }}>任务工作区</div>
+      <F label="根目录" hint="每个监测任务一个子文件夹：任务清单 topic.json、生成的跟踪词 / 监测范围 / 小结、下载的文档、截图与新动态报告。升级或重装后可通过“打开任务工作区…”恢复任务"><div className="row"><code className="small">{root}</code><button className="btn xs" onClick={change}>更改…</button></div></F>
+      <F label="设置文件" hint="应用设置、大模型连接与桌面偏好保存在这里（与数据目录无关，切换数据目录不影响设置）"><div className="row"><code className="small">{state?.settingsFile?.file}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '@settings' })}>📂</button></div></F>
     </div>
   );
 }

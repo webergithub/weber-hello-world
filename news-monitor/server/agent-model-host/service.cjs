@@ -13,6 +13,10 @@ function loadCore() {
 function createModelService({ connection, gateway, getConfig, saveConfig, tasks = {}, log = console, maxCalls = 300, am = loadCore() }) {
   const calls = [];
   const listeners = new Set();
+  // ---- AI trace: callers pass { traceId }; the UI shows a coarse progress bar and, folded by default, the
+  // interaction log (request → streamed reply → parse → done). Events go to onTrace listeners.
+  const traceListeners = new Set();
+  const trace = (traceId, data) => { if (!traceId) return; const e = { traceId, time: new Date().toISOString(), ...data }; for (const f of traceListeners) { try { f(e); } catch { /* ignore */ } } };
 
   // ---- request recorder: wraps the connection's fetch so every call (tests and real tasks alike) records what was
   // actually sent — address, model, protocol, size, key tail, status, relay request id — without the key or the content.
@@ -58,7 +62,17 @@ function createModelService({ connection, gateway, getConfig, saveConfig, tasks 
     if (!enabled(task)) return { ok: false, error: '此功能已关闭大模型', ms: 0 };
     const e = gateway.engine();
     const t0 = Date.now();
-    const r = await gateway.run(task, input, opts);
+    const { traceId, ...gopts } = opts;
+    if (traceId) {
+      const p = gateway.prompts[task] || {}; const c = connection.cfg(); let userText = '';
+      try { userText = String(p.user ? p.user(input) : ''); } catch { /* ignore */ }
+      trace(traceId, { phase: 'request', task, label: gateway.label(task), engine: e.engine, model: e.engine === 'llm' ? `${connection.providerName(c)} · ${c.model}` : e.model,
+        url: e.engine === 'llm' ? c.baseURL : '', protocol: am.protocolOf(c), system: String(p.system || '').slice(0, 2000), user: userText.slice(0, 4000), inChars: userText.length });
+      let got = ''; let last = 0;
+      gopts.onDelta = (d) => { got += d; if (Date.now() - last > 200) { last = Date.now(); trace(traceId, { phase: 'stream', chars: got.length, text: got.slice(-1500) }); } };
+    }
+    const r = await gateway.run(task, input, gopts);
+    if (traceId) trace(traceId, { phase: 'reply', ok: !!r.ok, ms: r.ms || 0, chars: r.ok ? String(r.text || '').length : 0, text: r.ok ? String(r.text || '').slice(0, 6000) : '', error: r.ok ? '' : String(r.error || ''), tokens: r.usage ? (r.usage.inputTokens || 0) + (r.usage.outputTokens || 0) : 0, requests: requestsSince(t0) });
     if (!r.aborted && (r.ok || e.ok)) {
       const c = connection.cfg();
       record({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, time: new Date().toISOString(), task, label: gateway.label(task),
@@ -152,7 +166,7 @@ function createModelService({ connection, gateway, getConfig, saveConfig, tasks 
     return report;
   }
 
-  return { status, run, require: require_, state, setConfig, test, diagnose, requests: () => requests, calls: () => calls, onCall: (f) => { listeners.add(f); return () => listeners.delete(f); }, router };
+  return { status, run, require: require_, state, setConfig, test, diagnose, trace, onTrace: (f) => { traceListeners.add(f); return () => traceListeners.delete(f); }, requests: () => requests, calls: () => calls, onCall: (f) => { listeners.add(f); return () => listeners.delete(f); }, router };
 }
 
 module.exports = { createModelService };

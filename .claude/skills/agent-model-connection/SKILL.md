@@ -97,6 +97,13 @@ await svc.require('summarize', input, { signal }); // 必须用：未配置 / �
 const r = await svc.run('summarize', input);       // 可选增强：r.ok 为假时走离线逻辑
 ```
 
+**AI 进度与交互日志**：调用时带上 `traceId`（界面生成的唯一 id），服务会按阶段发出 trace 事件——`request`（引擎 / 模型 / 地址、系统提示词、发送内容）、`stream`（流式回复，节流 200 ms）、`reply`（完整回复、耗时、请求 / 重试记录）；宿主解析后再补 `parse` / `done`。界面统一用一个组件显示：粗略进度条 + 默认折叠的“详情（交互日志）”。
+
+```js
+svc.onTrace((e) => sse.emit('ai.trace', e));                 // e = { traceId, phase, …, at }
+const r = await svc.run('expandTerms', input, { traceId });   // 流式文字通过 connection.chat 的 onDelta 回调传出
+```
+
 Electron 主进程里运行同一个服务时，在加载服务前注入：`conn.box = safeStorage; conn.fetchImpl = (u, o) => net.fetch(u, o);`（业界动态监测通过 `globalThis.__nmDesktop` 传入）。
 纯 Node 服务需要公司代理时，启动时设 `NODE_USE_ENV_PROXY=1`，由用户设置 `HTTPS_PROXY`。
 
@@ -105,10 +112,11 @@ Electron 主进程里运行同一个服务时，在加载服务前注入：`conn
 ## 5. 参考接入
 
 - **PPT智能体 v3.20**：Electron 主进程直接用核心模块 + IPC（第 1 节）。
-- **业界动态监测 v0.3.1**（仓库 `news-monitor/`）：Electron 主进程内运行 Express 服务（`safeStorage` + `net.fetch`），用宿主扩展（第 4 节）；`server/ai.js` 注册 4 个任务并把旧版配置一次性迁移成 `ai = { allowNetwork, llm, features }`；`web/src/pages/ModelPage.tsx` 是页面示例；`tests/skill-sync.test.js` 保证应用里的模块与本技能逐字一致。
+- **业界动态监测 v0.4.0**（仓库 `news-monitor/`）：Electron 主进程内运行 Express 服务（`safeStorage` + `net.fetch`），用宿主扩展（第 4 节）；`server/ai.js` 注册 4 个任务并把旧版配置一次性迁移成 `ai = { allowNetwork, llm, features }`；`web/src/pages/ModelPage.tsx` 是页面示例；`tests/skill-sync.test.js` 保证应用里的模块与本技能逐字一致。
 
 ## 6. 版本记录
 
+- **2026-12（交互日志）**：`connection.chat` / `gateway.run` 支持 `onDelta`（流式文字回调，透传给 transport）；宿主服务 `run(task, input, { traceId })` 发出 trace 事件，`svc.onTrace(fn)` 订阅，`svc.trace(traceId, data)` 供宿主补充解析阶段。业界动态监测 v0.4.0 用它实现“AI 解析：粗略进度条 + 默认折叠的交互日志”。
 - **2026-12（连接修正）**：
   - Anthropic 官方接口：推理“关闭”时不再发送 `thinking: {type: "disabled"}`（Claude Opus 5.5 / Sonnet 5.5 等当前模型会直接返回 400，导致连不上）；开启时用 `thinking: {type: "adaptive"}` + `output_config.effort`。其他 Messages 兼容接口（如 DeepSeek）保持原写法。
   - “🔌 测试”的 `maxTokens: 16` 会让推理模型（DeepSeek-R1、Qwen3、Claude 自适应思考）只思考不回答而判为失败：改为 OpenAI 兼容不限、Messages 1024，测试超时 90 秒。

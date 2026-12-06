@@ -115,7 +115,9 @@ export function ModelPage() {
         </div>
       )}
 
-      <div className="section-rule">功能使用</div>
+      <div className="section-rule">功能使用<span className="r row" style={{ gap: 4 }}>
+        <button className="btn xs" onClick={() => put({ features: Object.fromEntries(st.features.map((f) => [f.name, true])) })}>全部开启</button>
+        <button className="btn xs" onClick={() => put({ features: Object.fromEntries(st.features.map((f) => [f.name, false])) })}>全部关闭</button></span></div>
       <div className="card" style={{ padding: 0 }}>
         {st.features.map((f) => (
           <div key={f.name} className="suggest-row">

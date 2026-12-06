@@ -15,7 +15,7 @@ const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-dd-'));
 const userData = path.join(cfg, '业界动态监测');
 fs.mkdirSync(userData, { recursive: true });
 fs.writeFileSync(path.join(userData, 'desktop.json'), JSON.stringify({ closeAction: 'tray' }));
-const env = { ...process.env, XDG_CONFIG_HOME: cfg, NM_AI_MOCK: '1', NM_LOG_FILE: path.join(cfg, 'NewsMonitor.log') };
+const env = { ...process.env, XDG_CONFIG_HOME: cfg, NM_AI_MOCK: '1', NM_SETTINGS_FILE: path.join(cfg, 'app-dir', 'NewsMonitor.settings.json'), NM_WORKSPACE_ROOT: path.join(cfg, 'workspaces'), NM_LOG_FILE: path.join(cfg, 'NewsMonitor.log') };
 const oldDir = path.join(userData, 'data');
 const newDir = path.join(cfg, '新的数据盘', 'monitor-data');
 const fails = [];

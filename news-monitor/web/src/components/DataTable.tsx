@@ -9,6 +9,8 @@ export type ColType = 'text' | 'number' | 'date' | 'tags';
 export type Col<T> = {
   key: string; title: string; width?: number; type?: ColType; hidden?: boolean; noFilter?: boolean; noSort?: boolean;
   value?: (r: T) => any; render?: (r: T) => React.ReactNode; className?: string;
+  /** switch-type column: selecting rows shows batch “开 / 关” buttons for it */
+  bulkToggle?: (rows: T[], on: boolean) => void | Promise<void>;
 };
 export type Filter = { values?: string[]; op?: string; a?: string; b?: string; type?: ColType };
 type Persist = { sort?: { key: string; dir: 'asc' | 'desc' } | null; hidden?: string[]; widths?: Record<string, number> };
@@ -44,6 +46,8 @@ export function DataTable<T>(p: {
   toolbar?: React.ReactNode; toolbarRight?: React.ReactNode; lastKey?: string | number | null; rowClass?: (r: T) => string;
   empty?: React.ReactNode; searchPlaceholder?: string; defaultSort?: { key: string; dir: 'asc' | 'desc' };
   presetFilters?: Record<string, Filter>; presetKey?: string; onVisibleChange?: (rows: T[]) => void;
+  /** user-curated order: rows can be dragged (only while no sort / filter / keyword is active) */
+  reorder?: (keys: (string | number)[]) => void | Promise<void>;
 }) {
   const { id, rows, columns, rowKey } = p;
   const [persist, setPersist] = useState<Persist>(() => ls.get<Persist>('dt.' + id, {}));
@@ -124,6 +128,16 @@ export function DataTable<T>(p: {
   const setFilter = (key: string, f: Filter | null) => setFilters((fs) => { const n = { ...fs }; if (f && (f.values || f.op || f.type)) n[key] = f; else delete n[key]; return n; });
   const clearAll = () => { setFilters({}); setQ(''); };
   const activeCount = Object.values(filters).filter((f) => f.values || f.op).length + (q ? 1 : 0);
+  // drag ordering
+  const canDrag = !!p.reorder && !sort && activeCount === 0;
+  const [drag, setDrag] = useState<{ key: string | number; over?: string | number; below?: boolean } | null>(null);
+  const dropOn = (overKey: string | number, below: boolean) => {
+    if (!drag || drag.key === overKey) { setDrag(null); return; }
+    const keys = rows.map(rowKey).filter((k) => k !== drag.key);
+    const i = keys.indexOf(overKey); keys.splice(below ? i + 1 : i, 0, drag.key);
+    setDrag(null); p.reorder!(keys);
+  };
+  const toggleCols = columns.filter((c) => c.bulkToggle);
 
   // widths
   const widths = persist.widths || {};
@@ -169,6 +183,12 @@ export function DataTable<T>(p: {
         {p.selectable && selectedRows.length > 0 && (
           <span className="row" style={{ gap: 6 }}>
             <span className="badge soft">已选 {selectedRows.length}</span>
+            {toggleCols.map((c) => (
+              <span key={c.key} className="bulk-toggle" title={`批量设置“${c.title}”`}>{c.title}
+                <button className="btn xs" onClick={async () => { await c.bulkToggle!(selectedRows, true); }}>开</button>
+                <button className="btn xs" onClick={async () => { await c.bulkToggle!(selectedRows, false); }}>关</button>
+              </span>
+            ))}
             {p.bulk?.(selectedRows, clearSel)}
             <button className="btn xs ghost" onClick={clearSel}>取消选择</button>
           </span>
@@ -197,10 +217,11 @@ export function DataTable<T>(p: {
         </div>
       )}
       <div className="dt-wrap" ref={wrapRef} onScroll={onScroll}>
-        <table className="fixed" style={{ width: `max(100%, ${visibleCols.reduce((a, c) => a + (widths[c.key] || c.width || 140), p.selectable ? 34 : 0)}px)` }}>
-          <colgroup>{p.selectable && <col style={{ width: 34 }} />}{visibleCols.map((c) => <col key={c.key} style={{ width: widths[c.key] || c.width || 140 }} />)}</colgroup>
+        <table className="fixed" style={{ width: `max(100%, ${visibleCols.reduce((a, c) => a + (widths[c.key] || c.width || 140), (p.selectable ? 34 : 0) + (p.reorder ? 26 : 0))}px)` }}>
+          <colgroup>{p.reorder && <col style={{ width: 26 }} />}{p.selectable && <col style={{ width: 34 }} />}{visibleCols.map((c) => <col key={c.key} style={{ width: widths[c.key] || c.width || 140 }} />)}</colgroup>
           <thead>
             <tr>
+              {p.reorder && <th className="drag-h" title={canDrag ? '拖动 ⋮⋮ 调整顺序' : '清除排序和筛选后可拖动调整顺序'}>{canDrag ? '⇅' : ''}</th>}
               {p.selectable && <th className="cb"><input type="checkbox" checked={allChecked} onChange={() => setSel(allChecked ? new Set() : new Set(keyList))} title="全选（当前筛选结果）" /></th>}
               {visibleCols.map((c) => (
                 <th key={c.key} data-col={c.key} style={{ position: 'sticky' }}>
@@ -217,7 +238,11 @@ export function DataTable<T>(p: {
             {shown.map((r, idx) => {
               const k = rowKey(r);
               return (
-                <tr key={k} className={`${p.onOpen ? 'clickable' : ''} ${sel.has(k) ? 'sel' : ''} ${p.lastKey === k ? 'last' : ''} ${p.rowClass?.(r) || ''}`} onClick={() => p.onOpen?.(r, filtered)}>
+                <tr key={k} className={`${p.onOpen ? 'clickable' : ''} ${sel.has(k) ? 'sel' : ''} ${p.lastKey === k ? 'last' : ''} ${drag?.over === k ? (drag.below ? 'drop-below' : 'drop-above') : ''} ${drag?.key === k ? 'dragging' : ''} ${p.rowClass?.(r) || ''}`} onClick={() => p.onOpen?.(r, filtered)}
+                  draggable={canDrag} onDragStart={(e) => { if (!canDrag) return; e.dataTransfer.effectAllowed = 'move'; setDrag({ key: k }); }} onDragEnd={() => setDrag(null)}
+                  onDragOver={(e) => { if (!drag) return; e.preventDefault(); const rc = (e.currentTarget as HTMLElement).getBoundingClientRect(); const below = e.clientY > rc.top + rc.height / 2; if (drag.over !== k || drag.below !== below) setDrag({ ...drag, over: k, below }); }}
+                  onDrop={(e) => { e.preventDefault(); dropOn(k, !!drag?.below); }}>
+                  {p.reorder && <td className="drag-h" title={canDrag ? '按住拖动' : '清除排序和筛选后可拖动'} onClick={(e) => e.stopPropagation()}>{canDrag ? '⋮⋮' : ''}</td>}
                   {p.selectable && <td className="cb" onClick={(e) => { e.stopPropagation(); toggleRow(idx, e); }}><input type="checkbox" checked={sel.has(k)} readOnly /></td>}
                   {visibleCols.map((c) => <td key={c.key} data-col={c.key} className={c.className}>{c.render ? c.render(r) : fmtCell(getters[c.key](r))}</td>)}
                 </tr>

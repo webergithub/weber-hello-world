@@ -82,10 +82,11 @@ class ModelConnection {
   }
 
   /**
-   * 一次对话：{ system, user, messages?, maxTokens, signal, timeoutMs, override, force, once } → { ok, text, ms, usage, attempts, error, code, aborted }
+   * 一次对话：{ system, user, messages?, maxTokens, signal, timeoutMs, override, force, once, onDelta } → { ok, text, ms, usage, attempts, error, code, aborted }
+   * onDelta(text)：流式收到的每段文字（界面可实时显示“模型回复”）；重试时会从头再来一次。
    * signal：调用方的中止信号（例如“⏹ 中止”）；timeoutMs：整次超时（默认配置的 timeoutSec）。
    */
-  async chat({ system, user, messages, maxTokens, signal, timeoutMs, override, force = false, once = false } = {}) {
+  async chat({ system, user, messages, maxTokens, signal, timeoutMs, override, force = false, once = false, onDelta } = {}) {
     if (!force) { const s = this.status(); if (!s.ok) return { ok: false, error: s.reason, code: 'NOT_CONFIGURED', ms: 0 }; }
     else if (!this.allowed() && !once) return { ok: false, error: `${this.text.name}未允许联网`, code: 'NOT_ALLOWED', ms: 0 };
     const opts = this.options(override);
@@ -95,7 +96,7 @@ class ModelConnection {
     const t0 = Date.now();
     this.log.info(`[模型连接] 请求 ${hostOf(opts.baseURL)}（${opts.protocol}，模型 ${opts.model}）`);
     try {
-      const r = await transport.complete(opts, { system, messages: messages || [{ role: 'user', text: String(user || '') }], maxTokens, signal: sigs.length ? AbortSignal.any(sigs) : undefined });
+      const r = await transport.complete(opts, { system, messages: messages || [{ role: 'user', text: String(user || '') }], maxTokens, signal: sigs.length ? AbortSignal.any(sigs) : undefined, onDelta });
       this.calls.ok++;
       if (r.usage) { this.calls.inputTokens += r.usage.inputTokens || 0; this.calls.outputTokens += r.usage.outputTokens || 0; }
       return { ok: true, text: r.text, ms: Date.now() - t0, usage: r.usage, attempts: r.attempts };

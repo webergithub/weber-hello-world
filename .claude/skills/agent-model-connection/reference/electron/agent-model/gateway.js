@@ -43,7 +43,7 @@ class TaskGateway {
     const t0 = Date.now();
     let r;
     if (e.engine === 'fake') { await new Promise((res) => setTimeout(res, 120)); r = { ok: true, text: this.fakeRun(task, input) }; }
-    else if (e.engine === 'llm') r = await this.runLlm(task, input, { timeoutMs, signal }).catch((err) => ({ ok: false, error: String(err.message || err) }));
+    else if (e.engine === 'llm') r = await this.runLlm(task, input, { timeoutMs, signal, onDelta: rest.onDelta }).catch((err) => ({ ok: false, error: String(err.message || err) }));
     else r = await this.extra.run(task, input, { timeoutMs, signal, ...rest });
     r = { ...r, ms: Date.now() - t0, engine: e.engine };
     this.calls[r.ok ? 'ok' : 'failed']++;
@@ -51,11 +51,11 @@ class TaskGateway {
     return r;
   }
 
-  async runLlm(task, input, { timeoutMs, signal } = {}) {
+  async runLlm(task, input, { timeoutMs, signal, onDelta } = {}) {
     const p = this.prompts[task];
     if (!p) return { ok: false, error: `未知的 AI 任务：${task}` };
     const sys = (this.systemOverride && this.systemOverride(task)) || p.system;
-    const r = await this.conn.chat({ system: sys, user: p.user(input), maxTokens: p.maxTokens, timeoutMs, signal });
+    const r = await this.conn.chat({ system: sys, user: p.user(input), maxTokens: p.maxTokens, timeoutMs, signal, onDelta });
     return r.ok ? { ok: true, text: r.text, usage: r.usage } : { ok: false, error: r.error, aborted: r.aborted };
   }
 

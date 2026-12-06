@@ -1,6 +1,19 @@
+// App settings live in the global settings file next to the application (server/global-settings.cjs),
+// not in the data folder: switching data folders keeps them.
 import fs from 'node:fs';
-import { get, run } from './db.js';
+import { createRequire } from 'node:module';
+import { get } from './db.js';
 import { SECRET_FILE } from './paths.js';
+
+const gs = createRequire(import.meta.url)('./global-settings.cjs');
+export const settingsFile = () => gs.location();
+
+// one-time import: v0.1–v0.3 kept settings inside the data folder's database
+if (!gs.has('app')) {
+  let fromDb = {};
+  try { const row = get('SELECT value FROM settings WHERE key = ?', 'app'); fromDb = row ? JSON.parse(row.value) : {}; } catch { /* no table */ }
+  gs.setSection('app', fromDb);
+}
 
 export const DEFAULTS = {
   theme: 'system',
@@ -12,6 +25,7 @@ export const DEFAULTS = {
     userAgent: 'Mozilla/5.0 (compatible; NewsMonitor/0.1; public pages only)',
   },
   feedback: { smtpConfigured: false },
+  workspace: { root: '' }, // '' = Documents/业界动态监测
 };
 
 function merge(base, over) {
@@ -22,14 +36,12 @@ function merge(base, over) {
 }
 
 export function getSettings() {
-  const row = get('SELECT value FROM settings WHERE key = ?', 'app');
-  const saved = row ? JSON.parse(row.value) : {};
-  return merge(DEFAULTS, saved);
+  return merge(DEFAULTS, gs.section('app'));
 }
 
 export function saveSettings(patch) {
   const next = merge(getSettings(), patch);
-  run('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', 'app', JSON.stringify(next));
+  gs.setSection('app', next);
   return next;
 }
 
@@ -44,10 +56,7 @@ export function setSecret(name, value) {
 
 /** Replace one top-level section entirely (no merge) — used for ai = { allowNetwork, llm, features }. */
 export function setSection(key, value) {
-  const row = get('SELECT value FROM settings WHERE key = ?', 'app');
-  const saved = row ? JSON.parse(row.value) : {};
-  saved[key] = value;
-  run('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', 'app', JSON.stringify(saved));
+  gs.patchSection('app', { [key]: value });
 }
 
 /** Settings for the UI: the model section is served by /api/model only, never with key material. */

@@ -110,6 +110,18 @@ CREATE TABLE IF NOT EXISTS feedback (
 );
 `);
 
+// additive migrations (v0.4): workspace + languages on topics, ordering / role / website on terms
+function addColumn(table, col, decl) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${decl}`);
+}
+addColumn('topics', 'workspace', "TEXT DEFAULT ''");
+addColumn('topics', 'languages', "TEXT DEFAULT '[]'");
+addColumn('topics', 'country', "TEXT DEFAULT ''");
+addColumn('terms', 'sort', 'INTEGER DEFAULT 0');
+addColumn('terms', 'role', "TEXT DEFAULT 'entity'"); // entity = matched in content; vendor = related company (context, sources)
+addColumn('terms', 'website', "TEXT DEFAULT ''");
+db.exec('UPDATE terms SET sort = id WHERE sort = 0');
+
 export const now = () => new Date().toISOString();
 export const all = (sql, ...p) => db.prepare(sql).all(...p);
 export const get = (sql, ...p) => db.prepare(sql).get(...p);

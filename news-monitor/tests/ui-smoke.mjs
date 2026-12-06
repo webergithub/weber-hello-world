@@ -12,6 +12,8 @@ fs.mkdirSync(outDir, { recursive: true });
 process.env.NM_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ui-'));
 process.env.NM_AI_MOCK = '1';
 process.env.NM_LOG_FILE = path.join(process.env.NM_DATA_DIR, 'NewsMonitor.log');
+process.env.NM_SETTINGS_FILE = path.join(process.env.NM_DATA_DIR, 'NewsMonitor.settings.json');
+process.env.NM_WORKSPACE_ROOT = path.join(process.env.NM_DATA_DIR, 'workspaces');
 
 let chromium;
 try { ({ chromium } = await import('playwright')); } catch { ({ chromium } = createRequire(import.meta.url)('playwright')); }
@@ -49,7 +51,12 @@ try {
   await page.locator('.suggest-row input[value="Turkish Airlines"]').waitFor();
   await page.getByPlaceholder('手工补充跟踪词，多个用逗号分隔，回车添加').fill('Turkish Cargo, AJet');
   await page.keyboard.press('Enter');
+  await page.locator('.ai-run').first().waitFor();
   await shot('02-wizard-terms');
+  await page.locator('.ai-run summary').first().click();
+  await page.locator('.ai-details[open]').first().waitFor();
+  await shot('02b-ai-details');
+  await page.locator('.ai-run summary').first().click();
   await page.getByRole('button', { name: '保存并生成监测范围 →' }).click();
 
   step('wizard: sources (replace AI urls with fixture)');
@@ -115,12 +122,29 @@ try {
   await page.locator('.scoped .sb-item', { hasText: '跟踪词' }).click();
   await page.locator('tr.clickable').first().waitFor();
   await shot('12-terms');
+  await page.locator('thead input[type=checkbox]').first().check();
+  await page.locator('.bulk-toggle').first().waitFor();
+  await shot('12b-terms-bulk');
+  await page.locator('.bulk-toggle button', { hasText: '关' }).first().click();
+  await page.waitForFunction(() => [...document.querySelectorAll('tbody .switch')].every((e) => !e.classList.contains('on')));
+  await page.locator('.bulk-toggle button', { hasText: '开' }).first().click();
+  await page.waitForFunction(() => [...document.querySelectorAll('tbody .switch')].every((e) => e.classList.contains('on')));
+  await page.locator('thead input[type=checkbox]').first().uncheck();
+
+  step('workspace page + task wizard from the item menu');
+  await page.locator('.scoped .sb-item', { hasText: '工作区' }).click();
+  await page.locator('tr.clickable').first().waitFor();
+  await shot('12c-workspace');
+  await page.locator('.scoped .sb-item', { hasText: '任务向导' }).click();
+  await page.locator('.wizard-steps').waitFor();
+  await shot('12d-wizard-existing');
 
   step('dashboard, notifications, logs, settings, help');
   await page.locator('.sb-item', { hasText: '仪表盘' }).click(); await page.locator('.chart-col').first().waitFor(); await shot('13-dashboard');
   await page.locator('.sb-item', { hasText: '通知管理' }).click(); await page.locator('tr.clickable').first().waitFor(); await shot('14-notifications');
   await page.locator('.sb-item', { hasText: '运行日志' }).click(); await page.locator('.feed-row').first().waitFor(); await shot('15-logs');
   await page.locator('[data-tour="settings"]').click(); await page.getByText('采集参数').first().waitFor(); await shot('16-settings');
+  await page.locator('.side-nav a', { hasText: '任务工作区' }).click(); await page.locator('#sec-workspace code').first().waitFor(); await shot('16a-settings-workspace');
   await page.locator('[data-tour="settings"]').click();
 
   step('model connection: preset, test against a local OpenAI-compatible endpoint, save');

@@ -7,8 +7,9 @@ import { all, get, run, now, tx, parseJson } from './db.js';
 import { APP_ROOT, DATA_DIR, LOG_FILE } from './paths.js';
 import { addClient, emit } from './events.js';
 import { log, logError, logFile, readLog, clearLog } from './log.js';
-import { getSettings, saveSettings, publicSettings, setSecret } from './settings.js';
-import { aiStatus, runTask, models } from './ai.js';
+import { getSettings, saveSettings, publicSettings, setSecret, settingsFile } from './settings.js';
+import { aiStatus, runTask, models, LANGS, LANG_NAMES } from './ai.js';
+import { ensureWorkspace, touchWorkspace, writeManifest, listWorkspace, importWorkspace, workspaceRoot, resolveRef, flushWorkspaces } from './workspace.js';
 import { enqueue, pauseRun, resumeRun, cancelRun, listRuns, getRun, runFeed, recoverRuns } from './jobs.js';
 import { startScheduler, nextRunAt, scheduledSources } from './scheduler.js';
 import { newsSearchUrl, termsOf } from './monitor.js';
@@ -39,6 +40,7 @@ app.get('/api/state', wrap(() => ({
   unread: get('SELECT COUNT(*) n FROM notifications WHERE read = 0').n,
   dataDir: DATA_DIR,
   logFile: logFile(),
+  settingsFile: settingsFile(),
 })));
 app.get('/api/events', (req, res) => addClient(res));
 
@@ -58,46 +60,98 @@ app.get('/api/topics', wrap(() => all(TOPIC_SQL + ' ORDER BY t.id')));
 app.get('/api/topics/:id', wrap((req) => get(TOPIC_SQL + ' AND t.id = ?', id(req)) || Promise.reject(Object.assign(new Error('主题不存在'), { status: 404 }))));
 app.post('/api/topics', wrap((req) => {
   const input = String(req.body.input || '').trim(); if (!input) throw bad('请输入关键词');
-  const r = run('INSERT INTO topics(name, input, created_at, updated_at) VALUES(?,?,?,?)', req.body.name || input, input, now(), now());
+  const r = run('INSERT INTO topics(name, input, languages, created_at, updated_at) VALUES(?,?,?,?,?)', req.body.name || input, input, JSON.stringify(req.body.languages || []), now(), now());
   const tid = Number(r.lastInsertRowid);
-  run('INSERT INTO terms(topic_id, term, lang, kind, origin, created_at) VALUES(?,?,?,?,?,?)', tid, input, '', '输入词', 'manual', now());
+  run('INSERT INTO terms(topic_id, term, lang, kind, origin, sort, created_at) VALUES(?,?,?,?,?,?,?)', tid, input, guessLang(input), '输入词', 'manual', 1, now());
+  ensureWorkspace(tid);
   log('info', 'topic', `新建监测主题：${input}`, { topicId: tid });
   return get(TOPIC_SQL + ' AND t.id = ?', tid);
 }));
 app.patch('/api/topics/:id', wrap((req) => {
   const b = req.body; const t = get('SELECT * FROM topics WHERE id = ?', id(req)); if (!t) throw bad('主题不存在');
-  run('UPDATE topics SET name = ?, description = ?, updated_at = ? WHERE id = ?', b.name ?? t.name, b.description ?? t.description, now(), t.id);
+  run('UPDATE topics SET name = ?, description = ?, languages = ?, country = ?, updated_at = ? WHERE id = ?', b.name ?? t.name, b.description ?? t.description,
+    b.languages ? JSON.stringify(b.languages) : t.languages, b.country ?? t.country, now(), t.id);
+  touchWorkspace(t.id);
   return get(TOPIC_SQL + ' AND t.id = ?', t.id);
 }));
 app.delete('/api/topics/:id', wrap((req) => { run('UPDATE topics SET deleted_at = ? WHERE id = ?', now(), id(req)); log('info', 'topic', '主题移入回收站', { topicId: id(req) }); return { ok: true }; }));
+app.get('/api/languages', wrap(() => LANGS.map(([code, name]) => ({ code, name }))));
 
-// AI: expand a keyword into a tracking-term list (returns suggestions; user confirms)
+const termRows = (tid) => all('SELECT * FROM terms WHERE topic_id = ? AND deleted_at IS NULL ORDER BY sort, id', tid);
+
+/** Language of a term from its script, when the caller did not say (mirrors guessLang in web/src/components/Suggest.tsx). */
+function guessLang(term) {
+  const t = String(term || '');
+  if (/[\u3040-\u30ff]/.test(t)) return 'ja'; if (/[\uac00-\ud7af]/.test(t)) return 'ko'; if (/[\u4e00-\u9fff]/.test(t)) return 'zh';
+  if (/[\u0600-\u06ff]/.test(t)) return 'ar'; if (/[\u0400-\u04ff]/.test(t)) return 'ru'; if (/[ğışİŞĞ]/.test(t)) return 'tr';
+  if (/[ñ¿¡]/.test(t)) return 'es'; if (/ß/.test(t)) return 'de'; if (/[çéèêëàâîïôœùû]/i.test(t)) return 'fr';
+  return 'en';
+}
+
+// AI: identify the entity, its country and languages, multilingual tracking terms and related vendors (suggestions; user confirms)
 app.post('/api/topics/:id/expand', wrap(async (req) => {
   const t = get('SELECT * FROM topics WHERE id = ?', id(req));
-  const { result, engine } = await runTask('expandTerms', { input: t.input, hint: req.body.hint || t.description }, { ctx: { topicId: t.id } });
-  const existing = new Set(all('SELECT LOWER(term) term FROM terms WHERE topic_id = ? AND deleted_at IS NULL', t.id).map((x) => x.term));
-  const terms = (result.terms || []).filter((x) => x?.term).map((x) => ({ ...x, exists: existing.has(String(x.term).toLowerCase()) }));
-  if (result.canonical && t.name === t.input) run('UPDATE topics SET name = ?, description = ?, updated_at = ? WHERE id = ?', `${t.input}（${result.canonical}）`.replace(`${result.canonical}（${result.canonical}）`, result.canonical), result.description || t.description, now(), t.id);
-  log('info', 'ai', `跟踪词解析：${t.input} → ${terms.length} 个建议（${engine}）`, { topicId: t.id });
-  return { canonical: result.canonical, description: result.description, terms, engine };
+  const rows = termRows(t.id);
+  const languages = req.body.languages || parseJson(t.languages, []);
+  const manual = rows.filter((x) => x.origin === 'manual' && x.role !== 'vendor' && x.kind !== '输入词').map((x) => x.term);
+  const { result, engine } = await runTask('expandTerms', { input: t.input, hint: req.body.hint || t.description, languages, only: !!req.body.only, existing: rows.map((x) => x.term), manual }, { traceId: req.body.traceId });
+  const existing = new Set(rows.map((x) => x.term.toLowerCase()));
+  const terms = (result.terms || []).filter((x) => x?.term).map((x) => ({ ...x, lang: String(x.lang || '').toLowerCase(), exists: existing.has(String(x.term).toLowerCase()) }));
+  const vendors = (result.vendors || []).filter((x) => x?.name).map((x) => ({ ...x, exists: existing.has(String(x.name).toLowerCase()) }));
+  const suggested = [...new Set(['zh', 'en', ...(result.suggestedLanguages || []).map((c) => String(c).toLowerCase())])].filter((c) => LANG_NAMES[c]);
+  const patch = [];
+  if (result.canonical && t.name === t.input) patch.push(['name', `${t.input}（${result.canonical}）`.replace(`${result.canonical}（${result.canonical}）`, result.canonical)], ['description', result.description || t.description]);
+  if (result.country && !t.country) patch.push(['country', result.countryCode ? `${result.country}（${String(result.countryCode).toUpperCase()}）` : result.country]);
+  if (!parseJson(t.languages, []).length) patch.push(['languages', JSON.stringify(suggested)]);
+  for (const [k, v] of patch) run(`UPDATE topics SET ${k} = ?, updated_at = ? WHERE id = ?`, v, now(), t.id);
+  if (patch.length) touchWorkspace(t.id);
+  log('info', 'ai', `跟踪词解析：${t.input} → ${terms.length} 个词、${vendors.length} 个相关厂商（${engine}）`, { topicId: t.id });
+  return { canonical: result.canonical, description: result.description, country: result.country || '', countryCode: result.countryCode || '', suggestedLanguages: suggested, terms, vendors, engine };
 }));
 
-// ---------------------------------------------------------------- terms
-app.get('/api/topics/:id/terms', wrap((req) => all('SELECT * FROM terms WHERE topic_id = ? AND deleted_at IS NULL ORDER BY id', id(req))));
+// ---------------------------------------------------------------- terms (role 'entity' = matched in content; 'vendor' = related company)
+app.get('/api/topics/:id/terms', wrap((req) => termRows(id(req))));
 app.post('/api/topics/:id/terms', wrap((req) => {
   const tid = id(req); const list = (req.body.terms || []).filter((x) => String(x.term || '').trim());
-  const existing = new Set(all('SELECT LOWER(term) term FROM terms WHERE topic_id = ? AND deleted_at IS NULL', tid).map((x) => x.term));
+  const existing = new Set(termRows(tid).map((x) => x.term.toLowerCase()));
+  let sort = (get('SELECT MAX(sort) m FROM terms WHERE topic_id = ?', tid).m || 0);
   let added = 0;
-  tx(() => { for (const x of list) { const term = String(x.term).trim(); if (existing.has(term.toLowerCase())) continue; existing.add(term.toLowerCase()); run('INSERT INTO terms(topic_id, term, lang, kind, origin, note, created_at) VALUES(?,?,?,?,?,?,?)', tid, term, x.lang || '', x.kind || '别名', x.origin || 'manual', x.note || '', now()); added++; } });
-  log('info', 'terms', `添加跟踪词 ${added} 个`, { topicId: tid });
+  tx(() => { for (const x of list) {
+    const term = String(x.term).trim(); if (existing.has(term.toLowerCase())) continue; existing.add(term.toLowerCase());
+    run('INSERT INTO terms(topic_id, term, lang, kind, origin, note, role, website, sort, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)', tid, term, x.lang || (x.role === 'vendor' ? '' : guessLang(term)), x.kind || (x.role === 'vendor' ? '厂商' : '别名'), x.origin || 'manual', x.note || x.relation || '', x.role === 'vendor' ? 'vendor' : 'entity', x.website || '', ++sort, now()); added++;
+  } });
+  log('info', 'terms', `添加${req.body.terms?.[0]?.role === 'vendor' ? '相关厂商' : '跟踪词'} ${added} 个`, { topicId: tid });
+  touchWorkspace(tid);
   return { added };
 }));
 app.patch('/api/terms/:id', wrap((req) => {
   const t = get('SELECT * FROM terms WHERE id = ?', id(req)); const b = req.body;
-  run('UPDATE terms SET term = ?, lang = ?, kind = ?, note = ?, enabled = ? WHERE id = ?', b.term ?? t.term, b.lang ?? t.lang, b.kind ?? t.kind, b.note ?? t.note, b.enabled ?? t.enabled, t.id);
+  run('UPDATE terms SET term = ?, lang = ?, kind = ?, note = ?, enabled = ?, website = ? WHERE id = ?', b.term ?? t.term, b.lang ?? t.lang, b.kind ?? t.kind, b.note ?? t.note, b.enabled ?? t.enabled, b.website ?? t.website, t.id);
+  touchWorkspace(t.topic_id);
   return get('SELECT * FROM terms WHERE id = ?', t.id);
 }));
-app.post('/api/terms/delete', wrap((req) => { tx(() => { for (const i of req.body.ids || []) run('UPDATE terms SET deleted_at = ? WHERE id = ?', now(), i); }); return { ok: true }; }));
+/** batch on/off (and other simple fields) for selected rows */
+app.post('/api/terms/batch', wrap((req) => {
+  const { ids = [], patch = {} } = req.body; const allowed = ['enabled']; const sets = Object.keys(patch).filter((k) => allowed.includes(k));
+  if (!sets.length) throw bad('没有可批量修改的字段');
+  let topic = null;
+  tx(() => { for (const i of ids) { const r = get('SELECT topic_id FROM terms WHERE id = ?', i); if (!r) continue; topic = r.topic_id; run(`UPDATE terms SET ${sets.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...sets.map((k) => (patch[k] ? 1 : 0)), i); } });
+  if (topic) touchWorkspace(topic);
+  log('info', 'terms', `批量修改跟踪词 ×${ids.length}：${sets.map((k) => `${k}=${patch[k] ? '开' : '关'}`).join('，')}`, { topicId: topic });
+  return { ok: true };
+}));
+/** drag-and-drop order */
+app.post('/api/topics/:id/terms/order', wrap((req) => {
+  const tid = id(req); const ids = (req.body.ids || []).map(Number);
+  tx(() => { ids.forEach((tidm, i) => run('UPDATE terms SET sort = ? WHERE id = ? AND topic_id = ?', i + 1, tidm, tid)); });
+  touchWorkspace(tid);
+  return termRows(tid);
+}));
+app.post('/api/terms/delete', wrap((req) => {
+  let topic = null;
+  tx(() => { for (const i of req.body.ids || []) { topic = get('SELECT topic_id FROM terms WHERE id = ?', i)?.topic_id ?? topic; run('UPDATE terms SET deleted_at = ? WHERE id = ?', now(), i); } });
+  touchWorkspace(topic); return { ok: true };
+}));
 
 // ---------------------------------------------------------------- sources
 const SOURCE_SQL = `SELECT s.*,
@@ -110,15 +164,26 @@ app.get('/api/topics/:id/sources', wrap((req) => all(SOURCE_SQL + ' AND s.topic_
 app.get('/api/sources', wrap(() => all(SOURCE_SQL + ' ORDER BY s.topic_id, s.id').map(slimSource)));
 
 app.post('/api/topics/:id/propose-sources', wrap(async (req) => {
-  const t = get('SELECT * FROM topics WHERE id = ?', id(req)); const terms = termsOf(t.id);
-  const { result, engine } = await runTask('proposeSources', { canonical: t.name, description: t.description, terms }, { ctx: { topicId: t.id } });
-  const list = [
-    ...result.filter((x) => x?.url).map((x) => ({ ...x, url: normalizeUrl(x.url, x.url) || x.url, origin: 'ai' })),
-    { name: 'Google 新闻搜索（英文）', url: newsSearchUrl(terms.filter((x) => /[a-z]/i.test(x)).length ? terms.filter((x) => /[a-z]/i.test(x)) : terms, 'en'), type: 'news_search', category: '新闻聚合', reason: '按跟踪词检索全网新闻', keyword_filter: false, origin: 'auto' },
-    { name: 'Google 新闻搜索（中文）', url: newsSearchUrl(terms.filter((x) => /[一-龥]/.test(x)).length ? terms.filter((x) => /[一-龥]/.test(x)) : terms, 'zh'), type: 'news_search', category: '新闻聚合', reason: '按跟踪词检索中文新闻', keyword_filter: false, origin: 'auto' },
-  ];
+  const t = get('SELECT * FROM topics WHERE id = ?', id(req));
+  const rows = termRows(t.id).filter((x) => x.enabled);
+  const ents = rows.filter((x) => x.role !== 'vendor'); const vendors = rows.filter((x) => x.role === 'vendor');
+  const manual = ents.filter((x) => x.origin === 'manual').map((x) => x.term);
+  const languages = parseJson(t.languages, []).length ? parseJson(t.languages, []) : ['zh', 'en'];
+  const { result, engine } = await runTask('proposeSources', { canonical: t.name, description: t.description, country: t.country, languages, terms: ents.map((x) => x.term), manual, vendors }, { traceId: req.body.traceId });
+  const list = result.filter((x) => x?.url).map((x) => ({ ...x, url: normalizeUrl(x.url, x.url) || x.url, origin: 'ai' }));
+  // every related vendor gets its own site, even when the model left it out
+  const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+  for (const v of vendors) if (v.website && !list.some((x) => host(x.url) === host(v.website))) list.push({ name: `${v.term}（相关厂商）`, url: normalizeUrl(v.website, v.website) || v.website, type: 'vendor', category: 'ICT 供应商', reason: v.note || '相关厂商', keyword_filter: true, origin: 'auto' });
+  // one news search per monitored language, with the tracking terms written in that language (manual terms included)
+  const latin = ents.filter((x) => /[a-z]/i.test(x.term) && !/[一-龥]/.test(x.term)).map((x) => x.term);
+  for (const lang of languages) {
+    const own = ents.filter((x) => x.lang === lang).map((x) => x.term);
+    const q = own.length ? own : lang === 'zh' ? ents.filter((x) => /[一-龥]/.test(x.term)).map((x) => x.term) : latin;
+    if (!q.length) continue;
+    list.push({ name: `Google 新闻搜索（${LANG_NAMES[lang] || lang}）`, url: newsSearchUrl(q, lang), type: 'news_search', category: '新闻聚合', lang, reason: `按${LANG_NAMES[lang] || lang}跟踪词检索新闻`, keyword_filter: false, origin: 'auto' });
+  }
   const existing = new Set(all('SELECT url FROM sources WHERE topic_id = ? AND deleted_at IS NULL', t.id).map((x) => x.url));
-  log('info', 'ai', `监测范围建议：${list.length} 个（${engine}）`, { topicId: t.id });
+  log('info', 'ai', `监测范围建议：${list.length} 个（${engine}；语言 ${languages.join('/')}；手工词 ${manual.length} 个；相关厂商 ${vendors.length} 个）`, { topicId: t.id });
   return { sources: list.map((x) => ({ ...x, exists: existing.has(x.url) })), engine };
 }));
 app.post('/api/topics/:id/sources', wrap((req) => {
@@ -133,6 +198,7 @@ app.post('/api/topics/:id/sources', wrap((req) => {
     }
   });
   log('info', 'sources', `添加监测源 ${added} 个`, { topicId: tid });
+  touchWorkspace(tid);
   return { added };
 }));
 app.patch('/api/sources/:id', wrap((req) => {
@@ -142,9 +208,35 @@ app.patch('/api/sources/:id', wrap((req) => {
   run('UPDATE sources SET name = ?, url = ?, type = ?, category = ?, feed_url = ?, keyword_filter = ?, enabled = ?, max_pages = ?, max_depth = ?, status = ? WHERE id = ?',
     b.name ?? s.name, url, b.type ?? s.type, b.category ?? s.category, b.feed_url ?? s.feed_url, b.keyword_filter ?? s.keyword_filter, b.enabled ?? s.enabled,
     b.max_pages === undefined ? s.max_pages : b.max_pages || null, b.max_depth === undefined ? s.max_depth : (b.max_depth === '' || b.max_depth === null ? null : Number(b.max_depth)), resetStatus ? 'new' : s.status, s.id);
+  touchWorkspace(s.topic_id);
   return slimSource(get(SOURCE_SQL + ' AND s.id = ?', s.id));
 }));
-app.post('/api/sources/delete', wrap((req) => { tx(() => { for (const i of req.body.ids || []) run('UPDATE sources SET deleted_at = ? WHERE id = ?', now(), i); }); log('info', 'sources', `监测源移入回收站 ×${(req.body.ids || []).length}`); return { ok: true }; }));
+app.post('/api/sources/batch', wrap((req) => {
+  const { ids = [], patch = {} } = req.body; const allowed = ['enabled', 'keyword_filter']; const sets = Object.keys(patch).filter((k) => allowed.includes(k));
+  if (!sets.length) throw bad('没有可批量修改的字段');
+  let topic = null;
+  tx(() => { for (const i of ids) { const r = get('SELECT topic_id FROM sources WHERE id = ?', i); if (!r) continue; topic = r.topic_id; run(`UPDATE sources SET ${sets.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...sets.map((k) => (patch[k] ? 1 : 0)), i); } });
+  if (topic) touchWorkspace(topic);
+  log('info', 'sources', `批量修改监测源 ×${ids.length}：${sets.map((k) => `${k}=${patch[k] ? '开' : '关'}`).join('，')}`, { topicId: topic });
+  return { ok: true };
+}));
+app.post('/api/sources/delete', wrap((req) => {
+  let topic = null;
+  tx(() => { for (const i of req.body.ids || []) { topic = get('SELECT topic_id FROM sources WHERE id = ?', i)?.topic_id ?? topic; run('UPDATE sources SET deleted_at = ? WHERE id = ?', now(), i); } });
+  touchWorkspace(topic); log('info', 'sources', `监测源移入回收站 ×${(req.body.ids || []).length}`); return { ok: true };
+}));
+
+// ---------------------------------------------------------------- task workspaces
+app.get('/api/topics/:id/workspace', wrap((req) => listWorkspace(id(req))));
+app.post('/api/topics/:id/workspace/refresh', wrap((req) => { ensureWorkspace(id(req)); writeManifest(id(req)); return listWorkspace(id(req)); }));
+app.post('/api/workspaces/import', wrap((req) => importWorkspace(String(req.body.dir || '').trim())));
+app.get('/api/workspace-root', wrap(() => ({ root: workspaceRoot() })));
+app.get('/api/files/resolve', wrap((req) => { const p = resolveRef(String(req.query.ref || '')); if (!p) throw bad('文件引用无效'); return { path: p, exists: fs.existsSync(p) }; }));
+app.get(/^\/ws\/(\d+)\/(.+)$/, (req, res) => {
+  const p = resolveRef(`ws:${req.params[0]}/${decodeURIComponent(req.params[1])}`);
+  if (!p || !fs.existsSync(p)) return res.status(404).send('文件不存在');
+  res.sendFile(p);
+});
 
 // ---------------------------------------------------------------- runs
 app.post('/api/runs', wrap((req) => {
@@ -271,8 +363,10 @@ app.get('/api/docs/:name', (req, res) => {
   res.type('text/markdown').send(fs.readFileSync(path.join(APP_ROOT, f), 'utf8'));
 });
 app.post('/api/reveal', wrap((req) => {
-  const p = req.body.path === '@log' ? logFile().file : path.resolve(DATA_DIR, String(req.body.path || ''));
-  if (req.body.path !== '@log' && !p.startsWith(DATA_DIR)) throw bad('路径无效');
+  const special = { '@log': () => logFile().file, '@settings': () => settingsFile().file };
+  const ref = String(req.body.path || '');
+  const p = special[ref] ? special[ref]() : ref.startsWith('ws:') ? resolveRef(ref) : path.resolve(DATA_DIR, ref);
+  if (!p || (!special[ref] && !ref.startsWith('ws:') && !p.startsWith(DATA_DIR))) throw bad('路径无效');
   const dir = fs.existsSync(p) && fs.statSync(p).isFile() ? path.dirname(p) : p;
   const cmd = process.platform === 'win32' ? ['explorer', [`/select,${p}`]] : process.platform === 'darwin' ? ['open', ['-R', p]] : ['xdg-open', [dir]];
   try { spawn(cmd[0], cmd[1], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); } catch { /* no desktop */ }
@@ -301,7 +395,7 @@ export function startEmbedded(port) {
     server.on('error', reject);
   });
 }
-export const shutdown = () => closeBrowser();
+export const shutdown = () => { flushWorkspaces(); return closeBrowser(); };
 
 export function start(port = Number(process.env.PORT || 5320)) {
   catchProcessErrors();

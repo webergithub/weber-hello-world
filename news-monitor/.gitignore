@@ -4,3 +4,4 @@ web/dist/
 *.log
 release/
 NewsMonitor.log
+NewsMonitor.settings.json

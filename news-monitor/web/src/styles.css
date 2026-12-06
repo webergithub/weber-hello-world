@@ -274,3 +274,35 @@ label.check { display: inline-flex; gap: 6px; align-items: center; cursor: point
 .tag.warn { background: var(--warn-soft); color: var(--warn); }
 .btn.small { height: 28px; padding: 0 10px; font-size: 12px; }
 .mc-panel .agent-test { margin-left: 92px; }
+
+/* ---------- table: drag ordering + batch toggles ---------- */
+.dt th.drag-h, .dt td.drag-h { width: 26px; text-align: center; color: var(--text-3); padding-left: 0; padding-right: 0; cursor: grab; user-select: none; letter-spacing: -2px; }
+.dt tr.dragging td { opacity: .45; }
+.dt tr.drop-above td { box-shadow: inset 0 2px 0 var(--brand); }
+.dt tr.drop-below td { box-shadow: inset 0 -2px 0 var(--brand); }
+.bulk-toggle { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); white-space: nowrap; font-size: 12px; }
+
+/* ---------- AI progress + interaction log (folded by default) ---------- */
+.ai-run { border: 1px solid var(--border); border-left: 3px solid var(--brand); border-radius: 10px; padding: 8px 12px; background: var(--panel); }
+.ai-run.ok { border-left-color: var(--ok); } .ai-run.bad { border-left-color: var(--danger); }
+.ai-details { margin-top: 6px; }
+.ai-details > summary { cursor: pointer; color: var(--text-3); font-size: 12px; user-select: none; }
+.ai-details summary:hover { color: var(--brand); }
+.ai-pre { max-height: 220px; overflow: auto; background: var(--subtle); border-radius: 8px; padding: 8px 10px; margin: 4px 0; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.kv { display: grid; grid-template-columns: 96px 1fr; gap: 8px; font-size: 12px; margin-top: 4px; } .kv > span:first-child { color: var(--text-3); }
+/* ---------- language chips ---------- */
+.lang-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lang-chip { border: 1px solid var(--border-strong); background: var(--panel); border-radius: 14px; padding: 1px 10px; cursor: pointer; white-space: nowrap; font-size: 12.5px; color: var(--text-2); }
+.lang-chip.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.lang-chip .sug { font-size: 10.5px; margin-left: 4px; color: var(--ok); }
+.lang-chip.on .sug { color: #d9ffe8; }
+
+/* ---------- settings side navigation: fixed icon column, aligned labels, active section ---------- */
+.side-nav { position: sticky; top: 0; width: 176px; flex-shrink: 0; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.side-nav a { display: grid; grid-template-columns: 24px 1fr; align-items: center; column-gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--text-2); cursor: pointer; text-decoration: none; position: relative; }
+.side-nav a .ic { width: 24px; text-align: center; font-size: 15px; line-height: 1; }
+.side-nav a .tx { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.side-nav a:hover { background: var(--subtle); color: var(--text); text-decoration: none; }
+.side-nav a.on { background: var(--brand-soft); color: var(--text); font-weight: 600; }
+.side-nav a.on::before { content: ""; position: absolute; left: 2px; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: var(--brand); }
+.wizard-steps .s.click { cursor: pointer; } .wizard-steps .s.click:hover { filter: brightness(.97); }

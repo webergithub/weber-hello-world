@@ -71,10 +71,22 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APPNAME}.lnk"
   Delete "$DESKTOP\${APPNAME}.lnk"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${AUMID}"
-  RMDir /r "$INSTDIR"
+  ; remove the program but keep NewsMonitor.settings.json and NewsMonitor.log (reinstalling picks them up again)
+  RMDir /r "$INSTDIR\resources"
+  RMDir /r "$INSTDIR\locales"
+  Delete "$INSTDIR\*.exe"
+  Delete "$INSTDIR\*.dll"
+  Delete "$INSTDIR\*.pak"
+  Delete "$INSTDIR\*.bin"
+  Delete "$INSTDIR\*.dat"
+  Delete "$INSTDIR\LICENSE*"
+  Delete "$INSTDIR\vk_swiftshader_icd.json"
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "Software\${APPID}"
-  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "是否同时删除所有监测数据？$\r$\n（数据库、下载的文档、截图、模型连接设置，位于 $APPDATA\${APPNAME}）$\r$\n$\r$\n选“否”保留数据，重新安装后可继续使用。" IDNO keep
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "是否同时删除应用设置与默认数据目录？$\r$\n（设置文件与日志：$INSTDIR；数据库、文档、截图：$APPDATA\${APPNAME}）$\r$\n任务工作区文件夹（文档\业界动态监测）不会删除。$\r$\n$\r$\n选“否”保留，重新安装后可继续使用。" IDNO keep
+    Delete "$INSTDIR\NewsMonitor.settings.json"
+    Delete "$INSTDIR\NewsMonitor.log"
     RMDir /r "$APPDATA\${APPNAME}"
   keep:
+  RMDir "$INSTDIR"
 SectionEnd

@@ -2,8 +2,9 @@ export type Topic = {
   id: number; name: string; input: string; description: string; created_at: string; updated_at: string;
   term_count: number; source_count: number; ready_count: number; baseline_count: number; doc_count: number;
   update_count: number; unread_count: number; last_checked: string | null; run_status: string | null;
+  workspace: string; languages: string; country: string;
 };
-export type Term = { id: number; topic_id: number; term: string; lang: string; kind: string; origin: string; note: string; enabled: number; created_at: string };
+export type Term = { id: number; topic_id: number; term: string; lang: string; kind: string; origin: string; note: string; enabled: number; created_at: string; sort: number; role: 'entity' | 'vendor'; website: string };
 export type Source = {
   id: number; topic_id: number; name: string; url: string; type: string; category: string; feed_url: string; origin: string; reason: string;
   enabled: number; keyword_filter: number; max_pages: number | null; max_depth: number | null; status: string; status_note: string;
@@ -33,7 +34,7 @@ export type Settings = {
   crawl: { delayMs: number; maxPages: number; maxDepth: number; maxDocs: number; maxDocMB: number; timeoutSec: number; respectRobots: boolean; screenshots: boolean; notifyPageChange: boolean; changeMinLines: number; userAgent: string };
   shortcuts?: Record<string, string>;
 };
-export type AppState = { logFile?: { file: string; fallbackFrom: string | null }; version: string; settings: Settings; ai: { ready: boolean; reason?: string; engine?: string }; screenshot: { ok: boolean; reason?: string }; schedule: { next: string | null; sources: number }; unread: number; dataDir: string };
+export type AppState = { logFile?: { file: string; fallbackFrom: string | null }; settingsFile?: { file: string; fallbackFrom: string | null }; version: string; settings: Settings; ai: { ready: boolean; reason?: string; engine?: string }; screenshot: { ok: boolean; reason?: string }; schedule: { next: string | null; sources: number }; unread: number; dataDir: string };
 
 export class ApiError extends Error { code?: string; status: number; constructor(m: string, status: number, code?: string) { super(m); this.status = status; this.code = code; } }
 
@@ -66,4 +67,5 @@ export function subscribe(onEvents: (evs: Ev[]) => void) {
   return () => { closed = true; es?.close(); };
 }
 
-export const fileUrl = (p: string) => `/data/${p}`;
+/** file references: "ws:<topicId>/<path>" (task workspace) or a path inside the data folder */
+export const fileUrl = (p: string) => (p.startsWith('ws:') ? `/ws/${p.slice(3).split('/').map(encodeURIComponent).join('/')}` : `/data/${p}`);

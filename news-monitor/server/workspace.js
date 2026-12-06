@@ -1,0 +1,219 @@
+// Task workspaces: every monitoring topic owns a folder on disk that holds everything about it —
+//   topic.json            manifest (topic, tracking terms, vendors, sources) — enough to reopen the task
+//   数据/items.jsonl       collected pages / articles / documents (metadata + text)
+//   生成/                  generated files: 跟踪词.csv, 监测范围.csv, 监测范围.md, 基线小结.md
+//   报告/                  新动态-YYYY-MM-DD.md, one per check that found something
+//   文档/<来源>/            documents downloaded from the monitored websites (original file names)
+//   截图/<来源>/            screenshots of new items
+// Files are referenced from the database as "ws:<topicId>/<relative path>", so a workspace keeps working when
+// the data folder changes, and "打开任务工作区" re-imports a folder after an upgrade or reinstall.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { all, get, run, now, tx, parseJson } from './db.js';
+import { DATA_DIR, APP_ROOT } from './paths.js';
+import { getSettings } from './settings.js';
+import { log, logError } from './log.js';
+
+const VERSION = JSON.parse(fs.readFileSync(path.join(APP_ROOT, 'package.json'), 'utf8')).version;
+export const SUB = { docs: '文档', shots: '截图', gen: '生成', reports: '报告', data: '数据' };
+
+export function workspaceRoot() {
+  const r = process.env.NM_WORKSPACE_ROOT || getSettings().workspace?.root;
+  return path.resolve(r || path.join(os.homedir(), 'Documents', '业界动态监测'));
+}
+
+export const safeName = (s, max = 60) => String(s || '未命名').replace(/[\\/:*?"<>|\r\n\t]+/g, '_').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, max) || '未命名';
+
+/** Make the workspace of a topic exist (creating / migrating it on first use) and return its absolute path. */
+export function ensureWorkspace(topicId) {
+  const t = get('SELECT * FROM topics WHERE id = ?', topicId);
+  if (!t) throw new Error('主题不存在');
+  if (t.workspace && fs.existsSync(t.workspace)) return t.workspace;
+  let dir = t.workspace;
+  if (!dir) {
+    const base = path.join(workspaceRoot(), safeName(t.input || t.name, 40));
+    dir = base; for (let n = 2; fs.existsSync(dir) && fs.existsSync(path.join(dir, 'topic.json')) && readManifestTopic(dir) !== t.id; n++) dir = `${base} (${n})`;
+  }
+  for (const s of Object.values(SUB)) fs.mkdirSync(path.join(dir, s), { recursive: true });
+  run('UPDATE topics SET workspace = ? WHERE id = ?', dir, t.id);
+  migrateLegacyFiles(t.id, dir);
+  writeManifest(t.id);
+  log('info', 'workspace', `任务工作区：${dir}`, { topicId: t.id });
+  return dir;
+}
+function readManifestTopic(dir) { try { return JSON.parse(fs.readFileSync(path.join(dir, 'topic.json'), 'utf8')).topic?.id; } catch { return null; } }
+
+/** "ws:<id>/a/b" ↔ absolute path */
+export const wsRef = (topicId, abs) => `ws:${topicId}/${path.relative(ensureWorkspace(topicId), abs).split(path.sep).join('/')}`;
+export function resolveRef(ref) {
+  if (!ref) return null;
+  if (!ref.startsWith('ws:')) { const p = path.resolve(DATA_DIR, ref); return p.startsWith(DATA_DIR) ? p : null; }
+  const m = ref.match(/^ws:(\d+)\/(.+)$/); if (!m) return null;
+  const t = get('SELECT workspace FROM topics WHERE id = ?', Number(m[1])); if (!t?.workspace) return null;
+  const p = path.resolve(t.workspace, m[2]);
+  return p.startsWith(path.resolve(t.workspace) + path.sep) ? p : null;
+}
+
+/** A free file name inside dir (keeps the original name; adds " (2)" … when taken by a different file). */
+export function uniquePath(dir, name, sameAs) {
+  fs.mkdirSync(dir, { recursive: true });
+  const ext = path.extname(name); const stem = safeName(path.basename(name, ext), 80);
+  let p = path.join(dir, stem + ext);
+  for (let n = 2; fs.existsSync(p); n++) {
+    if (sameAs && fs.statSync(p).size === sameAs.length && fs.readFileSync(p).equals(sameAs)) return p;
+    p = path.join(dir, `${stem} (${n})${ext}`);
+  }
+  return p;
+}
+
+/** Save a downloaded document into 文档/<source>/ with its original name; returns the "ws:" reference. */
+export function saveDocument(topicId, sourceName, url, buffer) {
+  const ws = ensureWorkspace(topicId);
+  let name = ''; try { name = decodeURIComponent(new URL(url).pathname.split('/').pop() || ''); } catch { /* keep empty */ }
+  if (!name || !path.extname(name)) name = (name || 'document') + '.bin';
+  const p = uniquePath(path.join(ws, SUB.docs, safeName(sourceName, 40)), name, buffer);
+  if (!fs.existsSync(p)) fs.writeFileSync(p, buffer);
+  return wsRef(topicId, p);
+}
+export function screenshotPath(topicId, sourceName, itemId, title) {
+  const ws = ensureWorkspace(topicId);
+  return path.join(ws, SUB.shots, safeName(sourceName, 40), `${itemId}-${safeName(title, 40)}.png`);
+}
+
+function migrateLegacyFiles(topicId, ws) {
+  const rows = all("SELECT i.id, i.file_path, i.screenshot_path, i.title, s.name source FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = ? AND ((i.file_path != '' AND i.file_path NOT LIKE 'ws:%') OR (i.screenshot_path != '' AND i.screenshot_path NOT LIKE 'ws:%'))", topicId);
+  let n = 0;
+  for (const r of rows) {
+    try {
+      if (r.file_path && !r.file_path.startsWith('ws:')) {
+        const src = path.join(DATA_DIR, r.file_path);
+        if (fs.existsSync(src)) { const buf = fs.readFileSync(src); const p = uniquePath(path.join(ws, SUB.docs, safeName(r.source, 40)), path.basename(r.title.match(/（(.+)）$/)?.[1] || path.basename(src)), buf); if (!fs.existsSync(p)) fs.writeFileSync(p, buf); run('UPDATE items SET file_path = ? WHERE id = ?', `ws:${topicId}/${path.relative(ws, p).split(path.sep).join('/')}`, r.id); n++; }
+      }
+      if (r.screenshot_path && !r.screenshot_path.startsWith('ws:')) {
+        const src = path.join(DATA_DIR, r.screenshot_path);
+        if (fs.existsSync(src)) { const p = path.join(ws, SUB.shots, safeName(r.source, 40), `${r.id}-${safeName(r.title, 40)}.png`); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.copyFileSync(src, p); run('UPDATE items SET screenshot_path = ? WHERE id = ?', `ws:${topicId}/${path.relative(ws, p).split(path.sep).join('/')}`, r.id); n++; }
+      }
+    } catch (e) { logError('workspace', e, `迁移文件到工作区失败（条目 ${r.id}）`, { topicId }); }
+  }
+  if (n) log('info', 'workspace', `已把 ${n} 个已下载文档 / 截图复制到任务工作区（原文件保留）`, { topicId });
+}
+
+// ---------------------------------------------------------------- manifest + generated files
+const csv = (rows) => '﻿' + rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+const pending = new Map();
+/** Debounced: refresh topic.json, items.jsonl and the generated files of a topic. */
+export function touchWorkspace(topicId) {
+  if (!topicId) return;
+  clearTimeout(pending.get(topicId));
+  pending.set(topicId, setTimeout(() => { pending.delete(topicId); try { writeManifest(topicId); } catch (e) { logError('workspace', e, '更新任务工作区失败', { topicId }); } }, 800));
+}
+export function flushWorkspaces() { for (const [id, t] of pending) { clearTimeout(t); pending.delete(id); try { writeManifest(id); } catch { /* logged elsewhere */ } } }
+
+export function writeManifest(topicId) {
+  const t = get('SELECT * FROM topics WHERE id = ?', topicId); if (!t || t.deleted_at || !t.workspace) return;
+  const ws = t.workspace;
+  for (const s of Object.values(SUB)) fs.mkdirSync(path.join(ws, s), { recursive: true });
+  const terms = all('SELECT term, lang, kind, origin, note, enabled, sort, role, website FROM terms WHERE topic_id = ? AND deleted_at IS NULL ORDER BY sort, id', topicId);
+  const sources = all('SELECT id, name, url, type, category, feed_url, origin, reason, enabled, keyword_filter, max_pages, max_depth, status, status_note, watch_urls, summary, baseline_at, last_checked FROM sources WHERE topic_id = ? AND deleted_at IS NULL ORDER BY id', topicId)
+    .map((s) => ({ ...s, watch_urls: parseJson(s.watch_urls, []) }));
+  const manifest = {
+    app: 'NewsMonitor', appVersion: VERSION, format: 1, savedAt: now(),
+    topic: { id: t.id, name: t.name, input: t.input, description: t.description, languages: parseJson(t.languages, []), country: t.country, created_at: t.created_at },
+    terms, sources,
+  };
+  writeAtomic(path.join(ws, 'topic.json'), JSON.stringify(manifest, null, 2));
+  const items = all('SELECT i.*, s.url source_url FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = ? AND s.deleted_at IS NULL ORDER BY i.id', topicId);
+  writeAtomic(path.join(ws, SUB.data, 'items.jsonl'), items.map((i) => JSON.stringify({ ...i, matched_terms: parseJson(i.matched_terms, []) })).join('\n'));
+  // generated, human-readable files
+  const gen = path.join(ws, SUB.gen);
+  const ents = terms.filter((x) => x.role !== 'vendor'); const vendors = terms.filter((x) => x.role === 'vendor');
+  writeAtomic(path.join(gen, '跟踪词.csv'), csv([['跟踪词', '语言', '类型', '来源', '启用', '说明'], ...ents.map((x) => [x.term, x.lang, x.kind, x.origin === 'ai' ? 'AI' : '手工', x.enabled ? '是' : '否', x.note])]));
+  if (vendors.length) writeAtomic(path.join(gen, '相关厂商.csv'), csv([['厂商', '类别', '关系', '官网', '来源'], ...vendors.map((x) => [x.term, x.kind, x.note, x.website, x.origin === 'ai' ? 'AI' : '手工'])]));
+  writeAtomic(path.join(gen, '监测范围.csv'), csv([['名称', '网址', '类型', '类别', '仅命中词通知', '启用', '状态', '基线时间', '最近检查', '跟踪理由'], ...sources.map((s) => [s.name, s.url, s.type, s.category, s.keyword_filter ? '是' : '否', s.enabled ? '是' : '否', s.status, s.baseline_at || '', s.last_checked || '', s.reason])]));
+  writeAtomic(path.join(gen, '监测范围.md'), [`# ${t.name} · 监测范围`, '', `更新时间：${now().slice(0, 16).replace('T', ' ')}`, '', ...['官方', '官方社媒', '行业媒体', 'ICT 供应商', '新闻聚合', ''].flatMap((cat) => {
+    const list = sources.filter((s) => (cat ? s.category === cat : !['官方', '官方社媒', '行业媒体', 'ICT 供应商', '新闻聚合'].includes(s.category)));
+    return list.length ? [`## ${cat || '其他'}`, '', ...list.map((s) => `- [${s.name}](${s.url})${s.keyword_filter ? '（仅命中跟踪词时通知）' : ''}${s.reason ? ` —— ${s.reason}` : ''}`), ''] : [];
+  })].join('\n'));
+  const withSummary = sources.filter((s) => s.summary);
+  if (withSummary.length) writeAtomic(path.join(gen, '基线小结.md'), [`# ${t.name} · 基线小结`, '', ...withSummary.flatMap((s) => [`## ${s.name}`, '', `${s.url}　基线：${(s.baseline_at || '').slice(0, 16).replace('T', ' ')}`, '', s.summary, ''])].join('\n'));
+}
+
+/** Append the new items found by one check run to 报告/新动态-<date>.md */
+export function writeUpdateReport(topicId, runId) {
+  const t = get('SELECT * FROM topics WHERE id = ?', topicId); if (!t?.workspace) return null;
+  const items = all("SELECT i.*, s.name source_name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = ? AND i.run_id = ? AND i.is_baseline = 0 ORDER BY i.id", topicId, runId);
+  if (!items.length) return null;
+  const day = now().slice(0, 10);
+  const file = path.join(t.workspace, SUB.reports, `新动态-${day}.md`);
+  const head = fs.existsSync(file) ? '' : `# ${t.name} · 新动态 ${day}\n\n`;
+  const body = items.map((i) => `## ${i.title}\n\n- 来源：${i.source_name}\n- 网址：${i.url.replace(/#changed-\d+$/, '')}\n- 发现：${i.first_seen.slice(0, 16).replace('T', ' ')}${i.published_at ? `　发布：${i.published_at.slice(0, 10)}` : ''}\n${parseJson(i.matched_terms, []).length ? `- 命中：${parseJson(i.matched_terms, []).join('、')}\n` : ''}${i.file_path ? `- 文件：${i.file_path.replace(/^ws:\d+\//, '')}\n` : ''}${i.screenshot_path ? `- 截图：${i.screenshot_path.replace(/^ws:\d+\//, '')}\n` : ''}\n${i.summary || ''}\n`).join('\n');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, head + `> 检查 #${runId} · ${now().slice(11, 16)}\n\n` + body + '\n');
+  return file;
+}
+
+function writeAtomic(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, text); fs.renameSync(tmp, file);
+}
+
+// ---------------------------------------------------------------- file list + import
+const CATEGORY = { [SUB.docs]: '文档', [SUB.shots]: '截图', [SUB.gen]: '生成文件', [SUB.reports]: '报告', [SUB.data]: '数据' };
+export function listWorkspace(topicId) {
+  const ws = ensureWorkspace(topicId);
+  const linked = new Map();
+  for (const r of all("SELECT id, title, file_path, screenshot_path FROM items WHERE topic_id = ? AND (file_path LIKE 'ws:%' OR screenshot_path LIKE 'ws:%')", topicId)) {
+    if (r.file_path?.startsWith('ws:')) linked.set(r.file_path, r); if (r.screenshot_path?.startsWith('ws:')) linked.set(r.screenshot_path, r);
+  }
+  const out = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile() && !e.name.endsWith('.tmp')) {
+        const rel = path.relative(ws, p).split(path.sep).join('/'); const st = fs.statSync(p); const ref = `ws:${topicId}/${rel}`; const it = linked.get(ref);
+        out.push({ ref, rel, name: e.name, folder: path.dirname(rel) === '.' ? '' : path.dirname(rel), category: CATEGORY[rel.split('/')[0]] || (rel === 'topic.json' ? '任务清单' : '其他'), size: st.size, mtime: st.mtime.toISOString(), itemId: it?.id || null, itemTitle: it?.title || '' });
+      }
+    }
+  };
+  walk(ws);
+  return { path: ws, files: out };
+}
+
+/** Reopen a task from its workspace folder (after reinstalling, on another machine, …). */
+export function importWorkspace(dir) {
+  const abs = path.resolve(dir);
+  const mf = path.join(abs, 'topic.json');
+  if (!fs.existsSync(mf)) throw Object.assign(new Error('该文件夹里没有 topic.json，不是任务工作区'), { status: 400 });
+  const existing = get('SELECT id FROM topics WHERE workspace = ? AND deleted_at IS NULL', abs);
+  if (existing) return { topicId: existing.id, existed: true };
+  const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
+  if (m.app !== 'NewsMonitor') throw Object.assign(new Error('topic.json 不是本应用的任务清单'), { status: 400 });
+  let topicId;
+  tx(() => {
+    const t = m.topic || {};
+    topicId = Number(run('INSERT INTO topics(name, input, description, languages, country, workspace, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)', t.name || t.input || abs, t.input || t.name || '', t.description || '', JSON.stringify(t.languages || []), t.country || '', abs, t.created_at || now(), now()).lastInsertRowid);
+    for (const x of m.terms || []) run('INSERT INTO terms(topic_id, term, lang, kind, origin, note, enabled, sort, role, website, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)', topicId, x.term, x.lang || '', x.kind || '', x.origin || 'manual', x.note || '', x.enabled ?? 1, x.sort || 0, x.role || 'entity', x.website || '', now());
+    const idMap = new Map();
+    for (const s of m.sources || []) {
+      const nid = Number(run(`INSERT INTO sources(topic_id, name, url, type, category, feed_url, origin, reason, enabled, keyword_filter, max_pages, max_depth, status, status_note, watch_urls, summary, baseline_at, last_checked, created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, topicId, s.name, s.url, s.type || 'website', s.category || '', s.feed_url || '', s.origin || 'manual', s.reason || '', s.enabled ?? 1, s.keyword_filter ?? 0, s.max_pages ?? null, s.max_depth ?? null,
+        s.status === 'baselining' ? 'ready' : s.status || 'new', s.status_note || '', JSON.stringify(s.watch_urls || []), s.summary || '', s.baseline_at || null, s.last_checked || null, now()).lastInsertRowid);
+      idMap.set(s.id, nid);
+    }
+    const itemsFile = path.join(abs, SUB.data, 'items.jsonl');
+    if (fs.existsSync(itemsFile)) {
+      for (const line of fs.readFileSync(itemsFile, 'utf8').split('\n')) {
+        if (!line.trim()) continue; const i = JSON.parse(line); const sid = idMap.get(i.source_id); if (!sid) continue;
+        const fix = (ref) => (ref && ref.startsWith('ws:') ? ref.replace(/^ws:\d+\//, `ws:${topicId}/`) : '');
+        run(`INSERT OR IGNORE INTO items(source_id, topic_id, url, kind, title, published_at, text, text_hash, summary, summary_engine, matched_terms, content_type, size, file_path, screenshot_path, is_baseline, change_type, diff_excerpt, first_seen, last_seen, read)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, sid, topicId, i.url, i.kind, i.title, i.published_at, i.text || '', i.text_hash || '', i.summary || '', i.summary_engine || '', JSON.stringify(i.matched_terms || []), i.content_type || '', i.size || 0,
+        fix(i.file_path), fix(i.screenshot_path), i.is_baseline ?? 1, i.change_type || '', i.diff_excerpt || '', i.first_seen || now(), i.last_seen || now(), i.read ?? 1);
+      }
+    }
+  });
+  writeManifest(topicId);
+  log('info', 'workspace', `已从工作区打开任务：${abs}`, { topicId });
+  return { topicId, existed: false };
+}

@@ -5,6 +5,7 @@ import { emit } from './events.js';
 import { log } from './log.js';
 import { notify } from './notify.js';
 import { baselineSource, checkSource } from './monitor.js';
+import { touchWorkspace, writeUpdateReport } from './workspace.js';
 
 const feeds = new Map(); // runId -> last 400 feed events
 let current = null; // { id, controller, mode: 'pause'|'cancel'|null }
@@ -135,5 +136,8 @@ async function execute(id) {
   const detail = r.type === 'baseline'
     ? `页面 ${stats.pages || 0}，文章 ${stats.articles || 0}，文档 ${stats.docs || 0}`
     : `新内容 ${stats.newItems || 0}，页面更新 ${stats.changed || 0}`;
+  // keep the task workspace current: manifest, generated files, and a report of what this check found
+  const topicIds = [...new Set(r.source_ids.map((sid) => get('SELECT topic_id FROM sources WHERE id = ?', sid)?.topic_id).filter(Boolean))];
+  for (const tid of topicIds) { touchWorkspace(tid); if (r.type === 'check') try { writeUpdateReport(tid, id); } catch (e) { log('warn', 'workspace', `写入新动态报告失败：${e.message}`, { topicId: tid }); } }
   notify({ category: label, level: stats.errors ? 'warn' : 'info', topicId: r.topic_id, message: `${topic ? `【${topic.name}】` : ''}${label}完成：${detail}${stats.errors ? `，错误 ${stats.errors}` : ''}`, target: { view: 'run', runId: id, topicId: r.topic_id } });
 }

@@ -21,10 +21,19 @@ if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 let win = null; let tray = null; let server = null; let serverMod = null; let port = 0; let quitting = false;
 const userData = () => app.getPath('userData');
-const prefsFile = () => path.join(userData(), 'desktop.json');
-const prefs = () => { try { return JSON.parse(fs.readFileSync(prefsFile(), 'utf8')); } catch { return {}; } };
-const setPref = (k, v) => fs.writeFileSync(prefsFile(), JSON.stringify({ ...prefs(), [k]: v }, null, 2));
-const setPrefSafe = (k, v) => { fs.mkdirSync(userData(), { recursive: true }); setPref(k, v); };
+// ---------------------------------------------------------------- global settings file, next to the application
+// installed: beside NewsMonitor.exe (like the log); development: the app folder. Holds app settings, the model
+// connection and these desktop preferences — independent of the data folder.
+process.env.NM_SETTINGS_FILE = process.env.NM_SETTINGS_FILE || (app.isPackaged ? path.join(path.dirname(app.getPath('exe')), 'NewsMonitor.settings.json') : path.join(ROOT, 'NewsMonitor.settings.json'));
+process.env.NM_SETTINGS_FALLBACK_DIR = userData();
+const gs = require('../server/global-settings.cjs');
+if (!gs.has('desktop')) { // one-time import of v0.2–v0.3 desktop.json
+  let old = {}; try { old = JSON.parse(fs.readFileSync(path.join(userData(), 'desktop.json'), 'utf8')); } catch { /* none */ }
+  gs.setSection('desktop', old);
+}
+const prefs = () => gs.section('desktop');
+const setPref = (k, v) => gs.patchSection('desktop', { [k]: v });
+const setPrefSafe = setPref;
 const dd = createDataDirs({ prefs, setPref: setPrefSafe, defaultDir: () => path.join(userData(), 'data'), log: (level, msg, err) => mainLog(level, msg, err) });
 const dataDir = () => dd.current();
 
@@ -124,6 +133,10 @@ function createWindow() {
   // files the UI links to: open with the default app; other links: system browser
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith(origin + '/data/')) { const rel = decodeURIComponent(url.slice((origin + '/data/').length)); shell.openPath(path.join(dataDir(), rel)); }
+    else if (url.startsWith(origin + '/ws/')) { // task workspace file → open with its default program
+      const ref = 'ws:' + url.slice((origin + '/ws/').length).split('/').map(decodeURIComponent).join('/');
+      api('GET', `/api/files/resolve?ref=${encodeURIComponent(ref)}`).then((r) => r.path && shell.openPath(r.path)).catch((e) => mainLog('warn', `打开文件失败 ${ref}`, e));
+    }
     else if (url.startsWith(origin + '/api/')) win.webContents.downloadURL(url);
     else if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -132,7 +145,8 @@ function createWindow() {
   win.webContents.on('did-fail-load', (_e, code, desc, url) => { if (code !== -3) mainLog('error', `页面加载失败 ${url}：${desc}（${code}）`); });
   win.on('unresponsive', () => mainLog('warn', '窗口无响应'));
   win.webContents.on('before-input-event', (e, input) => { if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools(); if (input.type === 'keyDown' && input.key === 'F5') win.reload(); });
-  const saveBounds = () => { if (!win.isMaximized() && !win.isMinimized()) setPref('bounds', win.getBounds()); setPref('maximized', win.isMaximized()); };
+  let boundsTimer = null;
+  const saveBounds = () => { clearTimeout(boundsTimer); boundsTimer = setTimeout(() => { if (win.isDestroyed()) return; if (!win.isMaximized() && !win.isMinimized()) setPref('bounds', win.getBounds()); setPref('maximized', win.isMaximized()); }, 500); };
   win.on('resize', saveBounds); win.on('move', saveBounds);
   win.on('close', async (e) => {
     if (quitting) return;
@@ -172,6 +186,7 @@ async function updateTray() {
     { label: '立即检查全部', click: async () => { try { await api('POST', '/api/runs', { type: 'check' }); } catch (e) { dialog.showMessageBox({ type: 'info', title: APP_NAME, message: e.message }); } } },
     { label: '打开数据目录', click: () => shell.openPath(dataDir()) },
     { label: '打开日志文件位置', click: () => shell.showItemInFolder(LOG) },
+    { label: '打开设置文件位置', click: () => shell.showItemInFolder(gs.location().file) },
     { type: 'separator' },
     { label: '开机自动启动（在托盘中运行）', type: 'checkbox', checked: login, click: (m) => { app.setLoginItemSettings({ openAtLogin: m.checked, args: ['--hidden'] }); updateTray(); } },
     { label: '关闭窗口时', submenu: [
@@ -195,7 +210,7 @@ function quit() { quitting = true; stopServer(); app.quit(); }
 function relaunch() { mainLog('info', '重新启动以使用新的数据目录'); quitting = true; stopServer(); app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--hidden') }); app.exit(0); }
 dd.registerIpc({ relaunch });
 
-ipcMain.handle('desktop:info', () => ({ dataDir: dataDir(), version: app.getVersion(), closeAction: prefs().closeAction || 'ask', openAtLogin: app.getLoginItemSettings().openAtLogin }));
+ipcMain.handle('desktop:info', () => ({ settingsFile: gs.location().file, dataDir: dataDir(), version: app.getVersion(), closeAction: prefs().closeAction || 'ask', openAtLogin: app.getLoginItemSettings().openAtLogin }));
 ipcMain.handle('desktop:set-close-action', (_e, v) => { setPref('closeAction', v === 'ask' ? undefined : v); updateTray(); });
 ipcMain.handle('desktop:set-open-at-login', (_e, v) => { app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] }); updateTray(); });
 ipcMain.handle('desktop:open-data-dir', () => shell.openPath(dataDir()));

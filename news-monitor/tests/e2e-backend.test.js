@@ -9,6 +9,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-test-'));
 process.env.NM_DATA_DIR = tmp;
 process.env.NM_AI_MOCK = '1';
 process.env.NM_LOG_FILE = path.join(tmp, 'NewsMonitor.log');
+process.env.NM_SETTINGS_FILE = path.join(tmp, 'NewsMonitor.settings.json');
+process.env.NM_WORKSPACE_ROOT = path.join(tmp, 'workspaces');
 
 import { createFixture } from './fixture-site.mjs';
 const { fixture, site } = createFixture();
@@ -69,7 +71,9 @@ test('baseline crawls pages, history, documents; respects robots; marks social r
   assert.ok(!urls.some((u) => u.includes('/private')), 'robots.txt is respected');
   assert.ok(!urls.some((u) => u.includes('elsewhere.example')), 'stays on the site');
   const doc = items.find((i) => i.kind === 'doc');
-  assert.ok(doc && doc.file_path && fs.existsSync(path.join(tmp, doc.file_path)), 'pdf downloaded');
+  assert.ok(doc && doc.file_path.startsWith('ws:'), 'pdf referenced inside the task workspace');
+  const docPath = (await call('GET', `/api/files/resolve?ref=${encodeURIComponent(doc.file_path)}`)).path;
+  assert.ok(fs.existsSync(docPath) && docPath.endsWith(path.join('文档', 'Fixture 官网', 'annual-report.pdf')), `pdf saved with its original name in 文档/<来源>/ (${docPath})`);
   const srcs = await call('GET', `/api/topics/${topic.id}/sources`);
   assert.equal(srcs.find((s) => s.type === 'linkedin').status, 'restricted');
   const off = srcs.find((s) => s.name === 'Fixture 官网');
@@ -96,7 +100,7 @@ test('daily check finds new article, page change, filters vendor noise, notifies
   const art = upd.find((u) => u.title === 'Turkish Airlines orders new aircraft');
   assert.ok(art.matched_terms.includes('THY'));
   assert.ok(art.summary.startsWith('【模拟摘要】'));
-  if (!process.env.NM_NO_SHOTS) assert.ok(art.screenshot_path && fs.existsSync(path.join(tmp, art.screenshot_path)), 'screenshot saved');
+  if (!process.env.NM_NO_SHOTS) { const sp = art.screenshot_path && (await call('GET', `/api/files/resolve?ref=${encodeURIComponent(art.screenshot_path)}`)).path; assert.ok(sp && fs.existsSync(sp) && sp.includes(`${path.sep}截图${path.sep}`), 'screenshot saved into the workspace'); }
   const notes = await call('GET', '/api/notifications');
   assert.ok(notes.some((n) => n.category === '新动态' && n.target.itemId === art.id));
   assert.equal(upd.filter((u) => u.title === 'Turkish Airlines orders new aircraft').length, 1, 'same article from two sources is reported once');
@@ -147,4 +151,68 @@ test('one log file: server errors are recorded with their stack', async () => {
   assert.ok(!fs.existsSync(path.join(tmp, 'app.log')), 'no second log file in the data folder');
   const st = await (await fetch(api + '/api/state')).json();
   assert.equal(st.logFile.file, process.env.NM_LOG_FILE);
+});
+
+test('languages, country and related vendors; per-language news search; manual terms reach the sources prompt', async () => {
+  const t = await call('POST', '/api/topics', { input: 'Turkish Airlines 多语言' });
+  const ex = await call('POST', `/api/topics/${t.id}/expand`, { traceId: 'tr-1' });
+  assert.equal(ex.countryCode, 'TR'); assert.deepEqual(ex.suggestedLanguages, ['zh', 'en', 'tr']);
+  assert.ok(ex.vendors.some((v) => v.name === 'Cisco'));
+  const topic = await call('GET', `/api/topics/${t.id}`);
+  assert.deepEqual(JSON.parse(topic.languages), ['zh', 'en', 'tr']); assert.match(topic.country, /土耳其（TR）/);
+  // add French / Spanish / German on top: only those languages come back
+  const more = await call('POST', `/api/topics/${t.id}/expand`, { languages: ['fr', 'es', 'de'], only: true });
+  assert.deepEqual([...new Set(more.terms.map((x) => x.lang))].sort(), ['de', 'es', 'fr']);
+  await call('POST', `/api/topics/${t.id}/terms`, { terms: [...ex.terms, ...more.terms].map((x) => ({ ...x, origin: 'ai' })) });
+  await call('POST', `/api/topics/${t.id}/terms`, { terms: [{ term: 'AJet', lang: 'en', origin: 'manual' }] });
+  await call('POST', `/api/topics/${t.id}/terms`, { terms: ex.vendors.map((v) => ({ term: v.name, role: 'vendor', kind: v.category, note: v.relation, website: v.website, origin: 'ai' })) });
+  await fetch(api + `/api/topics/${t.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ languages: ['zh', 'en', 'tr', 'fr', 'es', 'de'] }) });
+  const pr = await call('POST', `/api/topics/${t.id}/propose-sources`, {});
+  const news = pr.sources.filter((x) => x.type === 'news_search');
+  assert.deepEqual(news.map((x) => x.lang), ['zh', 'en', 'tr', 'fr', 'es', 'de']);
+  assert.ok(news.find((x) => x.lang === 'tr').url.includes('hl=tr') && decodeURIComponent(news.find((x) => x.lang === 'tr').url).includes('Türk Hava Yolları'));
+  assert.ok(decodeURIComponent(news.find((x) => x.lang === 'en').url).includes('AJet'), 'manual term used in news search');
+  assert.ok(pr.sources.some((x) => x.url.includes('newsroom.cisco.com') && x.keyword_filter), 'vendor newsroom proposed, filtered by tracking terms');
+  // vendors are never used for content matching
+  const terms = await call('GET', `/api/topics/${t.id}/terms`);
+  assert.ok(terms.some((x) => x.role === 'vendor' && x.term === 'Cisco'));
+});
+
+test('drag order and batch on/off', async () => {
+  const t = (await call('GET', '/api/topics')).find((x) => x.input === 'Turkish Airlines 多语言');
+  const terms = (await call('GET', `/api/topics/${t.id}/terms`)).filter((x) => x.role !== 'vendor');
+  const reversed = terms.map((x) => x.id).reverse();
+  const after = await call('POST', `/api/topics/${t.id}/terms/order`, { ids: reversed });
+  assert.deepEqual(after.filter((x) => x.role !== 'vendor').map((x) => x.id), reversed);
+  await call('POST', '/api/terms/batch', { ids: reversed.slice(0, 3), patch: { enabled: false } });
+  assert.equal((await call('GET', `/api/topics/${t.id}/terms`)).filter((x) => !x.enabled).length, 3);
+  const srcs = await call('GET', `/api/topics/${topic.id}/sources`);
+  await call('POST', '/api/sources/batch', { ids: srcs.map((x) => x.id), patch: { keyword_filter: true } });
+  assert.ok((await call('GET', `/api/topics/${topic.id}/sources`)).every((x) => x.keyword_filter === 1));
+  await call('POST', '/api/sources/batch', { ids: srcs.map((x) => x.id), patch: { keyword_filter: false } });
+});
+
+test('task workspace: manifest, generated files, documents, report; reopen in a fresh data folder', async () => {
+  await call('POST', `/api/topics/${topic.id}/workspace/refresh`, {});
+  const ws = await call('GET', `/api/topics/${topic.id}/workspace`);
+  const rels = ws.files.map((f) => f.rel);
+  for (const f of ['topic.json', '生成/跟踪词.csv', '生成/监测范围.csv', '生成/监测范围.md', '生成/基线小结.md', '数据/items.jsonl', '文档/Fixture 官网/annual-report.pdf']) assert.ok(rels.includes(f), `${f} in workspace (${rels.join(', ')})`);
+  assert.ok(rels.some((r) => r.startsWith('报告/新动态-')), 'check report written');
+  assert.ok(ws.files.find((f) => f.rel === '文档/Fixture 官网/annual-report.pdf').itemId, 'document linked to its item');
+  const r = await fetch(api + `/ws/${topic.id}/${encodeURI('文档/Fixture 官网/annual-report.pdf')}`);
+  assert.equal(r.status, 200);
+  // reopen in another data folder (as after a reinstall)
+  const { execFileSync } = await import('node:child_process');
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-reopen-'));
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', `
+    const ws = await import(${JSON.stringify(path.resolve('server/workspace.js'))});
+    const db = await import(${JSON.stringify(path.resolve('server/db.js'))});
+    const r = ws.importWorkspace(${JSON.stringify(ws.path)});
+    const t = db.get('SELECT * FROM topics WHERE id = ?', r.topicId);
+    console.log(JSON.stringify({ r, name: t.name, terms: db.all('SELECT * FROM terms WHERE topic_id = ?', r.topicId).length, sources: db.all('SELECT * FROM sources WHERE topic_id = ?', r.topicId).length,
+      items: db.all('SELECT * FROM items WHERE topic_id = ?', r.topicId).length, doc: db.get("SELECT file_path FROM items WHERE topic_id = ? AND kind = 'doc'", r.topicId).file_path, again: ws.importWorkspace(${JSON.stringify(ws.path)}) }));`],
+    { env: { ...process.env, NM_DATA_DIR: fresh, NM_SETTINGS_FILE: path.join(fresh, 's.json'), NM_LOG_FILE: path.join(fresh, 'l.log') } }).toString().trim().split('\n').pop();
+  const re = JSON.parse(out);
+  assert.equal(re.name, (await call('GET', `/api/topics/${topic.id}`)).name); assert.ok(re.terms >= 6 && re.sources === 4 && re.items > 5, out);
+  assert.match(re.doc, new RegExp(`^ws:${re.r.topicId}/文档/`)); assert.equal(re.again.existed, true);
 });

@@ -3,13 +3,15 @@ import { useApp } from '../store';
 import { POST, Topic } from '../api';
 import { ls, ago } from '../lib/format';
 import { Popover, usePopover } from './ui';
+import { openWorkspaceFlow } from '../pages/WorkspacePage';
 
 type Fold = Record<string, boolean>;
 const SbCtx = createContext<any>(null);
 
 
 export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
-  const { state, topics, view, go, toggle, toast } = useApp();
+  const { state, topics, view, go, toggle, toast, refreshTopics, prompt } = useApp();
+  const askPath = (msg: string) => prompt(msg);
   const [collapsed, setCollapsed] = useState(() => ls.get('sb.collapsed', false));
   const [fold, setFold] = useState<Fold>(() => ls.get('sb.fold', {}));
   const [width, setWidth] = useState(() => ls.get('sb.width', 268));
@@ -62,6 +64,7 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
             <Popover anchor={addMenu.anchor} onClose={addMenu.close} width={220}>
               <div className="menu-item" onClick={() => { addMenu.close(); go({ name: 'new-topic' }); }}>🔑 从关键词新建（AI 解析）</div>
               <div className="menu-item" onClick={() => { addMenu.close(); go({ name: 'new-topic', params: { manual: true } }); }}>✍ 手工新建（不使用 AI）</div>
+              <div className="menu-item" onClick={() => { addMenu.close(); openWorkspaceFlow(go, toast, askPath, refreshTopics); }}>📂 打开任务工作区…（恢复历史任务）</div>
               <div className="menu-item muted">📥 批量导入关键词 <span className="wip">建设中</span></div>
             </Popover>
           </div>
@@ -81,12 +84,14 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
                 </div>
                 {openTopic === t.id && (
                   <div className="scoped" data-tour="scoped">
+                    <Item icon="🧭" label="任务向导" name="wizard" topicId={t.id} mc="var(--m-topic)" />
                     <Item icon="📋" label="概览" name="topic" topicId={t.id} mc="var(--m-topic)" />
                     <Item icon="🔤" label="跟踪词" name="terms" topicId={t.id} cnt={t.term_count} mc="var(--m-topic)" />
                     <Item icon="🌐" label="监测范围" name="sources" topicId={t.id} cnt={t.source_count} mc="var(--m-topic)" />
                     <Item icon="📚" label="基线资料库" name="library" topicId={t.id} cnt={t.baseline_count} mc="var(--m-topic)" />
                     <Item icon="🆕" label="新动态" name="updates" topicId={t.id} badge={t.unread_count} cnt={t.update_count} mc="var(--m-topic)" />
                     <Item icon="⏱" label="运行记录" name="runs" topicId={t.id} mc="var(--m-topic)" />
+                    <Item icon="🗂" label="工作区" name="workspace" topicId={t.id} mc="var(--m-topic)" />
                   </div>
                 )}
               </div>

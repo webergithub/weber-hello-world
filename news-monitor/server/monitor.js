@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { all, get, run, now, parseJson } from './db.js';
-import { FILES_DIR, SHOTS_DIR, DATA_DIR } from './paths.js';
+import { DATA_DIR } from './paths.js';
+import { saveDocument, screenshotPath, wsRef, touchWorkspace } from './workspace.js';
 import { getSettings } from './settings.js';
 import { log } from './log.js';
 import { tryTask } from './ai.js';
@@ -16,12 +17,20 @@ import {
 export const SOCIAL = new Set(['linkedin', 'facebook', 'x', 'instagram', 'youtube', 'weibo', 'wechat']);
 export const FEED_TYPES = new Set(['rss', 'news_search']);
 
-export const termsOf = (topicId) => all('SELECT term FROM terms WHERE topic_id = ? AND enabled = 1 AND deleted_at IS NULL', topicId).map((t) => t.term);
+// tracking terms used for matching (related vendors are context only and never matched)
+export const termsOf = (topicId) => all("SELECT term FROM terms WHERE topic_id = ? AND enabled = 1 AND deleted_at IS NULL AND role != 'vendor' ORDER BY sort, id", topicId).map((t) => t.term);
 
+// Google News RSS search, one per monitored language (hl / gl / ceid as Google uses them)
+export const NEWS_LOCALE = {
+  zh: ['zh-CN', 'CN', 'CN:zh-Hans'], en: ['en-US', 'US', 'US:en'], tr: ['tr', 'TR', 'TR:tr'], fr: ['fr', 'FR', 'FR:fr'], es: ['es-419', 'MX', 'MX:es-419'],
+  de: ['de', 'DE', 'DE:de'], ar: ['ar', 'AE', 'AE:ar'], ru: ['ru', 'RU', 'RU:ru'], pt: ['pt-BR', 'BR', 'BR:pt-419'], it: ['it', 'IT', 'IT:it'], ja: ['ja', 'JP', 'JP:ja'],
+  ko: ['ko', 'KR', 'KR:ko'], nl: ['nl', 'NL', 'NL:nl'], pl: ['pl', 'PL', 'PL:pl'], id: ['id', 'ID', 'ID:id'], ms: ['ms', 'MY', 'MY:ms'], th: ['th', 'TH', 'TH:th'],
+  vi: ['vi', 'VN', 'VN:vi'], hi: ['hi', 'IN', 'IN:hi'], he: ['he', 'IL', 'IL:he'], el: ['el', 'GR', 'GR:el'], sv: ['sv', 'SE', 'SE:sv'], uk: ['uk', 'UA', 'UA:uk'],
+};
 export function newsSearchUrl(terms, lang = 'en') {
   const q = terms.slice(0, 8).map((t) => (/\s/.test(t) ? `"${t}"` : t)).join(' OR ');
-  const loc = lang === 'zh' ? 'hl=zh-CN&gl=CN&ceid=CN:zh-Hans' : 'hl=en-US&gl=US&ceid=US:en';
-  return `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&${loc}`;
+  const [hl, gl, ceid] = NEWS_LOCALE[lang] || NEWS_LOCALE.en;
+  return `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=${hl}&gl=${gl}&ceid=${encodeURIComponent(ceid)}`;
 }
 
 const rel = (abs) => path.relative(DATA_DIR, abs).split(path.sep).join('/');
@@ -45,11 +54,10 @@ async function saveDoc(src, url, fetcher, cfg, ctx) {
   if (r.tooLarge) { ctx.feed('warn', `文档过大已跳过（${(r.size / 1048576).toFixed(1)} MB）`, url); return { skipped: 'size' }; }
   if (!r.ok || !r.buffer) return { error: `HTTP ${r.status}` };
   const ext = (url.match(/\.([a-z0-9]{2,5})(\?|#|$)/i)?.[1] || 'bin').toLowerCase();
-  const file = path.join(FILES_DIR, `s${src.id}`, `${sha1(url).slice(0, 16)}.${ext}`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, r.buffer);
+  // saved into the task workspace: 文档/<来源>/<original file name>
+  const ref = saveDocument(src.topic_id, src.name, url, r.buffer);
   const text = ext === 'pdf' ? await pdfText(r.buffer) : '';
-  return { file: rel(file), size: r.buffer.length, contentType: r.contentType, text };
+  return { file: ref, size: r.buffer.length, contentType: r.contentType, text };
 }
 
 function docTitle(url, linkText) {
@@ -290,7 +298,8 @@ export async function checkSource(src, ctx) {
 async function finishUpdate(src, itemId, url, cfg, ctx) {
   if (!cfg.screenshots || isDocUrl(url)) return;
   ctx.progress({ stage: '截图', current: url });
-  const out = path.join(SHOTS_DIR, `s${src.id}`, `${itemId}.png`);
+  const title = get('SELECT title FROM items WHERE id = ?', itemId)?.title || '';
+  const out = screenshotPath(src.topic_id, src.name, itemId, title);
   const ok = await takeScreenshot(url.replace(/#changed-\d+$/, ''), out, { userAgent: cfg.userAgent, timeoutSec: cfg.timeoutSec + 10 });
-  if (ok) { run('UPDATE items SET screenshot_path = ? WHERE id = ?', rel(out), itemId); ctx.feed('ok', '已截图', url); }
+  if (ok) { run('UPDATE items SET screenshot_path = ? WHERE id = ?', wsRef(src.topic_id, out), itemId); ctx.feed('ok', '已截图', url); }
 }
