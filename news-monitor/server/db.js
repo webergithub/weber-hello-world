@@ -121,6 +121,44 @@ addColumn('terms', 'sort', 'INTEGER DEFAULT 0');
 addColumn('terms', 'role', "TEXT DEFAULT 'entity'"); // entity = matched in content; vendor = related company (context, sources)
 addColumn('terms', 'website', "TEXT DEFAULT ''");
 db.exec('UPDATE terms SET sort = id WHERE sort = 0');
+// website structure map (网站结构图): one row per known URL of a source, one row per scan, one row per detected change
+addColumn('sources', 'site_map', 'INTEGER DEFAULT 0');
+db.exec(`
+CREATE TABLE IF NOT EXISTS site_pages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id INTEGER NOT NULL REFERENCES sources(id),
+  url TEXT NOT NULL,
+  title TEXT DEFAULT '',
+  kind TEXT DEFAULT 'page',        -- page | doc
+  depth INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'ok',        -- ok | gone
+  sig TEXT DEFAULT '',             -- hashes of the page's text lines (fetched pages only)
+  lastmod TEXT DEFAULT '',         -- from the sitemap
+  first_seen TEXT NOT NULL,
+  last_seen TEXT NOT NULL,
+  last_changed TEXT,
+  UNIQUE(source_id, url)
+);
+CREATE TABLE IF NOT EXISTS site_scans (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id INTEGER NOT NULL REFERENCES sources(id),
+  run_id INTEGER,
+  kind TEXT DEFAULT 'check',       -- baseline | check
+  at TEXT NOT NULL,
+  pages INTEGER DEFAULT 0, added INTEGER DEFAULT 0, changed INTEGER DEFAULT 0, removed INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS site_changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  scan_id INTEGER NOT NULL REFERENCES site_scans(id),
+  source_id INTEGER NOT NULL,
+  url TEXT NOT NULL,
+  change TEXT NOT NULL,            -- new | changed | removed
+  title TEXT DEFAULT '',
+  detail TEXT DEFAULT '',
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS site_changes_src ON site_changes(source_id, scan_id);
+`);
 
 export const now = () => new Date().toISOString();
 export const all = (sql, ...p) => db.prepare(sql).all(...p);

@@ -9,7 +9,8 @@ import { addClient, emit } from './events.js';
 import { log, logError, logFile, readLog, clearLog } from './log.js';
 import { getSettings, saveSettings, publicSettings, setSecret, settingsFile } from './settings.js';
 import { aiStatus, runTask, models, LANGS, LANG_NAMES } from './ai.js';
-import { ensureWorkspace, touchWorkspace, writeManifest, listWorkspace, importWorkspace, workspaceRoot, resolveRef, flushWorkspaces } from './workspace.js';
+import { siteMap, nodeHistory, scanSite } from './sitemap.js';
+import { ensureWorkspace, touchWorkspace, writeManifest, listWorkspace, importWorkspace, workspaceRoot, resolveRef, flushWorkspaces, migrateWorkspaces, wsDir } from './workspace.js';
 import { enqueue, pauseRun, resumeRun, cancelRun, listRuns, getRun, runFeed, recoverRuns } from './jobs.js';
 import { startScheduler, nextRunAt, scheduledSources } from './scheduler.js';
 import { newsSearchUrl, termsOf } from './monitor.js';
@@ -54,10 +55,12 @@ const TOPIC_SQL = `SELECT t.*,
   (SELECT COUNT(*) FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = t.id AND s.deleted_at IS NULL AND i.is_baseline = 0) update_count,
   (SELECT COUNT(*) FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = t.id AND s.deleted_at IS NULL AND i.is_baseline = 0 AND i.read = 0) unread_count,
   (SELECT MAX(last_checked) FROM sources s WHERE s.topic_id = t.id AND s.deleted_at IS NULL) last_checked,
+  (SELECT COALESCE(SUM((SELECT c.added + c.changed + c.removed FROM site_scans c WHERE c.source_id = s.id ORDER BY c.id DESC LIMIT 1)), 0) FROM sources s WHERE s.topic_id = t.id AND s.deleted_at IS NULL AND s.site_map = 1) site_badge,
   (SELECT status FROM runs r WHERE r.topic_id = t.id ORDER BY r.id DESC LIMIT 1) run_status
   FROM topics t WHERE t.deleted_at IS NULL`;
-app.get('/api/topics', wrap(() => all(TOPIC_SQL + ' ORDER BY t.id')));
-app.get('/api/topics/:id', wrap((req) => get(TOPIC_SQL + ' AND t.id = ?', id(req)) || Promise.reject(Object.assign(new Error('主题不存在'), { status: 404 }))));
+const withDir = (t) => t && { ...t, workspace: wsDir(t) || '' };
+app.get('/api/topics', wrap(() => all(TOPIC_SQL + ' ORDER BY t.id').map(withDir)));
+app.get('/api/topics/:id', wrap((req) => withDir(get(TOPIC_SQL + ' AND t.id = ?', id(req))) || Promise.reject(Object.assign(new Error('主题不存在'), { status: 404 }))));
 app.post('/api/topics', wrap((req) => {
   const input = String(req.body.input || '').trim(); if (!input) throw bad('请输入关键词');
   const r = run('INSERT INTO topics(name, input, languages, created_at, updated_at) VALUES(?,?,?,?,?)', req.body.name || input, input, JSON.stringify(req.body.languages || []), now(), now());
@@ -157,7 +160,9 @@ app.post('/api/terms/delete', wrap((req) => {
 const SOURCE_SQL = `SELECT s.*,
   (SELECT COUNT(*) FROM items i WHERE i.source_id = s.id AND i.is_baseline = 1 AND i.kind != 'doc' AND i.change_type != 'filtered') page_count,
   (SELECT COUNT(*) FROM items i WHERE i.source_id = s.id AND i.kind = 'doc') doc_count,
-  (SELECT COUNT(*) FROM items i WHERE i.source_id = s.id AND i.is_baseline = 0) update_count
+  (SELECT COUNT(*) FROM items i WHERE i.source_id = s.id AND i.is_baseline = 0) update_count,
+  (SELECT COUNT(*) FROM site_pages p WHERE p.source_id = s.id AND p.status = 'ok') site_pages,
+  (SELECT added + changed + removed FROM site_scans c WHERE c.source_id = s.id ORDER BY c.id DESC LIMIT 1) site_last_changes
   FROM sources s WHERE s.deleted_at IS NULL`;
 const slimSource = (s) => ({ ...s, watch_urls: parseJson(s.watch_urls, []) });
 app.get('/api/topics/:id/sources', wrap((req) => all(SOURCE_SQL + ' AND s.topic_id = ? ORDER BY s.id', id(req)).map(slimSource)));
@@ -184,7 +189,7 @@ app.post('/api/topics/:id/propose-sources', wrap(async (req) => {
   }
   const existing = new Set(all('SELECT url FROM sources WHERE topic_id = ? AND deleted_at IS NULL', t.id).map((x) => x.url));
   log('info', 'ai', `监测范围建议：${list.length} 个（${engine}；语言 ${languages.join('/')}；手工词 ${manual.length} 个；相关厂商 ${vendors.length} 个）`, { topicId: t.id });
-  return { sources: list.map((x) => ({ ...x, exists: existing.has(x.url) })), engine };
+  return { sources: list.map((x) => ({ ...x, site_map: x.site_map ?? x.type === 'official', exists: existing.has(x.url) })), engine };
 }));
 app.post('/api/topics/:id/sources', wrap((req) => {
   const tid = id(req); let added = 0;
@@ -192,8 +197,8 @@ app.post('/api/topics/:id/sources', wrap((req) => {
   tx(() => {
     for (const x of req.body.sources || []) {
       const url = normalizeUrl(String(x.url || '').trim(), undefined); if (!url || existing.has(url)) continue; existing.add(url);
-      run('INSERT INTO sources(topic_id, name, url, type, category, feed_url, origin, reason, keyword_filter, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
-        tid, x.name || new URL(url).hostname, url, x.type || 'website', x.category || '', x.feed_url || '', x.origin || 'manual', x.reason || '', x.keyword_filter ? 1 : 0, now());
+      run('INSERT INTO sources(topic_id, name, url, type, category, feed_url, origin, reason, keyword_filter, site_map, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        tid, x.name || new URL(url).hostname, url, x.type || 'website', x.category || '', x.feed_url || '', x.origin || 'manual', x.reason || '', x.keyword_filter ? 1 : 0, x.site_map ? 1 : 0, now());
       added++;
     }
   });
@@ -205,20 +210,30 @@ app.patch('/api/sources/:id', wrap((req) => {
   const s = get('SELECT * FROM sources WHERE id = ?', id(req)); const b = req.body;
   const url = b.url ? normalizeUrl(b.url) : s.url; if (!url) throw bad('网址无效');
   const resetStatus = (url !== s.url || (b.feed_url ?? s.feed_url) !== s.feed_url) && s.status !== 'new';
-  run('UPDATE sources SET name = ?, url = ?, type = ?, category = ?, feed_url = ?, keyword_filter = ?, enabled = ?, max_pages = ?, max_depth = ?, status = ? WHERE id = ?',
-    b.name ?? s.name, url, b.type ?? s.type, b.category ?? s.category, b.feed_url ?? s.feed_url, b.keyword_filter ?? s.keyword_filter, b.enabled ?? s.enabled,
+  run('UPDATE sources SET name = ?, url = ?, type = ?, category = ?, feed_url = ?, keyword_filter = ?, enabled = ?, site_map = ?, max_pages = ?, max_depth = ?, status = ? WHERE id = ?',
+    b.name ?? s.name, url, b.type ?? s.type, b.category ?? s.category, b.feed_url ?? s.feed_url, b.keyword_filter ?? s.keyword_filter, b.enabled ?? s.enabled, b.site_map === undefined ? s.site_map : b.site_map ? 1 : 0,
     b.max_pages === undefined ? s.max_pages : b.max_pages || null, b.max_depth === undefined ? s.max_depth : (b.max_depth === '' || b.max_depth === null ? null : Number(b.max_depth)), resetStatus ? 'new' : s.status, s.id);
   touchWorkspace(s.topic_id);
   return slimSource(get(SOURCE_SQL + ' AND s.id = ?', s.id));
 }));
 app.post('/api/sources/batch', wrap((req) => {
-  const { ids = [], patch = {} } = req.body; const allowed = ['enabled', 'keyword_filter']; const sets = Object.keys(patch).filter((k) => allowed.includes(k));
+  const { ids = [], patch = {} } = req.body; const allowed = ['enabled', 'keyword_filter', 'site_map']; const sets = Object.keys(patch).filter((k) => allowed.includes(k));
   if (!sets.length) throw bad('没有可批量修改的字段');
   let topic = null;
   tx(() => { for (const i of ids) { const r = get('SELECT topic_id FROM sources WHERE id = ?', i); if (!r) continue; topic = r.topic_id; run(`UPDATE sources SET ${sets.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...sets.map((k) => (patch[k] ? 1 : 0)), i); } });
   if (topic) touchWorkspace(topic);
   log('info', 'sources', `批量修改监测源 ×${ids.length}：${sets.map((k) => `${k}=${patch[k] ? '开' : '关'}`).join('，')}`, { topicId: topic });
   return { ok: true };
+}));
+// 网站结构图
+app.get('/api/sources/:id/sitemap', wrap((req) => siteMap(id(req), req.query.scan)));
+app.get('/api/sources/:id/sitemap/node', wrap((req) => nodeHistory(id(req), String(req.query.url || ''))));
+app.post('/api/sources/:id/sitemap/scan', wrap(async (req) => {
+  const s = get('SELECT * FROM sources WHERE id = ? AND deleted_at IS NULL', id(req)); if (!s) throw bad('监测源不存在');
+  if (!s.site_map) run('UPDATE sources SET site_map = 1 WHERE id = ?', s.id);
+  const r = await scanSite({ ...s, site_map: 1 }, { feed() {}, progress() {} });
+  touchWorkspace(s.topic_id);
+  return r;
 }));
 app.post('/api/sources/delete', wrap((req) => {
   let topic = null;
@@ -230,7 +245,7 @@ app.post('/api/sources/delete', wrap((req) => {
 app.get('/api/topics/:id/workspace', wrap((req) => listWorkspace(id(req))));
 app.post('/api/topics/:id/workspace/refresh', wrap((req) => { ensureWorkspace(id(req)); writeManifest(id(req)); return listWorkspace(id(req)); }));
 app.post('/api/workspaces/import', wrap((req) => importWorkspace(String(req.body.dir || '').trim())));
-app.get('/api/workspace-root', wrap(() => ({ root: workspaceRoot() })));
+app.get('/api/workspace-root', wrap(() => ({ root: workspaceRoot(), dataDir: DATA_DIR })));
 app.get('/api/files/resolve', wrap((req) => { const p = resolveRef(String(req.query.ref || '')); if (!p) throw bad('文件引用无效'); return { path: p, exists: fs.existsSync(p) }; }));
 app.get(/^\/ws\/(\d+)\/(.+)$/, (req, res) => {
   const p = resolveRef(`ws:${req.params[0]}/${decodeURIComponent(req.params[1])}`);
@@ -340,9 +355,10 @@ app.post('/api/recycle/purge', wrap((req) => {
   tx(() => {
     for (const x of req.body.items || []) {
       if (x.kind === 'term') run('DELETE FROM terms WHERE id = ? AND deleted_at IS NOT NULL', x.id);
-      if (x.kind === 'source') { run('DELETE FROM items WHERE source_id = ?', x.id); run('DELETE FROM sources WHERE id = ? AND deleted_at IS NOT NULL', x.id); }
+      if (x.kind === 'source') { run('DELETE FROM items WHERE source_id = ?', x.id); for (const t of ['site_changes', 'site_scans', 'site_pages']) run(`DELETE FROM ${t} WHERE source_id = ?`, x.id); run('DELETE FROM sources WHERE id = ? AND deleted_at IS NOT NULL', x.id); }
       if (x.kind === 'topic') {
         if (!get('SELECT id FROM topics WHERE id = ? AND deleted_at IS NOT NULL', x.id)) continue;
+        for (const t of ['site_changes', 'site_scans', 'site_pages']) run(`DELETE FROM ${t} WHERE source_id IN (SELECT id FROM sources WHERE topic_id = ?)`, x.id);
         run('DELETE FROM items WHERE topic_id = ?', x.id); run('DELETE FROM sources WHERE topic_id = ?', x.id); run('DELETE FROM terms WHERE topic_id = ?', x.id); run('DELETE FROM topics WHERE id = ?', x.id);
       }
     }
@@ -360,7 +376,9 @@ app.get('/api/docs/requirements.docx', (req, res) => {
 app.get('/api/docs/:name', (req, res) => {
   const f = { requirements: 'docs/requirements.md', guide: 'docs/guide.md' }[req.params.name];
   if (!f) return res.status(404).end();
-  res.type('text/markdown').send(fs.readFileSync(path.join(APP_ROOT, f), 'utf8'));
+  const file = path.join(APP_ROOT, f);
+  if (!fs.existsSync(file)) { log('error', 'help', `帮助文档缺失：${file}`); return res.type('text/markdown').send(`> 帮助文档缺失（${f}），请重新安装最新版本。`); }
+  res.type('text/markdown').send(fs.readFileSync(file, 'utf8'));
 });
 app.post('/api/reveal', wrap((req) => {
   const special = { '@log': () => logFile().file, '@settings': () => settingsFile().file };
@@ -386,9 +404,13 @@ function catchProcessErrors() {
   process.on('unhandledRejection', (e) => logError('process', e, '未处理的 Promise 拒绝'));
 }
 
+function startup() {
+  try { migrateWorkspaces(); } catch (e) { logError('workspace', e, '移动任务文件夹失败'); }
+  recoverRuns();
+}
 export function startEmbedded(port) {
   catchProcessErrors();
-  recoverRuns();
+  startup();
   startScheduler();
   return new Promise((resolve, reject) => {
     const server = app.listen(port, '127.0.0.1', () => { log('info', 'app', `业界动态监测 v${pkg.version}（桌面版）已启动：http://127.0.0.1:${port}（数据目录 ${DATA_DIR}，日志 ${logFile().file}）`); resolve(server); });
@@ -399,7 +421,7 @@ export const shutdown = () => { flushWorkspaces(); return closeBrowser(); };
 
 export function start(port = Number(process.env.PORT || 5320)) {
   catchProcessErrors();
-  recoverRuns();
+  startup();
   startScheduler();
   const server = app.listen(port, '127.0.0.1', () => {
     log('info', 'app', `业界动态监测 v${pkg.version} 已启动：http://127.0.0.1:${port}（数据目录 ${DATA_DIR}）`);

@@ -2,7 +2,7 @@ export type Topic = {
   id: number; name: string; input: string; description: string; created_at: string; updated_at: string;
   term_count: number; source_count: number; ready_count: number; baseline_count: number; doc_count: number;
   update_count: number; unread_count: number; last_checked: string | null; run_status: string | null;
-  workspace: string; languages: string; country: string;
+  workspace: string; languages: string; country: string; site_badge: number;
 };
 export type Term = { id: number; topic_id: number; term: string; lang: string; kind: string; origin: string; note: string; enabled: number; created_at: string; sort: number; role: 'entity' | 'vendor'; website: string };
 export type Source = {
@@ -10,6 +10,7 @@ export type Source = {
   enabled: number; keyword_filter: number; max_pages: number | null; max_depth: number | null; status: string; status_note: string;
   watch_urls: { url: string; kind: string }[]; summary: string; baseline_at: string | null; last_checked: string | null; last_error: string;
   created_at: string; page_count: number; doc_count: number; update_count: number;
+  site_map: number; site_pages: number; site_last_changes: number | null;
 };
 export type Item = {
   id: number; source_id: number; topic_id: number; url: string; kind: string; title: string; published_at: string | null; summary: string;

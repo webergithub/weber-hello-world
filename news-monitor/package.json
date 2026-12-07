@@ -1,7 +1,7 @@
 {
   "name": "news-monitor",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "description": "业界动态监测：跟踪词解析 → 监测范围 → 基线建立 → 每日增量检查与通知",
   "scripts": {
@@ -66,7 +66,7 @@
       "!node_modules/pdf-parse/test/**",
       "!**/*.d.ts",
       "!**/*.d.mts",
-      "!**/*.md"
+      "!node_modules/**/*.md"
     ],
     "asar": false,
     "afterPack": "build/afterPack.mjs",

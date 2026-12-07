@@ -4,6 +4,11 @@ import path from 'node:path';
 import * as ResEdit from 'resedit';
 
 export default async function afterPack(ctx) {
+  // the help page reads these at run time — fail the build instead of shipping a broken help page
+  for (const f of ['docs/requirements.md', 'docs/guide.md', 'docs/业界动态监测-需求文档.docx', 'web/dist/index.html']) {
+    const p = path.join(ctx.appOutDir, 'resources', 'app', f);
+    if (ctx.electronPlatformName === 'win32' && !fs.existsSync(p)) throw new Error(`packaged app is missing ${f}`);
+  }
   if (ctx.electronPlatformName !== 'win32') return;
   const info = ctx.packager.appInfo;
   const exePath = path.join(ctx.appOutDir, `${info.productFilename}.exe`);

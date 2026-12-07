@@ -13,7 +13,6 @@ process.env.NM_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ui-'));
 process.env.NM_AI_MOCK = '1';
 process.env.NM_LOG_FILE = path.join(process.env.NM_DATA_DIR, 'NewsMonitor.log');
 process.env.NM_SETTINGS_FILE = path.join(process.env.NM_DATA_DIR, 'NewsMonitor.settings.json');
-process.env.NM_WORKSPACE_ROOT = path.join(process.env.NM_DATA_DIR, 'workspaces');
 
 let chromium;
 try { ({ chromium } = await import('playwright')); } catch { ({ chromium } = createRequire(import.meta.url)('playwright')); }
@@ -132,9 +131,17 @@ try {
   await page.locator('thead input[type=checkbox]').first().uncheck();
 
   step('workspace page + task wizard from the item menu');
-  await page.locator('.scoped .sb-item', { hasText: '工作区' }).click();
+  await page.locator('.scoped .sb-item', { hasText: '任务文件夹' }).click();
   await page.locator('tr.clickable').first().waitFor();
   await shot('12c-workspace');
+  step('website structure map with red badges');
+  await page.locator('.scoped .sb-item', { hasText: '网站结构' }).click();
+  await page.locator('.sm-node').first().waitFor();
+  await page.locator('.sm-badge').first().waitFor();
+  await shot('12e-sitemap');
+  await page.locator('.sm-node.ch-new').first().click();
+  await page.locator('.sitemap-detail .sm-chg').waitFor();
+  await shot('12f-sitemap-node');
   await page.locator('.scoped .sb-item', { hasText: '任务向导' }).click();
   await page.locator('.wizard-steps').waitFor();
   await shot('12d-wizard-existing');
@@ -144,7 +151,7 @@ try {
   await page.locator('.sb-item', { hasText: '通知管理' }).click(); await page.locator('tr.clickable').first().waitFor(); await shot('14-notifications');
   await page.locator('.sb-item', { hasText: '运行日志' }).click(); await page.locator('.feed-row').first().waitFor(); await shot('15-logs');
   await page.locator('[data-tour="settings"]').click(); await page.getByText('采集参数').first().waitFor(); await shot('16-settings');
-  await page.locator('.side-nav a', { hasText: '任务工作区' }).click(); await page.locator('#sec-workspace code').first().waitFor(); await shot('16a-settings-workspace');
+  await page.locator('.side-nav a', { hasText: '数据目录' }).click(); await page.locator('#sec-data code').nth(1).waitFor(); await shot('16a-settings-data');
   await page.locator('[data-tour="settings"]').click();
 
   step('model connection: preset, test against a local OpenAI-compatible endpoint, save');
@@ -184,6 +191,7 @@ try {
   await page.locator('.scoped .sb-item', { hasText: '新动态' }).click(); await page.locator('tr.clickable').first().waitFor(); await shot('21-dark-updates');
   await page.locator('tr.clickable', { hasText: 'orders 50 new' }).click(); await page.getByText('网页截图').waitFor(); await shot('22-dark-detail');
   await page.locator('.sb-item', { hasText: '仪表盘' }).click(); await page.locator('.chart-col').first().waitFor(); await shot('23-dark-dashboard');
+  await page.locator('.topic-card').first().click(); await page.locator('.scoped .sb-item', { hasText: '网站结构' }).click(); await page.locator('.sm-badge').first().waitFor(); await shot('23b-dark-sitemap');
 
   step('narrow window');
   await page.setViewportSize({ width: 1024, height: 700 });

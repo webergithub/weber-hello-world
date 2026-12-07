@@ -20,7 +20,7 @@ const userData = path.join(cfg, '业界动态监测');
 fs.mkdirSync(userData, { recursive: true });
 fs.writeFileSync(path.join(userData, 'desktop.json'), JSON.stringify({ closeAction: 'tray' }));
 const logPath = path.join(cfg, 'app-dir', 'NewsMonitor.log');
-const env = { ...process.env, XDG_CONFIG_HOME: cfg, NM_AI_MOCK: '1', NM_SETTINGS_FILE: path.join(cfg, 'app-dir', 'NewsMonitor.settings.json'), NM_WORKSPACE_ROOT: path.join(cfg, 'workspaces'), NM_LOG_FILE: logPath };
+const env = { ...process.env, XDG_CONFIG_HOME: cfg, NM_AI_MOCK: '1', NM_SETTINGS_FILE: path.join(cfg, 'app-dir', 'NewsMonitor.settings.json'), NM_LOG_FILE: logPath };
 const electronBin = createRequire(import.meta.url)('electron');
 const fails = [];
 const check = (ok, msg) => { console.log(ok ? '✓' : '✗', msg); if (!ok) fails.push(msg); };

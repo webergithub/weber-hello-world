@@ -6,7 +6,7 @@ import { DataTable, Col } from '../components/DataTable';
 import { fmtTime } from '../lib/format';
 import { DEFAULT_KEYS } from './ItemPages';
 
-const SECTIONS = [['desktop', '🖥', '桌面与托盘'], ['ai', '🔌', '大模型'], ['schedule', '🕘', '定时任务'], ['crawl', '🕸', '采集参数'], ['theme', '🎨', '外观'], ['shortcuts', '⌨', '快捷键'], ['workspace', '🗂', '任务工作区'], ['data', '💾', '数据目录'], ['welcome', '👋', '欢迎与引导'], ['feedback', '💬', '反馈邮箱']];
+const SECTIONS = [['desktop', '🖥', '桌面与托盘'], ['ai', '🔌', '大模型'], ['schedule', '🕘', '定时任务'], ['crawl', '🕸', '采集参数'], ['theme', '🎨', '外观'], ['shortcuts', '⌨', '快捷键'], ['data', '💾', '数据目录'], ['welcome', '👋', '欢迎与引导'], ['feedback', '💬', '反馈邮箱']];
 const KEY_LABEL: Record<string, string> = { prevItem: '详情页：上一条', nextItem: '详情页：下一条', back: '返回上一页' };
 
 const F = ({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) => <div className="field"><label>{label}</label><div>{children}{hint && <div className="hint">{hint}</div>}</div></div>;
@@ -102,7 +102,6 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
 
           <DataDirSection dataDir={state?.dataDir || ''} />
 
-          <WorkspaceSection />
 
           <div className="card" id="sec-welcome" style={{ marginTop: 12 }}>
             <div className="section-rule" style={{ marginTop: 0 }}>欢迎与引导</div>
@@ -154,6 +153,7 @@ function DataDirSection({ dataDir }: { dataDir: string }) {
       <div className="card" id="sec-data" style={{ marginTop: 12 }}>
         <div className="section-rule" style={{ marginTop: 0 }}>数据目录</div>
         <F label="当前目录"><div className="row"><code className="small">{dataDir}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '' })}>📂 在资源管理器中显示</button></div></F>
+        <DataContents />
         <F label="切换目录" hint="浏览器 / 命令行模式下，启动前设置环境变量 NM_DATA_DIR 指定目录；桌面版可在这里直接切换">—</F>
       </div>
     );
@@ -189,6 +189,7 @@ function DataDirSection({ dataDir }: { dataDir: string }) {
     <div className="card" id="sec-data" style={{ marginTop: 12 }}>
       <div className="section-rule" style={{ marginTop: 0 }}>数据目录</div>
       <F label="当前目录"><div className="row"><code className="small">{d.current.path}</code><button className="btn xs" onClick={() => window.desktop!.openDataDir()}>📂 在资源管理器中显示</button></div></F>
+      <DataContents />
       <F label="占用 / 可用"><span>{fmtBytes(d.current.size)} <span className="muted">/ 磁盘可用 {fmtBytes(d.current.free)}</span></span></F>
       <F label="切换目录" hint="打开另一个数据目录（已有数据则直接使用，空目录则从空白开始）；当前数据保留，可随时切换回来">
         <button className="btn sm" disabled={!!busy} onClick={() => pickThen('open')}>📁 切换到其他目录…</button>
@@ -206,23 +207,15 @@ function DataDirSection({ dataDir }: { dataDir: string }) {
   );
 }
 
-/** 任务工作区：每个监测任务在磁盘上的文件夹放在哪里；以及全局设置文件的位置 */
-function WorkspaceSection() {
-  const { state, toast, prompt, refresh } = useApp();
+/** 数据目录里有什么：数据库 + 每个任务一个文件夹（任务/<任务名>）；设置文件在应用旁边，不随数据目录变化 */
+function DataContents() {
+  const { state } = useApp();
   const [root, setRoot] = useState('');
-  const load = () => GET<{ root: string }>('/api/workspace-root').then((r) => setRoot(r.root));
-  useEffect(() => { load(); }, []);
-  const change = async () => {
-    const dir = window.desktop ? (await window.desktop.pickDir())?.path : await prompt('任务工作区的根目录（每个任务在其中建一个子文件夹）', root);
-    if (!dir) return;
-    await api('PUT', '/api/settings', { workspace: { root: dir } }); await load(); refresh();
-    toast('success', `新建任务的工作区将放在 ${dir}；已有任务的工作区位置不变`, { category: '设置' });
-  };
+  useEffect(() => { GET<{ root: string }>('/api/workspace-root').then((r) => setRoot(r.root)); }, []);
   return (
-    <div className="card" id="sec-workspace" style={{ marginTop: 12 }}>
-      <div className="section-rule" style={{ marginTop: 0 }}>任务工作区</div>
-      <F label="根目录" hint="每个监测任务一个子文件夹：任务清单 topic.json、生成的跟踪词 / 监测范围 / 小结、下载的文档、截图与新动态报告。升级或重装后可通过“打开任务工作区…”恢复任务"><div className="row"><code className="small">{root}</code><button className="btn xs" onClick={change}>更改…</button></div></F>
-      <F label="设置文件" hint="应用设置、大模型连接与桌面偏好保存在这里（与数据目录无关，切换数据目录不影响设置）"><div className="row"><code className="small">{state?.settingsFile?.file}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '@settings' })}>📂</button></div></F>
-    </div>
+    <>
+      <F label="任务文件夹" hint="每个监测任务一个子文件夹：任务清单 topic.json、生成的跟踪词 / 监测范围 / 小结、下载的文档、截图、网站结构与新动态报告。它们都在数据目录里，切换 / 迁移数据目录时一起切换 / 迁移"><div className="row"><code className="small">{root}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '任务' })}>📂</button></div></F>
+      <F label="设置文件" hint="应用设置、大模型连接与桌面偏好保存在应用旁边（不在数据目录里，切换数据目录不影响设置）"><div className="row"><code className="small">{state?.settingsFile?.file}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '@settings' })}>📂</button></div></F>
+    </>
   );
 }

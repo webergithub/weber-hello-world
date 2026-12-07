@@ -125,7 +125,7 @@ test('abort stops an in-flight request immediately', async () => {
 });
 
 test('v0.2 settings migrate into ai = { allowNetwork, llm, features } and old DeepSeek defaults without a key are dropped', () => {
-  const run = (dir) => execFileSync(process.execPath, ['--input-type=module', '-e', `import('${path.resolve('server/ai.js').replace(/\\/g, '/')}').then(async () => { const s = await import('${path.resolve('server/settings.js').replace(/\\/g, '/')}'); console.log(JSON.stringify(s.getSettings().ai)); })`], { env: { ...process.env, NM_DATA_DIR: dir, NM_AI_MOCK: '', NM_LOG_FILE: path.join(dir, 'NewsMonitor.log'), NM_SETTINGS_FILE: path.join(dir, 'NewsMonitor.settings.json'), NM_WORKSPACE_ROOT: path.join(dir, 'ws') } }).toString().trim().split('\n').pop();
+  const run = (dir) => execFileSync(process.execPath, ['--input-type=module', '-e', `import('${path.resolve('server/ai.js').replace(/\\/g, '/')}').then(async () => { const s = await import('${path.resolve('server/settings.js').replace(/\\/g, '/')}'); console.log(JSON.stringify(s.getSettings().ai)); })`], { env: { ...process.env, NM_DATA_DIR: dir, NM_AI_MOCK: '', NM_LOG_FILE: path.join(dir, 'NewsMonitor.log'), NM_SETTINGS_FILE: path.join(dir, 'NewsMonitor.settings.json') } }).toString().trim().split('\n').pop();
   // v0.2: profile + key encrypted with the data-dir master key
   const d1 = fs.mkdtempSync(path.join(os.tmpdir(), 'am-mig-'));
   const mk = crypto.randomBytes(32); fs.writeFileSync(path.join(d1, '.mc-master.key'), mk.toString('hex'));

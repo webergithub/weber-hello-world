@@ -11,6 +11,7 @@ import { Dashboard, LogsPage, NotificationsPage, RecyclePage } from './pages/Mai
 import { SettingsPage } from './pages/Settings';
 import { HelpPage } from './pages/Help';
 import { ModelPage } from './pages/ModelPage';
+import { SiteMapPage } from './pages/SiteMapPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { ls } from './lib/format';
 
@@ -43,6 +44,7 @@ export function App() {
     case 'new-topic': page = <NewTopic key={key} manual={p.manual} />; break;
     case 'wizard': page = <NewTopic key={key} topicId={tid} startStep={p.step} />; break;
     case 'workspace': page = <WorkspacePage key={key} topicId={tid!} />; break;
+    case 'sitemap': page = <SiteMapPage key={key} topicId={tid!} params={view.params} />; break;
     case 'topic': page = <TopicOverview key={key} topicId={tid!} />; break;
     case 'terms': page = <TermsPage key={key} topicId={tid!} />; break;
     case 'sources': page = <SourcesPage key={key} topicId={tid!} />; break;

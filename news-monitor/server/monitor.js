@@ -9,6 +9,7 @@ import { log } from './log.js';
 import { tryTask } from './ai.js';
 import { notify } from './notify.js';
 import { takeScreenshot } from './screenshot.js';
+import { createCollector, recordStructure, scanSite } from './sitemap.js';
 import {
   createFetcher, extractPage, parseFeed, parseSitemap, isFeed, normalizeUrl, sameSite, isDocUrl, isSkippable,
   looksNewsy, sha1, matchTerms, addedLines, pdfText, extractiveSummary,
@@ -95,13 +96,15 @@ export async function baselineSource(src, ctx) {
     ctx.feed('ok', `订阅源基线：${items.length} 条`, feedUrl);
   } else {
     const known = knownUrls(src.id);
+    const col = src.site_map ? createCollector(src) : null;   // 网站结构图
     const queue = [{ url: normalizeUrl(src.url, src.url), depth: 0, text: src.name }];
     const queued = new Set([queue[0].url]);
     const docs = new Map();
     // History from sitemaps: newest news-like URLs first.
     try {
       const robots = await fetcher.robotsFor(src.url);
-      const sm = await readSitemaps(robots.sitemaps.length ? robots.sitemaps : [new URL('/sitemap.xml', src.url).toString()], fetcher, ctx, 400);
+      const sm = await readSitemaps(robots.sitemaps.length ? robots.sitemaps : [new URL('/sitemap.xml', src.url).toString()], fetcher, ctx, col ? 2000 : 400);
+      if (col) for (const u of sm) { const n = normalizeUrl(u.loc, src.url); if (n) col.link(n, '', 2, u.lastmod || ''); }
       const picks = sm.filter((u) => sameSite(u.loc, src.url) && (looksNewsy(u.loc) || isDocUrl(u.loc)))
         .sort((a, b) => (b.lastmod || '').localeCompare(a.lastmod || '')).slice(0, Math.ceil(maxPages / 2));
       for (const p of picks) { const u = normalizeUrl(p.loc, src.url); if (u && !queued.has(u)) { queued.add(u); (isDocUrl(u) ? docs.set(u, '') : queue.push({ url: u, depth: maxDepth, text: '' })); } }
@@ -125,6 +128,10 @@ export async function baselineSource(src, ctx) {
       const newsy = looksNewsy(url) && depth > 0;
       const kind = depth === 0 ? 'page' : (pg.published || newsy) ? 'article' : 'page';
       const matched = matchTerms(`${pg.title}\n${pg.text}`, terms);
+      if (col) {
+        col.page(url, pg.title, depth, pg.text);
+        for (const l of pg.links) if (sameSite(l.url, src.url) && !isSkippable(l.url) && await fetcher.allowed(l.url).catch(() => true)) col.link(l.url, l.text, depth + 1);
+      }
       if (!known.has(url)) {
         insertItem(src, { url, kind, title: pg.title || url, published: pg.published, text: pg.text, summary: pg.description || extractiveSummary(pg.title, pg.text), summaryEngine: 'extract', matched, contentType: r.contentType, size: r.size, isBaseline: true }, ctx);
       }
@@ -153,6 +160,10 @@ export async function baselineSource(src, ctx) {
           stats.docs++; n++; ctx.feed('ok', `文档：${docTitle(url, linkText)}（${(d.size / 1024).toFixed(0)} KB）`, url);
         }
       } catch (e) { if (ctx.signal?.aborted) throw e; stats.errors++; ctx.feed('error', `文档下载失败：${e.message}`, url, e); }
+    }
+    if (col && col.size()) {
+      const sm = recordStructure(src, col.entries(), { runId: ctx.runId || null, kind: 'baseline' });
+      stats.sitePages = sm.pages; ctx.feed('ok', `网站结构图：${sm.pages} 个节点`, src.url);
     }
   }
 
@@ -284,6 +295,14 @@ export async function checkSource(src, ctx) {
   }
 
   const topic = get('SELECT name FROM topics WHERE id = ?', src.topic_id);
+  if (src.site_map && !(src.feed_url || FEED_TYPES.has(src.type) || SOCIAL.has(src.type))) {
+    try {
+      const sm = await scanSite(src, ctx);
+      stats.siteChanges = sm.total;
+      ctx.feed(sm.total ? 'new' : 'info', sm.first ? `网站结构图已建立：${sm.pages} 个节点` : `网站结构：新增 ${sm.added} · 更新 ${sm.changed} · 移除 ${sm.removed}`, src.url);
+      if (sm.total) notify({ category: '网站结构', level: 'info', topicId: src.topic_id, message: `【${topic?.name}】${src.name} 网站结构有 ${sm.total} 处变化（新增 ${sm.added} · 更新 ${sm.changed} · 移除 ${sm.removed}）`, target: { view: 'sitemap', topicId: src.topic_id, sourceId: src.id } });
+    } catch (e) { if (ctx.signal?.aborted) throw e; stats.errors++; ctx.feed('error', `网站结构扫描失败：${e.message}`, src.url, e); }
+  }
   if (fresh.length && fresh.length <= 5) {
     for (const f of fresh) notify({ category: '新动态', level: 'success', topicId: src.topic_id, message: `【${topic?.name}】${src.name} 发布：${f.title}${f.matched.length ? `（命中：${f.matched.slice(0, 3).join('、')}）` : ''}`, target: { view: 'item', topicId: src.topic_id, itemId: f.id } });
   } else if (fresh.length) {

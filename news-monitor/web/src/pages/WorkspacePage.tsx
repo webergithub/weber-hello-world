@@ -34,7 +34,7 @@ export function WorkspacePage({ topicId }: { topicId: number }) {
   const rows = (ws?.files || []).filter((f) => !cat || f.category === cat);
   return (
     <div className="page fill">
-      <div className="page-head"><BackButton /><h1>🗂 工作区</h1><span className="sub" title={ws?.path}>{t?.name} · {ws?.path}</span><span className="spacer" />
+      <div className="page-head"><BackButton /><h1>🗂 任务文件夹</h1><span className="sub" title={ws?.path}>{t?.name} · {ws?.path}</span><span className="spacer" />
         <button className="btn" onClick={async () => { await POST(`/api/topics/${topicId}/workspace/refresh`); await load(); toast('success', '已更新任务清单与生成文件', { topicId }); }}>↻ 更新生成文件</button>
         <button className="btn primary" onClick={() => ws && reveal(`ws:${topicId}/topic.json`)}>📂 打开文件夹</button>
       </div>
@@ -44,12 +44,12 @@ export function WorkspacePage({ topicId }: { topicId: number }) {
       </div>
       <DataTable id={`ws-files`} rows={rows} columns={cols} rowKey={(r) => r.ref} defaultSort={{ key: 'mtime', dir: 'desc' }} presetKey={cat}
         onOpen={(r) => window.open(fileUrl(r.ref), '_blank')}
-        empty={<Empty icon="🗂" title="工作区还没有文件">建立基线后，下载的文档、生成的监测范围与小结、截图与新动态报告都会放在这里</Empty>} />
-      <PageHelp title="任务工作区" guideAnchor="任务工作区">
+        empty={<Empty icon="🗂" title="任务文件夹还没有文件">建立基线后，下载的文档、生成的监测范围与小结、截图与新动态报告都会放在这里</Empty>} />
+      <PageHelp title="任务文件夹" guideAnchor="任务文件夹">
         <ul>
-          <li>每个监测任务对应磁盘上的一个文件夹（默认在“文档\\业界动态监测”下），可在“设置 → 工作区”中修改位置。</li>
+          <li>每个监测任务在数据目录的“任务”文件夹下有一个子文件夹；切换或迁移数据目录（设置 → 数据目录）时随数据一起切换 / 迁移。</li>
           <li><b>topic.json</b> 是任务清单（跟踪词、相关厂商、监测范围）；<b>生成</b> 文件夹里是跟踪词、监测范围与基线小结；<b>文档</b> 里是从网站下载的 PDF / Office 文档（保持原文件名）；<b>截图</b>、<b>报告</b>（每次检查的新动态）也在这里。</li>
-          <li>升级或重装应用后，用侧栏“＋ 新建监测主题 ▾ → 打开任务工作区…”选择这个文件夹，即可恢复任务与历史记录。</li>
+          <li>升级或重装后打开原来的数据目录即可看到全部任务；别处的任务文件夹可用“＋ 新建监测主题 ▾ → 导入任务文件夹…”复制进来。</li>
           <li>单击一行打开文件；📂 在资源管理器中显示；关联内容可跳转到对应的页面 / 文档详情。</li>
         </ul>
       </PageHelp>
@@ -57,15 +57,15 @@ export function WorkspacePage({ topicId }: { topicId: number }) {
   );
 }
 
-/** “打开任务工作区…”: pick a workspace folder (desktop: folder dialog; browser: type the path) and import it. */
+/** “导入任务文件夹…”: pick a task folder (desktop: folder dialog; browser: type the path); it is copied into the data directory. */
 export async function openWorkspaceFlow(go: (v: any, o?: any) => void, toast: (l: string, m: string, o?: any) => void, ask: (msg: string) => Promise<string | null>, refreshTopics: () => void) {
   let dir: string | null = null;
-  if (window.desktop) { const d = await window.desktop.pickDir(); dir = d?.path || null; } else dir = await ask('任务工作区文件夹的完整路径（里面有 topic.json）');
+  if (window.desktop) { const d = await window.desktop.pickDir(); dir = d?.path || null; } else dir = await ask('任务文件夹的完整路径（里面有 topic.json）');
   if (!dir) return;
   try {
     const r = await POST<{ topicId: number; existed: boolean }>('/api/workspaces/import', { dir });
     refreshTopics();
-    toast('success', r.existed ? '该工作区对应的任务已在列表中' : '已从工作区恢复任务（跟踪词、监测范围、采集记录与文件）', { category: '工作区', topicId: r.topicId, target: { view: 'topic', topicId: r.topicId } });
+    toast('success', r.existed ? '该任务已在列表中' : '已导入任务（跟踪词、监测范围、采集记录与文件已复制到数据目录）', { category: '任务文件夹', topicId: r.topicId, target: { view: 'topic', topicId: r.topicId } });
     go({ name: 'topic', topicId: r.topicId });
-  } catch (e: any) { toast('warn', e.message, { category: '工作区' }); }
+  } catch (e: any) { toast('warn', e.message, { category: '任务文件夹' }); }
 }

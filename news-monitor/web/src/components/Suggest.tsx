@@ -7,7 +7,9 @@ import { SOURCE_TYPES } from '../lib/format';
 
 export type TermSug = { term: string; lang?: string; kind?: string; note?: string; exists?: boolean; on?: boolean; origin?: string };
 export type VendorSug = { name: string; category?: string; relation?: string; website?: string; exists?: boolean; on?: boolean; origin?: string };
-export type SourceSug = { name: string; url: string; type: string; category?: string; lang?: string; reason?: string; keyword_filter?: boolean; exists?: boolean; on?: boolean; origin?: string; feed_url?: string };
+export type SourceSug = { name: string; url: string; type: string; category?: string; lang?: string; reason?: string; keyword_filter?: boolean; site_map?: boolean; exists?: boolean; on?: boolean; origin?: string; feed_url?: string };
+/** Source types that are websites (a structure map makes sense) */
+export const SITE_MAP_OK = (type: string) => !['rss', 'news_search', 'linkedin', 'facebook', 'x', 'instagram', 'youtube', 'weibo', 'wechat'].includes(type);
 
 /** Languages offered for tracking terms (code → name); the server sends the same list at /api/languages. */
 export const LANGS: [string, string][] = [['zh', '中文'], ['en', '英语'], ['tr', '土耳其语'], ['fr', '法语'], ['es', '西班牙语'], ['de', '德语'], ['ar', '阿拉伯语'], ['ru', '俄语'], ['pt', '葡萄牙语'], ['it', '意大利语'], ['ja', '日语'], ['ko', '韩语'], ['nl', '荷兰语'], ['pl', '波兰语'], ['id', '印尼语'], ['ms', '马来语'], ['th', '泰语'], ['vi', '越南语'], ['hi', '印地语'], ['fa', '波斯语'], ['he', '希伯来语'], ['el', '希腊语'], ['sv', '瑞典语'], ['uk', '乌克兰语']];
@@ -140,7 +142,7 @@ export function SourceEditor({ list, setList }: { list: SourceSug[]; setList: (l
   const [n, setN] = useState({ name: '', url: '', type: 'website' });
   const add = () => {
     let url = n.url.trim(); if (!/^https?:\/\//.test(url)) url = 'https://' + url;
-    setList([...list, { ...n, url, name: n.name || url.replace(/^https?:\/\//, '').split('/')[0], origin: 'manual', on: true, keyword_filter: !['official', 'newsroom', 'linkedin', 'facebook', 'x'].includes(n.type) }]); setN({ name: '', url: '', type: n.type });
+    setList([...list, { ...n, url, name: n.name || url.replace(/^https?:\/\//, '').split('/')[0], origin: 'manual', on: true, keyword_filter: !['official', 'newsroom', 'linkedin', 'facebook', 'x'].includes(n.type), site_map: n.type === 'official' }]); setN({ name: '', url: '', type: n.type });
   };
   const upd = (i: number, patch: Partial<SourceSug>) => setList(list.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   return (
@@ -165,6 +167,7 @@ export function SourceEditor({ list, setList }: { list: SourceSug[]; setList: (l
             <select className="input sm" value={x.type} onChange={(e) => upd(i, { type: e.target.value })}>{Object.entries(SOURCE_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
             <input className="input sm" style={{ width: 90 }} value={x.category || ''} placeholder="类别" onChange={(e) => upd(i, { category: e.target.value })} />
             <label className="check small" title="只在内容提到跟踪词时才通知"><input type="checkbox" checked={!!x.keyword_filter} onChange={(e) => upd(i, { keyword_filter: e.target.checked })} />仅命中词</label>
+            <label className="check small" title="建立网站结构图：每次检查在结构图上用红色角标标出新增 / 更新 / 移除的页面" style={{ visibility: SITE_MAP_OK(x.type) ? 'visible' : 'hidden' }}><input type="checkbox" checked={!!x.site_map} onChange={(e) => upd(i, { site_map: e.target.checked })} />结构图</label>
             <span className={`tag ${x.origin === 'manual' ? 't3' : x.origin === 'auto' ? 't2' : ''}`}>{x.origin === 'manual' ? '手工' : x.origin === 'auto' ? '自动' : 'AI'}</span>
           </div>
         ))}

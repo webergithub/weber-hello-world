@@ -3,7 +3,7 @@ import { GET, Item, POST, Source, Term, api } from '../api';
 import { useApp, useEvent } from '../store';
 import { DataTable, Col } from '../components/DataTable';
 import { BackButton, Empty, Modal, PageHelp, SourceStatus, Stat, Switch } from '../components/ui';
-import { LANG_NAME, LangSelect, LanguagePicker, SourceEditor, SourceSug, TermEditor, TermSug, VendorEditor, VendorSug, useAiCall, vendorTerms } from '../components/Suggest';
+import { SITE_MAP_OK, LANG_NAME, LangSelect, LanguagePicker, SourceEditor, SourceSug, TermEditor, TermSug, VendorEditor, VendorSug, useAiCall, vendorTerms } from '../components/Suggest';
 import { SOURCE_TYPES, ago, fmtTime, KIND_LABEL } from '../lib/format';
 
 export const useTopic = (id?: number) => { const { topics } = useApp(); return topics.find((t) => t.id === id); };
@@ -186,6 +186,7 @@ export function SourcesPage({ topicId }: { topicId: number }) {
     { key: 'category', title: '类别', width: 100 },
     { key: 'status', title: '状态', width: 90, value: (r) => r.status, render: (r) => <SourceStatus s={r.status} note={r.status_note || r.last_error} /> },
     { key: 'keyword_filter', title: '仅命中词通知', width: 110, value: (r) => (r.keyword_filter ? '是' : '否'), render: (r) => <Switch on={!!r.keyword_filter} onChange={(v) => patch(r.id, { keyword_filter: v ? 1 : 0 })} />, bulkToggle: (sel, on) => batch(sel, { keyword_filter: on }) },
+    { key: 'site_map', title: '网站结构图', width: 100, value: (r) => (r.site_map ? '是' : '否'), render: (r) => (SITE_MAP_OK(r.type) ? <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}><Switch on={!!r.site_map} title="建立网站结构图，每次检查标出结构变化" onChange={(v) => patch(r.id, { site_map: v ? 1 : 0 })} />{!!r.site_map && <a title="查看网站结构图" onClick={(e) => { e.stopPropagation(); go({ name: 'sitemap', topicId, params: { sourceId: r.id } }, { remember: true }); }}>🗺{r.site_last_changes ? <span className="badge" style={{ marginLeft: 3 }}>{r.site_last_changes}</span> : null}</a>}</span> : <span className="muted small">—</span>), bulkToggle: (sel, on) => batch(sel.filter((x) => SITE_MAP_OK(x.type)), { site_map: on }) },
     { key: 'enabled', title: '启用', width: 64, value: (r) => (r.enabled ? '是' : '否'), render: (r) => <Switch on={!!r.enabled} onChange={(v) => patch(r.id, { enabled: v ? 1 : 0 })} />, bulkToggle: (sel, on) => batch(sel, { enabled: on }) },
     { key: 'page_count', title: '页面', width: 64, type: 'number', render: (r) => <a onClick={(e) => { e.stopPropagation(); go({ name: 'library', topicId, params: { sourceId: r.id } }, { remember: true }); }}>{r.page_count}</a> },
     { key: 'doc_count', title: '文档', width: 64, type: 'number', render: (r) => <a onClick={(e) => { e.stopPropagation(); go({ name: 'library', topicId, params: { sourceId: r.id, kind: 'doc' } }, { remember: true }); }}>{r.doc_count}</a> },
@@ -236,6 +237,7 @@ function SourceEdit({ s, onClose, onSaved }: { s: Source; onClose: () => void; o
       {row('类别', <input className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} />)}
       {row('RSS 订阅地址', <input className="input" style={{ width: '100%' }} value={f.feed_url} placeholder="可选；社交平台可填 RSSHub 等桥接地址" onChange={(e) => setF({ ...f, feed_url: e.target.value })} />, '填写后按订阅源方式监测')}
       {row('仅命中词通知', <Switch on={!!f.keyword_filter} onChange={(v) => setF({ ...f, keyword_filter: v ? 1 : 0 })} />)}
+      {SITE_MAP_OK(f.type) && row('网站结构图', <Switch on={!!f.site_map} onChange={(v) => setF({ ...f, site_map: v ? 1 : 0 })} />)}
       {row('最多页面数', <input className="input" type="number" value={f.max_pages ?? ''} placeholder="默认（见设置）" onChange={(e) => setF({ ...f, max_pages: e.target.value ? Number(e.target.value) : null })} />)}
       {row('抓取深度', <input className="input" type="number" value={f.max_depth ?? ''} placeholder="默认（见设置）" onChange={(e) => setF({ ...f, max_depth: e.target.value === '' ? null : Number(e.target.value) })} />)}
       {s.watch_urls.length > 0 && row('每日检查地址', <div className="small">{s.watch_urls.map((w) => <div key={w.url} className="ellipsis"><span className="tag">{{ page: '页面', feed: '订阅', sitemap: '站点地图' }[w.kind] || w.kind}</span>{w.url}</div>)}</div>)}

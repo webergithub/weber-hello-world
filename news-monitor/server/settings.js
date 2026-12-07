@@ -25,7 +25,6 @@ export const DEFAULTS = {
     userAgent: 'Mozilla/5.0 (compatible; NewsMonitor/0.1; public pages only)',
   },
   feedback: { smtpConfigured: false },
-  workspace: { root: '' }, // '' = Documents/业界动态监测
 };
 
 function merge(base, over) {

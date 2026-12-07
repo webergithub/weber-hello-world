@@ -5,54 +5,83 @@
 //   报告/                  新动态-YYYY-MM-DD.md, one per check that found something
 //   文档/<来源>/            documents downloaded from the monitored websites (original file names)
 //   截图/<来源>/            screenshots of new items
-// Files are referenced from the database as "ws:<topicId>/<relative path>", so a workspace keeps working when
-// the data folder changes, and "打开任务工作区" re-imports a folder after an upgrade or reinstall.
+// Task folders live INSIDE the data directory (<数据目录>/任务/<任务名>): one place for everything, so switching,
+// moving or backing up the data folder takes every task's files with it. topics.workspace stores the folder name
+// relative to <数据目录>/任务; files are referenced as "ws:<topicId>/<relative path>".
+// v0.4.0 kept task folders under 文档/业界动态监测 — migrateWorkspaces() moves them in at start-up.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { all, get, run, now, tx, parseJson } from './db.js';
 import { DATA_DIR, APP_ROOT } from './paths.js';
-import { getSettings } from './settings.js';
 import { log, logError } from './log.js';
+import { siteMapOutline } from './sitemap.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(APP_ROOT, 'package.json'), 'utf8')).version;
 export const SUB = { docs: '文档', shots: '截图', gen: '生成', reports: '报告', data: '数据' };
-
-export function workspaceRoot() {
-  const r = process.env.NM_WORKSPACE_ROOT || getSettings().workspace?.root;
-  return path.resolve(r || path.join(os.homedir(), 'Documents', '业界动态监测'));
-}
+export const TASKS_DIR = path.join(DATA_DIR, '任务');
+export const workspaceRoot = () => TASKS_DIR;
 
 export const safeName = (s, max = 60) => String(s || '未命名').replace(/[\\/:*?"<>|\r\n\t]+/g, '_').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, max) || '未命名';
+const inside = (p, dir) => { const r = path.relative(dir, p); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
+/** Absolute folder of a topic row (null when it has none yet). */
+export const wsDir = (t) => (t?.workspace ? (path.isAbsolute(t.workspace) ? t.workspace : path.join(TASKS_DIR, t.workspace)) : null);
+const freeFolder = (name, topicId) => {
+  const base = safeName(name, 40); let n = 1; let rel = base;
+  while (fs.existsSync(path.join(TASKS_DIR, rel)) && readManifestTopic(path.join(TASKS_DIR, rel)) !== topicId) rel = `${base} (${++n})`;
+  return rel;
+};
 
 /** Make the workspace of a topic exist (creating / migrating it on first use) and return its absolute path. */
 export function ensureWorkspace(topicId) {
   const t = get('SELECT * FROM topics WHERE id = ?', topicId);
   if (!t) throw new Error('主题不存在');
-  if (t.workspace && fs.existsSync(t.workspace)) return t.workspace;
-  let dir = t.workspace;
-  if (!dir) {
-    const base = path.join(workspaceRoot(), safeName(t.input || t.name, 40));
-    dir = base; for (let n = 2; fs.existsSync(dir) && fs.existsSync(path.join(dir, 'topic.json')) && readManifestTopic(dir) !== t.id; n++) dir = `${base} (${n})`;
-  }
+  if (t.workspace && path.isAbsolute(t.workspace)) moveIntoDataDir(t);
+  const cur = get('SELECT workspace FROM topics WHERE id = ?', topicId).workspace;
+  if (cur && fs.existsSync(wsDir({ workspace: cur }))) return wsDir({ workspace: cur });
+  const rel = cur || freeFolder(t.input || t.name, t.id);
+  const dir = path.join(TASKS_DIR, rel);
   for (const s of Object.values(SUB)) fs.mkdirSync(path.join(dir, s), { recursive: true });
-  run('UPDATE topics SET workspace = ? WHERE id = ?', dir, t.id);
+  run('UPDATE topics SET workspace = ? WHERE id = ?', rel, t.id);
   migrateLegacyFiles(t.id, dir);
   writeManifest(t.id);
-  log('info', 'workspace', `任务工作区：${dir}`, { topicId: t.id });
+  log('info', 'workspace', `任务文件夹：${dir}`, { topicId: t.id });
   return dir;
 }
 function readManifestTopic(dir) { try { return JSON.parse(fs.readFileSync(path.join(dir, 'topic.json'), 'utf8')).topic?.id; } catch { return null; } }
+
+/** Move a v0.4.0 task folder (absolute path, e.g. 文档/业界动态监测/土航) into <数据目录>/任务. */
+function moveIntoDataDir(t) {
+  const old = path.resolve(t.workspace);
+  if (inside(old, TASKS_DIR)) { run('UPDATE topics SET workspace = ? WHERE id = ?', path.relative(TASKS_DIR, old), t.id); return; }
+  if (!fs.existsSync(old)) { run("UPDATE topics SET workspace = '' WHERE id = ?", t.id); return; }
+  const rel = freeFolder(path.basename(old), t.id); const dest = path.join(TASKS_DIR, rel);
+  fs.mkdirSync(TASKS_DIR, { recursive: true });
+  try { fs.renameSync(old, dest); } catch {
+    fs.cpSync(old, dest, { recursive: true, errorOnExist: false });          // other drive: copy, then remove the old one
+    try { fs.rmSync(old, { recursive: true, force: true }); } catch (e) { logError('workspace', e, `旧任务文件夹未能删除（已复制到数据目录）：${old}`, { topicId: t.id }); }
+  }
+  run('UPDATE topics SET workspace = ? WHERE id = ?', rel, t.id);
+  try { const parent = path.dirname(old); if (fs.readdirSync(parent).length === 0) fs.rmdirSync(parent); } catch { /* keep */ }
+  log('info', 'workspace', `任务文件夹已移入数据目录：${old} → ${dest}`, { topicId: t.id });
+}
+/** Start-up: bring every task folder into the data directory. */
+export function migrateWorkspaces() {
+  fs.mkdirSync(TASKS_DIR, { recursive: true });
+  for (const t of all("SELECT * FROM topics WHERE workspace != '' AND workspace IS NOT NULL")) {
+    if (!path.isAbsolute(t.workspace)) continue;
+    try { moveIntoDataDir(t); } catch (e) { logError('workspace', e, `移动任务文件夹失败：${t.workspace}`, { topicId: t.id }); }
+  }
+}
 
 /** "ws:<id>/a/b" ↔ absolute path */
 export const wsRef = (topicId, abs) => `ws:${topicId}/${path.relative(ensureWorkspace(topicId), abs).split(path.sep).join('/')}`;
 export function resolveRef(ref) {
   if (!ref) return null;
-  if (!ref.startsWith('ws:')) { const p = path.resolve(DATA_DIR, ref); return p.startsWith(DATA_DIR) ? p : null; }
+  if (!ref.startsWith('ws:')) { const p = path.resolve(DATA_DIR, ref); return inside(p, DATA_DIR) ? p : null; }
   const m = ref.match(/^ws:(\d+)\/(.+)$/); if (!m) return null;
-  const t = get('SELECT workspace FROM topics WHERE id = ?', Number(m[1])); if (!t?.workspace) return null;
-  const p = path.resolve(t.workspace, m[2]);
-  return p.startsWith(path.resolve(t.workspace) + path.sep) ? p : null;
+  const dir = wsDir(get('SELECT workspace FROM topics WHERE id = ?', Number(m[1]))); if (!dir) return null;
+  const p = path.resolve(dir, m[2]);
+  return inside(p, path.resolve(dir)) ? p : null;
 }
 
 /** A free file name inside dir (keeps the original name; adds " (2)" … when taken by a different file). */
@@ -94,9 +123,9 @@ function migrateLegacyFiles(topicId, ws) {
         const src = path.join(DATA_DIR, r.screenshot_path);
         if (fs.existsSync(src)) { const p = path.join(ws, SUB.shots, safeName(r.source, 40), `${r.id}-${safeName(r.title, 40)}.png`); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.copyFileSync(src, p); run('UPDATE items SET screenshot_path = ? WHERE id = ?', `ws:${topicId}/${path.relative(ws, p).split(path.sep).join('/')}`, r.id); n++; }
       }
-    } catch (e) { logError('workspace', e, `迁移文件到工作区失败（条目 ${r.id}）`, { topicId }); }
+    } catch (e) { logError('workspace', e, `迁移文件到任务文件夹失败（条目 ${r.id}）`, { topicId }); }
   }
-  if (n) log('info', 'workspace', `已把 ${n} 个已下载文档 / 截图复制到任务工作区（原文件保留）`, { topicId });
+  if (n) log('info', 'workspace', `已把 ${n} 个已下载文档 / 截图复制到任务文件夹（原文件保留）`, { topicId });
 }
 
 // ---------------------------------------------------------------- manifest + generated files
@@ -106,16 +135,16 @@ const pending = new Map();
 export function touchWorkspace(topicId) {
   if (!topicId) return;
   clearTimeout(pending.get(topicId));
-  pending.set(topicId, setTimeout(() => { pending.delete(topicId); try { writeManifest(topicId); } catch (e) { logError('workspace', e, '更新任务工作区失败', { topicId }); } }, 800));
+  pending.set(topicId, setTimeout(() => { pending.delete(topicId); try { writeManifest(topicId); } catch (e) { logError('workspace', e, '更新任务文件夹失败', { topicId }); } }, 800));
 }
 export function flushWorkspaces() { for (const [id, t] of pending) { clearTimeout(t); pending.delete(id); try { writeManifest(id); } catch { /* logged elsewhere */ } } }
 
 export function writeManifest(topicId) {
   const t = get('SELECT * FROM topics WHERE id = ?', topicId); if (!t || t.deleted_at || !t.workspace) return;
-  const ws = t.workspace;
+  const ws = wsDir(t);
   for (const s of Object.values(SUB)) fs.mkdirSync(path.join(ws, s), { recursive: true });
   const terms = all('SELECT term, lang, kind, origin, note, enabled, sort, role, website FROM terms WHERE topic_id = ? AND deleted_at IS NULL ORDER BY sort, id', topicId);
-  const sources = all('SELECT id, name, url, type, category, feed_url, origin, reason, enabled, keyword_filter, max_pages, max_depth, status, status_note, watch_urls, summary, baseline_at, last_checked FROM sources WHERE topic_id = ? AND deleted_at IS NULL ORDER BY id', topicId)
+  const sources = all('SELECT id, name, url, type, category, feed_url, origin, reason, enabled, keyword_filter, site_map, max_pages, max_depth, status, status_note, watch_urls, summary, baseline_at, last_checked FROM sources WHERE topic_id = ? AND deleted_at IS NULL ORDER BY id', topicId)
     .map((s) => ({ ...s, watch_urls: parseJson(s.watch_urls, []) }));
   const manifest = {
     app: 'NewsMonitor', appVersion: VERSION, format: 1, savedAt: now(),
@@ -135,6 +164,9 @@ export function writeManifest(topicId) {
     const list = sources.filter((s) => (cat ? s.category === cat : !['官方', '官方社媒', '行业媒体', 'ICT 供应商', '新闻聚合'].includes(s.category)));
     return list.length ? [`## ${cat || '其他'}`, '', ...list.map((s) => `- [${s.name}](${s.url})${s.keyword_filter ? '（仅命中跟踪词时通知）' : ''}${s.reason ? ` —— ${s.reason}` : ''}`), ''] : [];
   })].join('\n'));
+  for (const s of sources.filter((x) => x.site_map)) {
+    if (get('SELECT 1 FROM site_pages WHERE source_id = ? LIMIT 1', s.id)) writeAtomic(path.join(gen, `网站结构-${safeName(s.name, 40)}.md`), siteMapOutline(s.id));
+  }
   const withSummary = sources.filter((s) => s.summary);
   if (withSummary.length) writeAtomic(path.join(gen, '基线小结.md'), [`# ${t.name} · 基线小结`, '', ...withSummary.flatMap((s) => [`## ${s.name}`, '', `${s.url}　基线：${(s.baseline_at || '').slice(0, 16).replace('T', ' ')}`, '', s.summary, ''])].join('\n'));
 }
@@ -142,10 +174,11 @@ export function writeManifest(topicId) {
 /** Append the new items found by one check run to 报告/新动态-<date>.md */
 export function writeUpdateReport(topicId, runId) {
   const t = get('SELECT * FROM topics WHERE id = ?', topicId); if (!t?.workspace) return null;
+  const ws = wsDir(t);
   const items = all("SELECT i.*, s.name source_name FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = ? AND i.run_id = ? AND i.is_baseline = 0 ORDER BY i.id", topicId, runId);
   if (!items.length) return null;
   const day = now().slice(0, 10);
-  const file = path.join(t.workspace, SUB.reports, `新动态-${day}.md`);
+  const file = path.join(ws, SUB.reports, `新动态-${day}.md`);
   const head = fs.existsSync(file) ? '' : `# ${t.name} · 新动态 ${day}\n\n`;
   const body = items.map((i) => `## ${i.title}\n\n- 来源：${i.source_name}\n- 网址：${i.url.replace(/#changed-\d+$/, '')}\n- 发现：${i.first_seen.slice(0, 16).replace('T', ' ')}${i.published_at ? `　发布：${i.published_at.slice(0, 10)}` : ''}\n${parseJson(i.matched_terms, []).length ? `- 命中：${parseJson(i.matched_terms, []).join('、')}\n` : ''}${i.file_path ? `- 文件：${i.file_path.replace(/^ws:\d+\//, '')}\n` : ''}${i.screenshot_path ? `- 截图：${i.screenshot_path.replace(/^ws:\d+\//, '')}\n` : ''}\n${i.summary || ''}\n`).join('\n');
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -181,24 +214,35 @@ export function listWorkspace(topicId) {
   return { path: ws, files: out };
 }
 
-/** Reopen a task from its workspace folder (after reinstalling, on another machine, …). */
+/** Reopen a task from a task folder (after reinstalling, from another machine or another data folder, …).
+ *  A folder outside the data directory is copied into <数据目录>/任务 first, so everything stays in one place. */
 export function importWorkspace(dir) {
-  const abs = path.resolve(dir);
+  let abs = path.resolve(dir);
   const mf = path.join(abs, 'topic.json');
-  if (!fs.existsSync(mf)) throw Object.assign(new Error('该文件夹里没有 topic.json，不是任务工作区'), { status: 400 });
-  const existing = get('SELECT id FROM topics WHERE workspace = ? AND deleted_at IS NULL', abs);
-  if (existing) return { topicId: existing.id, existed: true };
+  if (!fs.existsSync(mf)) throw Object.assign(new Error('该文件夹里没有 topic.json，不是任务文件夹'), { status: 400 });
+  if (inside(abs, TASKS_DIR)) {
+    const existing = get('SELECT id FROM topics WHERE workspace = ? AND deleted_at IS NULL', path.relative(TASKS_DIR, abs));
+    if (existing) return { topicId: existing.id, existed: true };
+  }
   const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
   if (m.app !== 'NewsMonitor') throw Object.assign(new Error('topic.json 不是本应用的任务清单'), { status: 400 });
+  const same = m.topic?.created_at && get('SELECT id FROM topics WHERE name = ? AND created_at = ? AND deleted_at IS NULL', m.topic.name || '', m.topic.created_at);
+  if (same) return { topicId: same.id, existed: true };
+  let copied = false;
+  if (!inside(abs, TASKS_DIR)) {
+    const dest = path.join(TASKS_DIR, freeFolder(path.basename(abs), -1));
+    fs.mkdirSync(TASKS_DIR, { recursive: true }); fs.cpSync(abs, dest, { recursive: true }); abs = dest; copied = true;
+  }
+  const rel = path.relative(TASKS_DIR, abs);
   let topicId;
   tx(() => {
     const t = m.topic || {};
-    topicId = Number(run('INSERT INTO topics(name, input, description, languages, country, workspace, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)', t.name || t.input || abs, t.input || t.name || '', t.description || '', JSON.stringify(t.languages || []), t.country || '', abs, t.created_at || now(), now()).lastInsertRowid);
+    topicId = Number(run('INSERT INTO topics(name, input, description, languages, country, workspace, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)', t.name || t.input || abs, t.input || t.name || '', t.description || '', JSON.stringify(t.languages || []), t.country || '', rel, t.created_at || now(), now()).lastInsertRowid);
     for (const x of m.terms || []) run('INSERT INTO terms(topic_id, term, lang, kind, origin, note, enabled, sort, role, website, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)', topicId, x.term, x.lang || '', x.kind || '', x.origin || 'manual', x.note || '', x.enabled ?? 1, x.sort || 0, x.role || 'entity', x.website || '', now());
     const idMap = new Map();
     for (const s of m.sources || []) {
-      const nid = Number(run(`INSERT INTO sources(topic_id, name, url, type, category, feed_url, origin, reason, enabled, keyword_filter, max_pages, max_depth, status, status_note, watch_urls, summary, baseline_at, last_checked, created_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, topicId, s.name, s.url, s.type || 'website', s.category || '', s.feed_url || '', s.origin || 'manual', s.reason || '', s.enabled ?? 1, s.keyword_filter ?? 0, s.max_pages ?? null, s.max_depth ?? null,
+      const nid = Number(run(`INSERT INTO sources(topic_id, name, url, type, category, feed_url, origin, reason, enabled, keyword_filter, site_map, max_pages, max_depth, status, status_note, watch_urls, summary, baseline_at, last_checked, created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, topicId, s.name, s.url, s.type || 'website', s.category || '', s.feed_url || '', s.origin || 'manual', s.reason || '', s.enabled ?? 1, s.keyword_filter ?? 0, s.site_map ?? 0, s.max_pages ?? null, s.max_depth ?? null,
         s.status === 'baselining' ? 'ready' : s.status || 'new', s.status_note || '', JSON.stringify(s.watch_urls || []), s.summary || '', s.baseline_at || null, s.last_checked || null, now()).lastInsertRowid);
       idMap.set(s.id, nid);
     }
@@ -214,6 +258,6 @@ export function importWorkspace(dir) {
     }
   });
   writeManifest(topicId);
-  log('info', 'workspace', `已从工作区打开任务：${abs}`, { topicId });
-  return { topicId, existed: false };
+  log('info', 'workspace', `已从任务文件夹恢复任务：${dir}${copied ? `（已复制到 ${abs}）` : ''}`, { topicId });
+  return { topicId, existed: false, path: abs, copied };
 }

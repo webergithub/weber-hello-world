@@ -306,3 +306,37 @@ label.check { display: inline-flex; gap: 6px; align-items: center; cursor: point
 .side-nav a.on { background: var(--brand-soft); color: var(--text); font-weight: 600; }
 .side-nav a.on::before { content: ""; position: absolute; left: 2px; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: var(--brand); }
 .wizard-steps .s.click { cursor: pointer; } .wizard-steps .s.click:hover { filter: brightness(.97); }
+
+/* ---------- website structure map (网站结构图) ---------- */
+.sitemap-layout { flex: 1; min-height: 0; display: flex; gap: 12px; }
+.sitemap-sources { width: 220px; flex-shrink: 0; padding: 0; overflow: auto; }
+.sitemap-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.scan-strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 2px 0 4px; flex-shrink: 0; }
+.scan-chip { position: relative; flex-shrink: 0; border: 1px solid var(--border); background: var(--panel); color: var(--text-2); border-radius: 14px; padding: 3px 10px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+.scan-chip:hover { background: var(--hover); } .scan-chip.on { border-color: var(--brand); background: var(--brand-soft); color: var(--text); font-weight: 600; }
+.scan-chip .dot-badge { background: var(--danger); color: #fff; border-radius: 9px; min-width: 17px; height: 17px; padding: 0 4px; font-size: 11px; line-height: 17px; text-align: center; font-weight: 600; }
+.scan-chip .ok-mark { color: var(--text-3); font-size: 11px; }
+.sitemap-tree-wrap { flex: 1; min-height: 0; display: flex; gap: 12px; }
+.sitemap-canvas { flex: 1; min-width: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.sitemap-tools { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.sitemap-scroll { flex: 1; min-height: 0; overflow: auto; background-image: radial-gradient(var(--border) 1px, transparent 1px); background-size: 18px 18px; }
+.sitemap-detail { width: 260px; flex-shrink: 0; overflow: auto; }
+.sitemap-svg { display: block; font-size: 12px; }
+.sm-link { fill: none; stroke: var(--border-strong); stroke-width: 1.4; } .sm-link.hot { stroke: var(--danger); stroke-opacity: .55; }
+.sm-node { cursor: pointer; } .sm-node rect { fill: var(--panel); stroke: var(--border-strong); stroke-width: 1.2; }
+.sm-node:hover rect { stroke: var(--brand); } .sm-node.sel rect { stroke: var(--brand); stroke-width: 2.2; fill: var(--brand-soft); }
+.sm-node.hit rect { fill: var(--gold-soft); stroke: var(--warn); }
+.sm-node.k-section rect { stroke-dasharray: 4 3; }
+.sm-node.ch-new rect, .sm-node.ch-changed rect { fill: var(--danger-soft); }
+.sm-node.ch-new rect { stroke: var(--danger); } .sm-node.ch-changed rect { stroke: var(--danger); } .sm-node.ch-removed rect { stroke: var(--danger); stroke-dasharray: 3 3; }
+.sm-node.gone .sm-label { text-decoration: line-through; fill: var(--text-3); }
+.sm-label { fill: var(--text); } .sm-caret { fill: var(--text-3); font-size: 11px; }
+.sm-badge circle { fill: var(--danger); stroke: var(--panel); stroke-width: 2; } .sm-badge text { fill: #fff; font-size: 10px; font-weight: 700; }
+.sm-dot { fill: var(--danger); }
+.sm-more rect { fill: var(--subtle); stroke: var(--border); stroke-dasharray: 4 3; } .sm-more text { fill: var(--text-2); } .sm-more { cursor: pointer; }
+.legend { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-2); margin-right: 6px; }
+.legend .lg { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); margin-left: 6px; }
+.legend .lg.changed { opacity: .75; } .legend .lg.removed { background: transparent; border: 2px dashed var(--danger); width: 8px; height: 8px; }
+.sm-chg { color: var(--danger); font-size: 12px; margin-bottom: 6px; }
+.sm-chg-tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--danger); color: #fff; }
+.sm-badge-demo { display: inline-block; background: var(--danger); color: #fff; border-radius: 8px; padding: 0 5px; font-size: 11px; line-height: 16px; margin-left: 4px; font-weight: 600; }

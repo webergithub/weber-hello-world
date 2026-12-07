@@ -10,7 +10,6 @@ process.env.NM_DATA_DIR = tmp;
 process.env.NM_AI_MOCK = '1';
 process.env.NM_LOG_FILE = path.join(tmp, 'NewsMonitor.log');
 process.env.NM_SETTINGS_FILE = path.join(tmp, 'NewsMonitor.settings.json');
-process.env.NM_WORKSPACE_ROOT = path.join(tmp, 'workspaces');
 
 import { createFixture } from './fixture-site.mjs';
 const { fixture, site } = createFixture();
@@ -51,7 +50,7 @@ test('propose sources includes news search; add fixture sources', async () => {
   assert.ok(pr.sources.some((s) => s.type === 'news_search' && s.url.includes('Turkish%20Airlines')));
   assert.ok(pr.sources.some((s) => s.type === 'linkedin'));
   await call('POST', `/api/topics/${topic.id}/sources`, { sources: [
-    { name: 'Fixture 官网', url: base + '/', type: 'official' },
+    { name: 'Fixture 官网', url: base + '/', type: 'official', site_map: true },
     { name: 'Fixture RSS', url: base + '/feed.xml', type: 'rss' },
     { name: 'Vendor', url: base + '/vendor/', type: 'vendor', keyword_filter: true },
     { name: 'LinkedIn', url: 'https://www.linkedin.com/company/turkish-airlines/', type: 'linkedin' },
@@ -107,6 +106,44 @@ test('daily check finds new article, page change, filters vendor noise, notifies
   // second check: nothing new
   const again = await waitRun((await call('POST', '/api/runs', { type: 'check', topicId: topic.id })).id);
   assert.equal(again.stats.newItems || 0, 0);
+});
+
+test('website structure map: built at baseline, changes of each check marked', async () => {
+  const off = sources.find((s) => s.name === 'Fixture 官网');
+  const m = await call('GET', `/api/sources/${off.id}/sitemap`);
+  const urls = m.nodes.filter((n) => n.url).map((n) => new URL(n.url).pathname.replace(/(.)\/$/, '$1'));
+  for (const p of ['/', '/news', '/news/a1', '/about', '/docs/annual-report.pdf', '/news/old-2019']) assert.ok(urls.includes(p), `${p} in map (${urls.join(' ')})`);
+  assert.ok(!urls.some((u) => u.startsWith('/private')), 'robots-disallowed pages are not in the map');
+  assert.ok(!m.nodes.some((n) => n.url && !n.url.startsWith(base)), 'other sites are not in the map');
+  assert.ok(m.scans.length >= 2, 'baseline scan + check scans');
+  assert.equal(m.scans.at(-1).kind, 'baseline');
+  // the first check published /news/a3 and changed the home page — look at that scan
+  const hit = m.scans.find((x) => x.kind === 'check' && x.added >= 1);
+  assert.ok(hit && hit.changed >= 1, JSON.stringify(m.scans));
+  const mh = await call('GET', `/api/sources/${off.id}/sitemap?scan=${hit.id}`);
+  const node = (p) => mh.nodes.find((n) => n.url && new URL(n.url).pathname === p);
+  assert.equal(node('/news/a3').change, 'new');
+  assert.equal(node('/').change, 'changed');
+  assert.equal(node('/about').change, '', 'unchanged pages carry no badge');
+  const h = await call('GET', `/api/sources/${off.id}/sitemap/node?url=${encodeURIComponent(node('/news/a3').url)}`);
+  assert.equal(h.changes[0].change, 'new'); assert.ok(h.item, 'linked to the collected article');
+  // a check with nothing new records a scan with no changes
+  const before = m.scans.length;
+  const r = await call('POST', `/api/sources/${off.id}/sitemap/scan`, {});
+  assert.equal(r.total, 0, JSON.stringify(r));
+  const m2 = await call('GET', `/api/sources/${off.id}/sitemap`);
+  assert.equal(m2.scans.length, before + 1); assert.ok(!m2.nodes.some((n) => n.change), 'latest scan: no badges');
+  const all = await call('GET', `/api/sources/${off.id}/sitemap?scan=all`);
+  assert.ok(all.nodes.some((n) => n.change === 'new'), '“all scans” view keeps every change');
+  assert.equal(mh.scanId, hit.id);
+  // a page that disappears is reported as removed
+  site.gone.add('/about');
+  const g = await call('POST', `/api/sources/${off.id}/sitemap/scan`, {});
+  site.gone.delete('/about');
+  assert.equal(g.removed, 1, JSON.stringify(g));
+  const m3 = await call('GET', `/api/sources/${off.id}/sitemap`);
+  const about = m3.nodes.find((n) => n.url && new URL(n.url).pathname === '/about');
+  assert.equal(about.change, 'removed'); assert.equal(about.status, 'gone');
 });
 
 test('pause and resume a run', async () => {
@@ -215,4 +252,24 @@ test('task workspace: manifest, generated files, documents, report; reopen in a 
   const re = JSON.parse(out);
   assert.equal(re.name, (await call('GET', `/api/topics/${topic.id}`)).name); assert.ok(re.terms >= 6 && re.sources === 4 && re.items > 5, out);
   assert.match(re.doc, new RegExp(`^ws:${re.r.topicId}/文档/`)); assert.equal(re.again.existed, true);
+  assert.ok(re.r.copied && re.r.path.startsWith(path.join(fresh, '任务')), 'a task folder from elsewhere is copied into the data directory');
+  assert.ok(ws.path.startsWith(path.join(process.env.NM_DATA_DIR, '任务')), 'task folders live inside the data directory');
+});
+
+test('v0.4.0 task folders outside the data directory are moved in at start-up', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-mig-'));
+  const old = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'nm-docs-')), '业界动态监测', '土航');
+  fs.mkdirSync(path.join(old, '文档', 'S'), { recursive: true }); fs.writeFileSync(path.join(old, '文档', 'S', 'a.pdf'), 'pdf');
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', `
+    const db = await import(${JSON.stringify(path.resolve('server/db.js'))});
+    const tid = Number(db.run('INSERT INTO topics(name, input, workspace, created_at, updated_at) VALUES(?,?,?,?,?)', '土航', '土航', ${JSON.stringify(old)}, db.now(), db.now()).lastInsertRowid);
+    const ws = await import(${JSON.stringify(path.resolve('server/workspace.js'))});
+    ws.migrateWorkspaces();
+    console.log(JSON.stringify({ rel: db.get('SELECT workspace FROM topics WHERE id = ?', tid).workspace, file: ws.resolveRef('ws:' + tid + '/文档/S/a.pdf') }));`],
+    { env: { ...process.env, NM_DATA_DIR: data, NM_SETTINGS_FILE: path.join(data, 's.json'), NM_LOG_FILE: path.join(data, 'l.log') } }).toString().trim().split('\n').pop();
+  const r = JSON.parse(out);
+  assert.equal(r.rel, '土航');
+  assert.equal(r.file, path.join(data, '任务', '土航', '文档', 'S', 'a.pdf')); assert.ok(fs.existsSync(r.file));
+  assert.ok(!fs.existsSync(old), 'old folder moved away');
 });

@@ -106,7 +106,7 @@ export function NewTopic({ manual, topicId, startStep }: { manual?: boolean; top
       ) : (
         <>
           <div className="page-head"><h1>{topicId ? '任务向导' : '新建监测主题'}：{topic?.input}</h1>{meta.canonical && <span className="tag t2">{meta.canonical}</span>}<span className="sub">{meta.description}</span><span className="spacer" />
-            {topic && <button className="btn sm ghost" onClick={() => go({ name: 'workspace', topicId: topic.id }, { remember: true })} title={topic.workspace}>🗂 工作区</button>}
+            {topic && <button className="btn sm ghost" onClick={() => go({ name: 'workspace', topicId: topic.id }, { remember: true })} title={topic.workspace}>🗂 任务文件夹</button>}
           </div>
           <Steps />
           {ai.status && <div style={{ marginBottom: 10 }}>{ai.status}</div>}
@@ -147,8 +147,8 @@ export function NewTopic({ manual, topicId, startStep }: { manual?: boolean; top
             <div className="card" style={{ maxWidth: 680 }}>
               <h3 style={{ marginTop: 0 }}>{topic.ready_count && topic.ready_count === topic.source_count ? '已建立基线' : '准备就绪'}</h3>
               <p>跟踪词 <b>{terms.length}</b> 个（{[...covered].map((c) => LANG_NAME[c as string] || c).join('、') || '未标注语言'}）、相关厂商 <b>{vendors.length}</b> 个、监测源 <b>{sources.length}</b> 个（已建基线 {topic.ready_count}）。</p>
-              <p className="muted">建立基线会下载各来源的公开页面、历史文章与文档（PDF / Office 等，保存到任务工作区的“文档”文件夹）。之后每天 {state?.settings.schedule.time} 定时检查，发现更新会截图保存并通知你。</p>
-              <p className="muted small">任务工作区：{topic.workspace}</p>
+              <p className="muted">建立基线会下载各来源的公开页面、历史文章与文档（PDF / Office 等，保存到任务文件夹的“文档”下）。之后每天 {state?.settings.schedule.time} 定时检查，发现更新会截图保存并通知你。</p>
+              <p className="muted small">任务文件夹：{topic.workspace}</p>
               <div className="row" style={{ justifyContent: 'flex-end' }}>
                 <button className="btn" onClick={() => setStep(2)}>← 调整监测范围</button>
                 {topic.ready_count > 0 && <button className="btn" onClick={() => startRun('check')}>立即检查</button>}
