@@ -369,8 +369,9 @@ app.post('/api/recycle/purge', wrap((req) => {
 // ---------------------------------------------------------------- misc
 app.post('/api/feedback', wrap((req) => { const t = String(req.body.text || '').trim(); if (!t) throw bad('请填写反馈内容'); run('INSERT INTO feedback(time, text) VALUES(?,?)', now(), t); log('info', 'feedback', '反馈已加入发送队列（发件邮箱未配置，暂存本地）'); return { ok: true, queued: true }; }));
 app.get('/api/docs/requirements.docx', (req, res) => {
-  const f = path.join(APP_ROOT, 'docs', '业界动态监测-需求文档.docx');
-  if (!fs.existsSync(f)) return res.status(404).send('Word 版需求文档尚未生成');
+  // packaged builds carry an ASCII file name (zip tools mangle non-ASCII names on some Windows versions)
+  const f = [path.join(APP_ROOT, 'docs', 'requirements.docx'), path.join(APP_ROOT, 'docs', '业界动态监测-需求文档.docx')].find((x) => fs.existsSync(x)) || '';
+  if (!f) return res.status(404).send('Word 版需求文档尚未生成');
   res.download(f, '业界动态监测-需求文档.docx');
 });
 app.get('/api/docs/:name', (req, res) => {

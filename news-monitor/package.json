@@ -1,7 +1,7 @@
 {
   "name": "news-monitor",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.4.2",
   "type": "module",
   "description": "业界动态监测：跟踪词解析 → 监测范围 → 基线建立 → 每日增量检查与通知",
   "scripts": {
@@ -16,6 +16,7 @@
     "package": "python3 scripts/package.py",
     "desktop": "vite build && electron .",
     "dist:win": "node scripts/build-win.mjs",
+    "dist:win:installer": "node scripts/build-win.mjs --installer",
     "dist:linux": "vite build && electron-builder --linux --x64"
   },
   "engines": {

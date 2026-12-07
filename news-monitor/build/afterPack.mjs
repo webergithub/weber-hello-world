@@ -5,7 +5,11 @@ import * as ResEdit from 'resedit';
 
 export default async function afterPack(ctx) {
   // the help page reads these at run time — fail the build instead of shipping a broken help page
-  for (const f of ['docs/requirements.md', 'docs/guide.md', 'docs/业界动态监测-需求文档.docx', 'web/dist/index.html']) {
+  // ASCII names only inside the package (the portable zip is opened by Windows Explorer)
+  const docs = path.join(ctx.appOutDir, 'resources', 'app', 'docs');
+  const cn = path.join(docs, '业界动态监测-需求文档.docx');
+  if (fs.existsSync(cn)) fs.renameSync(cn, path.join(docs, 'requirements.docx'));
+  for (const f of ['docs/requirements.md', 'docs/guide.md', 'docs/requirements.docx', 'web/dist/index.html']) {
     const p = path.join(ctx.appOutDir, 'resources', 'app', f);
     if (ctx.electronPlatformName === 'win32' && !fs.existsSync(p)) throw new Error(`packaged app is missing ${f}`);
   }

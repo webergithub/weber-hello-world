@@ -1,7 +1,7 @@
 declare const __APP_VERSION__: string;
 interface Window {
   desktop?: {
-    info: () => Promise<{ dataDir: string; version: string; closeAction: 'ask' | 'tray' | 'quit'; openAtLogin: boolean }>;
+    info: () => Promise<{ dataDir: string; version: string; closeAction: 'ask' | 'tray' | 'quit'; openAtLogin: boolean; portable?: boolean; appDir?: string; settingsFile?: string }>;
     setCloseAction: (v: 'ask' | 'tray' | 'quit') => Promise<void>;
     setOpenAtLogin: (v: boolean) => Promise<void>;
     openDataDir: () => Promise<void>;

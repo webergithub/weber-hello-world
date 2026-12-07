@@ -124,13 +124,14 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
 }
 
 function DesktopSection() {
-  const [d, setD] = useState<{ closeAction: 'ask' | 'tray' | 'quit'; openAtLogin: boolean } | null>(null);
+  const [d, setD] = useState<{ closeAction: 'ask' | 'tray' | 'quit'; openAtLogin: boolean; portable?: boolean; appDir?: string } | null>(null);
   useEffect(() => { window.desktop?.info().then(setD); }, []);
   if (!window.desktop) return <div className="card" id="sec-desktop"><div className="section-rule" style={{ marginTop: 0 }}>桌面与托盘</div><div className="muted small">当前在浏览器中运行。安装桌面版后可设置托盘、开机自启动。</div></div>;
   if (!d) return null;
   return (
     <div className="card" id="sec-desktop">
       <div className="section-rule" style={{ marginTop: 0 }}>桌面与托盘</div>
+      <F label="运行方式" hint={d.portable ? '数据目录、浏览器缓存、设置文件和日志都在应用文件夹里，不写入系统目录；整个文件夹可以移动或拷贝到 U 盘' : '安装版：设置文件和日志在安装目录，默认数据目录在 %APPDATA%'}>{d.portable ? <span><span className="st st-ok">绿色版</span> <code className="small">{d.appDir}</code></span> : <span className="st st-wait">安装版</span>}</F>
       <F label="关闭窗口时" hint="最小化到托盘后，定时检查继续运行；单击托盘图标重新打开"><div className="seg">{(['ask', 'tray', 'quit'] as const).map((k) => <button key={k} className={d.closeAction === k ? 'on' : ''} onClick={async () => { await window.desktop!.setCloseAction(k); setD({ ...d, closeAction: k }); }}>{{ ask: '每次询问', tray: '最小化到托盘', quit: '退出应用' }[k]}</button>)}</div></F>
       <F label="开机自动启动" hint="开机后在托盘中静默运行，保证每日定时检查"><Switch on={d.openAtLogin} onChange={async (v) => { await window.desktop!.setOpenAtLogin(v); setD({ ...d, openAtLogin: v }); }} /></F>
     </div>

@@ -13,8 +13,17 @@ const APP_NAME = '业界动态监测';
 const ROOT = path.join(__dirname, '..');
 const START_HIDDEN = process.argv.includes('--hidden');
 app.setName(APP_NAME);
-// fixed location (%APPDATA%\业界动态监测 on Windows); the uninstaller offers to remove exactly this folder
-app.setPath('userData', path.join(app.getPath('appData'), APP_NAME));
+// ---------------------------------------------------------------- portable (green) version
+// A file NewsMonitor.portable next to NewsMonitor.exe makes everything stay in the application folder:
+// data\ (database + task folders), profile\ (browser cache, key file), NewsMonitor.settings.json, NewsMonitor.log.
+// Nothing is written to %APPDATA% and no Start-menu shortcut is created; paths inside the folder are stored
+// relative, so the folder can be moved or copied to a USB drive. Read-only folder → falls back to %APPDATA%.
+const EXE_DIR = process.env.NM_PORTABLE_DIR || path.dirname(app.getPath('exe'));
+const canWrite = (d) => { try { fs.mkdirSync(d, { recursive: true }); const t = path.join(d, `.w${process.pid}`); fs.writeFileSync(t, ''); fs.unlinkSync(t); return true; } catch { return false; } };
+const PORTABLE_ASKED = process.env.NM_PORTABLE === '1' || (app.isPackaged && fs.existsSync(path.join(EXE_DIR, 'NewsMonitor.portable')));
+const PORTABLE = PORTABLE_ASKED && canWrite(EXE_DIR);
+// installed: fixed location (%APPDATA%\业界动态监测 on Windows); the uninstaller offers to remove exactly this folder
+app.setPath('userData', PORTABLE ? path.join(EXE_DIR, 'profile') : path.join(app.getPath('appData'), APP_NAME));
 if (process.platform === 'win32') app.setAppUserModelId('com.newsmonitor.desktop');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
@@ -24,22 +33,29 @@ const userData = () => app.getPath('userData');
 // ---------------------------------------------------------------- global settings file, next to the application
 // installed: beside NewsMonitor.exe (like the log); development: the app folder. Holds app settings, the model
 // connection and these desktop preferences — independent of the data folder.
-process.env.NM_SETTINGS_FILE = process.env.NM_SETTINGS_FILE || (app.isPackaged ? path.join(path.dirname(app.getPath('exe')), 'NewsMonitor.settings.json') : path.join(ROOT, 'NewsMonitor.settings.json'));
+process.env.NM_SETTINGS_FILE = process.env.NM_SETTINGS_FILE || (PORTABLE || app.isPackaged ? path.join(EXE_DIR, 'NewsMonitor.settings.json') : path.join(ROOT, 'NewsMonitor.settings.json'));
 process.env.NM_SETTINGS_FALLBACK_DIR = userData();
 const gs = require('../server/global-settings.cjs');
 if (!gs.has('desktop')) { // one-time import of v0.2–v0.3 desktop.json
   let old = {}; try { old = JSON.parse(fs.readFileSync(path.join(userData(), 'desktop.json'), 'utf8')); } catch { /* none */ }
   gs.setSection('desktop', old);
 }
-const prefs = () => gs.section('desktop');
-const setPref = (k, v) => gs.patchSection('desktop', { [k]: v });
+// portable: data folders inside the application folder are remembered relative to it (the folder may move)
+const inApp = (p) => { const r = path.relative(EXE_DIR, path.resolve(p)); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
+const toRel = (p) => (PORTABLE && p && inApp(p) ? path.relative(EXE_DIR, path.resolve(p)) : p);
+const toAbs = (p) => (PORTABLE && p && !path.isAbsolute(p) ? path.join(EXE_DIR, p) : p);
+const prefs = () => {
+  const d = gs.section('desktop'); if (!PORTABLE) return d;
+  return { ...d, dataDir: toAbs(d.dataDir), dataDirHistory: (d.dataDirHistory || []).map((h) => ({ ...h, path: toAbs(h.path) })) };
+};
+const setPref = (k, v) => gs.patchSection('desktop', { [k]: !PORTABLE ? v : k === 'dataDir' ? toRel(v) : k === 'dataDirHistory' ? (v || []).map((h) => ({ ...h, path: toRel(h.path) })) : v });
 const setPrefSafe = setPref;
-const dd = createDataDirs({ prefs, setPref: setPrefSafe, defaultDir: () => path.join(userData(), 'data'), log: (level, msg, err) => mainLog(level, msg, err) });
+const dd = createDataDirs({ prefs, setPref: setPrefSafe, defaultDir: () => (PORTABLE ? path.join(EXE_DIR, 'data') : path.join(userData(), 'data')), log: (level, msg, err) => mainLog(level, msg, err) });
 const dataDir = () => dd.current();
 
 // ---------------------------------------------------------------- the one log file, next to the application
 // installed: beside NewsMonitor.exe; development: the app folder. The service (same process) writes the same file.
-const LOG = process.env.NM_LOG_FILE || (app.isPackaged ? path.join(path.dirname(app.getPath('exe')), 'NewsMonitor.log') : path.join(ROOT, 'NewsMonitor.log'));
+const LOG = process.env.NM_LOG_FILE || (PORTABLE || app.isPackaged ? path.join(EXE_DIR, 'NewsMonitor.log') : path.join(ROOT, 'NewsMonitor.log'));
 process.env.NM_LOG_FILE = LOG;
 function mainLog(level, message, err) {
   const e = { time: new Date().toISOString(), level, module: 'desktop', message: err ? `${message}：${err.message || err}` : message, ...(err && err.stack ? { stack: err.stack } : {}) };
@@ -210,7 +226,7 @@ function quit() { quitting = true; stopServer(); app.quit(); }
 function relaunch() { mainLog('info', '重新启动以使用新的数据目录'); quitting = true; stopServer(); app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--hidden') }); app.exit(0); }
 dd.registerIpc({ relaunch });
 
-ipcMain.handle('desktop:info', () => ({ settingsFile: gs.location().file, dataDir: dataDir(), version: app.getVersion(), closeAction: prefs().closeAction || 'ask', openAtLogin: app.getLoginItemSettings().openAtLogin }));
+ipcMain.handle('desktop:info', () => ({ portable: PORTABLE, appDir: EXE_DIR, settingsFile: gs.location().file, dataDir: dataDir(), version: app.getVersion(), closeAction: prefs().closeAction || 'ask', openAtLogin: app.getLoginItemSettings().openAtLogin }));
 ipcMain.handle('desktop:set-close-action', (_e, v) => { setPref('closeAction', v === 'ask' ? undefined : v); updateTray(); });
 ipcMain.handle('desktop:set-open-at-login', (_e, v) => { app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] }); updateTray(); });
 ipcMain.handle('desktop:open-data-dir', () => shell.openPath(dataDir()));
@@ -223,7 +239,7 @@ process.on('exit', stopServer);
 
 // Windows toasts need the Start-menu shortcut to carry the app's AppUserModelID
 function stampShortcut() {
-  if (process.platform !== 'win32' || !app.isPackaged) return;
+  if (process.platform !== 'win32' || !app.isPackaged || PORTABLE) return; // green version: no traces outside its folder
   const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', `${APP_NAME}.lnk`);
   try { shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'update' : 'create', { target: process.execPath, appUserModelId: 'com.newsmonitor.desktop', icon: process.execPath, iconIndex: 0 }); } catch { /* shortcut not writable */ }
 }
@@ -235,7 +251,8 @@ app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') mainLog
 
 app.whenReady().then(async () => {
   stampShortcut();
-  mainLog('info', `桌面版 v${app.getVersion()} 启动（日志 ${LOG}）`);
+  mainLog('info', `桌面版 v${app.getVersion()} 启动${PORTABLE ? `（绿色版，全部文件在 ${EXE_DIR}）` : ''}（日志 ${LOG}）`);
+  if (PORTABLE_ASKED && !PORTABLE) mainLog('warn', `绿色版的应用目录不可写（${EXE_DIR}），数据改存到 ${userData()}`);
   await dd.runPendingMove();
   // UI conventions: ask which data folder to use before anything is opened (when there is a real choice)
   if (!START_HIDDEN && dd.askOnStart() && dd.history().length >= 2) {
