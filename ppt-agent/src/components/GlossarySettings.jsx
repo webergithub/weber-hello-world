@@ -65,7 +65,7 @@ export default function GlossarySettings() {
   const words = (a) => <span className="gl-words">{a.map((w) => <span key={w} className="tag">{w}</span>)}</span>;
   const cols = [
     { key: 'id', label: '编号', type: 'number', hidden: true },
-    { key: 'cat', label: '分类', filterValue: (r) => r.cat },
+    { key: 'cat', label: '分类', className: 'nowrap', filterValue: (r) => r.cat },
     { key: 'zh', label: '中文同义词', sort: (r) => r.zh[0] || '', filterList: (r) => r.zh, render: (r) => words(r.zh) },
     { key: 'en', label: 'English', sort: (r) => r.en[0] || '', filterList: (r) => r.en, render: (r) => words(r.en) },
     { key: 'src', label: '来源', sort: (r) => (r.builtin ? (r.edited ? 1 : 0) : 2), filterValue: (r) => (r.builtin ? (r.edited ? '内置（已修改）' : '内置') : '自定义'), render: (r) => (r.builtin ? (r.edited ? <span className="tag warn">内置 · 已修改</span> : <span className="tag">内置</span>) : <span className="tag ok">自定义</span>) },
@@ -88,8 +88,8 @@ export default function GlossarySettings() {
           <button className="btn small ghost" onClick={apply}>↻ 应用到资料库</button>
         </>}
         actions={<>
-          <button className="btn small" onClick={() => run(() => api.glossaryEnable(picked.map((r) => r.id), true), `已启用 ${picked.length} 个词条`)}>启用 开</button>
-          <button className="btn small" onClick={() => run(() => api.glossaryEnable(picked.map((r) => r.id), false), `已停用 ${picked.length} 个词条`)}>启用 关</button>
+          <button className="btn small" disabled={!picked.length} onClick={() => run(() => api.glossaryEnable(picked.map((r) => r.id), true), `已启用 ${picked.length} 个词条`)}>启用 开</button>
+          <button className="btn small" disabled={!picked.length} onClick={() => run(() => api.glossaryEnable(picked.map((r) => r.id), false), `已停用 ${picked.length} 个词条`)}>启用 关</button>
           <button className="btn small" disabled={!picked.some((r) => r.builtin && (r.edited || !r.enabled))} onClick={() => run(() => api.glossaryRestore(picked.filter((r) => r.builtin).map((r) => r.id)), '已恢复所选内置词条')}>↺ 恢复内置</button>
           <button className="btn small danger" disabled={!custom.length} onClick={() => { if (confirm(`删除 ${custom.length} 个自定义词条？（内置词条只能停用）`)) run(() => api.glossaryDelete(custom.map((r) => r.id)), `已删除 ${custom.length} 个自定义词条`); }}>🗑 删除</button>
         </>} />

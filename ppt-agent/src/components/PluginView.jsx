@@ -131,7 +131,7 @@ export default function PluginView() {
         <button className="btn ghost" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>⚙ 设置</button>
       </div>
       {!ok && <div className="notice warn">{st.available.reason} <button className="btn small" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>⚙ 去设置</button></div>}
-      {ok && st.paused && <div className="notice warn">已暂停 <button className="btn small primary" onClick={() => api.summaryResume()}>▶ 继续</button></div>}
+      {ok && st.paused && <div className="notice warn">{st.heldAtStart ? '启动时未自动总结' : '已暂停'} <button className="btn small primary" onClick={() => api.summaryResume()}>▶ 继续</button></div>}
       <div className="plugin-progress">
         <div className="progress"><div style={{ width: `${total ? (finished / total) * 100 : 0}%` }} /></div>
         <span className="small">{finished}/{total}{c.failed ? ` · 失败 ${c.failed}` : ''}{st.paused ? ' · 已暂停' : running ? ` · 正在总结：${running.name}` : ''}{h.lastPoll ? ` · 上次轮询 ${fmtTime(h.lastPoll)}` : ''}</span>

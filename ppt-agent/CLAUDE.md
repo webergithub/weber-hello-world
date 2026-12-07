@@ -72,7 +72,7 @@
 - 侧栏任务列表超过 3 个任务时默认只占 3 个的高度、可滚动，底部拖动条调整高度（`ppta.sbTasksH`，上限窗口高度一半）。
 - 侧栏顶部冻结：`.sb-top`（logo、帮助、添加目录、解析任务模块）`position: sticky`，其余模块在下方滚动，底部 `.sb-foot` 固定；新加的侧栏模块放在 `.sb-top` 之后。
 - 需要“返回”的跳转用 `app.go({ ..., back: true })`：App 记住当前视图放进 `view.back`，目标页（任务概览、解析过程）左上角显示“← 返回”；从侧栏直接打开时没有 `back`。
-- 设置分 5 个页签（`SettingsView` 的 `SET_TABS`：常规 / 界面与快捷键 / 反馈邮件 / PPT_Agent（key `ai`）/ 目录与数据），`focus`（watch / keys / mail / agent / plugin / perf / procs / datadir）经 `FOCUS_TAB` 定位到页签；新设置项放进对应页签。
+- 设置（v3.21 起）：左侧固定导航卡片 + 一页滚动（`SettingsView` 的 `SET_SECS` = [key, 图标, 名称, 分组]，每段 `<section {...sec(key)}>` 带 `data-sec`；图标列 24px 与文字列对齐；滚动时 scroll spy 高亮，点击平滑滚动，滚不到的位置保持点击的条目高亮）；`focus` 直接用条目 key（旧名称经 `FOCUS_SEC` 映射）；新设置项加一个条目并放进对应分组。
 - 讲解词小语种只在“设置 → 常规 → 讲解词小语种”配置（`config.minorLangs`，`focus: 'langs'`），讲解词模块直接列出这些语言，不要再在应用中放语言下拉。
 - 智能搜索首页推荐词与输入框示例由 `searchSuggestions` 从已导入文档的标签生成，不要写死示例词。
 - 智能搜索范围用 `taskIds`（多选的已执行任务，空 = 所有资料库），前端记在 `ppta.searchScope`；`search_history.task_ids` 记录每次范围。
@@ -102,6 +102,9 @@
 - 页面标签与页面关联在 `electron/core/relations.js`，由 `afterLibraryChange → computeRelations` 全量重算（表 `slide_links`）；是否关联 Word / PDF 取决于设置中是否同时选择 PPT 与 Word 或 PDF。浏览类视图右侧都带 `RelatedRail` 推荐栏，点击推荐在当前位置替换查看并可返回。
 - 对比窗口最多 4 个文档（`COMPARE_MAX`），文档多选的列表旁同时提供“⧉ 对比查看”。
 - 测试数据在 `test-ppts/`，由 `scripts/make_test_ppts.py` 生成；不要无谓地整体重生成已提交的大文件（会重复提交 25MB 视频）。
+
+- 启动不自动处理（v3.21）：`config.startup.autoProcess` 默认 false——启动时不解析、不补扫错过的定时扫描、PPT_Agent 轮询先暂停（`summary.heldAtStart`）、不自动补算页面关联 / 修复乱码；新增任何“启动后自动做”的后台工作都必须经 `service.autoProcess()` 判断，并在设置中给出手动入口。
+- 词条（v3.21）：`electron/core/glossary.js` 是可配置的中英领域词表——`configure(config.glossary)` 原地重建 `concepts / zhIndex / enIndex / zhTerms / enPhrases / CATEGORY_NAMES`（其他模块持有的引用保持有效，`onChange` 通知 textproc 加分词词），内置 id = 行号，自定义 id ≥ 10000，停用的仍在 `concepts` 中（`disabled`），已删除的用 `get(id)` 得到占位；按 id 取概念一律用 `glossary.get(id)` 或判空。修改只经 `service.glossary*`，`fileTerms` 记 `grev`，`afterLibraryChange` 遇到 `grev !== glossary.rev()` 只重算概念命中。
 
 ## 结构
 

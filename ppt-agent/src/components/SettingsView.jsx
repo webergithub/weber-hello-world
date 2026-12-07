@@ -15,7 +15,7 @@ import { LANG_NAMES } from './Panels';
 export const SET_SECS = [
   ['types', '📄', '解析文档类型', '常规'], ['startup', '🚀', '启动与后台处理', '常规'], ['watch', '⏰', '定时监测更新', '常规'], ['perf', '⚡', '资源与优先级', '常规'], ['procs', '🧹', '后台 Office 进程', '常规'],
   ['thumbs', '🖼', '页面截图', '常规'], ['maint', '🛠', '相似分组与维护', '常规'], ['langs', '🌐', '讲解词小语种', '常规'],
-  ['theme', '🎨', '界面主题', '界面'], ['keys', '⌨', '快捷键与滚轮', '界面'], ['close', '🗙', '关闭窗口时', '界面'], ['notices', '🔔', '已关闭的提示栏', '界面'],
+  ['theme', '🎨', '界面主题', '界面'], ['keys', '⌨️', '快捷键与滚轮', '界面'], ['close', '🚪', '关闭窗口时', '界面'], ['notices', '🔔', '已关闭的提示栏', '界面'],
   ['mail', '✉', '反馈邮件', '反馈'], ['agent', '🤖', 'PPT_Agent', '大模型'], ['plugin', '📜', 'AI 调用脚本', '大模型'], ['glossary', '📖', '词条', '词条'],
   ['datadir', '💾', '数据保存目录', '数据'], ['data', '🗄', '数据', '数据'],
 ];
@@ -42,18 +42,27 @@ export default function SettingsView({ focus }) {
   // 导航：focus 定位到条目；滚动时高亮当前条目（scroll spy），点击后保持高亮直到用户再次滚动
   const bodyRef = useRef(null);
   const [cur, setCur] = useState(() => FOCUS_SEC[focus] || focus || LAST.sec || 'types');
-  const lock = useRef(0);
+  const lock = useRef(null);
   const secs = SET_SECS.filter(([k]) => k !== 'procs' || (eng && eng.procsCheck));
   const goSec = (k, smooth = true) => {
     const box = bodyRef.current; const el = box && box.querySelector(`[data-sec="${k}"]`);
-    setCur(k); LAST.sec = k; lock.current = Date.now() + 900;
-    if (el) box.scrollTo({ top: topOf(box, el) - 8, behavior: smooth ? 'smooth' : 'auto' });
+    setCur(k); LAST.sec = k;
+    if (!el) return;
+    const top = Math.max(0, Math.min(topOf(box, el) - 8, box.scrollHeight - box.clientHeight));
+    lock.current = { top, until: Date.now() + 2500 }; // 平滑滚动到位（或滚不到那么远）之前不跟随滚动改高亮
+    box.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
   };
   useEffect(() => { if (!cfg) return; const k = FOCUS_SEC[focus] || focus; if (k && SET_SECS.some(([x]) => x === k)) goSec(k, false); else if (bodyRef.current && LAST.top) bodyRef.current.scrollTop = LAST.top; }, [!!cfg, focus]);
   const onScroll = () => {
     const box = bodyRef.current; if (!box) return;
     LAST.top = box.scrollTop;
-    if (Date.now() < lock.current) return;
+    const L = lock.current;
+    if (L) {
+      const near = Math.abs(box.scrollTop - L.top) <= 2;
+      if (!L.reached) { if (near) L.reached = true; if (near || Date.now() < L.until) return; }
+      else if (near) return; // 已滚到位：保持点击的条目高亮（页面滚不到那么远时也一样），用户再滚动才重新跟随
+      lock.current = null;
+    }
     let k = null;
     for (const el of box.querySelectorAll('[data-sec]')) { if (topOf(box, el) - box.scrollTop <= 60) k = el.dataset.sec; else break; }
     if (k && k !== cur) { setCur(k); LAST.sec = k; }
@@ -78,7 +87,7 @@ export default function SettingsView({ focus }) {
           <button className={`sn-item ${cur === k ? 'on' : ''}`} data-nav={k} onClick={() => goSec(k)}><span className="sn-ic">{icon}</span><span className="sn-tx">{label}</span></button>
         </React.Fragment>)}
       </nav>
-      <div className="tab-body scroll pad settings" ref={bodyRef} onScroll={onScroll}>
+      <div className="tab-body scroll pad settings" ref={bodyRef} onScroll={onScroll} onWheel={() => { if (lock.current && lock.current.reached) lock.current = null; }}>
         <section {...sec('types')}>
           <h3>解析文档类型（多选）</h3>
           <p className="muted">选择要扫描、解析和检索的文档类型。修改后对之后开始的解析任务生效；已解析的文档仍可检索。</p>
