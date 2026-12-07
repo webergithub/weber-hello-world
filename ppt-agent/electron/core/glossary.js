@@ -136,25 +136,72 @@ const RAW = `
 通用办公|趋势|trend,trends
 `;
 
-const CATEGORY_NAMES = ['航空运营', '机场设施', '安全培训', '技术AI', '云与数据', '财务经营', '管理战略', '市场销售', '通用办公'];
+const BUILTIN_CATS = ['航空运营', '机场设施', '安全培训', '技术AI', '云与数据', '财务经营', '管理战略', '市场销售', '通用办公'];
+const CATEGORY_NAMES = [...BUILTIN_CATS];
+const CUSTOM_BASE = 10000; // 自定义词条的 id 从 10000 起（内置词条 id = 行号，数据库中保存的概念 id 保持有效）
 
-const concepts = [];
-const zhIndex = new Map(); // 中文词 -> concept
+// 以下集合在 configure() 时原地重建，其他模块持有的引用保持有效
+const concepts = []; // id → 概念（含停用的内置词条，便于显示已保存的概念名称）
+const zhIndex = new Map(); // 中文词 -> concept（只含启用的词条）
 const enIndex = new Map(); // 英文词/短语(小写) -> concept
+const zhTerms = [];
+const enPhrases = [];
+const listeners = new Set();
+let rev = '';
 
+const splitList = (v) => (Array.isArray(v) ? v : String(v || '').split(/[,，;；、\n]+/)).map((x) => String(x).trim()).filter(Boolean);
+const uniq = (a) => [...new Set(a)];
+
+const BUILTIN = [];
 for (const line of RAW.split('\n')) {
   const t = line.trim();
   if (!t) continue;
   const [cat, zh, en] = t.split('|');
-  const c = { id: concepts.length, cat, zh: zh.split(',').map((s) => s.trim()).filter(Boolean), en: en.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean) };
-  c.label = `${c.zh[0]}/${(en.split(',')[0] || '').trim()}`;
-  concepts.push(c);
-  for (const z of c.zh) if (!zhIndex.has(z)) zhIndex.set(z, c);
-  for (const e of c.en) if (!enIndex.has(e)) enIndex.set(e, c);
+  BUILTIN.push({ id: BUILTIN.length, cat, zh: splitList(zh), en: splitList(en).map((s) => s.toLowerCase()) });
 }
 
-const zhTerms = [...zhIndex.keys()].sort((a, b) => b.length - a.length);
-const enPhrases = [...enIndex.keys()].filter((e) => /[\s-]/.test(e)).sort((a, b) => b.length - a.length);
+function makeConcept(src, extra = {}) {
+  const c = { id: src.id, cat: String(src.cat || '').trim() || '自定义', zh: uniq(splitList(src.zh)), en: uniq(splitList(src.en).map((s) => s.toLowerCase())), ...extra };
+  c.label = `${c.zh[0] || c.en[0] || ''}/${c.en[0] || ''}`;
+  return c;
+}
+
+/**
+ * 按用户设置重建词表（v3.21）。cfg = { disabled: [内置 id], edits: { id: { cat, zh, en } }, custom: [{ id, cat, zh, en, disabled }] }
+ * 内置词条可修改（记在 edits）或停用；自定义词条 id ≥ 10000。
+ */
+function configure(cfg) {
+  cfg = cfg || {};
+  const disabled = new Set((cfg.disabled || []).map(Number));
+  const edits = cfg.edits || {};
+  concepts.length = 0; zhIndex.clear(); enIndex.clear(); enWordRe.clear();
+  const all = [];
+  for (const b of BUILTIN) {
+    const e = edits[b.id];
+    const c = makeConcept(e ? { ...b, ...e, id: b.id } : b, { builtin: true, edited: !!e, disabled: disabled.has(b.id) });
+    concepts[c.id] = c; all.push(c);
+  }
+  for (const x of cfg.custom || []) {
+    const id = Number(x.id);
+    if (!(id >= CUSTOM_BASE)) continue;
+    const c = makeConcept({ ...x, id }, { builtin: false, disabled: !!x.disabled });
+    if (!c.zh.length && !c.en.length) continue;
+    concepts[id] = c; all.push(c);
+  }
+  // 自定义词条排在内置之后：同一个词以内置（或先定义的）为准
+  for (const c of all) {
+    if (c.disabled) continue;
+    for (const z of c.zh) if (!zhIndex.has(z)) zhIndex.set(z, c);
+    for (const e of c.en) if (!enIndex.has(e)) enIndex.set(e, c);
+  }
+  zhTerms.length = 0; zhTerms.push(...[...zhIndex.keys()].sort((a, b) => b.length - a.length));
+  enPhrases.length = 0; enPhrases.push(...[...enIndex.keys()].filter((e) => /[\s-]/.test(e)).sort((a, b) => b.length - a.length));
+  CATEGORY_NAMES.length = 0; CATEGORY_NAMES.push(...uniq([...BUILTIN_CATS, ...all.map((c) => c.cat)]));
+  const custom = (cfg.custom || []).length, ed = Object.keys(edits).length;
+  rev = disabled.size || ed || custom ? require('crypto').createHash('md5').update(JSON.stringify([[...disabled].sort((a, b) => a - b), edits, cfg.custom || []])).digest('hex').slice(0, 8) : '';
+  for (const fn of listeners) { try { fn(); } catch { /* ignore */ } }
+  return rev;
+}
 
 function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 const enWordRe = new Map();
@@ -170,8 +217,9 @@ function findConcepts(text) {
   const lower = text.toLowerCase();
   for (const z of zhTerms) {
     if (z.length < 2) continue;
-    let idx = lower.indexOf(z), n = 0;
-    while (idx >= 0) { n++; idx = lower.indexOf(z, idx + z.length); }
+    const zl = z.toLowerCase();
+    let idx = lower.indexOf(zl), n = 0;
+    while (idx >= 0) { n++; idx = lower.indexOf(zl, idx + zl.length); }
     if (n) { const c = zhIndex.get(z); const f = found.get(c.id) || { concept: c, term: z, count: 0 }; f.count += n; found.set(c.id, f); }
   }
   for (const [e, c] of enIndex) {
@@ -193,4 +241,19 @@ function expandTerm(term) {
   return null;
 }
 
-module.exports = { concepts, findConcepts, expandTerm, zhTerms, enPhrases, enRe, CATEGORY_NAMES, zhIndex, enIndex };
+/** 按 id 取概念；已删除的自定义词条返回占位（数据库中仍可能保存着它的 id） */
+function get(id) {
+  const c = concepts[Number(id)];
+  if (c) return c;
+  return { id: Number(id), cat: '已删除', zh: [`已删除词条${id}`], en: [], label: `已删除词条${id}/`, removed: true, disabled: true };
+}
+/** 全部词条（内置 + 自定义，含停用） */
+function list() { return concepts.filter(Boolean); }
+function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+
+configure(null);
+
+module.exports = {
+  concepts, findConcepts, expandTerm, zhTerms, enPhrases, enRe, CATEGORY_NAMES, BUILTIN_CATS, zhIndex, enIndex,
+  configure, get, list, onChange, BUILTIN, CUSTOM_BASE, splitList, rev: () => rev,
+};

@@ -8,24 +8,27 @@ import PluginSettings from './PluginSettings';
 import OfficeProcs from './OfficeProcs';
 import PerfSettings from './PerfSettings';
 import PptAgentSettings from './PptAgentSettings';
+import GlossarySettings from './GlossarySettings';
 import { LANG_NAMES } from './Panels';
 
-const SET_TABS = [['general', '常规'], ['ui', '界面与快捷键'], ['mail', '反馈邮件'], ['ai', 'PPT_Agent'], ['data', '目录与数据']];
-const FOCUS_TAB = { watch: 'general', langs: 'general', split: 'general', plugin: 'ai', procs: 'general', perf: 'general', keys: 'ui', mail: 'mail', agent: 'ai', datadir: 'data' };
-const LAST_TAB = { k: null };
+// 设置（v3.21）：左侧固定的导航卡片列出全部条目（图标列 + 文字列对齐），右侧一页滚动；当前条目随滚动高亮，点击平滑滚动
+export const SET_SECS = [
+  ['types', '📄', '解析文档类型', '常规'], ['startup', '🚀', '启动与后台处理', '常规'], ['watch', '⏰', '定时监测更新', '常规'], ['perf', '⚡', '资源与优先级', '常规'], ['procs', '🧹', '后台 Office 进程', '常规'],
+  ['thumbs', '🖼', '页面截图', '常规'], ['maint', '🛠', '相似分组与维护', '常规'], ['langs', '🌐', '讲解词小语种', '常规'],
+  ['theme', '🎨', '界面主题', '界面'], ['keys', '⌨', '快捷键与滚轮', '界面'], ['close', '🗙', '关闭窗口时', '界面'], ['notices', '🔔', '已关闭的提示栏', '界面'],
+  ['mail', '✉', '反馈邮件', '反馈'], ['agent', '🤖', 'PPT_Agent', '大模型'], ['plugin', '📜', 'AI 调用脚本', '大模型'], ['glossary', '📖', '词条', '词条'],
+  ['datadir', '💾', '数据保存目录', '数据'], ['data', '🗄', '数据', '数据'],
+];
+// 旧的 focus 名称 → 条目
+const FOCUS_SEC = { split: 'perf', ai: 'agent', general: 'types', ui: 'theme', datadir: 'datadir' };
+const LAST = { sec: null, top: 0 };
+const topOf = (box, el) => el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
 
 const fmtGB = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.round((n || 0) / 1048576)} MB`);
 
 export default function SettingsView({ focus }) {
   const app = useApp();
-  const keysRef = useRef(null);
-  const watchRef = useRef(null);
-  const agentRef = useRef(null);
-  const mailRef = useRef(null);
-  const langRef = useRef(null);
   const [closedN, setClosedN] = useState(() => dismissedCount());
-  const pluginRef = useRef(null);
-  const procsRef = useRef(null);
   const [mailBusy, setMailBusy] = useState(false);
   const [fbSt, setFbSt] = useState(null);
   useEffect(() => { api.feedbackStatus().then(setFbSt).catch(() => {}); }, []);
@@ -36,12 +39,27 @@ export default function SettingsView({ focus }) {
   const [dd, setDd] = useState(null);
   const [newDir, setNewDir] = useState('');
   useEffect(() => { api.getConfig().then(setCfg); api.engines(false).then(setEng); api.stats().then(setStats); api.docTypes().then(setTypes); api.dataDirInfo().then(setDd); }, []);
-  // 设置分页签：focus 定位到对应页签与段落；所选页签在会话内记住
-  const [tab, setTab] = useState(() => FOCUS_TAB[focus] || LAST_TAB.k || 'general');
-  const pickTab = (k) => { LAST_TAB.k = k; setTab(k); };
-  useEffect(() => { if (FOCUS_TAB[focus]) pickTab(FOCUS_TAB[focus]); }, [focus]);
-  useEffect(() => { const r = focus === 'keys' ? keysRef : focus === 'langs' ? langRef : focus === 'plugin' ? pluginRef : focus === 'procs' ? procsRef : focus === 'watch' ? watchRef : focus === 'agent' ? agentRef : focus === 'mail' ? mailRef : null; if (cfg && r && r.current) r.current.scrollIntoView({ block: 'start' }); }, [!!cfg, focus, tab]);
+  // 导航：focus 定位到条目；滚动时高亮当前条目（scroll spy），点击后保持高亮直到用户再次滚动
+  const bodyRef = useRef(null);
+  const [cur, setCur] = useState(() => FOCUS_SEC[focus] || focus || LAST.sec || 'types');
+  const lock = useRef(0);
+  const secs = SET_SECS.filter(([k]) => k !== 'procs' || (eng && eng.procsCheck));
+  const goSec = (k, smooth = true) => {
+    const box = bodyRef.current; const el = box && box.querySelector(`[data-sec="${k}"]`);
+    setCur(k); LAST.sec = k; lock.current = Date.now() + 900;
+    if (el) box.scrollTo({ top: topOf(box, el) - 8, behavior: smooth ? 'smooth' : 'auto' });
+  };
+  useEffect(() => { if (!cfg) return; const k = FOCUS_SEC[focus] || focus; if (k && SET_SECS.some(([x]) => x === k)) goSec(k, false); else if (bodyRef.current && LAST.top) bodyRef.current.scrollTop = LAST.top; }, [!!cfg, focus]);
+  const onScroll = () => {
+    const box = bodyRef.current; if (!box) return;
+    LAST.top = box.scrollTop;
+    if (Date.now() < lock.current) return;
+    let k = null;
+    for (const el of box.querySelectorAll('[data-sec]')) { if (topOf(box, el) - box.scrollTop <= 60) k = el.dataset.sec; else break; }
+    if (k && k !== cur) { setCur(k); LAST.sec = k; }
+  };
   if (!cfg) return null;
+  const sec = (k) => ({ 'data-sec': k, className: focus === k ? 'flash-sec' : '' });
   const offline = !!cfg.offlineOnly;
   const set = (patch) => setCfg({ ...cfg, ...patch });
   const save = async () => { const c = await api.setConfig(cfg); setCfg(c); app.setConfig(c); app.toast('设置已保存'); };
@@ -53,12 +71,15 @@ export default function SettingsView({ focus }) {
   return (
     <div className="view">
       <div className="view-head"><div className="vh-title">⚙️ 设置</div><div className="spacer" /><button className="btn primary" onClick={save}>保存设置</button></div>
-      <div className="tabs attached settings-tabs">
-        {SET_TABS.map(([k, label]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => pickTab(k)}>{label}</button>)}
-      </div>
-      <div className="tab-body scroll pad settings">
-        {tab === 'general' && <>
-        <section>
+      <div className="settings-wrap">
+      <nav className="set-nav">
+        {secs.map(([k, icon, label, group], i) => <React.Fragment key={k}>
+          {(i === 0 || secs[i - 1][3] !== group) && <div className="sn-group">{group}</div>}
+          <button className={`sn-item ${cur === k ? 'on' : ''}`} data-nav={k} onClick={() => goSec(k)}><span className="sn-ic">{icon}</span><span className="sn-tx">{label}</span></button>
+        </React.Fragment>)}
+      </nav>
+      <div className="tab-body scroll pad settings" ref={bodyRef} onScroll={onScroll}>
+        <section {...sec('types')}>
           <h3>解析文档类型（多选）</h3>
           <p className="muted">选择要扫描、解析和检索的文档类型。修改后对之后开始的解析任务生效；已解析的文档仍可检索。</p>
           <div className="row wrap">
@@ -77,22 +98,27 @@ export default function SettingsView({ focus }) {
             })}
           </div>
         </section>
-        <section ref={watchRef} className={focus === 'watch' ? 'flash-sec' : ''}>
+        <section {...sec('startup')}>
+          <h3>启动与后台处理</h3>
+          <label className="chk"><input type="checkbox" checked={!!(cfg.startup || {}).autoProcess} onChange={(e) => saveNow({ startup: { autoProcess: e.target.checked } }, e.target.checked ? '下次启动后自动继续后台处理' : '启动时不自动处理文档')} /> 启动后自动继续后台处理</label>
+          <div className="row"><button className="btn" onClick={async () => { try { await api.computeRelationsNow(); app.toast('正在后台计算页面关联', 'info', { label: '查看运行日志', link: { type: 'view', view: { type: 'logs' } } }); } catch (e) { app.toast(e.message, 'error'); } }}>🔗 补算页面关联</button></div>
+        </section>
+        <section {...sec('watch')}>
           <h3>定时监测更新（增量解析）</h3>
           <p className="muted">对开启监测的任务（如“本机全部文档”），每天在设定的时间自动重新扫描：新增的文档自动解析入库，修改过的文档重新解析并替换旧结果，原文件已删除的移入回收站（仅移出资料库，可还原），未变化的直接跳过。需要程序在运行（可最小化到右下角图标栏）。修改立即生效。</p>
           <WatchSettings />
         </section>
-        <section data-sec="perf" className={focus === 'perf' ? 'flash-sec' : ''}>
+        <section {...sec('perf')}>
           <h3>资源与优先级</h3>
           <PerfSettings />
         </section>
         {eng && eng.procsCheck ? (
-          <section data-sec="procs" ref={procsRef} className={focus === 'procs' ? 'flash-sec' : ''}>
+          <section {...sec('procs')}>
             <h3>后台 Word / PowerPoint 进程</h3>
             <OfficeProcs />
           </section>
         ) : null}
-        <section>
+        <section {...sec('thumbs')}>
           <h3>页面截图（PPT 原始页预览）</h3>
           <p className="muted">优先使用 PowerPoint 导出每页截图（保真度最高），其次 LibreOffice；均不可用时使用内置版式渲染。截图也会用于更准确地判断黑底/白底。</p>
           <div className="row"><label>截图引擎</label>
@@ -108,13 +134,13 @@ export default function SettingsView({ focus }) {
             <button className="btn tiny" onClick={() => api.engines(true).then(setEng)}>重新检测</button>
           </div>}
         </section>
-        <section>
+        <section {...sec('maint')}>
           <h3>相似分组与维护</h3>
           <div className="row"><label>内容相似阈值</label><input className="input" type="number" step="0.01" min="0.5" max="0.99" value={cfg.similarityThreshold} onChange={(e) => set({ similarityThreshold: Number(e.target.value) })} /></div>
           <div className="row"><label /><button className="btn" onClick={async () => { await save(); await api.rebuild(); app.bump(); app.toast('已重新计算标签、分组与黑白底对应关系'); }}>重新计算标签 / 分组 / 黑白底对应</button></div>
                   <div className="row"><label /><button className="btn" onClick={async () => { try { const r = await api.repairText(); app.bump(); app.toast(r.files || r.slides ? `已修复乱码：文件名 / 标题 / 作者 ${r.files} 个，页面文字 ${r.slides} 页` : `检查了 ${r.checked} 个文档，没有发现乱码`); } catch (e) { app.toast(e.message, 'error'); } }}>🔤 修复乱码文字</button></div>
         </section>
-          <section ref={langRef} className={focus === 'langs' ? 'flash-sec' : ''}>
+          <section {...sec('langs')}>
             <h3>讲解词小语种</h3>
             <div className="row wrap">{Object.entries(LANG_NAMES).filter(([k]) => k !== 'zh' && k !== 'en').map(([k, v]) => {
               const cur = Array.isArray(cfg.minorLangs) ? cfg.minorLangs : [];
@@ -122,15 +148,13 @@ export default function SettingsView({ focus }) {
               return <label key={k} className={`type-chip small ${on ? 'on' : ''}`}><input type="checkbox" checked={on} onChange={() => { const next = on ? cur.filter((x) => x !== k) : [...cur, k]; setCfg((c) => ({ ...c, minorLangs: next })); saveNow({ minorLangs: next }, `${on ? '已移除' : '已添加'}小语种：${v}`); }} />{v}</label>;
             })}</div>
           </section>
-        </>}
-        {tab === 'ui' && <>
-        <section>
+        <section {...sec('theme')}>
           <h3>界面主题</h3>
           <div className="seg">
             {[['dark', '🌙 黑色'], ['light', '☀️ 白色'], ['system', '🖥 跟随系统']].map(([k, v]) => <button key={k} className={(cfg.uiTheme || 'system') === k ? 'on' : ''} onClick={() => { set({ uiTheme: k }); app.setTheme(k); }}>{v}</button>)}
           </div>
         </section>
-        <section ref={keysRef} className={focus === 'keys' ? 'flash-sec' : ''}>
+        <section {...sec('keys')}>
           <h3>快捷键（逐页浏览 / 对比窗口）</h3>
           <p className="muted">每个动作可设置多个按键组合；例如选择预设“↑ ↓ 翻页 · ← → 切换文件”即可用上下键翻 PPT 页、左右键切换文件。修改立即生效。</p>
           <KeymapEditor />
@@ -138,20 +162,18 @@ export default function SettingsView({ focus }) {
           <label className="chk"><input type="checkbox" checked={wheel.page !== false} onChange={(e) => saveNow({ wheel: { ...wheel, page: e.target.checked } }, e.target.checked ? '已开启滚轮翻页' : '已关闭滚轮翻页')} /> 滚轮翻页（在 PPT 页面上滚动鼠标滚轮翻到上一页 / 下一页；页面放大时滚轮用于移动画面）</label>
           <label className="chk"><input type="checkbox" checked={wheel.ctrlZoom !== false} onChange={(e) => saveNow({ wheel: { ...wheel, ctrlZoom: e.target.checked } }, e.target.checked ? '已开启 Ctrl + 滚轮缩放' : '已关闭 Ctrl + 滚轮缩放')} /> Ctrl + 滚轮放大 / 缩小页面（以鼠标位置为中心无级缩放）</label>
         </section>
-        <section>
+        <section {...sec('close')}>
           <h3>关闭窗口时</h3>
           <div className="seg">
             {[['ask', '每次询问'], ['minimize', '最小化到右下角图标栏'], ['quit', '完全退出']].map(([k, v]) => <button key={k} className={(cfg.closeAction || 'ask') === k ? 'on' : ''} onClick={() => set({ closeAction: k })}>{v}</button>)}
           </div>
           <p className="muted small">在关闭提示框中勾选“记住我的选择”会自动设置这里；改完点击右上角“保存设置”生效。</p>
         </section>
-        <section data-sec="notices">
+        <section {...sec('notices')}>
           <h3>已关闭的提示栏</h3>
           <div className="row"><span className="muted">已关闭 {closedN} 条提示</span><button className="btn" disabled={!closedN} onClick={() => { restoreNotices(); setClosedN(0); app.toast('已恢复显示全部关闭过的提示栏'); }}>↺ 恢复显示</button></div>
         </section>
-        </>}
-        {tab === 'mail' && <>
-        <section ref={mailRef} className={focus === 'mail' ? 'flash-sec' : ''}>
+        <section {...sec('mail')}>
           <h3>💬 反馈邮件发送设置</h3>
           <p className="muted">左下角“💬 意见反馈”会通过这里配置的发件邮箱在后台发送给开发者。应用不内置任何邮箱账号；未配置或发送失败时反馈先保存在本机，配置好后自动补发{fbSt && fbSt.queued ? `（当前待发送 ${fbSt.queued} 条）` : ''}。密码一般填写邮箱的“授权码 / 客户端专用密码”。</p>
           <div className="row"><label>SMTP 服务器</label><input className="input" value={mail.host || ''} placeholder="如 smtp.qq.com / smtp.163.com / smtp.office365.com" onChange={(e) => setM({ host: e.target.value.trim() })} />
@@ -163,19 +185,19 @@ export default function SettingsView({ focus }) {
             <button className="btn primary" onClick={async () => { await saveNow({ mail: { ...mail, from: mail.from || mail.user } }, '发件邮箱已保存（待发送的反馈会自动补发）'); setFbSt(await api.feedbackStatus()); }}>保存发件邮箱</button>
             <button className="btn" disabled={mailBusy || !mail.host} onClick={async () => { setMailBusy(true); try { await api.testMail({ ...mail, from: mail.from || mail.user }); app.toast('测试邮件已发送到发件邮箱，请查收'); } catch (e) { app.toast('测试失败：' + e.message, 'error'); } finally { setMailBusy(false); } }}>{mailBusy ? '发送中…' : '发送测试邮件'}</button></div>
         </section>
-        </>}
-        {tab === 'ai' && <>
-        <section data-sec="agent" ref={agentRef} className={focus === 'agent' ? 'flash-sec' : ''}>
+        <section {...sec('agent')}>
           <h3>🤖 PPT_Agent · 大模型接入</h3>
           <PptAgentSettings />
         </section>
-        <section data-sec="plugin" ref={pluginRef} className={focus === 'plugin' ? 'flash-sec' : ''}>
+        <section {...sec('plugin')}>
           <h3>AI 调用脚本（不联网时可用自己的脚本代替内网大模型）</h3>
           <PluginSettings />
         </section>
-        </>}
-        {tab === 'data' && <>
-        <section>
+        <section {...sec('glossary')}>
+          <h3>📖 词条</h3>
+          <GlossarySettings />
+        </section>
+        <section {...sec('datadir')}>
           <h3>数据保存目录（解析结果 · 数据库 · 本地 RAG 索引）</h3>
           <p className="muted">解析出的页面、Markdown、标签、全文索引与向量都保存在本地 SQLite 数据库中，检索完全在本机进行（本地 RAG）。可把数据目录放到空间更大的磁盘。切换后程序会自动重启。</p>
           {dd && dd.free != null && <p className="small muted">磁盘剩余 {fmtGB(dd.free)}{dd.space ? ` · ${dd.space.tasks} 个任务预计共需约 ${fmtGB(dd.space.need)}` : ''}{dd.space && dd.space.need > dd.free * 0.9 ? <span className="tag warn">空间可能不够</span> : null}</p>}
@@ -213,12 +235,13 @@ export default function SettingsView({ focus }) {
             </>
           )}
         </section>
-        <section>
+        <section {...sec('data')}>
           <h3>数据</h3>
           {stats && <p>数据目录：<code>{stats.dataDir}</code>（数据库、Markdown、截图缓存、唯一的运行日志 ppt-agent.log）<br />已解析 {stats.files} 个文件、{stats.slides} 页；重复 {stats.duplicates}；失败 {stats.failed}；任务 {stats.tasks} 个。</p>}
           <button className="btn" onClick={() => api.openDataDir()}>打开数据目录</button>
         </section>
-        </>}
+        <div className="set-tail" />
+      </div>
       </div>
     </div>
   );

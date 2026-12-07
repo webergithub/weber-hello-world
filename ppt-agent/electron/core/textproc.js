@@ -3,7 +3,10 @@
 const jieba = require('jieba-wasm');
 const glossary = require('./glossary');
 
-for (const z of glossary.zhTerms) if (z.length >= 2) jieba.add_word(z, 50000, 'nz');
+const jiebaWords = new Set();
+function addGlossaryWords() { for (const z of glossary.zhTerms) if (z.length >= 2 && !jiebaWords.has(z)) { jiebaWords.add(z); jieba.add_word(z, 50000, 'nz'); } }
+addGlossaryWords();
+glossary.onChange(addGlossaryWords); // 词条设置（v3.21）新增的中文词也加入分词词典
 
 const ZH_STOP = new Set(('的 了 和 与 及 或 是 在 有 为 对 中 等 将 把 被 从 到 以 于 就 也 都 而 并 但 这 那 这些 那些 我们 你们 他们 它 其 之 个 各 每 所 由 让 使 给 向 上 下 不 没有 一个 一些 可以 需要 进行 通过 以及 其中 已经 可能 如何 什么 本次 下面 今天 大家 各位 这一页 一页 页 请 注意 谢谢 方面 主要 相关 包括 实现 情况 问题 内容 部分 方式 我 你 他 她 很 更 最 还 又 再 只 能 要 会 来 去 说 看 做 用 第 次 年 月 日 时 分 秒').split(' '));
 const EN_STOP = new Set(('a an the and or of to in on for with by at from as is are was were be been being this that these those it its we our you your they their he she i me my not no but if then than so such can could will would should may might must do does did done have has had having into over under about after before between through during per via vs etc also all any each more most other some only own same too very just one two three new use using used based within across our us here there what which who whom when where why how page slide slides click add text title'.split(' ')));

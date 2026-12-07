@@ -26,7 +26,16 @@ function fileTerms(file, slides) {
   }
   for (const k of Object.keys(terms)) terms[k] = Math.round(terms[k] * 10) / 10;
   const top = Object.entries(terms).sort((a, b) => b[1] - a[1]).slice(0, 300);
-  return { terms: Object.fromEntries(top), concepts };
+  return { terms: Object.fromEntries(top), concepts, grev: glossary.rev() };
+}
+
+/** 词条设置改变后只重算概念命中（v3.21；不必重新解析文档） */
+function fileConcepts(file, slides) {
+  const concepts = {};
+  const addC = (text, w) => { for (const f of glossary.findConcepts(text)) concepts[f.concept.id] = (concepts[f.concept.id] || 0) + f.count * w; };
+  addC(path.basename(file.name || '', path.extname(file.name || '')).replace(/[_\-()（）\[\]【】]+/g, ' '), 3);
+  for (const s of slides) { addC(s.title, 2); addC(s.text, 1); addC(s.notes, 0.5); }
+  return concepts;
 }
 
 function attributeTags(file, slides) {
@@ -72,7 +81,7 @@ function computeTags(file, slides, info, df, N, llmTags = []) {
   for (const t of llmTags.slice(0, 12)) push(t);
 
   // 概念标签，按权重排序
-  const cs = Object.entries(info.concepts).map(([id, w]) => ({ c: glossary.concepts[id], w })).filter((x) => x.c && x.c.cat !== '通用办公' && x.w >= 1)
+  const cs = Object.entries(info.concepts).map(([id, w]) => ({ c: glossary.concepts[id], w })).filter((x) => x.c && !x.c.disabled && x.c.cat !== '通用办公' && x.w >= 1)
     .sort((a, b) => b.w - a.w);
   const conceptWords = new Set();
   for (const { c } of cs) for (const s of [...c.zh, ...c.en]) conceptWords.add(s.toLowerCase());
@@ -97,4 +106,4 @@ function computeTags(file, slides, info, df, N, llmTags = []) {
   return { tags: chosen.slice(0, TAG_COUNT), category: cat ? cat[0] : '其他' };
 }
 
-module.exports = { fileTerms, computeTags, TAG_COUNT, GENERIC };
+module.exports = { fileTerms, fileConcepts, computeTags, TAG_COUNT, GENERIC };

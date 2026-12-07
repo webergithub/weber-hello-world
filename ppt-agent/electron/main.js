@@ -446,6 +446,25 @@ app.whenReady().then(async () => {
     wikiQueueFiles: (k) => service.wikiQueueFiles(k),
     wikiQueueRemove: (k) => service.wikiQueueRemove(k),
     wikiQueueClear: () => service.wikiQueueClear(),
+    // 词条（v3.21）
+    glossaryList: () => service.glossaryList(),
+    glossarySave: (row) => service.glossarySave(row),
+    glossaryEnable: (ids, on) => service.glossaryEnable(ids, on),
+    glossaryDelete: (ids) => service.glossaryDelete(ids),
+    glossaryRestore: (ids) => service.glossaryRestore(ids),
+    glossaryApply: () => service.glossaryApply(),
+    glossaryExportFile: async (ids) => {
+      const out = await api.saveFile(`PPT智能体_词条_${new Date().toISOString().slice(0, 10)}.txt`, 'txt', 'glossary');
+      if (!out) return null;
+      fs.writeFileSync(out, '\uFEFF分类|中文同义词|English synonyms\r\n' + service.glossaryExport(ids), 'utf8');
+      return out;
+    },
+    glossaryImportFile: async () => {
+      const r = await dialog.showOpenDialog(win, { title: '导入词条', properties: ['openFile'], filters: [{ name: '词条（文本 / CSV）', extensions: ['txt', 'csv', 'tsv'] }] });
+      if (r.canceled || !r.filePaths[0]) return null;
+      return { ...service.glossaryImport(fs.readFileSync(r.filePaths[0], 'utf8')), file: r.filePaths[0] };
+    },
+    computeRelationsNow: () => service.computeRelationsNow(),
     wikiIngestQueue: () => service.wikiIngestQueue(),
     wikiFileBrief: (id) => service.wikiFileBrief(id),
     wikiPendingFiles: () => service.wikiPendingFiles(),
@@ -585,7 +604,7 @@ app.whenReady().then(async () => {
     },
     // 保存对话框：按用途（key）记住上一次选择的目录
     saveFile: async (defaultName, kind = 'pptx', key = 'export') => {
-      const filters = kind === 'md' ? [{ name: 'Markdown', extensions: ['md'] }] : kind === 'docx' ? [{ name: 'Word', extensions: ['docx'] }] : kind === 'log' ? [{ name: '日志', extensions: ['log', 'txt'] }] : [{ name: 'PowerPoint', extensions: ['pptx'] }];
+      const filters = kind === 'md' ? [{ name: 'Markdown', extensions: ['md'] }] : kind === 'docx' ? [{ name: 'Word', extensions: ['docx'] }] : kind === 'log' ? [{ name: '日志', extensions: ['log', 'txt'] }] : kind === 'txt' ? [{ name: '文本', extensions: ['txt'] }] : [{ name: 'PowerPoint', extensions: ['pptx'] }];
       const b = readBootstrap();
       const last = (b.lastDirs || {})[key];
       const dir = last && fs.existsSync(last) ? last : app.getPath('documents');

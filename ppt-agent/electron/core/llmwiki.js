@@ -380,7 +380,7 @@ class LlmWiki {
       }
       if (!summary) {
         const sentences = slides.flatMap((s) => String(s.text || '').split(/[。！？\n]|[.!?]\s/)).map((x) => cl(x)).filter((x) => x.length >= 12 && x.length <= 120 && !/^\d/.test(x) && ok(x));
-        const cname = concepts.slice(0, 3).map((id) => glossary.concepts[id].zh[0]);
+        const cname = concepts.slice(0, 3).map((id) => glossary.get(id).zh[0]);
         summary = clip(sentences[0] || (cname.length ? `${title}，涉及${cname.join('、')}` : title), 120);
       }
       if (!points.length) {
@@ -415,8 +415,8 @@ class LlmWiki {
       if (r.category) add(topicPost, r.category, r.file_id);
     }
     const tagOk = new Map([...tagPost].filter(([, v]) => v.length >= 3).sort((a, b) => b[1].length - a[1].length).slice(0, 400));
-    const conceptSlug = (k) => (k.startsWith('c-') ? `concepts/${safeName(glossary.concepts[Number(k.slice(2))].zh[0])}-${k.slice(2)}` : `concepts/${safeName(entName.get(k))}-${k.slice(2)}`);
-    const conceptTitle = (k) => (k.startsWith('c-') ? glossary.concepts[Number(k.slice(2))].label : entName.get(k));
+    const conceptSlug = (k) => (k.startsWith('c-') ? `concepts/${safeName(glossary.get(Number(k.slice(2))).zh[0])}-${k.slice(2)}` : `concepts/${safeName(entName.get(k))}-${k.slice(2)}`);
+    const conceptTitle = (k) => (k.startsWith('c-') ? glossary.get(Number(k.slice(2))).label : entName.get(k));
     const tagSlug = (t) => `tags/${safeName(t)}-${md5(t).slice(0, 6)}`;
     const topicSlug = (t) => `topics/${safeName(t)}`;
     const conceptKeys = (r) => [...r.concepts.map((c) => 'c-' + c), ...r.entities.map((e) => 'e-' + md5(e).slice(0, 10))];
@@ -489,7 +489,7 @@ class LlmWiki {
 
   writeConcept(k, srcs, ctx) {
     const isG = k.startsWith('c-');
-    const c = isG ? glossary.concepts[Number(k.slice(2))] : null;
+    const c = isG ? glossary.get(Number(k.slice(2))) : null;
     // 相关概念：与本概念同时出现最多的概念
     const co = new Map();
     for (const s of srcs.slice(0, 500)) for (const o of ctx.conceptKeys(s)) if (o !== k) co.set(o, (co.get(o) || 0) + 1);
@@ -610,7 +610,7 @@ class LlmWiki {
     if (!r) return null;
     const f = this.svc.store.getFile(fileId) || {};
     return {
-      file_id: r.file_id, slug: r.slug, title: r.title, summary: r.summary, points: J(r.points, []), concepts: J(r.concepts, []).map((id) => (glossary.concepts[id] || {}).label).filter(Boolean),
+      file_id: r.file_id, slug: r.slug, title: r.title, summary: r.summary, points: J(r.points, []), concepts: J(r.concepts, []).map((id) => (glossary.get(id) || {}).label).filter(Boolean),
       entities: J(r.extra, {}).entities || [], tags: J(r.tags, []), category: r.category, engine: r.engine, at: r.at, path: r.path, name: f.name, slides: f.slide_count,
       logs: this.db.prepare('SELECT id, at, level, title, detail FROM wiki_log WHERE file_id = ? ORDER BY id DESC LIMIT 100').all(fileId),
     };
@@ -692,7 +692,7 @@ class LlmWiki {
       if (r.category) topics.set(r.category, (topics.get(r.category) || 0) + 1);
     }
     const info = (k) => {
-      if (k.startsWith('c-')) { const c = glossary.concepts[Number(k.slice(2))]; return { slug: `concepts/${safeName(c.zh[0])}-${c.id}`, title: c.label, short: c.zh[0], cat: c.cat }; }
+      if (k.startsWith('c-')) { const c = glossary.get(Number(k.slice(2))); return { slug: `concepts/${safeName(c.zh[0])}-${c.id}`, title: c.label, short: c.zh[0], cat: c.cat }; }
       const [id, name] = k.split('|');
       return { slug: `concepts/${safeName(name)}-${id.slice(2)}`, title: name, short: name, cat: '大模型提取' };
     };
@@ -737,7 +737,7 @@ class LlmWiki {
       if (hit) cands.push({ slug: r.slug, title: r.title, type: 'source', score: hit / Math.sqrt(4 + t.size / 20), summary: r.summary, points: J(r.points, []) });
     }
     for (const x of qt) if (x.startsWith('c:')) {
-      const c = glossary.concepts[Number(x.slice(2))];
+      const c = glossary.get(Number(x.slice(2)));
       const slug = `concepts/${safeName(c.zh[0])}-${c.id}`;
       if (fs.existsSync(path.join(this.dir, slug + '.md'))) cands.push({ slug, title: c.label, type: 'concept', score: 99, summary: `${c.cat}：${[...c.zh, ...c.en].join('、')}`, points: [] });
     }

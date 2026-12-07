@@ -178,7 +178,7 @@ class PptAgentHarness extends EventEmitter {
     if (this.abort) { this.aborted = true; this.abort.abort(); }
     this.changed();
   }
-  resume() { this.paused = false; this.failStreak = 0; this.lastPoll = 0; this.changed(); setImmediate(() => this.kick()); }
+  resume() { this.heldAtStart = false; this.paused = false; this.failStreak = 0; this.lastPoll = 0; this.changed(); setImmediate(() => this.kick()); }
   cancel() { for (const j of this.jobs) if (j.status === 'queued') j.status = 'cancelled'; this.changed(); }
   clearFinished() { this.jobs = this.jobs.filter((j) => ['queued', 'running'].includes(j.status)); this.changed(); }
 
@@ -243,7 +243,7 @@ class PptAgentHarness extends EventEmitter {
     const cfg = this.cfg();
     const scopes = this.scopes();
     return {
-      eta: this.eta(c), plugins: PLUGINS, available: this.available(), paused: this.paused, counts: c, jobs: this.jobs, stored: total,
+      eta: this.eta(c), plugins: PLUGINS, available: this.available(), paused: this.paused, heldAtStart: !!this.heldAtStart, counts: c, jobs: this.jobs, stored: total,
       script: { enabled: !!cfg.enabled, script: cfg.script || '', auto: cfg.auto !== false },
       harness: { scopes, pollSec: this.pollSec(), polling: !!scopes.length && !this.paused, lastPoll: this.lastPoll, nextPoll: scopes.length && !this.paused ? (this.lastPoll || Date.now()) + this.pollSec() * 1000 : null, lastPollAdded: this.lastPollAdded, pipeline: { source: this.pipeline.source.name, reader: this.pipeline.reader.name, model: this.pipeline.model.name, sinks: this.pipeline.sinks.map((s) => s.name) } },
     };

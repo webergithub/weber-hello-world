@@ -14,7 +14,8 @@ const { parsePdf, quickPdfProps } = require('./pdf');
 const { slideToMd, docToMd } = require('./markdown');
 const { tokenize, detectLang } = require('./textproc');
 const { hashVector, mean, embedder } = require('./vectors');
-const { fileTerms, computeTags } = require('./tagger');
+const { fileTerms, fileConcepts, computeTags } = require('./tagger');
+const glossary = require('./glossary');
 const { computeGroups, computePairs, normSlideTitle } = require('./similarity');
 const { slideKeywords, pageTags, computeLinks } = require('./relations');
 const { writeNotes, writeNotesBatch } = require('./noteswriter');
@@ -93,6 +94,10 @@ const DEFAULT_CONFIG = {
   // PPT_Agent（v3.11）：engine 调用方式 llm（大模型接口）/ script（AI 调用脚本），不设置时有生效的脚本用脚本；
   // allowNetwork 允许连接内网大模型（默认关，单机版其他功能仍不联网）；auto 解析完成的文档自动总结（大模型接口时，默认关）；
   // scopes 轮询范围（任务 / 子任务 id），pollSec 轮询间隔；llm.apiKeyEnc 为加密保存的 API Key（不发给界面）；prompt 自定义总结提示词
+  // 启动（v3.21）：autoProcess = 启动后自动继续后台处理（补扫错过的定时扫描、PPT_Agent 轮询、旧数据补算 / 乱码修复），默认关闭——启动时不解析文档，一律手动开始
+  startup: { autoProcess: false },
+  // 词条（v3.21）：内置中英领域词表的修改 / 停用与自定义词条（id ≥ 10000），见 glossary.configure
+  glossary: { disabled: [], edits: {}, custom: [] },
   pptAgent: { allowNetwork: false, auto: false, pollSec: 30, scopes: [], prompt: '', llm: { provider: '', protocol: '', baseURL: '', model: '', reasoningEffort: 'off', maxTokens: 4096, timeoutSec: 300 } }, // v3.15：不默认任何服务商
 };
 /** PPT_Agent 设置合并（llm 子项单独合并） */
@@ -132,6 +137,7 @@ class AgentService extends EventEmitter {
     this.utags = new (require('./usertags').UserTags)(this); // 手动标签与标签管理（v3.14）
     this.deck = new (require('./deckagent').DeckAgent)(this); // AI 智能生成 PPT（v3.18）
     this.utags.init();
+    try { glossary.configure(this.config.glossary); } catch (e) { this.log.warn('词条设置读取失败，使用内置词表', e); }
     this.search = new SearchEngine(this.store, () => this.config, logger.child('search'), () => this.ai);
     this.queue = [];
     this.runningSet = new Set(); // 正在执行的任务（子任务可并行，见 config.split.parallel）
@@ -154,6 +160,11 @@ class AgentService extends EventEmitter {
     if (this.config.split && this.config.split.enabled && !this.config.split.rev12) this.setConfig({ split: { enabled: false, rev12: 1 } });
     if (this.config.perf && this.config.perf.memLimitMB === 3072 && !this.config.perf.memRev) this.setConfig({ perf: { memLimitMB: 16384, memRev: 1 } });
     this.summary = new SummaryPlugin(this); // 插件：智能总结（工作线程调用大模型）
+    // v3.21：启动时不自动处理文档——PPT_Agent 有轮询范围时先暂停，用户点“继续 / 开始总结”后才轮询
+    if (!this.autoProcess() && (this.config.pptAgent && (this.config.pptAgent.scopes || []).length)) {
+      this.summary.paused = true; this.summary.heldAtStart = true;
+      this.log.info('[PPT_Agent] 启动时不自动总结：轮询已暂停，可在 PPT_Agent 页面点“继续”');
+    }
     this.search.prewarm(5000); // 启动后在后台读取检索缓存，第一次检索不用等待（v3.11）
     for (const t of this.store.listTasks()) if (!t.parent_id && this.store.children(t.id).length) this.refreshParent(t.id, { quiet: true });
     this.log.info(`服务启动，数据目录 ${dataDir}`);
@@ -241,9 +252,13 @@ class AgentService extends EventEmitter {
     return { ...w, next: w.enabled ? AgentService.nextSlot(w.time) : null, tasks: tasks.map((t) => ({ id: t.id, name: t.name, dir: t.dir, status: t.status, last_watch_at: t.last_watch_at, watch_summary: t.watch_summary, finished_at: t.finished_at, neverRun: !t.run_started })) };
   }
 
+  /** 启动后是否自动继续后台处理（v3.21，默认否） */
+  autoProcess() { return !!((this.config.startup || {}).autoProcess); }
+
   /** 每 30 秒检查一次是否到了定时扫描时间（由主进程启动；测试中可直接调用 checkSchedule） */
   startScheduler() {
     this.schedStart = Date.now();
+    const auto = this.autoProcess();
     // 清理旧版本复制到数据目录的页面图片（改为直接读原文件）
     setTimeout(() => { if (!this.running) this.cleanupCopiedMedia().catch((e) => this.log.warn('清理页面图片副本失败', e)); }, 15000);
     // 旧版本升级：已有解析结果但还没有页面标签 / 关联时，后台补算一次
@@ -251,12 +266,14 @@ class AgentService extends EventEmitter {
       try {
         const has = this.store.db.prepare('SELECT COUNT(*) n FROM slide_links').get().n;
         const pages = this.store.db.prepare(`SELECT COUNT(*) n FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'`).get().n;
+        if (!has && pages > 1 && !auto) { this.log.info('启动时不自动处理：页面关联尚未计算，可在“设置 → 常规 → 启动与后台处理”中手动补算'); return; }
         if (!has && pages > 1 && !this.running) this.computeRelations().catch((e) => this.log.warn('补算页面关联失败', e));
       } catch (e) { this.log.warn('检查页面关联失败', e); }
     }, 4000);
     // 乱码兼容（v3.9）：升级后对已有记录做一次乱码修复（后台分页执行）
     setTimeout(() => {
       if ((this.config.textFixRev || 0) >= 1 || this.running) return;
+      if (!auto) { this.log.info('启动时不自动处理：已有记录的乱码修复未执行，可在“设置 → 常规”中点“🔤 修复乱码文字”'); return; }
       this.repairTextEncoding().then(() => this.setConfig({ textFixRev: 1 })).catch((e) => this.log.warn('乱码修复失败', e));
     }, 20000);
     clearInterval(this.schedTimer);
@@ -279,6 +296,11 @@ class AgentService extends EventEmitter {
     const slot = AgentService.lastSlot(w.time, now);
     if (slot <= Math.max(w.lastRun || 0, w.since || 0)) return false;
     if (!w.catchUp && slot < (this.schedStart || 0)) return false;
+    // v3.21：启动时不自动解析——错过的定时扫描只在打开“启动后自动继续后台处理”时补扫
+    if (slot < (this.schedStart || 0) && !this.autoProcess()) {
+      if (!this.missedLogged) { this.missedLogged = 1; this.log.info('启动时不自动解析：错过的定时扫描未补扫，可在“设置 → 常规 → 定时监测更新”中手动执行'); }
+      return false;
+    }
     this.setConfig({ watch: { lastRun: now } });
     const missed = this.schedStart && slot < this.schedStart;
     this.runWatch(missed ? '补扫（错过的定时扫描）' : '定时增量扫描');
@@ -1108,7 +1130,10 @@ class AgentService extends EventEmitter {
           this.store.updateFile(f.id, { meta: { ...f.meta, llmTags } });
         } catch (e) { log.warn(`大模型打标签失败 ${f.name}`, e); }
       }
-      const { tags: autoTags, category } = computeTags(f, slides, termMap.get(f.id) || { terms: {}, concepts: {} }, df, files.length, llmTags);
+      let info = termMap.get(f.id) || { terms: {}, concepts: {} };
+      // 词条设置改变（v3.21）：只重算该文档的概念命中，不必重新解析
+      if ((info.grev || '') !== glossary.rev()) { info = { ...info, concepts: fileConcepts(f, slides), grev: glossary.rev() }; this.store.updateFile(f.id, { terms: info }); }
+      const { tags: autoTags, category } = computeTags(f, slides, info, df, files.length, llmTags);
       const { tags, manual } = applyUser(f.id, autoTags);
       this.store.updateFile(f.id, { auto_tags: autoTags, tags, manual_tags: manual, category });
       // 解析动态只需要最近的标签：限制推送频率，避免上万个事件涌向界面
@@ -2495,6 +2520,118 @@ class AgentService extends EventEmitter {
   }
   pluginExample() { return SummaryPlugin.examplePath(); }
 
+  // ================= 词条（v3.21） =================
+  /** 词条清单：内置（可修改 / 停用 / 恢复）+ 自定义 */
+  glossaryList() {
+    return {
+      rows: glossary.list().map((c) => ({ id: c.id, cat: c.cat, zh: c.zh, en: c.en, builtin: !!c.builtin, edited: !!c.edited, enabled: !c.disabled })),
+      categories: [...glossary.CATEGORY_NAMES], builtinCats: [...glossary.BUILTIN_CATS], rev: glossary.rev(), dirty: !!this.glossaryDirty,
+    };
+  }
+  glossaryCfg() { const g = this.config.glossary || {}; return { disabled: [...(g.disabled || [])], edits: { ...(g.edits || {}) }, custom: (g.custom || []).map((x) => ({ ...x })) }; }
+  glossaryCommit(g, what) {
+    g.disabled = [...new Set(g.disabled.map(Number))].sort((a, b) => a - b);
+    this.setConfig({ glossary: g });
+    glossary.configure(g);
+    this.search.invalidate();
+    this.glossaryDirty = true;
+    this.log.info(`[词条] ${what}`);
+    return this.glossaryList();
+  }
+  /** 新建或修改：row = { id?, cat, zh, en }（zh / en 为数组或逗号分隔）；内置词条的修改记在 edits */
+  glossarySave(row = {}) {
+    const zh = glossary.splitList(row.zh), en = glossary.splitList(row.en).map((x) => x.toLowerCase());
+    if (!zh.length && !en.length) throw new Error('请至少填写一个中文或英文词');
+    const cat = String(row.cat || '').trim() || '自定义';
+    const g = this.glossaryCfg();
+    const id = row.id === undefined || row.id === null || row.id === '' ? null : Number(row.id);
+    const b = id !== null && id < glossary.CUSTOM_BASE ? glossary.BUILTIN[id] : null;
+    if (b) {
+      const same = b.cat === cat && JSON.stringify(b.zh) === JSON.stringify(zh) && JSON.stringify(b.en) === JSON.stringify(en);
+      if (same) delete g.edits[id]; else g.edits[id] = { cat, zh, en };
+      return this.glossaryCommit(g, `修改内置词条 #${id}：${zh[0] || en[0]}`);
+    }
+    if (id !== null) {
+      const x = g.custom.find((c) => Number(c.id) === id);
+      if (!x) throw new Error('词条不存在');
+      Object.assign(x, { cat, zh, en });
+      return this.glossaryCommit(g, `修改词条 #${id}：${zh[0] || en[0]}`);
+    }
+    const nid = Math.max(glossary.CUSTOM_BASE - 1, ...g.custom.map((c) => Number(c.id) || 0)) + 1;
+    g.custom.push({ id: nid, cat, zh, en });
+    return this.glossaryCommit(g, `新建词条 #${nid}：${zh[0] || en[0]}`);
+  }
+  /** 启用 / 停用（内置与自定义都可） */
+  glossaryEnable(ids = [], on = true) {
+    const g = this.glossaryCfg();
+    const set = new Set(ids.map(Number));
+    const dis = new Set(g.disabled);
+    for (const id of set) if (id < glossary.CUSTOM_BASE) { if (on) dis.delete(id); else dis.add(id); }
+    g.disabled = [...dis];
+    for (const c of g.custom) if (set.has(Number(c.id))) { if (on) delete c.disabled; else c.disabled = true; }
+    return this.glossaryCommit(g, `${on ? '启用' : '停用'} ${set.size} 个词条`);
+  }
+  /** 删除自定义词条；内置词条不能删除（改为停用），恢复内置 = 去掉修改并启用 */
+  glossaryDelete(ids = []) {
+    const set = new Set(ids.map(Number));
+    const g = this.glossaryCfg();
+    const before = g.custom.length;
+    g.custom = g.custom.filter((c) => !set.has(Number(c.id)));
+    const dis = new Set(g.disabled);
+    let builtin = 0;
+    for (const id of set) if (id < glossary.CUSTOM_BASE) { dis.add(id); builtin++; }
+    g.disabled = [...dis];
+    return this.glossaryCommit(g, `删除 ${before - g.custom.length} 个自定义词条${builtin ? `，停用 ${builtin} 个内置词条` : ''}`);
+  }
+  glossaryRestore(ids = []) {
+    const g = this.glossaryCfg();
+    const set = new Set(ids.map(Number));
+    for (const id of set) delete g.edits[id];
+    g.disabled = g.disabled.filter((id) => !set.has(Number(id)));
+    return this.glossaryCommit(g, `恢复 ${set.size} 个内置词条`);
+  }
+  /** 导出为文本：每行“分类|中文同义词,...|English,...”（与内置词表同格式） */
+  glossaryExport(ids = null) {
+    const set = ids && ids.length ? new Set(ids.map(Number)) : null;
+    return glossary.list().filter((c) => (set ? set.has(c.id) : true)).map((c) => `${c.cat}|${c.zh.join(',')}|${c.en.join(',')}`).join('\r\n') + '\r\n';
+  }
+  /** 导入文本（同上格式，或制表符 / CSV 三列）：与已有词条中文首词相同的更新，其余新建 */
+  glossaryImport(text = '') {
+    const g = this.glossaryCfg();
+    let added = 0, updated = 0, bad = 0;
+    const byZh = new Map(glossary.list().map((c) => [c.zh[0] || c.en[0], c]));
+    let nid = Math.max(glossary.CUSTOM_BASE - 1, ...g.custom.map((c) => Number(c.id) || 0));
+    for (const line0 of String(text).replace(/^﻿/, '').split(/\r?\n/)) {
+      const line = line0.trim();
+      if (!line || line.startsWith('#')) continue;
+      const parts = line.includes('|') ? line.split('|') : line.includes('\t') ? line.split('\t') : line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((x) => x.replace(/^"|"$/g, ''));
+      if (parts.length < 3) { bad++; continue; }
+      const [cat, zhS, enS] = parts;
+      if (/^(分类|category)$/i.test(cat.trim())) continue;
+      const zh = glossary.splitList(zhS), en = glossary.splitList(enS).map((x) => x.toLowerCase());
+      if (!zh.length && !en.length) { bad++; continue; }
+      const ex = byZh.get(zh[0] || en[0]);
+      const row = { cat: cat.trim() || '自定义', zh, en };
+      if (ex && ex.builtin) {
+        const b = glossary.BUILTIN[ex.id];
+        if (b.cat === row.cat && b.zh.join() === zh.join() && b.en.join() === en.join()) delete g.edits[ex.id]; else g.edits[ex.id] = row;
+        updated++;
+      } else if (ex) { Object.assign(g.custom.find((c) => Number(c.id) === ex.id) || {}, row); updated++; }
+      else { const c = { id: ++nid, ...row }; g.custom.push(c); byZh.set(zh[0] || en[0], { ...c, builtin: false }); added++; }
+    }
+    const r = this.glossaryCommit(g, `导入词条：新增 ${added}，更新 ${updated}${bad ? `，无法识别 ${bad} 行` : ''}`);
+    return { ...r, added, updated, bad };
+  }
+  /** 把词条改动应用到资料库：重算概念命中、标签、分类与页面关联（后台分片） */
+  glossaryApply() {
+    this.glossaryDirty = false;
+    this.libraryDirty = true;
+    this.kickLibraryRefresh(200);
+    return { started: true, waiting: this.runningSet.size > 0 || this.queue.length > 0 };
+  }
+  /** 启动时跳过的补算（v3.21）：手动执行页面关联补算 */
+  computeRelationsNow() { if (this.running) throw new Error('有解析任务正在执行，结束后再试'); this.computeRelations().then(() => this.emit('library', { at: Date.now() })).catch((e) => this.log.warn('补算页面关联失败', e)); return true; }
+
   // ================= PPT_Agent（v3.11） =================
   /** 保存 PPT_Agent 设置；apiKey 为明文时加密保存（空字符串 = 清除） */
   pptAgentSetConfig(patch = {}) {
@@ -2520,6 +2657,7 @@ class AgentService extends EventEmitter {
 
   /** 对所选任务 / 子任务立即开始总结入库；poll：同时加入轮询范围（之后新解析的文档也会自动总结） */
   pptAgentRun({ taskIds = [], force = false, poll = true } = {}) {
+    if (this.summary.heldAtStart) { this.summary.heldAtStart = false; this.summary.paused = false; }
     const ids = [...new Set(taskIds.map(Number).filter(Boolean))];
     if (poll) this.pptAgentSetScopes([...(this.config.pptAgent || {}).scopes || [], ...ids]);
     const files = new Set();

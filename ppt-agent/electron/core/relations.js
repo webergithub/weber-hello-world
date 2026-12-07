@@ -31,7 +31,7 @@ const covered = (t, chosen) => chosen.some((c) => c.toLowerCase() === t.toLowerC
 /** 由词项权重与全库页面文档频率选出页面标签 */
 function pageTags(kw, df, N) {
   const chosen = [];
-  const cs = Object.entries(kw.c || {}).map(([id, w]) => ({ c: glossary.concepts[id], w })).filter((x) => x.c).sort((a, b) => b.w - a.w);
+  const cs = Object.entries(kw.c || {}).map(([id, w]) => ({ c: glossary.concepts[id], w })).filter((x) => x.c && !x.c.disabled).sort((a, b) => b.w - a.w);
   const conceptWords = new Set();
   for (const { c } of cs) for (const w of [...c.zh, ...c.en]) conceptWords.add(w.toLowerCase());
   for (const { c } of cs.slice(0, 3)) if (!covered(c.label, chosen)) chosen.push(c.label);

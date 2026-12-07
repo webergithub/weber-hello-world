@@ -1565,3 +1565,68 @@ test('agent-model（v3.20）：通用大模型连接模块可脱离应用单独�
     assert.ok(logs.every((m) => !m.includes('k-1')), '日志中不出现明文 Key');
   } finally { srv.close(); }
 });
+
+test('启动不自动处理 + 词条设置（v3.21）：错过的定时扫描 / PPT_Agent 轮询默认不自动开始；自定义 / 修改 / 停用 / 导入导出词条，并重算概念', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const glossary = require('../electron/core/glossary');
+  const dir = path.join(tmp, 'data-gloss');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ thumbnails: 'off', pptAgent: { scopes: [1] } }));
+  const svc = new AgentService(dir);
+  try {
+    // 1) 启动时不自动处理
+    assert.ok(svc.summary.paused && svc.summary.heldAtStart && svc.summary.state().heldAtStart, 'PPT_Agent 轮询启动时暂停');
+    svc.setConfig({ watch: { enabled: true, time: '00:00', catchUp: true, since: 0, lastRun: 0 } });
+    svc.setConfig({ watch: { since: 0 } });
+    svc.schedStart = Date.now() + 1000;
+    assert.strictEqual(await svc.checkSchedule(), false, '错过的定时扫描默认不补扫');
+    svc.setConfig({ startup: { autoProcess: true } });
+    assert.strictEqual(await svc.checkSchedule(), true, '打开“启动后自动继续后台处理”后补扫');
+    svc.setConfig({ watch: { enabled: false } });
+    svc.summary.resume();
+    assert.ok(!svc.summary.paused && !svc.summary.heldAtStart, '手动继续后解除');
+
+    // 2) 解析一份资料，再加一个出现在文档中的自定义词条
+    const lib = path.join(tmp, 'lib-gloss');
+    fs.cpSync(P('机场运营'), path.join(lib, '机场运营'), { recursive: true });
+    const id = svc.addTask(lib);
+    const done = new Promise((res) => svc.on('task', (t) => { if (t.id === id && ['done', 'failed'].includes(t.status)) res(t); }));
+    svc.startTask(id);
+    await done;
+    const f = svc.store.listFiles({ status: 'parsed' })[0];
+    const text = svc.store.slidesOf(f.id).map((s) => `${s.title}\n${s.text}`).join('\n');
+    const word = (text.match(/[一-龥]{4}/g) || []).find((w) => !glossary.findConcepts(w).length);
+    assert.ok(word, '文档中有可用作词条的词');
+    let r = svc.glossarySave({ cat: '测试分类', zh: `${word}，测试同义词`, en: 'Unit Test Phrase' });
+    const mine = r.rows.find((x) => !x.builtin);
+    assert.ok(mine && mine.id >= 10000 && mine.en[0] === 'unit test phrase' && r.dirty && r.categories.includes('测试分类'));
+    assert.deepStrictEqual(glossary.expandTerm('unit test phrase').synonyms.slice(0, 2), [word, '测试同义词'], '检索中英互译立即生效');
+    assert.ok(glossary.enPhrases.includes('unit test phrase') && glossary.zhTerms.includes(word));
+    // 重算：只重算概念命中（不重新解析）
+    await svc.afterLibraryChange();
+    const terms = JSON.parse(svc.store.db.prepare('SELECT terms FROM files WHERE id = ?').get(f.id).terms);
+    assert.ok(terms.concepts[mine.id] > 0 && terms.grev === glossary.rev(), '自定义词条进入文档的概念命中');
+    // 修改 / 停用 / 恢复内置词条
+    const tobt = glossary.expandTerm('tobt').concept.id;
+    r = svc.glossaryEnable([tobt], false);
+    assert.ok(!glossary.expandTerm('tobt') && r.rows.find((x) => x.id === tobt).enabled === false, '停用后不参与匹配');
+    assert.ok(glossary.get(tobt).label.includes('目标撤轮挡'), '停用的内置词条仍可显示名称');
+    r = svc.glossarySave({ id: tobt, cat: '航空运营', zh: ['目标撤轮挡时间', '计划推出时间'], en: ['tobt'] });
+    assert.ok(r.rows.find((x) => x.id === tobt).edited);
+    r = svc.glossaryRestore([tobt]);
+    assert.ok(glossary.expandTerm('tobt') && !r.rows.find((x) => x.id === tobt).edited, '恢复内置');
+    // 导出 → 删除 → 导入
+    const txt = svc.glossaryExport([mine.id]);
+    assert.ok(txt.startsWith(`测试分类|${word},测试同义词|unit test phrase`));
+    svc.glossaryDelete([mine.id]);
+    assert.ok(!glossary.expandTerm(word) && glossary.get(mine.id).removed, '删除后旧 id 仍可解析为占位');
+    r = svc.glossaryImport('分类|中文同义词|English synonyms\n' + txt + '坏行\n航空运营|目标撤轮挡时间,撤轮挡计划|tobt\n');
+    assert.ok(r.added === 1 && r.updated === 1 && r.bad === 1, JSON.stringify({ a: r.added, u: r.updated, b: r.bad }));
+    assert.ok(glossary.expandTerm('撤轮挡计划'), '导入可修改内置词条');
+    // 新服务按设置重建词表
+    const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8'));
+    assert.ok(cfg.glossary.custom.length === 1 && cfg.glossary.edits[tobt]);
+    const r2 = svc.glossaryApply();
+    assert.ok(r2.started && !svc.glossaryList().dirty);
+  } finally { svc.close && svc.close(); glossary.configure(null); }
+});
