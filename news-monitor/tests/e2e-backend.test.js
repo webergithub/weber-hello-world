@@ -273,3 +273,48 @@ test('v0.4.0 task folders outside the data directory are moved in at start-up', 
   assert.equal(r.file, path.join(data, '任务', '土航', '文档', 'S', 'a.pdf')); assert.ok(fs.existsSync(r.file));
   assert.ok(!fs.existsSync(old), 'old folder moved away');
 });
+
+test('import from an earlier version: old-schema database, settings, files; candidates; follow-up features', async () => {
+  const { makeOldVersion } = await import('./old-version.mjs');
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-old-'));
+  const { oldData } = makeOldVersion(parent);
+
+  // found automatically next to this (newer) application folder
+  process.env.NM_APP_DIR = path.join(parent, 'NewsMonitor-Portable-0.4.3-x64', 'NewsMonitor');
+  process.env.NM_INSTALLED_USERDATA = path.join(parent, 'no-installed-version');
+  const cands = await call('GET', '/api/import/candidates');
+  const c = cands.find((x) => x.path === path.join(parent, 'NewsMonitor-Portable-0.4.2-x64'));
+  assert.ok(c && c.tasks === 1 && c.settings >= 3, JSON.stringify(cands));
+
+  const ins = await call('POST', '/api/import/inspect', { path: c.path });
+  assert.equal(ins.dataDir, oldData);
+  assert.deepEqual(ins.tasks.map((t) => t.name), ['旧版主题·汉莎'], 'deleted topics are not offered');
+  assert.deepEqual(ins.tasks[0].counts, { terms: 3, sources: 1, items: 1 });
+  const groups = Object.fromEntries(ins.settings.map((g) => [g.key, g]));
+  assert.match(groups.schedule.summary, /09:05/); assert.ok(groups.crawl && groups.look);
+  assert.ok(groups.ai.warn, 'a key sealed elsewhere is reported');
+
+  const before = await call('GET', '/api/model/state');
+  const r = await call('POST', '/api/import/run', { path: c.path, settings: ['schedule', 'crawl', 'look', 'ai'], tasks: ins.tasks.map((t) => t.key) });
+  assert.deepEqual(r.settings.done, ['定时任务', '采集参数', '外观与快捷键', '大模型连接']);
+  assert.ok(r.settings.warnings.some((w) => /API Key/.test(w)));
+  const st = await call('GET', '/api/settings');
+  assert.equal(st.schedule.time, '09:05'); assert.equal(st.crawl.maxPages, 41); assert.equal(st.theme, 'dark'); assert.ok(!('unknownFutureKey' in st), 'unknown old keys are not copied');
+  const ms = await call('GET', '/api/model/state');
+  assert.equal(ms.config.llm.model, 'deepseek-chat'); assert.equal(ms.config.llm.hasApiKey, before.config.llm.hasApiKey, 'an undecryptable key does not replace the current one');
+
+  const t = r.tasks[0];
+  assert.ok(t.topicId && t.terms === 3 && t.sources === 1 && t.items === 1 && t.files === 1, JSON.stringify(t));
+  assert.deepEqual(t.missing.map((m) => m.key), ['languages', 'vendors', 'sitemap'], 'new features to generate after import');
+  const items = await call('GET', `/api/items?topicId=${t.topicId}`);
+  const doc = items.find((i) => i.kind === 'doc');
+  assert.match(doc.file_path, new RegExp(`^ws:${t.topicId}/文档/汉莎官网/report\\.pdf$`), doc.file_path);
+  const f = await fetch(api + `/ws/${t.topicId}/${encodeURI('文档/汉莎官网/report.pdf')}`);
+  assert.equal(await f.text(), '%PDF-old');
+  const again = await call('POST', '/api/import/run', { path: c.path, tasks: ins.tasks.map((x) => x.key) });
+  assert.equal(again.tasks[0].skipped, '已存在', 'importing twice is detected');
+  const ins2 = await call('POST', '/api/import/inspect', { path: oldData });
+  assert.equal(ins2.tasks[0].exists, true);
+  await assert.rejects(call('POST', '/api/import/inspect', { path: process.env.NM_DATA_DIR }), /当前正在使用/);
+  await call('PUT', '/api/settings', { theme: 'system' });
+});

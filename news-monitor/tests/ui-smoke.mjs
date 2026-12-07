@@ -14,6 +14,13 @@ process.env.NM_AI_MOCK = '1';
 process.env.NM_LOG_FILE = path.join(process.env.NM_DATA_DIR, 'NewsMonitor.log');
 process.env.NM_SETTINGS_FILE = path.join(process.env.NM_DATA_DIR, 'NewsMonitor.settings.json');
 
+// an earlier version next to this one, for the import page
+const { makeOldVersion } = await import('./old-version.mjs');
+const oldParent = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ui-old-'));
+makeOldVersion(oldParent);
+process.env.NM_IMPORT_SCAN = path.join(oldParent, 'NewsMonitor-Portable-0.4.2-x64');
+process.env.NM_INSTALLED_USERDATA = path.join(oldParent, 'none');
+
 let chromium;
 try { ({ chromium } = await import('playwright')); } catch { ({ chromium } = createRequire(import.meta.url)('playwright')); }
 
@@ -181,6 +188,17 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('nm-tour')));
   await page.locator('.tour-card').waitFor(); await shot('20-tour');
   await page.getByRole('button', { name: '跳过' }).click();
+
+  step('import an earlier version');
+  await page.locator('.sb-item', { hasText: '导入历史版本' }).click();
+  await page.locator('.imp-cand').first().waitFor();
+  await page.locator('.imp-cand').first().click();
+  await page.locator('.imp-row').first().waitFor();
+  await shot('24a-import-preview');
+  await page.getByRole('button', { name: /导入所选/ }).click();
+  await page.getByText('导入结果').waitFor();
+  await page.locator('.imp-missing').first().waitFor();
+  await shot('24b-import-result');
 
   step('dark theme');
   await api('/api/settings', null);

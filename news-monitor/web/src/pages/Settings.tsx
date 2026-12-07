@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { GET, POST, Settings, api } from '../api';
 import { useApp } from '../store';
 import { PageHelp, Switch } from '../components/ui';
-import { DataTable, Col } from '../components/DataTable';
 import { fmtTime } from '../lib/format';
 import { DEFAULT_KEYS } from './ItemPages';
 
@@ -24,9 +23,13 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
       const c = clicked.current; if (c && Date.now() < c.until) return;
       if (c && page.scrollTop + page.clientHeight >= page.scrollHeight - 2) return; // at the bottom: keep the clicked one
       clicked.current = null;
-      const top = page.getBoundingClientRect().top + 80; let cur = SECTIONS[0][0];
-      for (const [k] of SECTIONS) { const el = document.getElementById('sec-' + k); if (el && el.getBoundingClientRect().top <= top) cur = k; }
-      if (page.scrollTop + page.clientHeight >= page.scrollHeight - 2) cur = SECTIONS[SECTIONS.length - 1][0];
+      // the section that occupies most of the visible area (short last sections no longer steal the highlight)
+      const view = page.getBoundingClientRect(); let cur = SECTIONS[0][0]; let best = -1;
+      for (const [k] of SECTIONS) {
+        const el = document.getElementById('sec-' + k); if (!el) continue;
+        const r = el.getBoundingClientRect(); const vis = Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top + 60);
+        if (vis > best + 8) { best = vis; cur = k; }
+      }
       setActive(cur);
     };
     page.addEventListener('scroll', onScroll); return () => page.removeEventListener('scroll', onScroll);
@@ -176,16 +179,6 @@ function DataDirSection({ dataDir }: { dataDir: string }) {
     } finally { setBusy(''); }
   };
   const pickThen = async (mode: 'open' | 'copy') => { const t = await window.desktop!.pickDir(); if (t) await go(t.path, mode); };
-  const cols: Col<Dirs['history'][number]>[] = [
-    { key: 'path', title: '目录', width: 300, render: (r) => <span className="cell-clip" style={{ display: 'block' }} title={r.path}>{r.current ? <b>{r.path}</b> : r.path}</span> },
-    { key: 'state', title: '状态', width: 120, value: (r) => (r.current ? '当前使用' : dirState(r)), render: (r) => <span className={`st ${r.current ? 'st-run' : r.hasData ? 'st-ok' : 'st-wait'}`}>{r.current ? '当前使用' : dirState(r)}</span> },
-    { key: 'lastUsed', title: '最近使用', width: 140, type: 'date', render: (r) => fmtTime(r.lastUsed) },
-    { key: 'free', title: '可用空间', width: 100, type: 'number', render: (r) => fmtBytes(r.free) },
-    { key: 'act', title: '操作', width: 150, noSort: true, noFilter: true, render: (r) => (r.current ? null : <span className="row" style={{ gap: 4 }}>
-      <button className="btn xs" disabled={!!busy} onClick={(e) => { e.stopPropagation(); go(r.path, 'open'); }}>切换</button>
-      <button className="btn xs ghost" onClick={async (e) => { e.stopPropagation(); await window.desktop!.forgetDataDir(r.path); load(); }}>移除记录</button>
-    </span>) },
-  ];
   return (
     <div className="card" id="sec-data" style={{ marginTop: 12 }}>
       <div className="section-rule" style={{ marginTop: 0 }}>数据目录</div>
@@ -200,9 +193,24 @@ function DataDirSection({ dataDir }: { dataDir: string }) {
       </F>
       <F label="启动时询问" hint="使用过两个以上目录时，启动前让你选择本次使用哪个"><Switch on={d.askOnStart} onChange={async (v) => { await window.desktop!.setAskDataDir(v); load(); }} /></F>
       {d.history.length > 0 && (
-        <div style={{ height: Math.min(300, 74 + d.history.length * 38), display: 'flex', marginTop: 8 }}>
-          <DataTable id="data-dirs" rows={d.history} columns={cols} rowKey={(r) => r.path} />
-        </div>
+        <F label="用过的目录" hint="切换回去，或只移除记录（不删除文件）">
+          <div className="dir-list">
+            {d.history.map((r) => (
+              <div key={r.path} className={`dir-row ${r.current ? 'cur' : ''}`}>
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div className="path-wrap" title={r.path}>{r.current ? <b>{r.path}</b> : r.path}</div>
+                  <div className="muted small">{r.current ? '' : `${dirState(r)} · `}最近使用 {fmtTime(r.lastUsed)} · 可用 {fmtBytes(r.free)}</div>
+                </div>
+                {r.current ? <span className="st st-run">当前使用</span> : (
+                  <span className="row" style={{ gap: 4, flexShrink: 0 }}>
+                    <button className="btn xs" disabled={!!busy} onClick={() => go(r.path, 'open')}>切换</button>
+                    <button className="btn xs ghost" onClick={async () => { await window.desktop!.forgetDataDir(r.path); load(); }}>移除记录</button>
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </F>
       )}
     </div>
   );
@@ -210,12 +218,13 @@ function DataDirSection({ dataDir }: { dataDir: string }) {
 
 /** 数据目录里有什么：数据库 + 每个任务一个文件夹（任务/<任务名>）；设置文件在应用旁边，不随数据目录变化 */
 function DataContents() {
-  const { state } = useApp();
+  const { state, go: goView } = useApp();
   const [root, setRoot] = useState('');
   useEffect(() => { GET<{ root: string }>('/api/workspace-root').then((r) => setRoot(r.root)); }, []);
   return (
     <>
       <F label="任务文件夹" hint="每个监测任务一个子文件夹：任务清单 topic.json、生成的跟踪词 / 监测范围 / 小结、下载的文档、截图、网站结构与新动态报告。它们都在数据目录里，切换 / 迁移数据目录时一起切换 / 迁移"><div className="row"><code className="small">{root}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '任务' })}>📂</button></div></F>
+      <F label="导入历史版本" hint="新版本解压到了别的文件夹、从安装版换成绿色版、或合并另一台电脑的数据时：按分组导入旧版本的设置，并把任务连同文件复制进当前数据目录"><button className="btn sm" onClick={() => goView({ name: 'import' })}>📥 导入历史版本…</button></F>
       <F label="设置文件" hint="应用设置、大模型连接与桌面偏好保存在应用旁边（不在数据目录里，切换数据目录不影响设置）"><div className="row"><code className="small">{state?.settingsFile?.file}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '@settings' })}>📂</button></div></F>
     </>
   );

@@ -122,9 +122,13 @@ function createDataDirs({ prefs, setPref, defaultDir, log }) {
         history: history().map((h) => ({ ...info(h.path), lastUsed: h.lastUsed, current: path.resolve(h.path) === cur })),
       };
     });
-    ipcMain.handle('desktop:pick-dir', async (e) => {
-      const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { title: '选择数据目录', properties: ['openDirectory', 'createDirectory'] });
+    ipcMain.handle('desktop:pick-dir', async (e, title) => {
+      const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { title: title || '选择数据目录', properties: ['openDirectory', 'createDirectory'] });
       return r.canceled ? null : info(r.filePaths[0]);
+    });
+    ipcMain.handle('desktop:pick-file', async (e, { title, filters } = {}) => {
+      const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { title: title || '选择文件', properties: ['openFile'], filters: filters || [] });
+      return r.canceled ? null : { path: r.filePaths[0] };
     });
     ipcMain.handle('desktop:plan-data-dir', (_e, { dir, mode }) => plan(dir, mode));
     ipcMain.handle('desktop:switch-data-dir', (_e, { dir, mode, restart = true }) => {

@@ -25,7 +25,7 @@ export const safeName = (s, max = 60) => String(s || '未命名').replace(/[\\/:
 const inside = (p, dir) => { const r = path.relative(dir, p); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
 /** Absolute folder of a topic row (null when it has none yet). */
 export const wsDir = (t) => (t?.workspace ? (path.isAbsolute(t.workspace) ? t.workspace : path.join(TASKS_DIR, t.workspace)) : null);
-const freeFolder = (name, topicId) => {
+export const freeFolder = (name, topicId) => {
   const base = safeName(name, 40); let n = 1; let rel = base;
   while (fs.existsSync(path.join(TASKS_DIR, rel)) && readManifestTopic(path.join(TASKS_DIR, rel)) !== topicId) rel = `${base} (${++n})`;
   return rel;

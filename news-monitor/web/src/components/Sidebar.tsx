@@ -3,15 +3,13 @@ import { useApp } from '../store';
 import { POST, Topic } from '../api';
 import { ls, ago } from '../lib/format';
 import { Popover, usePopover } from './ui';
-import { openWorkspaceFlow } from '../pages/WorkspacePage';
 
 type Fold = Record<string, boolean>;
 const SbCtx = createContext<any>(null);
 
 
 export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
-  const { state, topics, view, go, toggle, toast, refreshTopics, prompt } = useApp();
-  const askPath = (msg: string) => prompt(msg);
+  const { state, topics, view, go, toggle, toast } = useApp();
   const [collapsed, setCollapsed] = useState(() => ls.get('sb.collapsed', false));
   const [fold, setFold] = useState<Fold>(() => ls.get('sb.fold', {}));
   const [width, setWidth] = useState(() => ls.get('sb.width', 268));
@@ -64,7 +62,7 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
             <Popover anchor={addMenu.anchor} onClose={addMenu.close} width={220}>
               <div className="menu-item" onClick={() => { addMenu.close(); go({ name: 'new-topic' }); }}>🔑 从关键词新建（AI 解析）</div>
               <div className="menu-item" onClick={() => { addMenu.close(); go({ name: 'new-topic', params: { manual: true } }); }}>✍ 手工新建（不使用 AI）</div>
-              <div className="menu-item" onClick={() => { addMenu.close(); openWorkspaceFlow(go, toast, askPath, refreshTopics); }}>📂 导入任务文件夹…</div>
+              <div className="menu-item" onClick={() => { addMenu.close(); go({ name: 'import' }); }}>📥 导入历史版本 / 任务文件夹…</div>
               <div className="menu-item muted">📥 批量导入关键词 <span className="wip">建设中</span></div>
             </Popover>
           </div>
@@ -117,6 +115,7 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
           <Item icon="🔔" label="通知管理" name="notifications" badge={state?.unread} mc="var(--m-maint)" />
           <Item icon="📜" label="运行日志" name="logs" mc="var(--m-maint)" />
           <Item icon="🗑" label="回收站" name="recycle" mc="var(--m-maint)" />
+          <Item icon="📥" label="导入历史版本" name="import" mc="var(--m-maint)" />
         </Section>
       </div>
       <div className="sb-bottom">

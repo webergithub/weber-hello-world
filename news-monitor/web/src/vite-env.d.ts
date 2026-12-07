@@ -7,7 +7,8 @@ interface Window {
     openDataDir: () => Promise<void>;
     revealLog: () => Promise<void>;
     dataDirs: () => Promise<{ current: DirInfo & { size: number }; askOnStart: boolean; history: (DirInfo & { lastUsed: string; current: boolean })[] }>;
-    pickDir: () => Promise<DirInfo | null>;
+    pickDir: (title?: string) => Promise<DirInfo | null>;
+    pickFile: (opts?: { title?: string; filters?: { name: string; extensions: string[] }[] }) => Promise<{ path: string } | null>;
     planDataDir: (dir: string, mode: 'open' | 'copy') => Promise<DirPlan>;
     switchDataDir: (dir: string, mode: 'open' | 'copy', restart?: boolean) => Promise<DirPlan & { restarting?: boolean }>;
     forgetDataDir: (dir: string) => Promise<boolean>;

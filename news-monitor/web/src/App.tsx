@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { GET } from './api';
 import { useApp } from './store';
 import { Sidebar } from './components/Sidebar';
 import { Toasts } from './components/ui';
@@ -12,16 +13,26 @@ import { SettingsPage } from './pages/Settings';
 import { HelpPage } from './pages/Help';
 import { ModelPage } from './pages/ModelPage';
 import { SiteMapPage } from './pages/SiteMapPage';
+import { ImportPage } from './pages/ImportPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { ls } from './lib/format';
 
 export function App() {
-  const { view, state, slow, dialog, back, canGoBack, openTarget } = useApp();
+  const { view, state, slow, dialog, back, canGoBack, openTarget, topics, toast } = useApp();
   const [feedback, setFeedback] = useState(false);
   const [welcome, setWelcome] = useState(false);
   const [tour, setTour] = useState(false);
 
   useEffect(() => { if (state && (state.settings.welcome.showOnStart && !ls.get('welcomeSeen', false))) setWelcome(true); }, [state?.version]); // eslint-disable-line
+  // first start of a new version with no tasks: earlier versions found on this computer are offered for import (once)
+  useEffect(() => {
+    if (!state || topics.length || ls.get('importOffered', false)) return;
+    GET<{ path: string; tasks: number }[]>('/api/import/candidates').then((c) => {
+      if (!c.length) return; ls.set('importOffered', true);
+      const n = c.reduce((a, x) => a + x.tasks, 0);
+      toast('info', `在本机发现旧版本的数据${n ? `（${n} 个任务）` : '（设置）'}，点击导入`, { category: '导入', target: { view: 'import' } });
+    }).catch(() => {});
+  }, [state?.version, topics.length]); // eslint-disable-line
   useEffect(() => {
     const h = (e: Event) => openTarget((e as CustomEvent).detail); // desktop notification / tray clicks
     window.addEventListener('nm-open-target', h); return () => window.removeEventListener('nm-open-target', h);
@@ -56,6 +67,7 @@ export function App() {
     case 'notifications': page = <NotificationsPage />; break;
     case 'logs': page = <LogsPage topicId={tid} />; break;
     case 'recycle': page = <RecyclePage />; break;
+    case 'import': page = <ImportPage key={key} />; break;
     case 'settings': page = <SettingsPage params={p} />; break;
     case 'help': page = <HelpPage params={p} />; break;
     case 'model': page = <ModelPage />; break;

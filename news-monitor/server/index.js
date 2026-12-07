@@ -10,6 +10,7 @@ import { log, logError, logFile, readLog, clearLog } from './log.js';
 import { getSettings, saveSettings, publicSettings, setSecret, settingsFile } from './settings.js';
 import { aiStatus, runTask, models, LANGS, LANG_NAMES } from './ai.js';
 import { siteMap, nodeHistory, scanSite } from './sitemap.js';
+import { candidates, inspect, runImport, missingFeatures } from './importer.js';
 import { ensureWorkspace, touchWorkspace, writeManifest, listWorkspace, importWorkspace, workspaceRoot, resolveRef, flushWorkspaces, migrateWorkspaces, wsDir } from './workspace.js';
 import { enqueue, pauseRun, resumeRun, cancelRun, listRuns, getRun, runFeed, recoverRuns } from './jobs.js';
 import { startScheduler, nextRunAt, scheduledSources } from './scheduler.js';
@@ -225,6 +226,11 @@ app.post('/api/sources/batch', wrap((req) => {
   log('info', 'sources', `批量修改监测源 ×${ids.length}：${sets.map((k) => `${k}=${patch[k] ? '开' : '关'}`).join('，')}`, { topicId: topic });
   return { ok: true };
 }));
+// 导入历史版本（设置与任务）
+app.get('/api/import/candidates', wrap(() => candidates()));
+app.post('/api/import/inspect', wrap((req) => inspect(req.body.path)));
+app.post('/api/import/run', wrap((req) => { const r = runImport(req.body || {}); for (const t of r.tasks) if (t.topicId) touchWorkspace(t.topicId); return r; }));
+app.get('/api/topics/:id/missing-features', wrap((req) => missingFeatures(id(req))));
 // 网站结构图
 app.get('/api/sources/:id/sitemap', wrap((req) => siteMap(id(req), req.query.scan)));
 app.get('/api/sources/:id/sitemap/node', wrap((req) => nodeHistory(id(req), String(req.query.url || ''))));

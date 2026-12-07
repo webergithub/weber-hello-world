@@ -35,6 +35,9 @@ const userData = () => app.getPath('userData');
 // connection and these desktop preferences — independent of the data folder.
 process.env.NM_SETTINGS_FILE = process.env.NM_SETTINGS_FILE || (PORTABLE || app.isPackaged ? path.join(EXE_DIR, 'NewsMonitor.settings.json') : path.join(ROOT, 'NewsMonitor.settings.json'));
 process.env.NM_SETTINGS_FALLBACK_DIR = userData();
+// where the importer looks for earlier versions (sibling folders of this application folder, the installed version)
+process.env.NM_APP_DIR = process.env.NM_APP_DIR || (PORTABLE || app.isPackaged ? EXE_DIR : '');
+process.env.NM_INSTALLED_USERDATA = path.join(app.getPath('appData'), APP_NAME);
 const gs = require('../server/global-settings.cjs');
 if (!gs.has('desktop')) { // one-time import of v0.2–v0.3 desktop.json
   let old = {}; try { old = JSON.parse(fs.readFileSync(path.join(userData(), 'desktop.json'), 'utf8')); } catch { /* none */ }
