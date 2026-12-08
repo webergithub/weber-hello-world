@@ -6,7 +6,8 @@ import { Toasts } from './components/ui';
 import { Feedback, Tour, Welcome } from './components/Onboarding';
 import { NewTopic } from './pages/NewTopic';
 import { SourcesPage, TermsPage, TopicOverview } from './pages/TopicPages';
-import { ItemDetail, LibraryPage, UpdatesPage, DEFAULT_KEYS } from './pages/ItemPages';
+import { ItemDetail, LibraryPage, DEFAULT_KEYS } from './pages/ItemPages';
+import { RawUpdatesPage, AiUpdatesPage, FolderPage } from './pages/UpdatesPages';
 import { RunDetail, RunsPage } from './pages/RunPages';
 import { Dashboard, LogsPage, NotificationsPage, RecyclePage } from './pages/MaintPages';
 import { SettingsPage } from './pages/Settings';
@@ -24,6 +25,12 @@ export function App() {
   const [tour, setTour] = useState(false);
 
   useEffect(() => { if (state && (state.settings.welcome.showOnStart && !ls.get('welcomeSeen', false))) setWelcome(true); }, [state?.version]); // eslint-disable-line
+  // settings carried over from an older version's file (once per source file)
+  useEffect(() => {
+    const f = state?.settingsMigratedFrom; if (!f || ls.get('migratedNotice', '') === f) return;
+    ls.set('migratedNotice', f);
+    toast('success', `已沿用旧版本的设置（${f}），设置文件现保存在系统用户文件夹，所有版本共用`, { category: '设置', target: { view: 'settings', params: { section: 'data' } } as any });
+  }, [state?.settingsMigratedFrom]); // eslint-disable-line
   // first start of a new version with no tasks: earlier versions found on this computer are offered for import (once)
   useEffect(() => {
     if (!state || topics.length || ls.get('importOffered', false)) return;
@@ -60,7 +67,9 @@ export function App() {
     case 'terms': page = <TermsPage key={key} topicId={tid!} />; break;
     case 'sources': page = <SourcesPage key={key} topicId={tid!} />; break;
     case 'library': page = <LibraryPage key={`library-${tid}`} topicId={tid} params={p} />; break;
-    case 'updates': page = <UpdatesPage key={key} topicId={tid} params={p} />; break;
+    case 'updates': page = <RawUpdatesPage key={key} topicId={tid} params={p} />; break;
+    case 'ai-updates': page = <AiUpdatesPage key={key} topicId={tid} params={p} />; break;
+    case 'folder': page = <FolderPage key={key} topicId={tid} params={p} />; break;
     case 'item': page = <ItemDetail key={`item-${tid}`} params={p} />; break;
     case 'runs': page = <RunsPage key={key} topicId={tid} />; break;
     case 'run': page = <RunDetail key={key} params={p} />; break;

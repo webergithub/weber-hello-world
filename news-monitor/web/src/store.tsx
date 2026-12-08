@@ -1,11 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, GET, Notice, POST, Run, Target, Topic, onSlowRequest, subscribe } from './api';
+import { AppState, Folder, GET, Notice, POST, Run, Target, Topic, onSlowRequest, subscribe } from './api';
 
 export type View = { name: string; topicId?: number; params?: Record<string, any> };
 export type Toast = { id: number; level: string; message: string; target?: Target };
 
 type Ctx = {
-  state: AppState | null; topics: Topic[]; view: View; canGoBack: boolean; slow: boolean; toasts: Toast[]; runs: Map<number, Run>;
+  state: AppState | null; topics: Topic[]; folders: Folder[]; refreshFolders: () => Promise<void>; view: View; canGoBack: boolean; slow: boolean; toasts: Toast[]; runs: Map<number, Run>;
   refresh: () => Promise<void>; refreshTopics: () => Promise<void>;
   go: (v: View, opts?: { remember?: boolean }) => void; back: () => void; toggle: (name: string, params?: Record<string, any>) => void;
   toast: (level: string, message: string, opts?: { target?: Target; category?: string; topicId?: number }) => void;
@@ -23,6 +23,7 @@ const sameView = (a: View, b: View) => a.name === b.name && a.topicId === b.topi
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AppState | null>(null);
   const [topics, setTopics] = useState<Topic[]>([]);
+  const [folders, setFolders] = useState<Folder[]>([]);
   const [view, setView] = useState<View>({ name: 'dashboard' });
   const [stack, setStack] = useState<View[]>([]);
   const [togglePrev, setTogglePrev] = useState<View | null>(null);
@@ -35,6 +36,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => { setState(await GET<AppState>('/api/state')); }, []);
   const refreshTopics = useCallback(async () => { setTopics(await GET<Topic[]>('/api/topics')); }, []);
+  const refreshFolders = useCallback(async () => { const f = await GET<Folder[]>('/api/folders'); setFolders([...f]); }, []);
 
   const dismissToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
   const showToast = useCallback((level: string, message: string, target?: Target) => {
@@ -103,7 +105,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
   }), []);
 
-  useEffect(() => { onSlowRequest(setSlow); refresh(); refreshTopics(); }, [refresh, refreshTopics]);
+  useEffect(() => { onSlowRequest(setSlow); refresh(); refreshTopics(); refreshFolders(); }, [refresh, refreshTopics, refreshFolders]);
 
   useEffect(() => {
     let topicTimer: any = null;
@@ -113,20 +115,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       for (const e of evs) {
         if (e.type === 'run.progress') { runUpdates.push(e.data); topicsSoon(); }
         if (e.type === 'notification') { const n = e.data as Notice; showToast(n.level, n.message, n.target); topicsSoon(); }
-        if (e.type === 'notifications.changed' || e.type === 'settings') topicsSoon();
+        if (e.type === 'notifications.changed' || e.type === 'settings' || e.type === 'items.changed') topicsSoon();
+        if (e.type === 'folders.changed') { refreshFolders(); topicsSoon(); }
         listeners.current.get(e.type)?.forEach((f) => f(e.data));
       }
       if (runUpdates.length) setRuns((m) => { const n = new Map(m); for (const r of runUpdates) n.set(r.id, r); return n; });
     });
-  }, [refresh, refreshTopics, showToast]);
+  }, [refresh, refreshTopics, refreshFolders, showToast]);
 
   useEffect(() => {
     const th = state?.settings.theme;
     if (!th || th === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', th);
   }, [state?.settings.theme]);
 
-  const value = useMemo<Ctx>(() => ({ state, topics, view, canGoBack: stack.length > 0, slow, toasts, runs, refresh, refreshTopics, go, back, toggle, toast, openTarget, dismissToast, on, confirm, prompt, dialog }),
-    [state, topics, view, stack.length, slow, toasts, runs, refresh, refreshTopics, go, back, toggle, toast, openTarget, dismissToast, on, confirm, prompt, dialog]);
+  const value = useMemo<Ctx>(() => ({ state, topics, folders, refreshFolders, view, canGoBack: stack.length > 0, slow, toasts, runs, refresh, refreshTopics, go, back, toggle, toast, openTarget, dismissToast, on, confirm, prompt, dialog }),
+    [state, topics, folders, refreshFolders, view, stack.length, slow, toasts, runs, refresh, refreshTopics, go, back, toggle, toast, openTarget, dismissToast, on, confirm, prompt, dialog]);
   return <C.Provider value={value}>{children}</C.Provider>;
 }
 

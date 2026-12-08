@@ -121,6 +121,23 @@ addColumn('terms', 'sort', 'INTEGER DEFAULT 0');
 addColumn('terms', 'role', "TEXT DEFAULT 'entity'"); // entity = matched in content; vendor = related company (context, sources)
 addColumn('terms', 'website', "TEXT DEFAULT ''");
 db.exec('UPDATE terms SET sort = id WHERE sort = 0');
+// AI 识别新动态: per-item judgement (NULL ai_relevant = not judged yet)
+addColumn('items', 'ai_aviation', "TEXT DEFAULT ''");   // strong | weak | none — about airports / airlines
+addColumn('items', 'ai_ict', "TEXT DEFAULT ''");        // strong | weak | none — about airport / airline ICT
+addColumn('items', 'ai_ai', "TEXT DEFAULT ''");         // strong | weak | none — about AI
+addColumn('items', 'ai_relevant', 'INTEGER');            // 1 = strongly related (shown by default), 0 = not, NULL = not judged
+addColumn('items', 'ai_score', 'INTEGER');
+addColumn('items', 'ai_category', "TEXT DEFAULT ''");
+addColumn('items', 'ai_reason', "TEXT DEFAULT ''");
+addColumn('items', 'ai_engine', "TEXT DEFAULT ''");
+addColumn('items', 'ai_checked_at', 'TEXT');
+// folders (收藏夹): user-made categories items can be filed into while reading; shared by all topics
+db.exec(`
+CREATE TABLE IF NOT EXISTS folders (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, icon TEXT DEFAULT '📁', sort INTEGER DEFAULT 0, created_at TEXT NOT NULL, deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS item_folders (folder_id INTEGER NOT NULL, item_id INTEGER NOT NULL, added_at TEXT NOT NULL, PRIMARY KEY (folder_id, item_id));
+CREATE INDEX IF NOT EXISTS item_folders_item ON item_folders(item_id);
+`);
+if (!db.prepare('SELECT 1 FROM folders LIMIT 1').get()) db.prepare("INSERT INTO folders(name, icon, sort, created_at) VALUES('收藏', '⭐', 1, ?)").run(new Date().toISOString());
 // website structure map (网站结构图): one row per known URL of a source, one row per scan, one row per detected change
 addColumn('sources', 'site_map', 'INTEGER DEFAULT 0');
 db.exec(`

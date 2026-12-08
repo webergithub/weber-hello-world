@@ -13,47 +13,83 @@ const APP_NAME = '业界动态监测';
 const ROOT = path.join(__dirname, '..');
 const START_HIDDEN = process.argv.includes('--hidden');
 app.setName(APP_NAME);
-// ---------------------------------------------------------------- portable (green) version
-// A file NewsMonitor.portable next to NewsMonitor.exe makes everything stay in the application folder:
-// data\ (database + task folders), profile\ (browser cache, key file), NewsMonitor.settings.json, NewsMonitor.log.
-// Nothing is written to %APPDATA% and no Start-menu shortcut is created; paths inside the folder are stored
-// relative, so the folder can be moved or copied to a USB drive. Read-only folder → falls back to %APPDATA%.
+// ---------------------------------------------------------------- user folder, green (portable) version
+// Settings and the key store live in the system user folder (%APPDATA%\业界动态监测 on Windows) for the installed
+// version AND every green copy: a new version — unzipped anywhere — reads them first, so nothing is set up twice.
+// A file NewsMonitor.portable next to NewsMonitor.exe marks a green copy: its default data directory is <app>\data,
+// the log stays beside the exe, and no Start-menu shortcut is created.
 const EXE_DIR = process.env.NM_PORTABLE_DIR || path.dirname(app.getPath('exe'));
 const canWrite = (d) => { try { fs.mkdirSync(d, { recursive: true }); const t = path.join(d, `.w${process.pid}`); fs.writeFileSync(t, ''); fs.unlinkSync(t); return true; } catch { return false; } };
 const PORTABLE_ASKED = process.env.NM_PORTABLE === '1' || (app.isPackaged && fs.existsSync(path.join(EXE_DIR, 'NewsMonitor.portable')));
 const PORTABLE = PORTABLE_ASKED && canWrite(EXE_DIR);
-// installed: fixed location (%APPDATA%\业界动态监测 on Windows); the uninstaller offers to remove exactly this folder
-app.setPath('userData', PORTABLE ? path.join(EXE_DIR, 'profile') : path.join(app.getPath('appData'), APP_NAME));
+const USER_DIR = path.join(app.getPath('appData'), APP_NAME);
+app.setPath('userData', USER_DIR);
 if (process.platform === 'win32') app.setAppUserModelId('com.newsmonitor.desktop');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 let win = null; let tray = null; let server = null; let serverMod = null; let port = 0; let quitting = false;
 const userData = () => app.getPath('userData');
-// ---------------------------------------------------------------- global settings file, next to the application
-// installed: beside NewsMonitor.exe (like the log); development: the app folder. Holds app settings, the model
-// connection and these desktop preferences — independent of the data folder.
-process.env.NM_SETTINGS_FILE = process.env.NM_SETTINGS_FILE || (PORTABLE || app.isPackaged ? path.join(EXE_DIR, 'NewsMonitor.settings.json') : path.join(ROOT, 'NewsMonitor.settings.json'));
+// ---------------------------------------------------------------- the global settings file, in the user folder
+process.env.NM_SETTINGS_FILE = process.env.NM_SETTINGS_FILE || path.join(USER_DIR, 'NewsMonitor.settings.json');
 process.env.NM_SETTINGS_FALLBACK_DIR = userData();
 // where the importer looks for earlier versions (sibling folders of this application folder, the installed version)
 process.env.NM_APP_DIR = process.env.NM_APP_DIR || (PORTABLE || app.isPackaged ? EXE_DIR : '');
-process.env.NM_INSTALLED_USERDATA = path.join(app.getPath('appData'), APP_NAME);
+process.env.NM_INSTALLED_USERDATA = USER_DIR;
+const migratedFrom = migrateOldSettings();
 const gs = require('../server/global-settings.cjs');
 if (!gs.has('desktop')) { // one-time import of v0.2–v0.3 desktop.json
   let old = {}; try { old = JSON.parse(fs.readFileSync(path.join(userData(), 'desktop.json'), 'utf8')); } catch { /* none */ }
   gs.setSection('desktop', old);
 }
-// portable: data folders inside the application folder are remembered relative to it (the folder may move)
-const inApp = (p) => { const r = path.relative(EXE_DIR, path.resolve(p)); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
-const toRel = (p) => (PORTABLE && p && inApp(p) ? path.relative(EXE_DIR, path.resolve(p)) : p);
-const toAbs = (p) => (PORTABLE && p && !path.isAbsolute(p) ? path.join(EXE_DIR, p) : p);
+
+/** v0.4.0 – v0.4.4 kept the settings file next to the exe (and green copies a profile\ key store there). On the first
+ *  start without a settings file in the user folder, the newest old one is copied in: beside this exe (unzipped over
+ *  the old version), in sibling version folders (unzipped side by side) or in the installed version's folder. */
+function migrateOldSettings() {
+  const target = process.env.NM_SETTINGS_FILE;
+  if (fs.existsSync(target)) return null;
+  const found = [];
+  const add = (f) => { try { if (fs.existsSync(f) && path.resolve(f) !== path.resolve(target)) found.push({ f, t: fs.statSync(f).mtimeMs }); } catch { /* ignore */ } };
+  add(path.join(app.isPackaged || PORTABLE ? EXE_DIR : ROOT, 'NewsMonitor.settings.json'));
+  for (const par of [path.dirname(EXE_DIR), path.dirname(path.dirname(EXE_DIR))]) {
+    let list = []; try { list = fs.readdirSync(par, { withFileTypes: true }); } catch { continue; }
+    for (const e of list) if (e.isDirectory() && /newsmonitor|业界动态监测/i.test(e.name)) { add(path.join(par, e.name, 'NewsMonitor.settings.json')); add(path.join(par, e.name, 'NewsMonitor', 'NewsMonitor.settings.json')); }
+  }
+  if (process.env.LOCALAPPDATA) add(path.join(process.env.LOCALAPPDATA, 'Programs', 'NewsMonitor', 'NewsMonitor.settings.json'));
+  if (!found.length) return null;
+  const src = found.sort((a, b) => b.t - a.t)[0].f; const base = path.dirname(src);
+  try {
+    const j = JSON.parse(fs.readFileSync(src, 'utf8').replace(/^﻿/, ''));
+    // green copies stored their data folder relative to the app folder — make it absolute so the same data opens
+    const abs = (p) => (p && !path.isAbsolute(p) ? path.join(base, p) : p);
+    if (j.desktop) {
+      if (j.desktop.dataDir) j.desktop.dataDir = abs(j.desktop.dataDir);
+      else if (fs.existsSync(path.join(base, 'data', 'monitor.db'))) j.desktop.dataDir = path.join(base, 'data');
+      j.desktop.dataDirHistory = (j.desktop.dataDirHistory || []).map((h) => ({ ...h, path: abs(h.path) }));
+    }
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, JSON.stringify(j, null, 2));
+    // the API key was sealed with that copy's key store: bring it along when this user folder has none yet
+    for (const f of ['Local State', 'master.key.enc']) {
+      const from = path.join(base, 'profile', f); const to = path.join(USER_DIR, f);
+      if (fs.existsSync(from) && !fs.existsSync(to)) fs.copyFileSync(from, to);
+    }
+    process.env.NM_SETTINGS_MIGRATED_FROM = src;
+    return src;
+  } catch (e) { process.env.NM_SETTINGS_MIGRATE_ERROR = `${src}: ${e.message}`; return null; }
+}
+// a green copy moved elsewhere: if the remembered data folder is gone but <app>\data has data, use that
 const prefs = () => {
-  const d = gs.section('desktop'); if (!PORTABLE) return d;
-  return { ...d, dataDir: toAbs(d.dataDir), dataDirHistory: (d.dataDirHistory || []).map((h) => ({ ...h, path: toAbs(h.path) })) };
+  const d = gs.section('desktop');
+  const abs = (p) => (p && !path.isAbsolute(p) ? path.join(EXE_DIR, p) : p);       // relative = written by v0.4.2–v0.4.4
+  let dataDir = abs(d.dataDir);
+  if (PORTABLE && (!dataDir || !fs.existsSync(path.join(dataDir, 'monitor.db'))) && fs.existsSync(path.join(EXE_DIR, 'data', 'monitor.db'))) dataDir = path.join(EXE_DIR, 'data');
+  return { ...d, dataDir, dataDirHistory: (d.dataDirHistory || []).map((h) => ({ ...h, path: abs(h.path) })) };
 };
-const setPref = (k, v) => gs.patchSection('desktop', { [k]: !PORTABLE ? v : k === 'dataDir' ? toRel(v) : k === 'dataDirHistory' ? (v || []).map((h) => ({ ...h, path: toRel(h.path) })) : v });
+const setPref = (k, v) => gs.patchSection('desktop', { [k]: v });
 const setPrefSafe = setPref;
-const dd = createDataDirs({ prefs, setPref: setPrefSafe, defaultDir: () => (PORTABLE ? path.join(EXE_DIR, 'data') : path.join(userData(), 'data')), log: (level, msg, err) => mainLog(level, msg, err) });
+const dd = createDataDirs({ prefs, setPref: setPrefSafe, defaultDir: () => (PORTABLE ? path.join(EXE_DIR, 'data') : path.join(USER_DIR, 'data')), log: (level, msg, err) => mainLog(level, msg, err) });
 const dataDir = () => dd.current();
 
 // ---------------------------------------------------------------- the one log file, next to the application
@@ -229,7 +265,7 @@ function quit() { quitting = true; stopServer(); app.quit(); }
 function relaunch() { mainLog('info', '重新启动以使用新的数据目录'); quitting = true; stopServer(); app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--hidden') }); app.exit(0); }
 dd.registerIpc({ relaunch });
 
-ipcMain.handle('desktop:info', () => ({ portable: PORTABLE, appDir: EXE_DIR, settingsFile: gs.location().file, dataDir: dataDir(), version: app.getVersion(), closeAction: prefs().closeAction || 'ask', openAtLogin: app.getLoginItemSettings().openAtLogin }));
+ipcMain.handle('desktop:info', () => ({ portable: PORTABLE, appDir: EXE_DIR, userDir: USER_DIR, migratedFrom, settingsFile: gs.location().file, dataDir: dataDir(), version: app.getVersion(), closeAction: prefs().closeAction || 'ask', openAtLogin: app.getLoginItemSettings().openAtLogin }));
 ipcMain.handle('desktop:set-close-action', (_e, v) => { setPref('closeAction', v === 'ask' ? undefined : v); updateTray(); });
 ipcMain.handle('desktop:set-open-at-login', (_e, v) => { app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] }); updateTray(); });
 ipcMain.handle('desktop:open-data-dir', () => shell.openPath(dataDir()));
@@ -254,8 +290,10 @@ app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') mainLog
 
 app.whenReady().then(async () => {
   stampShortcut();
-  mainLog('info', `桌面版 v${app.getVersion()} 启动${PORTABLE ? `（绿色版，全部文件在 ${EXE_DIR}）` : ''}（日志 ${LOG}）`);
+  mainLog('info', `桌面版 v${app.getVersion()} 启动${PORTABLE ? `（绿色版：程序与默认数据在 ${EXE_DIR}，设置在 ${USER_DIR}）` : ''}（日志 ${LOG}）`);
   if (PORTABLE_ASKED && !PORTABLE) mainLog('warn', `绿色版的应用目录不可写（${EXE_DIR}），数据改存到 ${userData()}`);
+  if (migratedFrom) mainLog('info', `已把旧版本的设置文件迁移到用户文件夹：${migratedFrom} → ${process.env.NM_SETTINGS_FILE}`);
+  if (process.env.NM_SETTINGS_MIGRATE_ERROR) mainLog('error', `迁移旧版本设置失败：${process.env.NM_SETTINGS_MIGRATE_ERROR}`);
   await dd.runPendingMove();
   // UI conventions: ask which data folder to use before anything is opened (when there is a real choice)
   if (!START_HIDDEN && dd.askOnStart() && dd.history().length >= 2) {

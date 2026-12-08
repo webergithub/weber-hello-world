@@ -10,6 +10,7 @@ import { log, logError, logFile, readLog, clearLog } from './log.js';
 import { getSettings, saveSettings, publicSettings, setSecret, settingsFile } from './settings.js';
 import { aiStatus, runTask, models, LANGS, LANG_NAMES } from './ai.js';
 import { siteMap, nodeHistory, scanSite } from './sitemap.js';
+import { startJob, cancelJob, currentJob, ready as classifyReady } from './classify.js';
 import { candidates, inspect, runImport, missingFeatures } from './importer.js';
 import { ensureWorkspace, touchWorkspace, writeManifest, listWorkspace, importWorkspace, workspaceRoot, resolveRef, flushWorkspaces, migrateWorkspaces, wsDir } from './workspace.js';
 import { enqueue, pauseRun, resumeRun, cancelRun, listRuns, getRun, runFeed, recoverRuns } from './jobs.js';
@@ -40,6 +41,7 @@ app.get('/api/state', wrap(() => ({
   screenshot: screenshotStatus(),
   schedule: { next: nextRunAt(), sources: scheduledSources().length },
   unread: get('SELECT COUNT(*) n FROM notifications WHERE read = 0').n,
+  settingsMigratedFrom: process.env.NM_SETTINGS_MIGRATED_FROM || null,
   dataDir: DATA_DIR,
   logFile: logFile(),
   settingsFile: settingsFile(),
@@ -56,6 +58,9 @@ const TOPIC_SQL = `SELECT t.*,
   (SELECT COUNT(*) FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = t.id AND s.deleted_at IS NULL AND i.is_baseline = 0) update_count,
   (SELECT COUNT(*) FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = t.id AND s.deleted_at IS NULL AND i.is_baseline = 0 AND i.read = 0) unread_count,
   (SELECT MAX(last_checked) FROM sources s WHERE s.topic_id = t.id AND s.deleted_at IS NULL) last_checked,
+  (SELECT COUNT(*) FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = t.id AND s.deleted_at IS NULL AND i.is_baseline = 0 AND i.ai_relevant = 1) ai_relevant_count,
+  (SELECT COUNT(*) FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = t.id AND s.deleted_at IS NULL AND i.is_baseline = 0 AND i.ai_relevant = 1 AND i.read = 0) ai_relevant_unread,
+  (SELECT COUNT(*) FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = t.id AND s.deleted_at IS NULL AND i.is_baseline = 0 AND i.ai_relevant IS NULL) ai_pending,
   (SELECT COALESCE(SUM((SELECT c.added + c.changed + c.removed FROM site_scans c WHERE c.source_id = s.id ORDER BY c.id DESC LIMIT 1)), 0) FROM sources s WHERE s.topic_id = t.id AND s.deleted_at IS NULL AND s.site_map = 1) site_badge,
   (SELECT status FROM runs r WHERE r.topic_id = t.id ORDER BY r.id DESC LIMIT 1) run_status
   FROM topics t WHERE t.deleted_at IS NULL`;
@@ -280,7 +285,10 @@ app.post('/api/runs/:id/:action', wrap((req) => {
 
 // ---------------------------------------------------------------- items
 const ITEM_COLS = `i.id, i.source_id, i.topic_id, i.url, i.kind, i.title, i.published_at, i.summary, i.summary_engine, i.matched_terms, i.content_type,
-  i.size, i.file_path, i.screenshot_path, i.is_baseline, i.change_type, i.first_seen, i.last_seen, i.read, s.name source_name, s.category source_category, t.name topic_name`;
+  i.size, i.file_path, i.screenshot_path, i.is_baseline, i.change_type, i.first_seen, i.last_seen, i.read, s.name source_name, s.category source_category, t.name topic_name,
+  i.ai_aviation, i.ai_ict, i.ai_ai, i.ai_relevant, i.ai_score, i.ai_category, i.ai_reason, i.ai_engine, i.ai_checked_at,
+  (SELECT GROUP_CONCAT(f.folder_id) FROM item_folders f JOIN folders d ON d.id = f.folder_id AND d.deleted_at IS NULL WHERE f.item_id = i.id) folder_ids`;
+const itemRow = (r) => ({ ...r, matched_terms: parseJson(r.matched_terms, []), folder_ids: r.folder_ids ? String(r.folder_ids).split(',').map(Number) : [] });
 app.get('/api/items', wrap((req) => {
   const where = ['s.deleted_at IS NULL', 't.deleted_at IS NULL']; const p = [];
   if (req.query.topicId) { where.push('i.topic_id = ?'); p.push(Number(req.query.topicId)); }
@@ -289,14 +297,46 @@ app.get('/api/items', wrap((req) => {
   if (req.query.scope === 'baseline') where.push("i.is_baseline = 1 AND i.change_type != 'filtered'");
   if (req.query.kind) { where.push('i.kind = ?'); p.push(req.query.kind); }
   if (req.query.runId) { where.push('i.run_id = ?'); p.push(Number(req.query.runId)); }
+  if (req.query.folderId) { where.push('i.id IN (SELECT item_id FROM item_folders WHERE folder_id = ?)'); p.push(Number(req.query.folderId)); }
   return all(`SELECT ${ITEM_COLS} FROM items i JOIN sources s ON s.id = i.source_id JOIN topics t ON t.id = i.topic_id WHERE ${where.join(' AND ')} ORDER BY COALESCE(i.published_at, i.first_seen) DESC LIMIT 20000`, ...p)
-    .map((r) => ({ ...r, matched_terms: parseJson(r.matched_terms, []) }));
+    .map(itemRow);
 }));
 app.get('/api/items/:id', wrap((req) => {
   const r = get(`SELECT ${ITEM_COLS}, i.text, i.diff_excerpt, s.url source_url FROM items i JOIN sources s ON s.id = i.source_id JOIN topics t ON t.id = i.topic_id WHERE i.id = ?`, id(req));
   if (!r) throw Object.assign(new Error('内容不存在'), { status: 404 });
   if (!r.read) run('UPDATE items SET read = 1 WHERE id = ?', r.id);
-  return { ...r, matched_terms: parseJson(r.matched_terms, []) };
+  return itemRow(r);
+}));
+// AI 识别新动态
+app.get('/api/classify', wrap(() => ({ job: currentJob(), status: classifyReady() })));
+app.post('/api/classify', wrap((req) => startJob({ topicId: req.body.topicId, ids: req.body.ids, force: !!req.body.force })));
+app.post('/api/classify/cancel', wrap(() => cancelJob()));
+// folders (收藏夹)
+const FOLDER_SQL = (scoped) => `SELECT d.*, (SELECT COUNT(*) FROM item_folders f JOIN items i ON i.id = f.item_id JOIN sources s ON s.id = i.source_id WHERE f.folder_id = d.id AND s.deleted_at IS NULL ${scoped ? 'AND i.topic_id = ?' : ''}) count FROM folders d WHERE d.deleted_at IS NULL ORDER BY d.sort, d.id`;
+app.get('/api/folders', wrap((req) => (req.query.topicId ? all(FOLDER_SQL(true), Number(req.query.topicId)) : all(FOLDER_SQL(false)))));
+app.post('/api/folders', wrap((req) => {
+  const name = String(req.body.name || '').trim().slice(0, 40); if (!name) throw bad('请填写文件夹名称');
+  if (get('SELECT 1 FROM folders WHERE name = ? AND deleted_at IS NULL', name)) throw bad('已有同名文件夹');
+  const fid = Number(run('INSERT INTO folders(name, icon, sort, created_at) VALUES(?,?,?,?)', name, req.body.icon || '📁', (get('SELECT MAX(sort) m FROM folders').m || 0) + 1, now()).lastInsertRowid);
+  log('info', 'folders', `新建文件夹：${name}`); emit('folders.changed', {}); return get('SELECT * FROM folders WHERE id = ?', fid);
+}));
+app.patch('/api/folders/:id', wrap((req) => {
+  const f = get('SELECT * FROM folders WHERE id = ? AND deleted_at IS NULL', id(req)); if (!f) throw bad('文件夹不存在');
+  const name = req.body.name !== undefined ? String(req.body.name).trim().slice(0, 40) : f.name; if (!name) throw bad('请填写文件夹名称');
+  if (name !== f.name && get('SELECT 1 FROM folders WHERE name = ? AND deleted_at IS NULL AND id != ?', name, f.id)) throw bad('已有同名文件夹');
+  run('UPDATE folders SET name = ?, icon = ? WHERE id = ?', name, req.body.icon ?? f.icon, f.id); emit('folders.changed', {}); return get('SELECT * FROM folders WHERE id = ?', f.id);
+}));
+app.delete('/api/folders/:id', wrap((req) => {
+  const f = get('SELECT * FROM folders WHERE id = ?', id(req)); if (!f) throw bad('文件夹不存在');
+  tx(() => { run('DELETE FROM item_folders WHERE folder_id = ?', f.id); run('UPDATE folders SET deleted_at = ? WHERE id = ?', now(), f.id); });
+  log('info', 'folders', `删除文件夹：${f.name}（其中的动态不受影响）`); emit('folders.changed', {}); return { ok: true };
+}));
+app.post('/api/folders/:id/items', wrap((req) => {
+  const f = get('SELECT * FROM folders WHERE id = ? AND deleted_at IS NULL', id(req)); if (!f) throw bad('文件夹不存在');
+  const ids = (req.body.ids || []).map(Number); const topics = new Set();
+  tx(() => { for (const i of ids) { if (req.body.remove) run('DELETE FROM item_folders WHERE folder_id = ? AND item_id = ?', f.id, i); else run('INSERT OR IGNORE INTO item_folders(folder_id, item_id, added_at) VALUES(?,?,?)', f.id, i, now()); const t = get('SELECT topic_id FROM items WHERE id = ?', i)?.topic_id; if (t) topics.add(t); } });
+  for (const t of topics) touchWorkspace(t);
+  emit('folders.changed', {}); return { ok: true, count: get('SELECT COUNT(*) n FROM item_folders WHERE folder_id = ?', f.id).n };
 }));
 app.post('/api/items/read', wrap((req) => { tx(() => { for (const i of req.body.ids || []) run('UPDATE items SET read = ? WHERE id = ?', req.body.read === false ? 0 : 1, i); }); return { ok: true }; }));
 

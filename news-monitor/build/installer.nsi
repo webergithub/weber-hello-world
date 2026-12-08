@@ -83,7 +83,7 @@ Section "Uninstall"
   Delete "$INSTDIR\vk_swiftshader_icd.json"
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "Software\${APPID}"
-  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "是否同时删除应用设置与默认数据目录？$\r$\n（设置文件与日志：$INSTDIR；默认数据目录：$APPDATA\${APPNAME}，含数据库与全部任务文件夹——下载的文档、截图、报告）$\r$\n你自己选择的其他数据目录不会删除。$\r$\n$\r$\n选“否”保留，重新安装后可继续使用。" IDNO keep
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "是否同时删除应用设置与默认数据目录？$\r$\n（$APPDATA\${APPNAME}：设置文件、API Key 密钥与默认数据目录——数据库和全部任务文件夹；绿色版也使用这里的设置）$\r$\n你自己选择的其他数据目录不会删除。$\r$\n$\r$\n选“否”保留，重新安装后可继续使用。" IDNO keep
     Delete "$INSTDIR\NewsMonitor.settings.json"
     Delete "$INSTDIR\NewsMonitor.log"
     RMDir /r "$APPDATA\${APPNAME}"

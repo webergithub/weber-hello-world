@@ -150,6 +150,9 @@ export function writeManifest(topicId) {
     app: 'NewsMonitor', appVersion: VERSION, format: 1, savedAt: now(),
     topic: { id: t.id, name: t.name, input: t.input, description: t.description, languages: parseJson(t.languages, []), country: t.country, created_at: t.created_at },
     terms, sources,
+    // folders (收藏夹) this topic's items are filed in — matched by URL on import
+    folders: Object.values(all('SELECT d.name, d.icon, i.url FROM item_folders f JOIN folders d ON d.id = f.folder_id AND d.deleted_at IS NULL JOIN items i ON i.id = f.item_id WHERE i.topic_id = ? ORDER BY d.sort, d.id', topicId)
+      .reduce((m, r) => { (m[r.name] ||= { name: r.name, icon: r.icon, items: [] }).items.push(r.url); return m; }, {})),
   };
   writeAtomic(path.join(ws, 'topic.json'), JSON.stringify(manifest, null, 2));
   const items = all('SELECT i.*, s.url source_url FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = ? AND s.deleted_at IS NULL ORDER BY i.id', topicId);
@@ -251,13 +254,30 @@ export function importWorkspace(dir) {
       for (const line of fs.readFileSync(itemsFile, 'utf8').split('\n')) {
         if (!line.trim()) continue; const i = JSON.parse(line); const sid = idMap.get(i.source_id); if (!sid) continue;
         const fix = (ref) => (ref && ref.startsWith('ws:') ? ref.replace(/^ws:\d+\//, `ws:${topicId}/`) : '');
-        run(`INSERT OR IGNORE INTO items(source_id, topic_id, url, kind, title, published_at, text, text_hash, summary, summary_engine, matched_terms, content_type, size, file_path, screenshot_path, is_baseline, change_type, diff_excerpt, first_seen, last_seen, read)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, sid, topicId, i.url, i.kind, i.title, i.published_at, i.text || '', i.text_hash || '', i.summary || '', i.summary_engine || '', JSON.stringify(i.matched_terms || []), i.content_type || '', i.size || 0,
-        fix(i.file_path), fix(i.screenshot_path), i.is_baseline ?? 1, i.change_type || '', i.diff_excerpt || '', i.first_seen || now(), i.last_seen || now(), i.read ?? 1);
+        run(`INSERT OR IGNORE INTO items(source_id, topic_id, url, kind, title, published_at, text, text_hash, summary, summary_engine, matched_terms, content_type, size, file_path, screenshot_path, is_baseline, change_type, diff_excerpt, first_seen, last_seen, read,
+            ai_aviation, ai_ict, ai_ai, ai_relevant, ai_score, ai_category, ai_reason, ai_engine, ai_checked_at)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, sid, topicId, i.url, i.kind, i.title, i.published_at, i.text || '', i.text_hash || '', i.summary || '', i.summary_engine || '', JSON.stringify(i.matched_terms || []), i.content_type || '', i.size || 0,
+        fix(i.file_path), fix(i.screenshot_path), i.is_baseline ?? 1, i.change_type || '', i.diff_excerpt || '', i.first_seen || now(), i.last_seen || now(), i.read ?? 1,
+        i.ai_aviation || '', i.ai_ict || '', i.ai_ai || '', i.ai_relevant ?? null, i.ai_score ?? null, i.ai_category || '', i.ai_reason || '', i.ai_engine || '', i.ai_checked_at || null);
       }
     }
   });
+  restoreFolders(topicId, m.folders);
   writeManifest(topicId);
   log('info', 'workspace', `已从任务文件夹恢复任务：${dir}${copied ? `（已复制到 ${abs}）` : ''}`, { topicId });
   return { topicId, existed: false, path: abs, copied };
+}
+
+/** Put a topic's items back into folders (by folder name and item URL); missing folders are created. */
+export function restoreFolders(topicId, folders) {
+  let n = 0;
+  tx(() => {
+    for (const f of folders || []) {
+      if (!f?.name) continue;
+      let d = get('SELECT id FROM folders WHERE name = ? AND deleted_at IS NULL', f.name);
+      if (!d) d = { id: Number(run('INSERT INTO folders(name, icon, sort, created_at) VALUES(?,?,?,?)', f.name, f.icon || '📁', (get('SELECT MAX(sort) m FROM folders').m || 0) + 1, now()).lastInsertRowid) };
+      for (const url of f.items || []) { const i = get('SELECT id FROM items WHERE topic_id = ? AND url = ?', topicId, url); if (i) { run('INSERT OR IGNORE INTO item_folders(folder_id, item_id, added_at) VALUES(?,?,?)', d.id, i.id, now()); n++; } }
+    }
+  });
+  return n;
 }

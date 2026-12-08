@@ -3,6 +3,7 @@ import { useApp } from '../store';
 import { POST, Topic } from '../api';
 import { ls, ago } from '../lib/format';
 import { Popover, usePopover } from './ui';
+import { useFolderCounts, useNewFolder } from '../pages/UpdatesPages';
 
 type Fold = Record<string, boolean>;
 const SbCtx = createContext<any>(null);
@@ -88,7 +89,7 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
                     <Item icon="🌐" label="监测范围" name="sources" topicId={t.id} cnt={t.source_count} mc="var(--m-topic)" />
                     <Item icon="🗺" label="网站结构" name="sitemap" topicId={t.id} badge={t.site_badge} mc="var(--m-topic)" />
                     <Item icon="📚" label="基线资料库" name="library" topicId={t.id} cnt={t.baseline_count} mc="var(--m-topic)" />
-                    <Item icon="🆕" label="新动态" name="updates" topicId={t.id} badge={t.unread_count} cnt={t.update_count} mc="var(--m-topic)" />
+                    <UpdatesGroup topicId={t.id} t={t} mc="var(--m-topic)" />
                     <Item icon="⏱" label="运行记录" name="runs" topicId={t.id} mc="var(--m-topic)" />
                     <Item icon="🗂" label="任务文件夹" name="workspace" topicId={t.id} mc="var(--m-topic)" />
                   </div>
@@ -101,7 +102,7 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
         </Section>
         <Section k="overview" icon="📊" title="总览" mc="var(--m-overview)" tour="overview">
           <Item icon="📊" label="仪表盘" name="dashboard" mc="var(--m-overview)" />
-          <Item icon="🆕" label="全部新动态" name="updates" mc="var(--m-overview)" />
+          <UpdatesGroup mc="var(--m-overview)" t={{ unread_count: topics.reduce((a, x) => a + x.unread_count, 0), update_count: topics.reduce((a, x) => a + x.update_count, 0), ai_relevant_unread: topics.reduce((a, x) => a + (x.ai_relevant_unread || 0), 0), ai_relevant_count: topics.reduce((a, x) => a + (x.ai_relevant_count || 0), 0), ai_pending: topics.reduce((a, x) => a + (x.ai_pending || 0), 0) }} />
           <Item icon="📚" label="全部资料库" name="library" mc="var(--m-overview)" />
           <Item icon="⏱" label="全部运行记录" name="runs" mc="var(--m-overview)" />
         </Section>
@@ -129,11 +130,12 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
   );
 }
 
-function Item({ icon, label, name, topicId, cnt, badge, mc, onClick, wip, tour }: { icon: string; label: string; name?: string; topicId?: number; cnt?: React.ReactNode; badge?: number; mc?: string; onClick?: () => void; wip?: boolean; tour?: string }) {
+function Item({ icon, label, name, topicId, cnt, badge, mc, onClick, wip, tour, params, on, sub, title }: { icon: string; label: string; name?: string; topicId?: number; cnt?: React.ReactNode; badge?: number; mc?: string; onClick?: () => void; wip?: boolean; tour?: string; params?: Record<string, any>; on?: boolean; sub?: boolean; title?: string }) {
   const { collapsed, isOn, go } = useContext(SbCtx);
+  const active = on ?? (name ? isOn(name, topicId) : false);
   return (
-    <div className={`sb-item ${name && isOn(name, topicId) ? 'active' : ''}`} style={{ '--mc': mc } as any} title={label} data-tour={tour}
-      onClick={onClick || (() => name && go({ name, topicId }))}>
+    <div className={`sb-item ${active ? 'active' : ''} ${sub ? 'sub' : ''}`} style={{ '--mc': mc } as any} title={title || label} data-tour={tour}
+      onClick={onClick || (() => name && go({ name, topicId, params }))}>
       <span className="ic">{icon}</span>
       {!collapsed && <><span className="lbl">{label}{wip && <span className="wip">建设中</span>}</span>{badge ? <span className="badge">{badge}</span> : cnt !== undefined ? <span className="cnt">{cnt}</span> : null}</>}
     </div>
@@ -149,3 +151,30 @@ function Section({ k, icon, title, mc, chip, children, tour }: { k: string; icon
   );
 }
 
+
+type Counts = { unread_count: number; update_count: number; ai_relevant_unread: number; ai_relevant_count: number; ai_pending: number };
+/** 新动态 as a foldable group: 原始新动态信息汇总 / AI 识别新动态 / folders (收藏夹) / ＋ 新建文件夹 */
+function UpdatesGroup({ topicId, t, mc }: { topicId?: number; t: Counts; mc: string }) {
+  const { collapsed, fold, setF, go } = useContext(SbCtx);
+  const { view, folders } = useApp();
+  const counts = useFolderCounts(topicId, folders, t.update_count, view.name);
+  const newFolder = useNewFolder();
+  const k = `upd-${topicId ?? 'all'}`; const open = !fold[k];
+  const here = (n: string) => view.name === n && view.topicId === topicId;
+  const inGroup = ['updates', 'ai-updates', 'folder'].some(here);
+  return (
+    <>
+      <div className={`sb-item ${inGroup && !open ? 'active' : ''}`} style={{ '--mc': mc } as any} title={topicId ? '新动态' : '全部新动态'}
+        onClick={() => { if (!open) { setF(k); if (!inGroup) go({ name: 'updates', topicId }); } else if (!inGroup) go({ name: 'updates', topicId }); else setF(k); }}>
+        <span className="ic">🆕</span>
+        {!collapsed && <><span className="lbl">{topicId ? '新动态' : '全部新动态'}</span>{t.unread_count ? <span className="badge">{t.unread_count}</span> : <span className="cnt">{t.update_count}</span>}<span className="caret">{open ? '▾' : '▸'}</span></>}
+      </div>
+      {open && <>
+        <Item sub icon="📰" label="原始新动态信息汇总" name="updates" topicId={topicId} badge={t.unread_count} cnt={t.update_count} mc={mc} />
+        <Item sub icon="🤖" label="AI 识别新动态" name="ai-updates" topicId={topicId} badge={t.ai_relevant_unread} cnt={t.ai_relevant_count} mc={mc} title={`AI 识别为强相关 ${t.ai_relevant_count} 条${t.ai_pending ? `，未识别 ${t.ai_pending} 条` : ''}`} />
+        {folders.map((f) => <Item key={f.id} sub icon={f.icon} label={f.name} name="folder" topicId={topicId} params={{ folderId: f.id }} on={here('folder') && Number(view.params?.folderId) === f.id} cnt={counts[f.id] ?? ''} mc={mc} />)}
+        {!collapsed && <div className="sb-item sub add" onClick={() => newFolder(topicId)} title="新建文件夹"><span className="ic">＋</span><span className="lbl muted">新建文件夹</span></div>}
+      </>}
+    </>
+  );
+}

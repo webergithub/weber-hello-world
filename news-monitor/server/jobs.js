@@ -1,5 +1,6 @@
 // Job queue: runs queue and execute one by one. Pause / cancel take effect immediately
 // (the in-flight request is aborted); resume continues with the sources not yet finished.
+import { classifyRun } from './classify.js';
 import { all, get, run, now, parseJson } from './db.js';
 import { emit } from './events.js';
 import { log } from './log.js';
@@ -128,6 +129,13 @@ async function execute(id) {
       save(true);
     }
   }
+  // AI 识别新动态: judge what this check found (only when the feature is on and the model is ready)
+  if (r.type === 'check' && (stats.newItems || stats.changed)) {
+    try {
+      const c = await classifyRun(id, { signal: controller.signal, progress: (p) => { Object.assign(progress, p); save(); } });
+      if (c) { stats.aiJudged = c.ok; stats.aiRelevant = c.relevant; save(true); }
+    } catch (e) { log('warn', 'classify', `AI 识别新动态失败：${e.message}`); }
+  }
   progress.stage = '完成'; progress.current = '';
   run("UPDATE runs SET status = 'done', progress = ?, stats = ?, finished_at = ? WHERE id = ?", JSON.stringify(progress), JSON.stringify(stats), now(), id);
   current = null; push(id);
@@ -135,7 +143,7 @@ async function execute(id) {
   const label = r.type === 'baseline' ? '基线建立' : '检查';
   const detail = r.type === 'baseline'
     ? `页面 ${stats.pages || 0}，文章 ${stats.articles || 0}，文档 ${stats.docs || 0}`
-    : `新内容 ${stats.newItems || 0}，页面更新 ${stats.changed || 0}`;
+    : `新内容 ${stats.newItems || 0}，页面更新 ${stats.changed || 0}${stats.aiJudged ? `，AI 识别强相关 ${stats.aiRelevant || 0} 条` : ''}`;
   // keep the task workspace current: manifest, generated files, and a report of what this check found
   const topicIds = [...new Set(r.source_ids.map((sid) => get('SELECT topic_id FROM sources WHERE id = ?', sid)?.topic_id).filter(Boolean))];
   for (const tid of topicIds) { touchWorkspace(tid); if (r.type === 'check') try { writeUpdateReport(tid, id); } catch (e) { log('warn', 'workspace', `写入新动态报告失败：${e.message}`, { topicId: tid }); } }

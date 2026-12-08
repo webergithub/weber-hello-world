@@ -15,7 +15,7 @@ import { all, get, run, now, tx, parseJson } from './db.js';
 import { DATA_DIR } from './paths.js';
 import { getSettings, saveSettings, setSection, DEFAULTS } from './settings.js';
 import { connection } from './ai.js';
-import { TASKS_DIR, SUB, safeName, freeFolder, ensureWorkspace, writeManifest, importWorkspace, uniquePath } from './workspace.js';
+import { TASKS_DIR, SUB, safeName, freeFolder, ensureWorkspace, writeManifest, importWorkspace, uniquePath, restoreFolders } from './workspace.js';
 import { log } from './log.js';
 
 const require = createRequire(import.meta.url);
@@ -196,6 +196,11 @@ function importDbTopic(dataDir, oldId) {
         for (const r of db.prepare('SELECT * FROM site_changes WHERE source_id IN (SELECT id FROM sources WHERE topic_id = ?)').all(oldId)) { const sid = srcMap.get(r.source_id); const sc = scanMap.get(r.scan_id); if (sid && sc) ins('site_changes', { ...r, source_id: sid, scan_id: sc }); }
       }
     });
+    // folders (v0.4.4+): membership by folder name and item URL
+    if (has('item_folders') && has('folders')) {
+      const rows = db.prepare('SELECT d.name, d.icon, i.url FROM item_folders f JOIN folders d ON d.id = f.folder_id AND d.deleted_at IS NULL JOIN items i ON i.id = f.item_id WHERE i.topic_id = ?').all(oldId);
+      stats.folderItems = restoreFolders(topicId, Object.values(rows.reduce((m, r) => { (m[r.name] ||= { name: r.name, icon: r.icon, items: [] }).items.push(r.url); return m; }, {})));
+    }
     writeManifest(topicId);
     return { topicId, ...stats };
   } finally { db.close(); }

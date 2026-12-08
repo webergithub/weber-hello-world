@@ -3,6 +3,7 @@ export type Topic = {
   term_count: number; source_count: number; ready_count: number; baseline_count: number; doc_count: number;
   update_count: number; unread_count: number; last_checked: string | null; run_status: string | null;
   workspace: string; languages: string; country: string; site_badge: number;
+  ai_relevant_count: number; ai_relevant_unread: number; ai_pending: number;
 };
 export type Term = { id: number; topic_id: number; term: string; lang: string; kind: string; origin: string; note: string; enabled: number; created_at: string; sort: number; role: 'entity' | 'vendor'; website: string };
 export type Source = {
@@ -17,7 +18,10 @@ export type Item = {
   summary_engine: string; matched_terms: string[]; content_type: string; size: number; file_path: string; screenshot_path: string;
   is_baseline: number; change_type: string; first_seen: string; last_seen: string; read: number; source_name: string; source_category: string; topic_name: string;
   text?: string; diff_excerpt?: string; source_url?: string;
+  ai_aviation: string; ai_ict: string; ai_ai: string; ai_relevant: number | null; ai_score: number | null; ai_category: string; ai_reason: string; ai_engine: string; ai_checked_at: string | null;
+  folder_ids: number[];
 };
+export type Folder = { id: number; name: string; icon: string; sort: number; count?: number };
 export type Run = {
   id: number; type: 'baseline' | 'check'; trigger: string; topic_id: number | null; source_ids: number[]; status: string;
   progress: { total?: number; done?: number; stage?: string; current?: string; sourceName?: string; sourceId?: number; pages?: number; docs?: number; newItems?: number };
@@ -35,7 +39,7 @@ export type Settings = {
   crawl: { delayMs: number; maxPages: number; maxDepth: number; maxDocs: number; maxDocMB: number; timeoutSec: number; respectRobots: boolean; screenshots: boolean; notifyPageChange: boolean; changeMinLines: number; userAgent: string };
   shortcuts?: Record<string, string>;
 };
-export type AppState = { logFile?: { file: string; fallbackFrom: string | null }; settingsFile?: { file: string; fallbackFrom: string | null }; version: string; settings: Settings; ai: { ready: boolean; reason?: string; engine?: string }; screenshot: { ok: boolean; reason?: string }; schedule: { next: string | null; sources: number }; unread: number; dataDir: string };
+export type AppState = { logFile?: { file: string; fallbackFrom: string | null }; settingsFile?: { file: string; fallbackFrom: string | null }; settingsMigratedFrom?: string | null; version: string; settings: Settings; ai: { ready: boolean; reason?: string; engine?: string }; screenshot: { ok: boolean; reason?: string }; schedule: { next: string | null; sources: number }; unread: number; dataDir: string };
 
 export class ApiError extends Error { code?: string; status: number; constructor(m: string, status: number, code?: string) { super(m); this.status = status; this.code = code; } }
 

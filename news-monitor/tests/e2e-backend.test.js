@@ -108,6 +108,39 @@ test('daily check finds new article, page change, filters vendor noise, notifies
   assert.equal(again.stats.newItems || 0, 0);
 });
 
+test('AI 识别新动态: judged after the check, re-judge job, strong-only default; folders', async () => {
+  const upd = await call('GET', `/api/items?topicId=${topic.id}&scope=updates`);
+  const by = (t) => upd.find((u) => u.title === t);
+  for (const u of upd) assert.ok(u.ai_relevant !== null && u.ai_checked_at, `judged after the check: ${u.title}`);
+  assert.equal(by('Turkish Airlines orders new aircraft').ai_aviation, 'strong');
+  const cloud = by('Vendor and Turkish Airlines partner');
+  assert.equal(cloud.ai_relevant, 1); assert.equal(cloud.ai_ict, 'strong'); assert.ok(cloud.ai_reason && cloud.ai_score > 50);
+  const t = await call('GET', `/api/topics/${topic.id}`);
+  assert.equal(t.ai_pending, 0); assert.equal(t.ai_relevant_count, upd.filter((u) => u.ai_relevant === 1).length);
+  // re-judge everything as a background job
+  const st = await call('POST', '/api/classify', { topicId: topic.id, force: true });
+  assert.equal(st.total, upd.length);
+  for (let i = 0; i < 100 && (await call('GET', '/api/classify')).job; i++) await new Promise((ok) => setTimeout(ok, 100));
+  const again = await call('GET', `/api/items?topicId=${topic.id}&scope=updates`);
+  assert.ok(again.every((u) => u.ai_checked_at >= by(u.title).ai_checked_at));
+  const none = await call('POST', '/api/classify', { topicId: topic.id });
+  assert.equal(none.total, 0, 'nothing left to judge');
+  // folders
+  const fs0 = await call('GET', '/api/folders');
+  const fav = fs0.find((f) => f.name === '收藏'); assert.ok(fav, 'default folder 收藏');
+  const ict = await call('POST', '/api/folders', { name: 'ICT 线索' });
+  await assert.rejects(call('POST', '/api/folders', { name: 'ICT 线索' }), /同名/);
+  await call('POST', `/api/folders/${ict.id}/items`, { ids: [cloud.id, by('Turkish Airlines orders new aircraft').id] });
+  await call('POST', `/api/folders/${fav.id}/items`, { ids: [cloud.id] });
+  const inIct = await call('GET', `/api/items?folderId=${ict.id}`);
+  assert.equal(inIct.length, 2);
+  assert.deepEqual((await call('GET', `/api/items/${cloud.id}`)).folder_ids.sort(), [fav.id, ict.id].sort());
+  await call('POST', `/api/folders/${ict.id}/items`, { ids: [by('Turkish Airlines orders new aircraft').id], remove: true });
+  assert.equal((await call('GET', `/api/folders?topicId=${topic.id}`)).find((f) => f.id === ict.id).count, 1);
+  await call('PATCH', `/api/folders/${ict.id}`, { name: 'ICT 重点' });
+  assert.ok((await call('GET', '/api/folders')).some((f) => f.name === 'ICT 重点'));
+});
+
 test('website structure map: built at baseline, changes of each check marked', async () => {
   const off = sources.find((s) => s.name === 'Fixture 官网');
   const m = await call('GET', `/api/sources/${off.id}/sitemap`);
@@ -247,11 +280,14 @@ test('task workspace: manifest, generated files, documents, report; reopen in a 
     const r = ws.importWorkspace(${JSON.stringify(ws.path)});
     const t = db.get('SELECT * FROM topics WHERE id = ?', r.topicId);
     console.log(JSON.stringify({ r, name: t.name, terms: db.all('SELECT * FROM terms WHERE topic_id = ?', r.topicId).length, sources: db.all('SELECT * FROM sources WHERE topic_id = ?', r.topicId).length,
-      items: db.all('SELECT * FROM items WHERE topic_id = ?', r.topicId).length, doc: db.get("SELECT file_path FROM items WHERE topic_id = ? AND kind = 'doc'", r.topicId).file_path, again: ws.importWorkspace(${JSON.stringify(ws.path)}) }));`],
+      items: db.all('SELECT * FROM items WHERE topic_id = ?', r.topicId).length, folderItems: db.all('SELECT d.name FROM item_folders f JOIN folders d ON d.id = f.folder_id JOIN items i ON i.id = f.item_id WHERE i.topic_id = ?', r.topicId).map((x) => x.name).sort(),
+      judged: db.all('SELECT 1 FROM items WHERE topic_id = ? AND ai_relevant = 1', r.topicId).length, doc: db.get("SELECT file_path FROM items WHERE topic_id = ? AND kind = 'doc'", r.topicId).file_path, again: ws.importWorkspace(${JSON.stringify(ws.path)}) }));`],
     { env: { ...process.env, NM_DATA_DIR: fresh, NM_SETTINGS_FILE: path.join(fresh, 's.json'), NM_LOG_FILE: path.join(fresh, 'l.log') } }).toString().trim().split('\n').pop();
   const re = JSON.parse(out);
   assert.equal(re.name, (await call('GET', `/api/topics/${topic.id}`)).name); assert.ok(re.terms >= 6 && re.sources === 4 && re.items > 5, out);
   assert.match(re.doc, new RegExp(`^ws:${re.r.topicId}/文档/`)); assert.equal(re.again.existed, true);
+  assert.deepEqual(re.folderItems, ['ICT 重点', '收藏'], 'folder membership travels with the task folder');
+  assert.ok(re.judged > 0, 'AI judgements travel with the task folder');
   assert.ok(re.r.copied && re.r.path.startsWith(path.join(fresh, '任务')), 'a task folder from elsewhere is copied into the data directory');
   assert.ok(ws.path.startsWith(path.join(process.env.NM_DATA_DIR, '任务')), 'task folders live inside the data directory');
 });

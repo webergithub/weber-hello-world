@@ -26,8 +26,8 @@ fs.cpSync(src, top, { recursive: true });
 const crlf = (t) => '\ufeff' + t.trim().split('\n').join('\r\n') + '\r\n';
 fs.writeFileSync(path.join(top, 'NewsMonitor.portable'), crlf(`
 业界动态监测 绿色版 v${pkg.version}
-有这个文件时，应用的全部文件都保存在本文件夹中（data、profile、NewsMonitor.settings.json、NewsMonitor.log）。
-删除它则按安装版方式运行（数据保存在 %APPDATA%\\业界动态监测）。`));
+有这个文件时按绿色版运行：默认数据目录（data）和日志（NewsMonitor.log）在本文件夹，不创建开始菜单。
+设置与 API Key 保存在系统用户文件夹 %APPDATA%\\业界动态监测（安装版和所有绿色版共用）。`));
 fs.writeFileSync(path.join(top, 'README.txt'), crlf(`
 业界动态监测 v${pkg.version} · 绿色版（免安装）
 
@@ -36,21 +36,22 @@ fs.writeFileSync(path.join(top, 'README.txt'), crlf(`
   2. 双击 NewsMonitor.exe 运行。可右键 → 发送到 → 桌面快捷方式。
   3. 首次运行时 Windows 可能提示“已保护你的电脑”：点“更多信息”→“仍要运行”（应用未做代码签名）。
 
-文件都在本文件夹
-  data\\                       数据目录：数据库 + 每个任务一个文件夹（任务\\<任务名>：下载的文档、截图、生成文件、报告）
-  profile\\                    浏览器缓存与 API Key 主密钥（受 Windows 当前用户保护）
-  NewsMonitor.settings.json   应用设置、大模型连接
-  NewsMonitor.log             运行日志（出错时发给开发者分析）
-  不写入系统目录，不创建开始菜单；“开机自动启动”只有在设置中打开时才会写入。
+文件位置
+  本文件夹\\data\\              默认数据目录：数据库 + 每个任务一个文件夹（任务\\<任务名>：下载的文档、截图、生成文件、报告）
+  本文件夹\\NewsMonitor.log     运行日志（出错时发给开发者分析）
+  %APPDATA%\\业界动态监测\\       设置文件 NewsMonitor.settings.json、API Key 密钥（受 Windows 当前用户保护）
+  设置保存在系统用户文件夹，安装版和所有绿色版共用：新版本解压到任何位置，打开即沿用原来的设置、模型连接和数据目录，无需重新配置。
+  不创建开始菜单；“开机自动启动”只有在设置中打开时才会写入。
 
 升级
-  退出应用（托盘图标 → 退出），把新版本解压到同一位置覆盖即可；data、profile 和设置文件会保留。
+  退出应用（托盘图标 → 退出），把新版本解压到同一位置覆盖，或解压到新的文件夹：都会沿用原来的设置和数据。
+  从 v0.4.4 及更早的绿色版升级时，新版本第一次打开会自动把旧版本的设置文件（原来放在 exe 旁边）迁移到用户文件夹，并继续使用旧版本的数据目录。
 
 换电脑 / 拷到 U 盘
-  整个文件夹直接复制即可。换了电脑或 Windows 用户后，大模型的 API Key 需要在“模型连接”中重新填写一次（密钥受 Windows 用户保护）。
+  整个文件夹直接复制即可，data 里的数据随文件夹走。新电脑或新 Windows 用户第一次打开时，在“维护 → 导入历史版本”导入设置，或重新设置；大模型的 API Key 需要重新填写一次（密钥受 Windows 用户保护）。
 
 删除
-  退出应用后删除整个文件夹。`));
+  退出应用后删除整个文件夹；如不再使用，可再删除 %APPDATA%\\业界动态监测（设置与密钥）。`));
 const zipDir = (zipFile, cwd, entries) => {
   fs.rmSync(zipFile, { force: true });
   if (process.platform === 'win32') run(`powershell -NoProfile -Command "Compress-Archive -Path ${entries.map((e) => `'${path.join(cwd, e)}'`).join(',')} -DestinationPath '${zipFile}' -CompressionLevel Optimal"`);

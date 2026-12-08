@@ -5,6 +5,7 @@ import { DataTable, Col, Filter } from '../components/DataTable';
 import { BackButton, Empty, PageHelp, SourceStatus, Tags, useDragWidth } from '../components/ui';
 import { KIND_LABEL, SOURCE_TYPES, fmtSize, fmtTime, downloadCsv } from '../lib/format';
 import { useList, useTopic } from './TopicPages';
+import { CollectButton, LvBadge } from './UpdatesPages';
 
 const lastViewed = new Map<string, number>();
 export const DEFAULT_KEYS = { prevItem: 'ArrowLeft', nextItem: 'ArrowRight', back: 'Backspace' };
@@ -96,35 +97,9 @@ function exportItems(rows: Item[], name: string) {
 }
 
 // ---------------------------------------------------------------- updates
-export function UpdatesPage({ topicId, params = {} }: { topicId?: number; params?: Record<string, any> }) {
-  const t = useTopic(topicId); const { refreshTopics } = useApp();
-  const items = useList<Item>(`/api/items?scope=updates${topicId ? `&topicId=${topicId}` : ''}${params.runId ? `&runId=${params.runId}` : ''}`, [t?.update_count, t?.unread_count]);
-  const listId = `updates-${topicId ?? 'all'}`;
-  const open = useOpenItem(listId, topicId);
-  const preset: Record<string, Filter> = {};
-  if (params.unread) preset.read = { values: ['未读'] };
-  if (params.sourceId) { const s = items.rows.find((r) => r.source_id === params.sourceId); if (s) preset.source_name = { values: [s.source_name] }; }
-  if (params.day) preset.first_seen = { values: [params.day] };
-  const presetKey = JSON.stringify(params) + (params.sourceId && !preset.source_name ? '-pending' : '');
-  const mark = async (rows: Item[], read = true) => { await POST('/api/items/read', { ids: rows.map((r) => r.id), read }); items.load(); refreshTopics(); };
-  return (
-    <div className="page fill">
-      <div className="page-head"><BackButton /><h1>{topicId ? '新动态' : '全部新动态'}</h1><span className="sub">{t?.name}{params.runId ? ` · 运行 #${params.runId}` : ''}</span></div>
-      <DataTable id={listId} rows={items.rows} columns={itemCols(!topicId, true)} rowKey={(r) => r.id} onOpen={open} lastKey={lastViewed.get(listId)} selectable
-        presetFilters={preset} presetKey={presetKey} rowClass={(r) => (r.read ? '' : 'unread')} defaultSort={{ key: 'first_seen', dir: 'desc' }}
-        empty={<Empty icon="🆕" title="暂无新动态">每日定时检查或点击“立即检查”后，新文章、新文档与页面更新会出现在这里。</Empty>}
-        bulk={(sel, clear) => <><button className="btn xs" onClick={() => { mark(sel); clear(); }}>标为已读</button><button className="btn xs" onClick={() => { mark(sel, false); clear(); }}>标为未读</button><button className="btn xs" onClick={() => exportItems(sel, '新动态')}>导出 CSV</button></>}
-        toolbarRight={<><button className="btn sm" onClick={() => mark(items.rows.filter((r) => !r.read))} disabled={!items.rows.some((r) => !r.read)}>全部标为已读</button><button className="btn sm" onClick={() => exportItems(items.rows, '新动态')}>导出</button></>} />
-      <PageHelp title="新动态" guideAnchor="新动态">
-        <ul><li>每次检查发现的新文章、新文档、页面更新都在这里，含 AI 摘要与网页截图。</li><li>点击标题查看详情（自动标为已读），详情页可用 ← → 浏览上一条 / 下一条。</li><li>表头 ▾ 可按来源、命中词、日期等筛选；勾选多行可批量标记或导出。</li></ul>
-      </PageHelp>
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------- item detail
 export function ItemDetail({ params }: { params: Record<string, any> }) {
-  const { go, view, state, refreshTopics } = useApp();
+  const { go, view, state, refreshTopics, folders } = useApp();
   const [item, setItem] = useState<Item | null>(null); const [err, setErr] = useState('');
   const [zoom, setZoom] = useState(false);
   const list: number[] = params.list || [];
@@ -160,7 +135,20 @@ export function ItemDetail({ params }: { params: Record<string, any> }) {
         <FileButtons r={item} />
         {item.screenshot_path && <button className="btn xs" title="在资源管理器中显示截图" onClick={() => POST('/api/reveal', { path: item.screenshot_path })}>📂 截图位置</button>}
         {!item.is_baseline && <button className="btn xs ghost" onClick={async () => { await POST('/api/items/read', { ids: [item.id], read: false }); refreshTopics(); }}>标为未读</button>}
+        <CollectButton items={[item]} label={item.folder_ids.length ? '已收藏' : '收藏'} onChanged={() => setItem({ ...item })} />
+        {item.folder_ids.length > 0 && <span className="row" style={{ gap: 4 }}>{folders.filter((f) => item.folder_ids.includes(f.id)).map((f) => <a key={f.id} className="tag t3" onClick={() => go({ name: 'folder', params: { folderId: f.id } }, { remember: true })}>{f.icon} {f.name}</a>)}</span>}
       </div>
+      {item.ai_checked_at && (
+        <div className={`card ai-judge ${item.ai_relevant ? 'rel' : ''}`} style={{ marginBottom: 12 }}>
+          <div className="row" style={{ gap: 10 }}><b>🤖 AI 识别</b>
+            <span>机场 / 航司 <LvBadge v={item.ai_aviation} /></span><span>ICT <LvBadge v={item.ai_ict} /></span><span>AI <LvBadge v={item.ai_ai} /></span>
+            <span>评分 <b>{item.ai_score ?? '—'}</b></span>{item.ai_category && <span className="tag">{item.ai_category}</span>}
+            <span className={`st ${item.ai_relevant ? 'st-ok' : 'st-wait'}`}>{item.ai_relevant ? '强相关' : '非强相关'}</span>
+            <span className="grow" /><span className="muted small">{item.ai_engine} · {fmtTime(item.ai_checked_at)}</span>
+          </div>
+          {item.ai_reason && <div className="small" style={{ marginTop: 6 }}>{item.ai_reason}</div>}
+        </div>
+      )}
       <div className="detail-grid">
         <div>
           <div className="card" style={{ marginBottom: 12 }}>

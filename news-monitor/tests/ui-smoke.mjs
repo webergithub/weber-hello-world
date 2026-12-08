@@ -101,15 +101,40 @@ try {
   await page.locator('.page-head h1').waitFor();
   await shot('06-topic-overview');
 
-  step('updates list → detail → back');
-  await page.locator('.scoped .sb-item', { hasText: '新动态' }).click();
+  step('updates list (raw summary, grouped by day) → detail (AI judgement, collect) → back');
+  await page.locator('.scoped .sb-item', { hasText: '原始新动态信息汇总' }).click();
   await page.locator('tr.clickable').first().waitFor();
+  await page.locator('.day-row').nth(1).waitFor();
   await shot('07-updates');
   await page.locator('tr.clickable', { hasText: 'orders 50 new' }).click();
   await page.getByText('网页截图').waitFor();
+  await page.locator('.ai-judge').waitFor();
+  await page.locator('.page .row .btn', { hasText: '收藏' }).first().click();
+  await page.locator('.menu-item', { hasText: '收藏' }).first().click();
+  await page.getByRole('button', { name: /已收藏/ }).waitFor();
+  await page.keyboard.press('Escape');
   await shot('08-item-detail');
   await page.getByRole('button', { name: '← 返回' }).click();
   await page.locator('tr.last').waitFor();
+
+  step('AI 识别新动态: strong-only by default, filters; folder');
+  await page.locator('.scoped .sb-item', { hasText: 'AI 识别新动态' }).click();
+  await page.locator('.ai-filter').waitFor();
+  await page.locator('tr.clickable').first().waitFor();
+  const strongRows = await page.locator('tr.clickable').count();
+  await shot('07b-ai-updates');
+  await page.locator('.ai-filter .seg button', { hasText: '全部' }).click();
+  await page.waitForFunction((n) => document.querySelectorAll('tr.clickable').length >= n, strongRows);
+  await page.locator('.ai-filter .chip-toggle', { hasText: 'ICT 强相关' }).click();
+  await page.waitForTimeout(200);
+  await shot('07c-ai-updates-ict');
+  await page.locator('.ai-filter .chip-toggle', { hasText: 'ICT 强相关' }).click();
+  await page.locator('.ai-filter .seg button', { hasText: '强相关' }).first().click();
+  await page.locator('.scoped .sb-item.sub', { hasText: '收藏' }).click();
+  await page.locator('tr.clickable', { hasText: 'orders 50 new' }).waitFor();
+  await shot('07d-folder');
+  await page.locator('.scoped .sb-item', { hasText: '原始新动态信息汇总' }).click();
+  await page.locator('tr.clickable').first().waitFor();
 
   step('column filter popover');
   await page.locator('th[data-col="source_name"] .fbtn').click();
@@ -206,14 +231,14 @@ try {
   await page.reload();
   await page.locator('.sb-item', { hasText: '仪表盘' }).waitFor();
   await page.locator('.topic-card').first().click();
-  await page.locator('.scoped .sb-item', { hasText: '新动态' }).click(); await page.locator('tr.clickable').first().waitFor(); await shot('21-dark-updates');
+  await page.locator('.scoped .sb-item', { hasText: 'AI 识别新动态' }).click(); await page.locator('tr.clickable').first().waitFor(); await shot('21-dark-updates');
   await page.locator('tr.clickable', { hasText: 'orders 50 new' }).click(); await page.getByText('网页截图').waitFor(); await shot('22-dark-detail');
   await page.locator('.sb-item', { hasText: '仪表盘' }).click(); await page.locator('.chart-col').first().waitFor(); await shot('23-dark-dashboard');
   await page.locator('.topic-card').first().click(); await page.locator('.scoped .sb-item', { hasText: '网站结构' }).click(); await page.locator('.sm-badge').first().waitFor(); await shot('23b-dark-sitemap');
 
   step('narrow window');
   await page.setViewportSize({ width: 1024, height: 700 });
-  await page.locator('.sb-item', { hasText: '全部新动态' }).click(); await page.locator('tr.clickable').first().waitFor(); await shot('24-narrow');
+  await page.locator('.sb-item', { hasText: '全部新动态' }).first().click(); await page.locator('tr.clickable').first().waitFor(); await shot('24-narrow');
 } catch (e) {
   errors.push(`step failed: ${e.message.split('\n')[0]}`);
   await page.screenshot({ path: path.join(outDir, 'zz-failure.png') }).catch(() => {});
