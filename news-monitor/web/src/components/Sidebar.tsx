@@ -162,7 +162,7 @@ function UpdatesGroup({ topicId, t, mc }: { topicId?: number; t: Counts; mc: str
   const newFolder = useNewFolder();
   const k = `upd-${topicId ?? 'all'}`; const open = !fold[k];
   const here = (n: string) => view.name === n && view.topicId === topicId;
-  const inGroup = ['updates', 'ai-updates', 'folder'].some(here);
+  const inGroup = ['updates', 'ai-updates', 'digest', 'folder'].some(here);
   return (
     <>
       <div className={`sb-item ${inGroup && !open ? 'active' : ''}`} style={{ '--mc': mc } as any} title={topicId ? '新动态' : '全部新动态'}
@@ -172,6 +172,7 @@ function UpdatesGroup({ topicId, t, mc }: { topicId?: number; t: Counts; mc: str
       </div>
       {open && <>
         <Item sub icon="📰" label="原始新动态信息汇总" name="updates" topicId={topicId} badge={t.unread_count} cnt={t.update_count} mc={mc} />
+        <Item sub icon="🗞" label="每日要闻" name="digest" topicId={topicId} mc={mc} title="按天总结的要闻卡片，可导出 HTML / Word / PPT / Markdown / Excel" />
         <Item sub icon="🤖" label="AI 识别新动态" name="ai-updates" topicId={topicId} badge={t.ai_relevant_unread} cnt={t.ai_relevant_count} mc={mc} title={`AI 识别为强相关 ${t.ai_relevant_count} 条${t.ai_pending ? `，未识别 ${t.ai_pending} 条` : ''}`} />
         {folders.map((f) => <Item key={f.id} sub icon={f.icon} label={f.name} name="folder" topicId={topicId} params={{ folderId: f.id }} on={here('folder') && Number(view.params?.folderId) === f.id} cnt={counts[f.id] ?? ''} mc={mc} />)}
         {!collapsed && <div className="sb-item sub add" onClick={() => newFolder(topicId)} title="新建文件夹"><span className="ic">＋</span><span className="lbl muted">新建文件夹</span></div>}

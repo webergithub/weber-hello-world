@@ -132,6 +132,24 @@ addColumn('items', 'ai_category', "TEXT DEFAULT ''");
 addColumn('items', 'ai_reason', "TEXT DEFAULT ''");
 addColumn('items', 'ai_engine', "TEXT DEFAULT ''");
 addColumn('items', 'ai_checked_at', 'TEXT');
+// 每日要闻: one digest per day and scope (topic_id 0 = all topics)
+db.exec(`
+CREATE TABLE IF NOT EXISTS digests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  topic_id INTEGER NOT NULL DEFAULT 0,
+  day TEXT NOT NULL,
+  headline TEXT DEFAULT '',
+  summary TEXT DEFAULT '',
+  items TEXT DEFAULT '[]',          -- [{itemId?, title, url, source, brief, category, score, published}]
+  total INTEGER DEFAULT 0,          -- new items that day
+  engine TEXT DEFAULT '',
+  imported INTEGER DEFAULT 0,
+  source_file TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(topic_id, day)
+);
+`);
 // folders (收藏夹): user-made categories items can be filed into while reading; shared by all topics
 db.exec(`
 CREATE TABLE IF NOT EXISTS folders (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, icon TEXT DEFAULT '📁', sort INTEGER DEFAULT 0, created_at TEXT NOT NULL, deleted_at TEXT);

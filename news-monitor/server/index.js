@@ -11,6 +11,8 @@ import { getSettings, saveSettings, publicSettings, setSecret, settingsFile } fr
 import { aiStatus, runTask, models, LANGS, LANG_NAMES } from './ai.js';
 import { siteMap, nodeHistory, scanSite } from './sitemap.js';
 import { startJob, cancelJob, currentJob, ready as classifyReady } from './classify.js';
+import { generate as generateDigest, read as readDigest, days as digestDays } from './digest.js';
+import { exportDigests, parseDigests, FORMATS as DIGEST_FORMATS, detectFormat as detectDigestFormat } from './digest-io.js';
 import { candidates, inspect, runImport, missingFeatures } from './importer.js';
 import { ensureWorkspace, touchWorkspace, writeManifest, listWorkspace, importWorkspace, workspaceRoot, resolveRef, flushWorkspaces, migrateWorkspaces, wsDir } from './workspace.js';
 import { enqueue, pauseRun, resumeRun, cancelRun, listRuns, getRun, runFeed, recoverRuns } from './jobs.js';
@@ -306,6 +308,55 @@ app.get('/api/items/:id', wrap((req) => {
   if (!r) throw Object.assign(new Error('内容不存在'), { status: 404 });
   if (!r.read) run('UPDATE items SET read = 1 WHERE id = ?', r.id);
   return itemRow(r);
+}));
+// 每日要闻
+app.get('/api/digests/days', wrap((req) => digestDays(req.query.topicId)));
+app.get('/api/digests/day/:day', wrap((req) => readDigest(req.query.topicId, req.params.day)));
+app.post('/api/digests/generate', wrap(async (req) => {
+  const tid = Number(req.body.topicId) || 0;
+  let list = req.body.days || (req.body.day ? [req.body.day] : []);
+  if (req.body.missing) list = digestDays(tid).filter((d) => d.updates && !d.digest).map((d) => d.day).slice(0, Number(req.body.limit) || 7);
+  const out = [];
+  for (const day of list) { if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue; const d = await generateDigest(tid, day); out.push({ day, items: d?.items.length || 0, engine: d?.engine || '' }); }
+  return { generated: out };
+}));
+app.delete('/api/digests/day/:day', wrap((req) => { run('DELETE FROM digests WHERE topic_id = ? AND day = ?', Number(req.query.topicId) || 0, req.params.day); emit('digest.changed', {}); return { ok: true }; }));
+app.get('/api/digests/export', async (req, res) => {
+  try {
+    const tid = Number(req.query.topicId) || 0; const fmt = String(req.query.format || 'html');
+    const days = String(req.query.days || '').split(',').filter(Boolean);
+    const list = (days.length ? days : digestDays(tid).filter((d) => d.digest).map((d) => d.day)).map((d) => readDigest(tid, d)).filter(Boolean);
+    if (!list.length) return res.status(400).json({ error: '没有可导出的每日要闻' });
+    const buf = await exportDigests(list, fmt);
+    const scope = list[0].scope.replace(/[\\/:*?"<>|]+/g, '_');
+    const name = `每日要闻-${scope}-${list.length === 1 ? list[0].day : `${list.at(-1).day}_${list[0].day}`}.${DIGEST_FORMATS[fmt].ext}`;
+    log('info', 'digest', `导出每日要闻 ${list.length} 天（${DIGEST_FORMATS[fmt].label}）`, { topicId: tid || null });
+    res.setHeader('Content-Type', DIGEST_FORMATS[fmt].mime);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
+    res.send(buf);
+  } catch (e) { logError('digest', e, '导出每日要闻失败'); res.status(e.status || 500).json({ error: e.message }); }
+});
+app.post('/api/digests/import', express.raw({ type: () => true, limit: '60mb' }), wrap(async (req) => {
+  const name = String(req.query.name || ''); const pageTopic = Number(req.query.topicId) || 0;
+  if (!req.body?.length) throw bad('文件是空的');
+  const list = await parseDigests(req.body, name);
+  if (!list.length) throw bad('没有在文件中找到每日要闻（需要带日期的标题，或本应用导出的文件）');
+  const done = [];
+  tx(() => {
+    for (const d of list) {
+      // the scope written in the file decides the topic when it names one of ours; otherwise the page's
+      const t = d.scope && d.scope !== '全部主题' ? get('SELECT id FROM topics WHERE name = ? AND deleted_at IS NULL', d.scope) : null;
+      const tid = t ? t.id : d.scope === '全部主题' ? 0 : pageTopic;
+      const items = d.items.map((x) => ({ itemId: null, title: x.title, url: x.url, source: x.source, brief: x.brief, category: x.category, score: x.score, published: x.published }));
+      run(`INSERT INTO digests(topic_id, day, headline, summary, items, total, engine, imported, source_file, created_at, updated_at) VALUES(?,?,?,?,?,?,?,1,?,?,?)
+        ON CONFLICT(topic_id, day) DO UPDATE SET headline = excluded.headline, summary = excluded.summary, items = excluded.items, total = excluded.total, engine = excluded.engine, imported = 1, source_file = excluded.source_file, updated_at = excluded.updated_at`,
+      tid, d.day, d.headline, d.summary, JSON.stringify(items), d.total || 0, '导入', name, now(), now());
+      done.push({ day: d.day, topicId: tid, items: items.length });
+    }
+  });
+  log('info', 'digest', `导入每日要闻 ${done.length} 天：${name}`);
+  emit('digest.changed', {});
+  return { imported: done, format: detectDigestFormat(name) };
 }));
 // AI 识别新动态
 app.get('/api/classify', wrap(() => ({ job: currentJob(), status: classifyReady() })));

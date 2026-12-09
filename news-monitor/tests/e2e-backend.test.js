@@ -141,6 +141,49 @@ test('AI 识别新动态: judged after the check, re-judge job, strong-only defa
   assert.ok((await call('GET', '/api/folders')).some((f) => f.name === 'ICT 重点'));
 });
 
+test('每日要闻: made after the check, limits, export and re-import in HTML / Word / PPT / Markdown / Excel', async () => {
+  const days = await call('GET', `/api/digests/days?topicId=${topic.id}`);
+  const today = days.find((d) => d.digest);
+  assert.ok(today && today.updates >= 3, JSON.stringify(days));
+  const d = await call('GET', `/api/digests/day/${today.day}?topicId=${topic.id}`);
+  assert.ok(d.summary && [...d.summary].length <= 300 && d.items.length >= 1 && d.items.length <= 20, JSON.stringify(d));
+  assert.ok(d.items.every((x) => x.itemId && x.url && !x.url.includes('#changed-')), 'each item links to the collected item and its original URL');
+  assert.ok((await call('GET', `/api/digests/days`)).some((x) => x.day === today.day && x.digest), 'all-topics card made too');
+  await call('PUT', '/api/settings', { digest: { maxItems: 1, maxChars: 50 } });
+  const g = await call('POST', '/api/digests/generate', { topicId: topic.id, day: today.day });
+  assert.equal(g.generated[0].items, 1);
+  const d1 = await call('GET', `/api/digests/day/${today.day}?topicId=${topic.id}`);
+  assert.ok([...d1.summary].length <= 50);
+  await call('PUT', '/api/settings', { digest: { maxItems: 20, maxChars: 300 } });
+  await call('POST', '/api/digests/generate', { topicId: topic.id, day: today.day });
+  const ref = await call('GET', `/api/digests/day/${today.day}?topicId=${topic.id}`);
+  const magic = { docx: 'PK', pptx: 'PK', xlsx: 'PK', html: '<!doctype', md: '\ufeff# 每日要闻' };
+  for (const fmt of ['html', 'docx', 'pptx', 'md', 'xlsx']) {
+    const r = await fetch(api + `/api/digests/export?topicId=${topic.id}&days=${today.day}&format=${fmt}`);
+    assert.equal(r.status, 200, fmt);
+    const buf = Buffer.from(await r.arrayBuffer());
+    assert.ok(buf.toString('utf8', 0, 40).startsWith(magic[fmt]), `${fmt} file`);
+    assert.match(decodeURIComponent(r.headers.get('content-disposition')), new RegExp(`每日要闻-.*\\.${fmt}$`));
+    await fetch(api + `/api/digests/day/${today.day}?topicId=${topic.id}`, { method: 'DELETE' });
+    const imp = await fetch(api + `/api/digests/import?topicId=${topic.id}&name=x.${fmt}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: buf }).then((x) => x.json());
+    assert.equal(imp.imported?.length, 1, `${fmt}: ${JSON.stringify(imp)}`);
+    assert.equal(imp.imported[0].topicId, topic.id, `${fmt}: scope maps back to the topic`);
+    const back = await call('GET', `/api/digests/day/${today.day}?topicId=${topic.id}`);
+    assert.equal(back.imported, 1);
+    assert.equal(back.summary.trim(), ref.summary.trim(), `${fmt}: summary`);
+    assert.deepEqual(back.items.map((x) => [x.title, x.url]), ref.items.map((x) => [x.title, x.url]), `${fmt}: items`);
+    assert.ok(back.items.every((x) => x.itemId), `${fmt}: imported items re-linked to collected items by URL`);
+  }
+  // a Markdown file written by hand is read on a best-effort basis
+  const md = '# 每日要闻 · 2026-11-30 · 手写\n\n**手写标题**\n\n手写总结一段。\n\n## 要闻\n\n1. [某航司上线新系统](https://example.com/a) — 某来源\n   一句话要点\n2. [另一条](https://example.com/b) — 来源 B\n';
+  const r2 = await fetch(api + `/api/digests/import?topicId=${topic.id}&name=hand.md`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: md }).then((x) => x.json());
+  assert.equal(r2.imported[0].day, '2026-11-30');
+  const h = await call('GET', `/api/digests/day/2026-11-30?topicId=${topic.id}`);
+  assert.equal(h.headline, '手写标题'); assert.equal(h.items.length, 2); assert.equal(h.items[0].brief, '一句话要点'); assert.equal(h.items[0].itemId, null);
+  const bad = await fetch(api + `/api/digests/import?name=x.txt`, { method: 'POST', body: 'x' });
+  assert.equal(bad.status, 400);
+});
+
 test('website structure map: built at baseline, changes of each check marked', async () => {
   const off = sources.find((s) => s.name === 'Fixture 官网');
   const m = await call('GET', `/api/sources/${off.id}/sitemap`);

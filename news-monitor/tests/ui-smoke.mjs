@@ -136,6 +136,28 @@ try {
   await page.locator('.scoped .sb-item', { hasText: '原始新动态信息汇总' }).click();
   await page.locator('tr.clickable').first().waitFor();
 
+  step('每日要闻: card → detail → original; export; import');
+  await page.locator('.scoped .sb-item', { hasText: '每日要闻' }).click();
+  await page.locator('.digest-card .dg-title').first().waitFor();
+  await shot('07e-digest');
+  await page.locator('.digest-card .dg-title').first().click();
+  await page.getByRole('link', { name: /打开原文/ }).waitFor();
+  await page.getByRole('button', { name: '← 返回' }).click();
+  await page.locator('.digest-card').waitFor();
+  await page.getByRole('button', { name: /导出/ }).click();
+  const dl = page.waitForEvent('download');
+  await page.locator('.fmt-grid').first().locator('button', { hasText: 'Word' }).click();
+  const docx = await (await dl).path();
+  await page.locator('input[type=file][accept*=".pptx"]').setInputFiles({ name: 'hand.md', mimeType: 'text/markdown', buffer: Buffer.from('# 每日要闻 · 2026-11-29 · 手写\n\n手写的要闻总结。\n\n1. [外部新闻](https://example.com/n) — 外部来源\n   外部要点\n') });
+  await page.locator('.day-row', { hasText: '11-29' }).waitFor();
+  await page.locator('.digest-card .dg-title', { hasText: '外部新闻' }).click();
+  await page.getByText('要闻详情').waitFor();
+  await shot('07f-digest-imported');
+  await page.locator('.modal-foot .btn', { hasText: '关闭' }).click();
+  if (!docx || fs.statSync(docx).size < 1000) throw new Error('Word export empty');
+  await page.locator('.scoped .sb-item', { hasText: '原始新动态信息汇总' }).click();
+  await page.locator('tr.clickable').first().waitFor();
+
   step('column filter popover');
   await page.locator('th[data-col="source_name"] .fbtn').click();
   await page.getByText('条件筛选').waitFor();

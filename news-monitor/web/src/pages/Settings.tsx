@@ -5,7 +5,7 @@ import { PageHelp, Switch } from '../components/ui';
 import { fmtTime } from '../lib/format';
 import { DEFAULT_KEYS } from './ItemPages';
 
-const SECTIONS = [['desktop', '🖥', '桌面与托盘'], ['ai', '🔌', '大模型'], ['schedule', '🕘', '定时任务'], ['crawl', '🕸', '采集参数'], ['theme', '🎨', '外观'], ['shortcuts', '⌨', '快捷键'], ['data', '💾', '数据目录'], ['welcome', '👋', '欢迎与引导'], ['feedback', '💬', '反馈邮箱']];
+const SECTIONS = [['desktop', '🖥', '桌面与托盘'], ['ai', '🔌', '大模型'], ['schedule', '🕘', '定时任务'], ['crawl', '🕸', '采集参数'], ['digest', '🗞', '每日要闻'], ['theme', '🎨', '外观'], ['shortcuts', '⌨', '快捷键'], ['data', '💾', '数据目录'], ['welcome', '👋', '欢迎与引导'], ['feedback', '💬', '反馈邮箱']];
 const KEY_LABEL: Record<string, string> = { prevItem: '详情页：上一条', nextItem: '详情页：下一条', back: '返回上一页' };
 
 const F = ({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) => <div className="field"><label>{label}</label><div>{children}{hint && <div className="hint">{hint}</div>}</div></div>;
@@ -73,6 +73,14 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
             <F label="运行时间" hint="应用（后台服务）需保持运行；错过时间会在下次启动后补跑当天的检查"><input className="input" type="time" value={s.schedule.time} onChange={(e) => up('schedule', { time: e.target.value })} /></F>
             <F label="下次运行">{state?.schedule.next ? fmtTime(state.schedule.next) : '未开启'}<span className="muted small">（{state?.schedule.sources || 0} 个已建基线的监测源）</span></F>
             <F label="上次运行">{s.schedule.lastRunDate || '从未'}</F>
+          </div>
+
+          <div className="card" id="sec-digest" style={{ marginTop: 12 }}>
+            <div className="section-rule" style={{ marginTop: 0 }}>每日要闻</div>
+            <F label="要闻条数上限" hint="每张每日要闻卡片最多列出的要闻条数">{num(s.digest?.maxItems ?? 20, (n) => up('digest', { maxItems: Math.max(1, Math.min(100, n)) } as any), 90)}</F>
+            <F label="总结字数上限" hint="要闻精髓（总结）的最多字数">{num(s.digest?.maxChars ?? 300, (n) => up('digest', { maxChars: Math.max(50, Math.min(2000, n)) } as any), 90)}</F>
+            <F label="只选强相关动态" hint="AI 识别为非强相关的动态不进入要闻（未识别的仍可入选）"><Switch on={s.digest?.onlyRelevant ?? true} onChange={(v) => up('digest', { onlyRelevant: v } as any)} /></F>
+            <F label="检查后自动生成" hint="每次检查后更新当天的每日要闻（各主题与全部主题）"><Switch on={s.digest?.auto ?? true} onChange={(v) => up('digest', { auto: v } as any)} /></F>
           </div>
 
           <div className="card" id="sec-crawl" style={{ marginTop: 12 }}>

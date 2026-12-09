@@ -1,7 +1,7 @@
 {
   "name": "news-monitor",
   "private": true,
-  "version": "0.4.5",
+  "version": "0.4.6",
   "type": "module",
   "description": "业界动态监测：跟踪词解析 → 监测范围 → 基线建立 → 每日增量检查与通知",
   "scripts": {
@@ -24,10 +24,15 @@
   },
   "dependencies": {
     "cheerio": "^1.2.0",
+    "docx": "^9.16.2",
+    "exceljs": "^4.4.0",
     "express": "^5.3.0",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.13.1",
     "marked": "^18.3.0",
     "pdf-parse": "^1.1.1",
-    "playwright-core": "^1.63.0"
+    "playwright-core": "^1.63.0",
+    "pptxgenjs": "^4.0.1"
   },
   "devDependencies": {
     "@types/react": "^18.3.32",

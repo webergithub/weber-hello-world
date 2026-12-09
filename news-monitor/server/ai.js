@@ -108,6 +108,16 @@ ${vendors.length ? `相关厂商（为每个厂商给出其新闻室 / 新闻稿
       return { aviation: lv(j.aviation), ict: lv(j.ict), ai: lv(j.ai), score: Math.max(0, Math.min(100, Math.round(Number(j.score) || 0))), category: String(j.category || '').slice(0, 20), reason: String(j.reason || '').slice(0, 200) };
     },
   },
+  dailyDigest: {
+    system: `你是航空业 ICT 情报编辑。根据某一天发现的新动态清单，编写“每日要闻”，只输出 JSON：
+{"headline":"一句话标题（20 字以内）","summary":"当日要闻精髓","items":[{"id":数字,"brief":"一句话要点（60 字以内）"}]}
+- summary：提炼当天最重要的事实与趋势，机场 / 航司的 ICT、数字化与 AI 相关内容优先；不超过规定字数；不要逐条罗列。
+- items：从清单中选出最重要的不超过规定条数的动态，按重要性排序；id 只能使用清单中给出的 id；brief 说明“发生了什么、为什么值得关注”。
+只依据给出的内容，不要编造。`,
+    user: ({ day, topic, maxItems, maxChars, items }) => `日期：${day}\n范围：${topic}\n要闻条数上限：${maxItems}\n总结字数上限：${maxChars}\n新动态清单（${items.length} 条）：\n${items.map((i) => `[${i.id}] ${i.title}｜${i.source}${i.category ? `｜${i.category}` : ''}${i.score != null ? `｜评分 ${i.score}` : ''}${i.summary ? `｜${i.summary.slice(0, 150)}` : ''}`).join('\n').slice(0, 16000)}`,
+    mock: ({ day, items, maxItems }) => ({ headline: `【模拟】${day} 要闻`, summary: `【模拟总结】${items.slice(0, 3).map((i) => i.title).join('；')}。`, items: items.slice(0, maxItems).map((i) => ({ id: i.id, brief: `【模拟要点】${i.title}` })) }),
+    parse: (t) => { const j = extractJson(t) || {}; return { headline: String(j.headline || '').slice(0, 40), summary: String(j.summary || ''), items: (Array.isArray(j.items) ? j.items : []).map((x) => ({ id: Number(x.id), brief: String(x.brief || '').slice(0, 200) })).filter((x) => x.id) }; },
+  },
   summarizeSource: {
     system: '你是业界情报分析助手。请根据一个网站上抓取到的页面和文档清单，用简体中文写出该来源的基线小结：它发布什么类型的信息、近期重点、与监测对象的关系、值得关注的文档。300 字以内。',
     user: ({ name, url, items }) => `来源：${name}（${url}）\n已采集内容：\n${items.map((i, n) => `${n + 1}. [${i.kind}] ${i.title}${i.published_at ? ` (${i.published_at.slice(0, 10)})` : ''}${i.summary ? ` —— ${i.summary.slice(0, 120)}` : ''}`).join('\n').slice(0, 14000)}`,
@@ -117,8 +127,8 @@ ${vendors.length ? `相关厂商（为每个厂商给出其新闻室 / 新闻稿
 };
 
 
-const LABELS = { expandTerms: '跟踪词解析', proposeSources: '监测范围生成', summarize: '新内容摘要', classifyUpdate: 'AI 识别新动态', summarizeSource: '来源基线小结' };
-const DESCS = { expandTerms: '新建主题 / 跟踪词页的“AI 解析补全”', proposeSources: '监测范围页的“AI 生成/补充”', summarize: '每日检查发现的新内容', classifyUpdate: '逐条判断新动态是否与机场 / 航司、其 ICT、AI 强相关（检查后自动进行）', summarizeSource: '建立基线后为每个来源生成小结' };
+const LABELS = { expandTerms: '跟踪词解析', proposeSources: '监测范围生成', summarize: '新内容摘要', classifyUpdate: 'AI 识别新动态', dailyDigest: '每日要闻', summarizeSource: '来源基线小结' };
+const DESCS = { expandTerms: '新建主题 / 跟踪词页的“AI 解析补全”', proposeSources: '监测范围页的“AI 生成/补充”', summarize: '每日检查发现的新内容', classifyUpdate: '逐条判断新动态是否与机场 / 航司、其 ICT、AI 强相关（检查后自动进行）', dailyDigest: '按天总结当天的新动态，生成每日要闻卡片（检查后自动更新当天）', summarizeSource: '建立基线后为每个来源生成小结' };
 
 // model failures are errors in the single log (with the provider's reason), other notices warnings
 const amLog = { info: (m) => log('info', 'model', m), warn: (m) => log(/失败/.test(m) ? 'error' : 'warn', 'model', m) };

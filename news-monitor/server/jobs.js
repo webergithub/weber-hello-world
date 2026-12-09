@@ -1,6 +1,7 @@
 // Job queue: runs queue and execute one by one. Pause / cancel take effect immediately
 // (the in-flight request is aborted); resume continues with the sources not yet finished.
 import { classifyRun } from './classify.js';
+import { afterCheck as digestAfterCheck } from './digest.js';
 import { all, get, run, now, parseJson } from './db.js';
 import { emit } from './events.js';
 import { log } from './log.js';
@@ -135,6 +136,11 @@ async function execute(id) {
       const c = await classifyRun(id, { signal: controller.signal, progress: (p) => { Object.assign(progress, p); save(); } });
       if (c) { stats.aiJudged = c.ok; stats.aiRelevant = c.relevant; save(true); }
     } catch (e) { log('warn', 'classify', `AI 识别新动态失败：${e.message}`); }
+  }
+  // 每日要闻: refresh today's card of every topic this check touched (and the all-topics card)
+  if (r.type === 'check' && (stats.newItems || stats.changed)) {
+    progress.stage = '生成每日要闻'; progress.current = ''; save(true);
+    try { await digestAfterCheck(r.source_ids.map((sid) => get('SELECT topic_id FROM sources WHERE id = ?', sid)?.topic_id).filter(Boolean), { signal: controller.signal }); } catch (e) { log('warn', 'digest', `生成每日要闻失败：${e.message}`); }
   }
   progress.stage = '完成'; progress.current = '';
   run("UPDATE runs SET status = 'done', progress = ?, stats = ?, finished_at = ? WHERE id = ?", JSON.stringify(progress), JSON.stringify(stats), now(), id);
