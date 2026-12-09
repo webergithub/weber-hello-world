@@ -2072,3 +2072,42 @@ test('统计快照（v3.24）：先给上次保存的统计，数据变化时 fr
     assert.ok((await svc.analytics({})).cached, '总览分析的统计也在重启后直接显示');
   } finally { svc.close(); }
 });
+
+test('崩溃日志（v3.25）：日志放在程序目录、崩溃报告带原因 / 堆栈 / 状态 / 最近操作、上次没有正常退出的报告、旧日志合并为一份', () => {
+  const cl = require('../electron/core/crashlog');
+  const D = fs.mkdtempSync(path.join(os.tmpdir(), 'ppta-crash-'));
+  // 日志目录：便携版 exe 目录优先，不可写时退回下一个
+  const save = process.env.PORTABLE_EXECUTABLE_DIR;
+  process.env.PORTABLE_EXECUTABLE_DIR = path.join(D, 'app');
+  assert.strictEqual(cl.logDirFor({ fallback: path.join(D, 'data') }).dir, path.join(D, 'app'));
+  if (save === undefined) delete process.env.PORTABLE_EXECUTABLE_DIR; else process.env.PORTABLE_EXECUTABLE_DIR = save;
+  assert.strictEqual(cl.logDirFor({ fallback: path.join(D, 'data') }).dir, path.join(D, 'data'));
+  // 崩溃报告
+  const lines = [];
+  const fakeLog = { write: (lv, mod, t) => { lines.push({ lv, mod, t }); return t; } };
+  cl.configure({ logger: fakeLog, dir: D, version: '9.9.9', getContext: () => ({ 界面页面: 'wikichat', 正在解析的任务: '#3 测试' }) });
+  cl.crumb('接口', 'workStart({"goal":"x"})');
+  cl.crumb('界面', '打开页面 wikichat/work');
+  const t = cl.report('主进程未捕获的异常', new TypeError('boom'));
+  assert.ok(lines.length === 1 && lines[0].lv === 'ERROR' && lines[0].mod === 'crash');
+  for (const k of ['崩溃报告：主进程未捕获的异常', 'TypeError: boom', '堆栈', 'v9.9.9', '主进程内存', '界面页面：wikichat', '正在解析的任务：#3 测试', 'workStart', '打开页面 wikichat/work']) assert.ok(t.includes(k), k);
+  // 运行标记：正常退出会删除；留下标记说明上次没有正常退出，下次启动写报告
+  cl.writeMarker();
+  assert.ok(fs.existsSync(path.join(D, cl.MARKER)));
+  lines.length = 0;
+  const last = cl.checkLastRun();
+  assert.ok(last && last.version === '9.9.9');
+  assert.ok(/上次运行没有正常退出/.test(lines[0].t) && /打开页面 wikichat\/work/.test(lines[0].t) && /界面页面：wikichat/.test(lines[0].t));
+  // 旧位置（数据目录）的日志合并到程序目录的日志，旧文件删除，只剩一份
+  const logger = require('../electron/core/logger');
+  const keep = logger.file;
+  const old = path.join(D, 'data', 'ppt-agent.log');
+  fs.mkdirSync(path.dirname(old), { recursive: true });
+  fs.writeFileSync(old, '[2026-01-01 00:00:00.000] [INFO] [app] 旧日志行\n');
+  logger.file = path.join(D, 'ppt-agent.log');
+  fs.writeFileSync(logger.file, '[2026-12-10 00:00:00.000] [INFO] [app] 新日志行\n');
+  assert.ok(logger.adopt(old));
+  const all = fs.readFileSync(logger.file, 'utf8');
+  assert.ok(!fs.existsSync(old) && all.indexOf('旧日志行') < all.indexOf('新日志行') && all.includes('以上为旧位置的日志'));
+  logger.file = keep;
+});

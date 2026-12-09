@@ -127,7 +127,7 @@ class AgentService extends EventEmitter {
     super();
     this.dataDir = dataDir;
     fs.mkdirSync(dataDir, { recursive: true });
-    logger.init(dataDir);
+    if (!logger.file) logger.init(dataDir); // 程序运行时由 main 先把日志放到 exe 同级目录（v3.25）；单元测试时放数据目录
     this.log = logger.child('service');
     this.cacheDir = path.join(dataDir, 'cache');
     this.mediaDir = path.join(this.cacheDir, 'media');

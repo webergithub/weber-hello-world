@@ -1918,3 +1918,7 @@ tr.row-click { cursor: pointer; }
 .view-head .bk-cur { width: 190px; }
 .bk-naming { padding: 6px 14px; gap: 8px; border-bottom: 1px solid var(--line); background: var(--bg2); }
 .bk-naming .input { width: 260px; }
+
+/* v3.25 页面出错保护 */
+.err-box { margin: 40px auto; max-width: 560px; padding: 20px 24px; border: 1px solid var(--line); border-left: 3px solid var(--danger); border-radius: var(--radius-lg); background: var(--bg2); display: flex; flex-direction: column; gap: 10px; }
+.err-box h3 { margin: 0; }

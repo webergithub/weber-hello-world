@@ -16,8 +16,45 @@ let tray = null;
 let trayHinted = false;
 
 // 只允许运行一个实例：再次启动时恢复已有窗口（包括已最小化到系统托盘的窗口）
-if (!app.requestSingleInstanceLock()) app.quit();
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
 else app.on('second-instance', () => showWindow());
+
+// v3.25：唯一的运行日志放在程序（exe）同级目录，程序一启动就打开，崩溃 / 异常 / 上次没有正常退出都写成崩溃报告
+const crashlog = require('./core/crashlog');
+let uiView = ''; // 界面当前页面（崩溃报告用）
+if (gotLock) {
+  logger = require('./core/logger');
+  let fb = null; try { fb = app.isPackaged ? null : resolveDataDirEarly(); } catch { /* ignore */ }
+  const where = crashlog.logDirFor({ app, fallback: fb });
+  logger.init(where.dir);
+  logger.child('app').info(`运行日志：${logger.file}（${where.why}${where.tried.length ? `；不可写：${where.tried.join('、')}` : ''}）`);
+  crashlog.install({
+    app, logger, dir: where.dir, version: app.getVersion(), crashReporter: require('electron').crashReporter,
+    getContext: () => {
+      const c = { 界面页面: uiView };
+      if (!service) return { ...c, 阶段: '启动中（资料库尚未打开）' };
+      try {
+        c.数据目录 = service.dataDir;
+        const run = [...service.runningSet]; if (run.length) c.正在解析的任务 = run.map((id) => { const t = service.store.getTask(id); return t ? `#${id} ${t.name}（${t.done || 0}/${t.total || 0}）` : `#${id}`; }).join('，');
+        if (service.queue && service.queue.length) c.排队任务 = service.queue.join('，');
+        const wj = service.wiki && service.wiki.job; if (wj) c.LLMWiki炼丹 = `${wj.label || '进行中'} ${wj.done || 0}/${wj.total || 0}`;
+        const w = service.work && service.work.job; if (w) c.工作模式 = `#${w.runId} ${w.label || '进行中'}`;
+        const ng = service.notesGen && service.notesGen.job; if (ng) c.讲解词生成 = `${ng.done || 0}/${ng.total || 0}`;
+        if (service.summary && service.summary.state) { const ss = service.summary.state(); if (ss && ss.running) c.PPT_Agent总结 = `${ss.current ? ss.current.name || '' : ''}`; }
+        c.检索缓存 = service.search && service.search.cache ? '已加载' : '无';
+        try { c.全部进程内存MB = Math.round(service.totalMemMB ? service.totalMemMB() : 0); } catch { /* ignore */ }
+      } catch (e) { c.取状态出错 = e.message; }
+      return c;
+    },
+    notify: (msg) => send('appNotice', { msg, kind: 'error', label: '查看日志', link: { type: 'view', view: { type: 'logs' } }, cat: '系统' }),
+  });
+  // 界面进程意外退出（崩溃 / 内存耗尽 / 被结束）：记录后自动重新加载，不让窗口停在白屏
+  app.on('render-process-gone', (_e, wc, d) => {
+    if (d.reason === 'clean-exit' || !win || win.isDestroyed() || wc !== win.webContents) return;
+    setTimeout(() => { try { if (win && !win.isDestroyed()) win.reload(); } catch (e) { logger.child('app').error('重新加载界面失败', e); } }, 1000);
+  });
+}
 
 function showWindow() {
   const w = win || BrowserWindow.getAllWindows()[0]; // 启动时还在“选择数据目录”窗口
@@ -65,6 +102,9 @@ function hideToTray() {
 const bootstrapFile = () => path.join(app.getPath('userData'), 'bootstrap.json');
 function readBootstrap() { try { return JSON.parse(fs.readFileSync(bootstrapFile(), 'utf8')); } catch { return {}; } }
 function writeBootstrap(b) { fs.mkdirSync(path.dirname(bootstrapFile()), { recursive: true }); fs.writeFileSync(bootstrapFile(), JSON.stringify(b, null, 2)); }
+
+// 开发运行（未打包）时日志放在数据目录；只用于启动前确定日志位置
+function resolveDataDirEarly() { return process.env.PPTA_DATA_DIR || readBootstrap().dataDir || path.join(app.getPath('userData'), 'data'); }
 
 function resolveDataDir() {
   if (process.env.PPTA_DATA_DIR) return process.env.PPTA_DATA_DIR;
@@ -247,9 +287,9 @@ app.whenReady().then(async () => {
   }
   booting = false;
   noteDataDir(dataDir);
-  logger = require('./core/logger');
   const { AgentService } = require('./core/service');
   service = new AgentService(dataDir);
+  logger.adopt(path.join(dataDir, 'ppt-agent.log')); // 旧版本写在数据目录的日志合并进来，始终只有一份
   // PPT_Agent 大模型接入层（v3.11）：API Key 用系统加密保存（Windows DPAPI）；请求走 Electron 网络栈（使用系统代理）
   service.appVersion = app.getVersion();
   service.ai.llm.box = safeStorage;
@@ -639,7 +679,11 @@ app.whenReady().then(async () => {
       else fs.copyFileSync(logger.file, out);
       return { path: out, size: fs.statSync(out).size };
     },
-    clientLog: (level, msg) => logger.write(level === 'error' ? 'ERROR' : 'INFO', 'ui', msg),
+    clientLog: (level, msg) => {
+      if (level === 'trace') { crashlog.crumb('界面', msg); const m = /^打开页面 (\S+)/.exec(msg); if (m) uiView = m[1]; return true; }
+      if (level === 'error') crashlog.crumb('界面出错', String(msg).split('\n')[0]);
+      return logger.write(level === 'error' ? 'ERROR' : level === 'warn' ? 'WARN' : 'INFO', 'ui', msg);
+    },
     selectDir: async (title, single) => {
       const r = await dialog.showOpenDialog(win, { title: title || '选择要解析的 PPT / Word 目录', properties: single ? ['openDirectory', 'createDirectory'] : ['openDirectory', 'multiSelections'] });
       return r.canceled ? [] : r.filePaths;
@@ -672,10 +716,14 @@ app.whenReady().then(async () => {
   };
 
   const PERF = process.env.PPTA_PERF === '1' ? (global.__pptaPerf = []) : null;
+  // 崩溃报告中的“最近操作”：轮询类接口不记
+  const QUIET_IPC = new Set(['userActivity', 'clientLog', 'memInfo', 'wikiState', 'workState', 'summaryState', 'notesGenState', 'trashCount', 'snapInfo', 'logTail', 'getConfig', 'slideDetail', 'readMedia', 'thumb']);
+  const argBrief = (a) => { if (!a || !a.length) return ''; try { const t = JSON.stringify(a); return `(${t.length > 120 ? t.slice(0, 120) + '…' : t.slice(1, -1)})`; } catch { return ''; } };
   ipcMain.handle('api', async (_e, method, args) => {
     const fn = api[method];
     if (!fn) throw new Error('未知接口 ' + method);
     const t0 = Date.now();
+    if (!QUIET_IPC.has(method)) crashlog.crumb('接口', `${method}${argBrief(args)}`);
     try {
       const r = await fn(...(args || []));
       // 性能剖析（只在 PPTA_PERF=1 时）：记录每个接口的耗时与返回数据大小
@@ -683,6 +731,7 @@ app.whenReady().then(async () => {
       return r;
     } catch (e) {
       logger.child('ipc').error(`接口 ${method} 出错`, e);
+      crashlog.crumb('出错', `${method}：${e && e.message}`);
       throw e;
     } finally {
       // 记录慢接口，便于定位“卡顿”（大批量文件时）
@@ -707,7 +756,7 @@ app.on('will-quit', killChildren);
 process.on('exit', killChildren);
 app.on('window-all-closed', () => {
   if (booting) return; // 启动选择数据目录的窗口关闭后才创建主窗口
-  if (logger) logger.child('app').info('程序退出');
+  if (logger) logger.child('app').info('程序退出（关闭窗口）');
   killChildren();
   if (service) service.close();
   app.quit();

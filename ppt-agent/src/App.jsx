@@ -34,6 +34,7 @@ import { WatchAskDialog } from './components/WatchSettings';
 import { clearRelatedCache } from './components/RelatedRail';
 import { Tour, WelcomeDialog, HelpView } from './components/Guide';
 import PageHelp from './components/PageHelp';
+import ErrorBoundary from './components/ErrorBoundary';
 import { MENU_ITEMS, normalizeMenu } from './menuLayout';
 
 const NOTICE_KEY = 'ppta.notices';
@@ -97,6 +98,8 @@ export default function App() {
   );
   const [view, setViewState] = useState({ type: 'search' });
   const [subOpen, setSubOpen] = useState({});
+  // 崩溃报告用：记录打开的页面（不写日志，只进“最近操作”）
+  useEffect(() => { api.clientLog('trace', `打开页面 ${view.type}${view.tab ? `/${view.tab}` : ''}${view.mode ? `/${view.mode}` : ''}`).catch(() => {}); }, [view.type, view.tab, view.mode]);
   const [feedback, setFeedback] = useState(false);
   // 设置按钮：第一次点击打开设置，再次点击收起并还原打开前的界面
   const prevView = useRef(null);
@@ -599,6 +602,7 @@ const MainArea = React.memo(function MainArea({ view, curId, curName, setViewSta
   return (
     <main className="main">
           <div className="page-help-fab"><PageHelp page={view.type} /></div>
+          <ErrorBoundary name={view.type} resetKey={view.type} onLogs={() => fns.setView({ type: 'logs' })}>
           {view.type === 'task' && (view.sub ? <TaskView key={`sub-${view.sub}`} taskId={view.sub} back={view.back} onBack={() => setViewState(view.back)} /> : cur ? <TaskView taskId={cur.id} back={view.back} onBack={() => setViewState(view.back)} /> : <NoTask />)}
           {view.type === 'tmonitor' && (cur ? <TaskMonitor scoped tab={view.tab || 'live'} taskId={cur.id} setTab={(tab) => setViewState({ type: 'tmonitor', tab, back: view.back })} back={view.back} onBack={() => setViewState(view.back)} /> : <NoTask />)}
           {view.type === 'search' && <SearchView defaultAll taskId={cur ? cur.id : undefined} taskName={cur ? cur.name : ''} state={searchState} setState={setSearchState} />}
@@ -622,6 +626,7 @@ const MainArea = React.memo(function MainArea({ view, curId, curName, setViewSta
           {view.type === 'help' && <HelpView focus={view.focus} onTour={fns.startTour} onWelcome={() => setWelcome(true)} />}
           {view.type === 'logs' && <div className="view"><div className="view-head"><div className="vh-title">📜 运行日志 <span className="muted small">工具只保留一份日志文件，记录全部工作过程</span></div></div><div className="tab-body"><LogView /></div></div>}
           {view.type === 'file' && <FileView id={view.id} onBack={() => { fns.setView(view.back || { type: 'search' }); if (view.backDrill) fns.setDrill(view.backDrill); }} />}
+          </ErrorBoundary>
     </main>
   );
 });

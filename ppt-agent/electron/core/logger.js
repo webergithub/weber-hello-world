@@ -21,6 +21,20 @@ class Logger extends EventEmitter {
     this.trim();
   }
 
+  /** 旧版本放在其他位置（数据目录）的日志合并进当前日志（旧内容在前），然后删除旧文件——始终只有一份日志 */
+  adopt(oldFile) {
+    try {
+      if (!this.file || !oldFile || path.resolve(oldFile) === path.resolve(this.file) || !fs.existsSync(oldFile)) return false;
+      const old = fs.readFileSync(oldFile);
+      const cur = fs.existsSync(this.file) ? fs.readFileSync(this.file) : Buffer.alloc(0);
+      const note = Buffer.from(`[${stamp()}] [INFO] [logger] 以上为旧位置的日志（${oldFile}），已合并到 ${this.file}\n`);
+      fs.writeFileSync(this.file, Buffer.concat([old, old.length && old[old.length - 1] !== 0x0a ? Buffer.from('\n') : Buffer.alloc(0), note, cur]));
+      fs.unlinkSync(oldFile);
+      this.trim();
+      return true;
+    } catch (e) { this.write('WARN', 'logger', `合并旧日志失败：${oldFile}`, e); return false; }
+  }
+
   trim() {
     try {
       const st = fs.statSync(this.file);
