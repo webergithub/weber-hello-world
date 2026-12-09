@@ -16,7 +16,7 @@
 - 解析出的 Markdown 只保留文字，不插入图片。
 - 添加目录 / 整机目录后只扫描目录结构（`startTask(id, { scanOnly: true })`），不自动解析，由用户在“📂 目录”中选择文件夹或点“开始解析”；任务排队依次执行。侧栏按钮默认“＋ 添加整机目录”（已有整机任务时直接打开），下拉菜单保留“添加目录”。
 - 名称、修改时间、大小、作者一致的文件不重复解析，但要提示用户并允许选择重新解析；解析历史完整保留（删除任务不删历史）。
-- 只保留一份运行日志 `ppt-agent.log`。
+- 只保留一份运行日志 `ppt-agent.log`；v3.25 起放在程序同级目录（`electron/core/crashlog.js` 的 `logDirFor`：便携版 `PORTABLE_EXECUTABLE_DIR` → 安装目录 → userData，测试用 `PPTA_LOG_DIR`），崩溃报告也写在这份日志中（主进程 uncaughtException / unhandledRejection、render-process-gone / child-process-gone、unresponsive、启动标记 `ppt-agent.running.json` 判断上次未正常退出；内容含原因、堆栈、版本、系统、内存、运行时长、`context()` 当前页面 / 任务 / 作业、最近 40 条 `crumb`）。界面错误经 `clientLog` 写日志；`MainArea` 包在 `ErrorBoundary` 中，页面出错只替换该页面。新的后台作业要在 crashlog 的 `context` 中可见。
 - 功能按钮归一：添加目录、扫描本机所有文档只放在左侧；能在侧栏切换的子视图不在右侧重复放页签。
 - 所有列表都用 `src/components/DataTable.jsx`（唯一例外：目录树 `DirTree.jsx` 是树形表，自带排序 / 筛选 / 多选 / 分批渲染）（每列排序、显示/隐藏列、Excel 式筛选、关键字搜索、可多选），新列表不要手写 `<table>`；日期 / 数字列给出 `type`，标签类多值列给出 `filterList`；列表要铺满到窗口底部。
 - 界面上不要随意加说明性提示文字（页头副标题、tooltip 长句等），说明放到帮助指南（`Guide.jsx`）；新增功能同步更新帮助指南与新手指引。
@@ -115,6 +115,8 @@
 - 设置跳转（v3.22）：`SettingsView` 打开时按 `focus` 滚动到条目后，250 / 700 / 1500ms 再对齐（上方条目异步加载会改变高度），用户滚轮 / 点击 / 输入后不再对齐。模块色 `--m-*` 是 RGB 三元组，必须写 `rgb(var(--m-smart))`，不能直接当颜色用。
 - 启动不自动处理（v3.21）：`config.startup.autoProcess` 默认 false——启动时不解析、不补扫错过的定时扫描、PPT_Agent 轮询先暂停（`summary.heldAtStart`）、不自动补算页面关联 / 修复乱码；新增任何“启动后自动做”的后台工作都必须经 `service.autoProcess()` 判断，并在设置中给出手动入口。
 - 词条（v3.21）：`electron/core/glossary.js` 是可配置的中英领域词表——`configure(config.glossary)` 原地重建 `concepts / zhIndex / enIndex / zhTerms / enPhrases / CATEGORY_NAMES`（其他模块持有的引用保持有效，`onChange` 通知 textproc 加分词词），内置 id = 行号，自定义 id ≥ 10000，停用的仍在 `concepts` 中（`disabled`），已删除的用 `get(id)` 得到占位；按 id 取概念一律用 `glossary.get(id)` 或判空。修改只经 `service.glossary*`，`fileTerms` 记 `grev`，`afterLibraryChange` 遇到 `grev !== glossary.rev()` 只重算概念命中。
+- 工作模式分步生成（v3.25，用户要求）：`work_runs.mode`（'pipeline' 默认 | 'agent' 一次生成，新建时 `opts.mode === 'agent'` 才走旧流程）、`stage`（analyze → plan → write → content → build → done）、`checks`。流程方法在 `electron/core/workpipe.js`（混入 WorkAgent：`pipeAnalyze / pipeWrite / pipeBuild / pipeFollowUp / doc / docSave`，同一时间只运行一个 `runJob`），纯函数在 `electron/core/workplan.js`（plan.md / content.md 的生成与解析、`replacePageBlock`、`heuristicDecompose`、`contentToSpec`、`checkDeck`），写作技能在 `electron/core/workskills.js`（内置 SKILL.md，自定义在 `数据目录/work-skills/`）。plan.md / content.md 写在工作文件夹，修改前一律 `backupDoc` 到“历史版本/”，写入用临时文件 + rename；任务执行中拒绝保存。逐页撰写用 `runAgent` + 技能目录 + `researchTools` + 结束工具 `write_page`；大模型任务 `workDecompose / workFramework` 在 `PROMPTS / TASKS`（测试替身 `fakeRun`、`fakeWriteStep`）。“生成 PPT”只读 content.md。过程记录不截断（`FEED_CONTENT_MAX` 单条上限）；`runs()` 不限条数，界面分段显示。界面 `src/components/WorkPipeline.jsx`（步骤条、按阶段的操作、`DocPanel` 编辑 / 预览 / 历史版本 / 单页重写、`CheckPanel`、`PageProgress`、`SkillCard`）。
+- 加载时限（v3.25，用户要求）：页面框架不等数据立即渲染（≤ 0.5 秒）；数字类内容先用 `src/lastNums.js` 的 `recall(key)` 显示上次的值（`stale-num` 灰色），数据完整后 `remember(key, value)`（≤ 1 秒）；`PAGED` 接口第一批 500 行，调用时传 `{ onPage(partial, { loaded, total, done }) }` 边加载边显示，进度用 `useLoadProgress` + `LoadLine.jsx`（超过 5 秒显示分批进度与剩余时间）。新的重数据页面按此处理，并用大数据目录（1.5 万份文档）测一次点开后的首帧与数据时间。
 
 ## 结构
 
