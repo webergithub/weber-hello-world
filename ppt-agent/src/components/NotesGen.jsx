@@ -270,7 +270,7 @@ export function NotesSkillManager({ onClose }) {
                 {!cur.isNew && <button className="btn" onClick={() => api.notesSkillCopy(cur.name).then((g) => load(g.name)).catch(err)}>⧉ 复制</button>}
                 {cur.path && <button className="btn ghost" title="在资源管理器中显示" onClick={() => api.showItem(cur.path)}>📂</button>}
                 <div className="spacer" />
-                {!ro && !cur.isNew && <button className="btn ghost" onClick={() => confirm(`删除讲解技能「${cur.title}」？`) && api.notesSkillDelete(cur.name).then((s) => { setSt(s); setCur(null); setForm(null); load(); }).catch(err)}>🗑 删除</button>}
+                {!ro && !cur.isNew && <button className="btn ghost" onClick={() => confirm(`把讲解技能「${cur.title}」移到回收站？`) && api.notesSkillDelete(cur.name).then((s) => { setSt(s); setCur(null); setForm(null); load(); }).catch(err)}>🗑 删除</button>}
               </div>
             </div>
           )}

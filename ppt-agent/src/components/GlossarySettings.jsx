@@ -91,7 +91,7 @@ export default function GlossarySettings() {
           <button className="btn small" disabled={!picked.length} onClick={() => run(() => api.glossaryEnable(picked.map((r) => r.id), true), `已启用 ${picked.length} 个词条`)}>启用 开</button>
           <button className="btn small" disabled={!picked.length} onClick={() => run(() => api.glossaryEnable(picked.map((r) => r.id), false), `已停用 ${picked.length} 个词条`)}>启用 关</button>
           <button className="btn small" disabled={!picked.some((r) => r.builtin && (r.edited || !r.enabled))} onClick={() => run(() => api.glossaryRestore(picked.filter((r) => r.builtin).map((r) => r.id)), '已恢复所选内置词条')}>↺ 恢复内置</button>
-          <button className="btn small danger" disabled={!custom.length} onClick={() => { if (confirm(`删除 ${custom.length} 个自定义词条？（内置词条只能停用）`)) run(() => api.glossaryDelete(custom.map((r) => r.id)), `已删除 ${custom.length} 个自定义词条`); }}>🗑 删除</button>
+          <button className="btn small danger" disabled={!custom.length} onClick={() => { if (confirm(`删除 ${custom.length} 个自定义词条？（移到回收站，可还原；内置词条只能停用）`)) run(() => api.glossaryDelete(custom.map((r) => r.id)), `已删除 ${custom.length} 个自定义词条`); }}>🗑 删除</button>
         </>} />
       {form && <GlossaryForm init={form} categories={data.categories} onSubmit={save} onClose={() => setForm(null)} />}
     </div>

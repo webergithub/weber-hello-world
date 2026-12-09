@@ -1806,7 +1806,21 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
     const del = svc.wikiProjectDelete(pid);
     assert.ok(del.moved >= 2 && del.runs === 1);
     assert.strictEqual(svc.workRun(runId).project_id, 1);
+    // v3.24：项目与工作记录先进回收站，还原时移回
+    const tp = svc.trashList().find((x) => x.kind === 'wikiProject');
+    assert.ok(tp && tp.kindLabel === 'LLMWiki 项目');
+    assert.strictEqual((await svc.trashRestore([tp.id])).ok, 1);
+    assert.strictEqual(svc.workRun(runId).project_id, pid, '还原项目时内容移回');
+    const runDir = path.join(svc.dataDir, svc.workRun(runId).dir);
+    assert.ok(fs.existsSync(runDir));
     assert.strictEqual(svc.workDeleteRuns([runId]).deleted, 1);
+    assert.ok(!fs.existsSync(runDir) && !svc.workRun(runId), '工作文件夹移到回收站');
+    const tw = svc.trashList().find((x) => x.kind === 'workRun');
+    await svc.trashRestore([tw.id]);
+    assert.ok(fs.existsSync(runDir) && svc.workRun(runId).outputs.length === 2, '还原工作记录与文件夹');
+    assert.strictEqual(svc.workDeleteRuns([runId]).deleted, 1);
+    await svc.trashPurge(svc.trashList().filter((x) => x.kind === 'workRun').map((x) => x.id));
+    assert.ok(!fs.existsSync(runDir) && !svc.trashList().some((x) => x.kind === 'workRun'), '彻底删除');
     // 测试替身
     svc.pptAgentSetConfig({ allowNetwork: false });
     process.env.PPTA_FAKE_LLM = '1';
@@ -1919,4 +1933,97 @@ test('讲解词生成（v3.24）：初稿与关键词（skill 工具选择讲解
     svc.notesGenSetConfig({ defaultSkill: my.name });
     assert.strictEqual(svc.notesSkillDelete(my.name).defaultSkill, 'auto');
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
+});
+
+test('应用回收站（v3.24）：任务、搜索历史、问答会话、技能、记录、词条、标签、规则、日志、通知都先进回收站，可还原、彻底删除', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const D = path.join(tmp, 'trash-data');
+  fs.rmSync(D, { recursive: true, force: true });
+  const lib = path.join(tmp, 'trash-lib');
+  fs.rmSync(lib, { recursive: true, force: true });
+  fs.cpSync(P('机场运营'), lib, { recursive: true });
+  const svc = new AgentService(D);
+  const events = [];
+  svc.on('trash', (e) => events.push(e.count));
+  try {
+    const id = svc.addTask(lib);
+    const done = new Promise((res) => svc.on('task', (t) => { if (t.id === id && ['done', 'failed'].includes(t.status)) res(t); }));
+    svc.startTask(id); await done;
+    const parsed = (await svc.library()).filter((f) => f.status === 'parsed').length;
+    assert.ok(parsed > 0);
+    // 任务：移到回收站，文档仅从资料库移除；还原后任务与文档都回来；再删后彻底删除
+    const del = await svc.deleteTasks([id], true);
+    assert.deepStrictEqual(del.deleted, [id]);
+    assert.ok(!svc.tasks().some((t) => t.id === id));
+    assert.strictEqual((await svc.library()).filter((f) => f.status === 'parsed').length, 0);
+    let tt = svc.trashList().find((x) => x.kind === 'task');
+    assert.ok(tt && tt.title && /个文档从资料库移除/.test(tt.detail));
+    assert.strictEqual(svc.recycleList().length, parsed, '文档进文档回收站（仅移出资料库）');
+    assert.strictEqual((await svc.trashRestore([tt.id])).ok, 1);
+    assert.ok(svc.tasks().some((t) => t.id === id), '任务还原');
+    assert.strictEqual((await svc.library()).filter((f) => f.status === 'parsed').length, parsed, '文档随任务还原');
+    assert.strictEqual(svc.recycleList().length, 0);
+    // 搜索历史：记录与结果文件
+    await svc.searchQuery('机坪 安全');
+    const h = svc.store.db.prepare('SELECT id FROM search_history').all();
+    assert.ok(h.length >= 1);
+    const hf = path.join(svc.searchDir(), `${h[0].id}.json`);
+    assert.ok(fs.existsSync(hf));
+    svc.searchHistoryClear();
+    assert.ok(!fs.existsSync(hf) && !svc.store.db.prepare('SELECT 1 FROM search_history').get());
+    const ts = svc.trashList().find((x) => x.kind === 'searchHistory');
+    await svc.trashRestore([ts.id]);
+    assert.ok(fs.existsSync(hf) && svc.searchHistoryResult(h[0].id), '搜索历史与结果文件还原');
+    // 讲解技能：文件夹移到回收站；原位置被占用时不能还原
+    const cp = svc.notesSkillCopy('general-narration');
+    svc.notesSkillDelete(cp.name);
+    assert.ok(!svc.notesGenState().skills.some((x) => x.name === cp.name));
+    const tk = svc.trashList().find((x) => x.kind === 'notesSkill');
+    svc.notesSkillCopy('general-narration'); // 同名的又建了一个
+    const r1 = await svc.trashRestore([tk.id]);
+    assert.ok(r1.ok === 0 && /原位置已有/.test(r1.errors[0]), '冲突时不覆盖');
+    svc.notesSkillDelete(cp.name);
+    const later = svc.trashList().filter((x) => x.kind === 'notesSkill');
+    assert.strictEqual(later.length, 2);
+    await svc.trashRestore([tk.id]);
+    assert.ok(svc.notesGenState().skills.some((x) => x.name === cp.name), '讲解技能还原');
+    // 自定义词条
+    const g = svc.glossarySave({ cat: 'airport', zh: ['回收测试词'], en: ['trash term'] });
+    const mine = g.rows.find((x) => (x.zh || []).includes('回收测试词'));
+    svc.glossaryDelete([mine.id]);
+    const tg = svc.trashList().find((x) => x.kind === 'glossary');
+    await svc.trashRestore([tg.id]);
+    assert.ok(svc.glossaryList().rows.some((x) => x.id === mine.id), '词条还原');
+    // 标签
+    const tag = (await svc.tagCatalog()).find((t) => !t.blocked && t.files > 0).name;
+    await svc.tagBlock([tag]);
+    const tb = svc.trashList().find((x) => x.kind === 'tags');
+    assert.ok(tb && tb.detail.includes(tag));
+    await svc.trashRestore([tb.id]);
+    assert.ok((await svc.tagCatalog()).some((x) => x.name === tag && !x.blocked), '标签还原');
+    // 自定义转换规则（恢复默认 = 原规则进回收站）
+    svc.setConvertRules({ ...svc.getConvertRules(), description: '我的规则' });
+    svc.resetConvertRules();
+    const tr = svc.trashList().find((x) => x.kind === 'convertRules');
+    await svc.trashRestore([tr.id]);
+    assert.strictEqual(svc.getConvertRules().description, '我的规则');
+    // 运行日志
+    svc.log.info('回收站日志测试行');
+    svc.logClear();
+    const tl = svc.trashList().find((x) => x.kind === 'log');
+    assert.ok(tl && tl.files === 1);
+    await svc.trashRestore([tl.id]);
+    // 界面中的通知
+    const restored = new Promise((res) => svc.once('trashRestore', res));
+    svc.trashPut('notices', '2 条通知', { items: [{ id: 'a', at: 1, msg: 'x' }, { id: 'b', at: 2, msg: 'y' }] });
+    assert.throws(() => svc.trashPut('tasks', 'x', {}), /不支持/);
+    await svc.trashRestore([svc.trashList().find((x) => x.kind === 'notices').id]);
+    assert.strictEqual((await restored).data.items.length, 2);
+    // 彻底删除：清空
+    const all = svc.trashList().map((x) => x.id);
+    assert.ok(all.length >= 1);
+    assert.strictEqual((await svc.trashPurge(all)).ok, all.length);
+    assert.strictEqual(svc.trashList().length, 0);
+    assert.ok(events.length > 0, 'trash 事件');
+  } finally { svc.close(); }
 });

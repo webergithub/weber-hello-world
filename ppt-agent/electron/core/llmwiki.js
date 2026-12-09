@@ -874,6 +874,10 @@ class LlmWiki {
     if (n === 1) throw new Error('默认项目 default 不能删除');
     const r = this.db.prepare('SELECT name FROM wiki_projects WHERE id = ?').get(n);
     if (!r) return { projects: this.projects() };
+    const threads = this.db.prepare('SELECT DISTINCT thread_id t FROM wiki_queries WHERE project_id = ?').all(n).map((x) => x.t);
+    let runIds = [];
+    try { runIds = this.db.prepare('SELECT id FROM work_runs WHERE project_id = ?').all(n).map((x) => x.id); } catch { /* 工作记录表尚未创建 */ }
+    this.svc.trash.put({ kind: 'wikiProject', title: r.name, detail: `问答会话 ${threads.length} 个、工作记录 ${runIds.length} 条已移到 default（还原时移回）`, rows: [this.svc.trash.snap('wiki_projects', 'id = ?', [n])], data: { id: n, threads, runs: runIds } });
     const moved = this.db.prepare('UPDATE wiki_queries SET project_id = 1 WHERE project_id = ?').run(n).changes;
     let runs = 0;
     try { runs = this.db.prepare('UPDATE work_runs SET project_id = 1 WHERE project_id = ?').run(n).changes; } catch { /* 工作记录表尚未创建 */ }
@@ -950,7 +954,10 @@ class LlmWiki {
     this.init();
     for (const id of ids) {
       const t = this.thread(id);
-      if (t && t.slug) { fs.rmSync(path.join(this.dir, t.slug + '.md'), { force: true }); this.cache = null; }
+      if (!t) continue;
+      // v3.24：先移到应用回收站（会话的全部问答 + 归档生成的问答页），可还原
+      this.svc.trash.put({ kind: 'wikiThread', title: t.title || `会话 #${id}`, detail: `${(t.turns || []).length || ''} 轮问答${t.slug ? '，含归档的问答页' : ''}`, rows: [this.svc.trash.snap('wiki_queries', 'thread_id = ?', [id])], files: t.slug ? [path.join(this.dir, t.slug + '.md')] : [] });
+      if (t.slug) this.cache = null;
       this.db.prepare('DELETE FROM wiki_queries WHERE thread_id = ?').run(id);
     }
     await this.compileIndexOnly();
@@ -959,9 +966,12 @@ class LlmWiki {
   deleteQueries(ids = []) {
     this.init();
     for (const id of ids) {
-      const r = this.db.prepare('SELECT slug, thread_id FROM wiki_queries WHERE id = ?').get(id);
+      const r = this.db.prepare('SELECT slug, thread_id, question FROM wiki_queries WHERE id = ?').get(id);
+      if (!r) continue;
+      const last = !this.db.prepare('SELECT 1 FROM wiki_queries WHERE thread_id = ? AND id <> ? LIMIT 1').get(r.thread_id, id);
+      this.svc.trash.put({ kind: 'wikiQuery', title: r.question || `问答 #${id}`, rows: [this.svc.trash.snap('wiki_queries', 'id = ?', [id])], files: r.slug && last ? [path.join(this.dir, r.slug + '.md')] : [] });
       this.db.prepare('DELETE FROM wiki_queries WHERE id = ?').run(id);
-      if (r && r.slug && !this.db.prepare('SELECT 1 FROM wiki_queries WHERE thread_id = ? LIMIT 1').get(r.thread_id)) { fs.rmSync(path.join(this.dir, r.slug + '.md'), { force: true }); this.cache = null; }
+      if (r.slug && last) this.cache = null;
     }
     return this.compileIndexOnly();
   }

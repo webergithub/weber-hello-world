@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { fmtTime } from '../api';
+import { api, fmtTime } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
 
@@ -15,6 +15,8 @@ export default function NoticesView() {
   const unreadAtOpen = useRef(new Set(notices.filter((n) => !n.read).map((n) => n.id)));
   useEffect(() => { if (notices.some((n) => !n.read)) setNotices((list) => list.map((n) => (n.read ? n : { ...n, read: true }))); }, []);
   const go = (n) => { if (n.link) app.openLink(n.link); };
+  // v3.24：删除的通知先移到回收站（可还原）
+  const trash = (items) => { if (items.length) api.trashPut('notices', items.length === 1 ? `通知：${String(items[0].msg).slice(0, 60)}` : `${items.length} 条通知`, { items }).then(() => app.toast(`已移到回收站：${items.length} 条通知`, 'info', { cat: '回收站', label: '打开回收站', link: { type: 'view', view: { type: 'recycle' } } })).catch(() => {}); };
   const cols = [
     { key: 'at', label: '时间', type: 'date', sort: (n) => n.at, filterValue: (n) => n.at, className: 'small nowrap', render: (n) => fmtTime(n.at) },
     { key: 'cat', label: '类型', className: 'nowrap', render: (n) => <span className="tag">{n.cat || '其他'}</span> },
@@ -27,8 +29,8 @@ export default function NoticesView() {
       <div className="view-head">
         <div className="vh-title">🔔 通知管理 <span className="muted small">{notices.length} 条</span></div>
         <div className="spacer" />
-        <button className="btn" disabled={!sel.size} onClick={() => { setNotices((l) => l.filter((x) => !sel.has(x.id))); setSel(new Set()); }}>删除所选（{sel.size}）</button>
-        <button className="btn ghost" disabled={!notices.length} onClick={() => { if (confirm('清空全部通知？')) { setNotices([]); setSel(new Set()); } }}>清空通知</button>
+        <button className="btn" disabled={!sel.size} onClick={() => { trash(notices.filter((x) => sel.has(x.id))); setNotices((l) => l.filter((x) => !sel.has(x.id))); setSel(new Set()); }}>🗑 删除所选（{sel.size}）</button>
+        <button className="btn ghost" disabled={!notices.length} onClick={() => { trash(notices); setNotices([]); setSel(new Set()); }}>清空通知</button>
       </div>
       <div className="tab-body pad flex-col">
         <DataTable id="notices" columns={cols} rows={notices} rowKey={(n) => n.id} defaultSort={{ k: 'at', d: -1 }} empty="还没有通知"

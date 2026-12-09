@@ -144,6 +144,9 @@ class AgentService extends EventEmitter {
     this.notesGen = new (require('./notesgen').NotesGen)(this); // 讲解词生成：初稿 + 关键词（skill 工具选择讲解技能）→ LLMWiki → 按技能整合（v3.24）
     this.work = new (require('./workagent').WorkAgent)(this); // LLMWiki 工作模式（v3.22，DeepSeek Harness Agent 框架）
     this.utags.init();
+    this.trash = new (require('./trash').Trash)({ db: this.store.db, root: path.join(dataDir, 'recycle-bin'), log: this.log }); // 应用回收站（v3.24）
+    this.trash.onChange = () => this.emit('trash', { count: this.trash.count() });
+    this.registerTrashKinds();
     try { glossary.configure(this.config.glossary); } catch (e) { this.log.warn('词条设置读取失败，使用内置词表', e); }
     this.search = new SearchEngine(this.store, () => this.config, logger.child('search'), () => this.ai);
     this.queue = [];
@@ -511,12 +514,7 @@ class AgentService extends EventEmitter {
   deleteTask(id, removeFiles = false) {
     const fam = this.store.familyIds(id);
     if (fam.some((x) => this.runningSet.has(x))) throw new Error('任务正在运行，请先取消');
-    if (removeFiles) {
-      for (const f of this.store.taskFiles(id)) if (f.id && fam.includes(f.task_id)) this.store.deleteFile(f.id);
-      this.afterLibraryChange();
-    }
-    for (const x of fam) this.store.deleteTask(x);
-    this.log.info(`[任务#${id}] 已删除${removeFiles ? '（同时移除其解析的文件）' : ''}`);
+    return this.deleteTasks([id], removeFiles);
   }
 
   /**
@@ -541,21 +539,94 @@ class AgentService extends EventEmitter {
     return out;
   }
 
-  /** 批量删除任务（全部任务与历史中多选）：解析中 / 排队中的任务跳过；解析历史保留 */
-  deleteTasks(ids, removeFiles = true) {
+  /**
+   * 批量删除任务（全部任务与历史中多选）：解析中 / 排队中的任务跳过；解析历史保留。
+   * v3.24：任务移到应用回收站（可还原）；removeFiles 时其解析的文档“仅从资料库移除”进文档回收站（原文件不受影响），随任务一起还原 / 彻底删除。
+   */
+  async deleteTasks(ids, removeFiles = true) {
     const done = [], skipped = [];
+    let changed = false;
     for (const id of [...new Set(ids || [])]) {
       const t = this.store.getTask(id);
       if (!t) continue;
       const fam = this.store.familyIds(id);
       if (fam.some((x) => this.isTaskActive(x))) { skipped.push(id); continue; }
-      if (removeFiles) for (const f of this.store.taskFiles(id)) if (f.id && fam.includes(f.task_id)) this.store.deleteFile(f.id);
+      let fileIds = [];
+      if (removeFiles) {
+        fileIds = this.store.taskFiles(id).filter((f) => f.id && fam.includes(f.task_id) && f.status !== 'recycled').map((f) => f.id);
+        if (fileIds.length) { await this.recycleFiles(fileIds, { moveFile: false, reason: `删除任务「${t.name}」`, refresh: false }); changed = true; }
+      }
+      this.trash.put({ kind: 'task', title: t.name, detail: `${fam.length > 1 ? `含 ${fam.length - 1} 个子任务；` : ''}${fileIds.length ? `${fileIds.length} 个文档从资料库移除（原文件不受影响）` : ''}`, data: { fam, fileIds } });
       for (const x of fam) this.store.deleteTask(x); // 子任务随总任务一起删除
-      this.log.info(`[任务#${id}] 已删除${removeFiles ? '（同时移除其解析的文件）' : ''}`);
+      this.log.info(`[任务#${id}] 已移到回收站${fileIds.length ? `（其解析的 ${fileIds.length} 个文档从资料库移除）` : ''}`);
       done.push(id);
     }
-    if (removeFiles && done.length) this.afterLibraryChange();
+    if (changed) await this.afterLibraryChange();
     return { deleted: done, skipped };
+  }
+
+  /** 回收站中各类内容的还原 / 彻底删除处理（v3.24） */
+  registerTrashKinds() {
+    const T = this.trash;
+    const recRows = (fileIds) => (fileIds && fileIds.length ? this.store.db.prepare(`SELECT id FROM recycle WHERE file_id IN (${fileIds.map(() => '?').join(',')})`).all(...fileIds).map((r) => r.id) : []);
+    T.register('task', {
+      label: '解析任务',
+      restore: async (d) => {
+        for (const x of d.fam) this.store.db.prepare('UPDATE tasks SET deleted = 0 WHERE id = ?').run(x);
+        const rr = recRows(d.fileIds);
+        if (rr.length) await this.restoreRecycled(rr);
+        this.emitTask(d.fam[0]);
+        this.emit('library', {});
+      },
+      purge: async (d) => { const rr = recRows(d.fileIds); if (rr.length) await this.purgeRecycled(rr); },
+    });
+    T.register('searchHistory', { label: '搜索历史' });
+    T.register('deckSkill', { label: 'PPT Skill' });
+    T.register('genHistory', { label: '智能生成记录' });
+    T.register('notesSkill', { label: '讲解技能' });
+    T.register('wikiThread', { label: '问答会话', restore: () => this.wiki.compileIndexOnly() });
+    T.register('wikiQuery', { label: '问答记录', restore: () => this.wiki.compileIndexOnly() });
+    T.register('wikiProject', {
+      label: 'LLMWiki 项目',
+      restore: (d) => {
+        for (const t of d.threads || []) this.store.db.prepare('UPDATE wiki_queries SET project_id = ? WHERE thread_id = ? AND project_id = 1').run(d.id, t);
+        for (const r of d.runs || []) { try { this.store.db.prepare('UPDATE work_runs SET project_id = ? WHERE id = ? AND project_id = 1').run(d.id, r); } catch { /* ignore */ } }
+      },
+    });
+    T.register('workRun', { label: '工作记录' });
+    T.register('convertHistory', { label: '黑白底转换记录' });
+    T.register('glossary', {
+      label: '自定义词条',
+      check: (d) => { const g = this.glossaryCfg(); const have = new Set(g.custom.map((c) => Number(c.id))); if (d.custom.some((c) => have.has(Number(c.id)))) throw new Error('词条编号已被占用'); },
+      restore: (d) => { const g = this.glossaryCfg(); g.custom = [...g.custom, ...d.custom]; this.glossaryCommit(g, `从回收站还原 ${d.custom.length} 个自定义词条`); },
+    });
+    T.register('tags', { label: '标签', restore: (d) => this.utags.restore(d.names) });
+    T.register('convertRules', { label: '自定义转换规则', check: () => { if (fs.existsSync(this.rulesFile())) throw new Error('当前已有自定义转换规则，请先恢复默认（会移到回收站）再还原'); } });
+    T.register('log', {
+      label: '运行日志',
+      restore: (d, e) => {
+        const f = e.files[0];
+        const old = f && fs.existsSync(f.orig) ? fs.readFileSync(f.orig, 'utf8') : '';
+        if (f && fs.existsSync(f.orig)) fs.rmSync(f.orig);
+        if (logger.file) { const cur = fs.existsSync(logger.file) ? fs.readFileSync(logger.file, 'utf8') : ''; fs.writeFileSync(logger.file, old + cur); }
+      },
+    });
+    T.register('notices', { label: '通知', restore: (d) => this.emit('trashRestore', { kind: 'notices', data: d }) });
+  }
+  trashList() { return this.trash.list(); }
+  trashRestore(ids) { return this.trash.restore(ids); }
+  trashPurge(ids) { return this.trash.purge(ids); }
+  /** 界面中的内容（如保存在界面的通知）删除时也先进回收站 */
+  trashPut(kind, title, data) { if (!['notices'].includes(kind)) throw new Error('不支持的内容'); return this.trash.put({ kind, title, data }); }
+  /** 清空运行日志：当前日志移到回收站（还原时并回日志开头） */
+  logClear() {
+    if (logger.file && fs.existsSync(logger.file) && fs.statSync(logger.file).size) {
+      const tmp = path.join(this.dataDir, `ppt-agent-清空前-${Date.now()}.log`);
+      fs.copyFileSync(logger.file, tmp);
+      this.trash.put({ kind: 'log', title: `运行日志（${new Date().toLocaleString()} 清空前）`, detail: `${Math.round(fs.statSync(tmp).size / 1024)} KB`, files: [tmp] });
+    }
+    logger.clear();
+    return true;
   }
 
   /**
@@ -1559,10 +1630,13 @@ class AgentService extends EventEmitter {
     try { const r = JSON.parse(fs.readFileSync(path.join(this.searchDir(), `${id}.json`), 'utf8')); r.historyId = id; r.historyAt = h.at; return r; } catch { throw new Error('该次搜索的结果已不存在，请重新搜索'); }
   }
   searchHistoryDelete(ids) {
-    for (const id of ids || []) {
-      this.store.db.prepare('DELETE FROM search_history WHERE id = ?').run(id);
-      try { fs.unlinkSync(path.join(this.searchDir(), `${id}.json`)); } catch { /* ignore */ }
-    }
+    ids = (ids || []).map(Number).filter(Boolean);
+    if (!ids.length) return true;
+    const ph = ids.map(() => '?').join(',');
+    const rows = this.store.db.prepare(`SELECT id, q AS query FROM search_history WHERE id IN (${ph})`).all(...ids);
+    if (!rows.length) return true;
+    this.trash.put({ kind: 'searchHistory', title: rows.length === 1 ? rows[0].query : `${rows.length} 条搜索历史`, detail: rows.slice(0, 20).map((r) => r.query).join('、'), rows: [this.trash.snap('search_history', `id IN (${ph})`, ids)], files: rows.map((r) => path.join(this.searchDir(), `${r.id}.json`)) });
+    this.store.db.prepare(`DELETE FROM search_history WHERE id IN (${ph})`).run(...ids);
     return true;
   }
   searchHistoryClear() { return this.searchHistoryDelete(this.store.db.prepare('SELECT id FROM search_history').all().map((x) => x.id)); }
@@ -1686,7 +1760,7 @@ class AgentService extends EventEmitter {
     this.utags.saveDef(name, patch, `修改标签 ${name}`);
     return { title: `修改标签 ${name}` };
   }
-  tagBlock(names) { return this.utags.block(names); }
+  async tagBlock(names) { const r = await this.utags.block(names); const list = [...new Set(names || [])]; if (list.length) this.trash.put({ kind: 'tags', title: list.length === 1 ? `标签「${list[0]}」` : `${list.length} 个标签`, detail: list.slice(0, 30).join('、'), data: { names: list } }); return r; }
   tagRestore(names) { return this.utags.restore(names); }
   tagOps() { return this.utags.ops(); }
   tagUndo(id) { return this.utags.undo(id); }
@@ -1843,7 +1917,16 @@ class AgentService extends EventEmitter {
     if (!h) throw new Error('转换记录不存在');
     const r = JSON.parse(h.result || '{}'); r.historyId = id; r.historyAt = h.at; return r;
   }
-  convertHistoryDelete(ids) { for (const id of ids || []) this.store.db.prepare('DELETE FROM convert_history WHERE id = ?').run(id); return true; }
+  convertHistoryDelete(ids) {
+    ids = (ids || []).map(Number).filter(Boolean);
+    if (!ids.length) return true;
+    const ph = ids.map(() => '?').join(',');
+    const snap = this.trash.snap('convert_history', `id IN (${ph})`, ids);
+    if (!snap.rows.length) return true;
+    this.trash.put({ kind: 'convertHistory', title: `${snap.rows.length} 条转换记录`, rows: [snap] });
+    this.store.db.prepare(`DELETE FROM convert_history WHERE id IN (${ph})`).run(...ids);
+    return true;
+  }
 
   /** 把本工具生成的文件（转换结果等）解析进资料库，归入同名的固定任务 */
   async importOutput(file, taskName) {
@@ -1944,7 +2027,7 @@ class AgentService extends EventEmitter {
    * 把文档移到回收站。moveFile = true：原文件移动到回收站目录；false：只从资料库移除，原文件不动。
    * 被回收的若是“主文件”，其重复副本会自动提升为主文件（解析结果保留）。
    */
-  async recycleFiles(fileIds, { moveFile = true, reason = '' } = {}) {
+  async recycleFiles(fileIds, { moveFile = true, reason = '', refresh = true } = {}) {
     const log = logger.child('recycle');
     let ok = 0; const errors = [];
     for (const id of [...new Set(fileIds)]) {
@@ -1976,7 +2059,7 @@ class AgentService extends EventEmitter {
         log.info(`移到回收站：${f.path}${moved ? ` → ${binPath}` : '（仅从资料库移除，原文件保留）'}`);
       } catch (e) { errors.push(`${f.name}：${e.message}`); log.error(`移到回收站失败 ${f.path}`, e); }
     }
-    if (ok) await this.afterLibraryChange(log);
+    if (ok && refresh) await this.afterLibraryChange(log);
     return { ok, errors };
   }
 
@@ -2203,7 +2286,7 @@ class AgentService extends EventEmitter {
     logger.child('convert').info('转换规则脚本已更新，下次转换生效');
     return n;
   }
-  resetConvertRules() { fs.rmSync(this.rulesFile(), { force: true }); this.log.info('转换规则已恢复默认'); return this.getConvertRules(); }
+  resetConvertRules() { if (fs.existsSync(this.rulesFile())) this.trash.put({ kind: 'convertRules', title: `自定义转换规则（${new Date().toLocaleString()}）`, files: [this.rulesFile()] }); this.log.info('转换规则已恢复默认（原规则移到回收站）'); return this.getConvertRules(); }
   async convertRulesFromText(request) {
     const out = await this.ai.require('convertRules', { current: this.getConvertRules(), request }); // v3.16：复用 PPT_Agent
     const r = require('./ai').parseJson(out.text);
@@ -2664,6 +2747,8 @@ class AgentService extends EventEmitter {
     const set = new Set(ids.map(Number));
     const g = this.glossaryCfg();
     const before = g.custom.length;
+    const gone = g.custom.filter((c) => set.has(Number(c.id)));
+    if (gone.length) this.trash.put({ kind: 'glossary', title: gone.length === 1 ? `词条「${[].concat(gone[0].zh || [])[0] || [].concat(gone[0].en || [])[0] || gone[0].id}」` : `${gone.length} 个自定义词条`, detail: gone.slice(0, 20).map((c) => [].concat(c.zh || [])[0] || [].concat(c.en || [])[0]).join('、'), data: { custom: gone } });
     g.custom = g.custom.filter((c) => !set.has(Number(c.id)));
     const dis = new Set(g.disabled);
     let builtin = 0;

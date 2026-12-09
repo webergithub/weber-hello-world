@@ -95,9 +95,11 @@ class WorkAgent {
       if (this.job && this.job.runId === id) throw new Error('正在运行的工作不能删除，请先中止');
       const r = this.row(id);
       if (!r) continue;
+      const dir = r.dir ? path.join(this.svc.dataDir, r.dir) : null;
+      this.svc.trash.put({ kind: 'workRun', title: r.title || `工作 #${id}`, detail: dir ? `工作文件夹（上传的文件、生成的 PPT）一并移到回收站` : '', rows: [this.svc.trash.snap('work_runs', 'id = ?', [id])], files: dir && path.resolve(dir) !== path.resolve(this.svc.dataDir) ? [dir] : [] });
       this.db.prepare('DELETE FROM work_runs WHERE id = ?').run(id);
       n++;
-      this.svc.log.info(`[工作] 删除工作记录 #${id}「${r.title}」（生成的文件保留在 ${r.dir || '数据目录'}）`);
+      this.svc.log.info(`[工作] 工作记录 #${id}「${r.title}」已移到回收站`);
     }
     return { deleted: n };
   }

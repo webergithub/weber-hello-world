@@ -98,7 +98,9 @@ class DeckAgent {
   copySkill(id) { const s = this.skill(id); return this.saveSkill({ name: `${s.name.replace(/（内置）$/, '')} 副本`, description: s.description, body: s.body }); }
   deleteSkill(id) {
     if (BUILTIN.some((b) => b.id === id)) throw new Error('内置 Skill 不能删除');
-    fs.rmSync(path.join(this.dir, id), { recursive: true, force: true });
+    const s = this.skills().find((x) => x.id === id);
+    if (!s) throw new Error('Skill 不存在');
+    this.svc.trash.put({ kind: 'deckSkill', title: s.name, detail: s.description || '', files: [path.join(this.dir, id)] });
     if (this.cfg().skill === id) this.svc.setConfig({ deck: { ...this.cfg(), skill: BUILTIN[0].id } });
     return this.skills();
   }
@@ -262,7 +264,16 @@ class DeckAgent {
       .map((r) => ({ ...r, outputs: J(r.outputs, {}), exists: !!(r.out_path && fs.existsSync(r.out_path)) }));
   }
   historyGet(id) { const r = this.hdb().prepare('SELECT * FROM gen_history WHERE id = ?').get(id); return r ? { ...r, data: J(r.data, {}), outputs: J(r.outputs, {}) } : null; }
-  historyDelete(ids = []) { const db = this.hdb(); for (const id of ids) db.prepare('DELETE FROM gen_history WHERE id = ?').run(id); return { deleted: ids.length }; }
+  historyDelete(ids = []) {
+    const db = this.hdb();
+    ids = ids.map(Number).filter(Boolean);
+    if (!ids.length) return { deleted: 0 };
+    const ph = ids.map(() => '?').join(',');
+    const snap = this.svc.trash.snap('gen_history', `id IN (${ph})`, ids);
+    if (snap.rows.length) this.svc.trash.put({ kind: 'genHistory', title: snap.rows.length === 1 ? snap.rows[0].desc || snap.rows[0].title || '生成记录' : `${snap.rows.length} 条生成记录`, detail: '生成的 PPT 文件不在其中（不会删除）', rows: [snap] });
+    db.prepare(`DELETE FROM gen_history WHERE id IN (${ph})`).run(...ids);
+    return { deleted: snap.rows.length };
+  }
 
   /** 生成说明：在生成的 PPT 旁写一份 Markdown（需求、Skill、大纲、每页来源） */
   writeReport(pptPath, info = {}) {

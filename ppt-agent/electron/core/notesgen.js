@@ -135,7 +135,11 @@ class NotesGen {
   }
   skillCopy(name, category) { const s = this.skills.copy(name, category); this.svc.log.info(`[讲解词] 复制技能 ${name} → ${s.category}/${s.name}`); return this.skillGet(s.name); }
   skillDelete(name) {
-    this.skills.remove(name);
+    const s = this.skills.load(name);
+    if (!s) throw new Error('技能不存在');
+    if (s.builtin) throw new Error('内置技能不能删除');
+    this.svc.trash.put({ kind: 'notesSkill', title: `${view(s).title}（${s.name}）`, detail: `分类：${s.category}`, files: [s.dir] });
+    this.skills.removeDir(s.dir); // 只清理空的分类文件夹（技能文件夹已移到回收站）
     const c = this.cfg();
     if (c.defaultSkill === name) this.svc.setConfig({ notesGen: { ...c, defaultSkill: 'auto' } });
     this.svc.log.info(`[讲解词] 删除技能 ${name}`);

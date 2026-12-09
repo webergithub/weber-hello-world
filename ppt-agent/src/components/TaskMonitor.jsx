@@ -54,7 +54,7 @@ function QueuePanel({ initial, onLive }) {
   const delPicked = async () => {
     if (!picked.length) return;
     const names = picked.slice(0, 8).map((t) => `#${t.id} ${t.name}`).join('\n') + (picked.length > 8 ? `\n… 共 ${picked.length} 个` : '');
-    if (!confirm(`删除以下 ${picked.length} 个任务？\n\n${names}\n\n这些任务解析的文件会从资料库移除（原文件不受影响），解析历史记录会保留。`)) return;
+    if (!confirm(`删除以下 ${picked.length} 个任务？\n\n${names}\n\n任务移到回收站（可还原）；其解析的文档从资料库移除（原文件不受影响），解析历史记录会保留。`)) return;
     try {
       const r = await api.deleteTasks(picked.map((t) => t.id), true);
       setChecked(new Set());

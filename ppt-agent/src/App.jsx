@@ -177,6 +177,7 @@ export default function App() {
 
   // 通知：每条提示都记入“维护 → 通知管理”（本机保存最近 500 条）；action.link 为可序列化的跳转目标，点击通知可再次跳转
   const [notices, setNotices] = useState(() => { try { return JSON.parse(localStorage.getItem(NOTICE_KEY) || '[]'); } catch { return []; } });
+  useEffect(() => on('trashRestore', (e) => { if (e && e.kind === 'notices' && e.data && Array.isArray(e.data.items)) setNotices((n) => { const have = new Set(n.map((x) => x.id)); return [...e.data.items.filter((x) => !have.has(x.id)), ...n].sort((a, b) => b.at - a.at).slice(0, 500); }); }), []);
   useEffect(() => { try { localStorage.setItem(NOTICE_KEY, JSON.stringify(notices.slice(0, 500))); } catch { /* ignore */ } }, [notices]);
   const linkRef = useRef(null);
   const toast = useCallback((msg, kind = 'info', action) => {

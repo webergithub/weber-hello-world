@@ -286,7 +286,7 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
   const archive = async (id, on) => {
     try { const t = await api.wikiArchive(id, on); app.toast(on ? '已归档到 Wiki（问答页）' : '已取消归档', 'info', { cat: 'LLMWiki' }); if (tid === id) setThread(t); loadThreads(); } catch (e) { app.toast(e.message, 'error'); }
   };
-  const remove = async (id) => { if (!confirm('删除这个会话？已归档的会同时删除对应的 Wiki 问答页。')) return; await api.wikiDeleteThreads([id]); if (tid === id) { setTid(null); setThread(null); } loadThreads(); onChanged(); };
+  const remove = async (id) => { if (!confirm('把这个会话移到回收站？已归档的 Wiki 问答页一并移入，可在回收站还原。')) return; await api.wikiDeleteThreads([id]); if (tid === id) { setTid(null); setThread(null); } loadThreads(); onChanged(); };
   const [moving, setMoving] = useState(null);
   const move = async (id, pid) => { setMoving(null); try { await api.wikiMoveToProject({ threads: [id], projectId: pid }); app.toast(`已移到项目“${(projects.find((p) => p.id === pid) || {}).name || ''}”`, 'info', { cat: 'LLMWiki' }); if (tid === id) { setTid(null); setThread(null); } loadThreads(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
   const copy = (text) => { try { navigator.clipboard.writeText(text); app.toast('已复制', 'info', { cat: 'LLMWiki' }); } catch { /* ignore */ } };

@@ -165,7 +165,7 @@ export default function ConvertView() {
       {showHist && (
         <div className="tab-body pad flex-col">
           <DataTable id="convertHistory" columns={histCols} rows={hist} rowKey={(h) => h.id} defaultSort={{ k: 'at', d: -1 }} empty="还没有转换记录" selectable selected={histSel} onSelect={setHistSel}
-            actions={<button className="btn small" disabled={!histSel.size} onClick={async () => { if (!confirm(`删除 ${histSel.size} 条转换记录？（只删除记录，不删除转换生成的文件）`)) return; await api.convertHistoryDelete([...histSel]); setHistSel(new Set()); loadHist(); }}>删除记录</button>} />
+            actions={<button className="btn small" disabled={!histSel.size} onClick={async () => { if (!confirm(`删除 ${histSel.size} 条转换记录？（移到回收站，可还原；转换生成的文件不受影响）`)) return; await api.convertHistoryDelete([...histSel]); setHistSel(new Set()); loadHist(); }}>删除记录</button>} />
         </div>
       )}
       {!showHist && mode === 'files' && <FileConvert onDone={loadHist} />}
@@ -461,7 +461,7 @@ function RulesDialog({ onClose }) {
           </details>
         </div>
         <div className="detail-head">
-          <button className="btn ghost" onClick={async () => { if (!confirm('恢复默认规则？自定义规则会被清除。')) return; const d = await api.resetConvertRules(); upd(d); app.toast('已恢复默认规则'); }}>恢复默认</button>
+          <button className="btn ghost" onClick={async () => { if (!confirm('恢复默认规则？当前的自定义规则移到回收站（可还原）。')) return; const d = await api.resetConvertRules(); upd(d); app.toast('已恢复默认规则'); }}>恢复默认</button>
           <div className="spacer" />
           <button className="btn" onClick={() => onClose(null)}>取消</button>
           <button className="btn primary" onClick={async () => { try { const saved = await api.setConvertRules(withDrafts(r)); app.toast('转换规则已保存，将应用到下一次转换'); onClose(saved); } catch (e) { app.toast(e.message, 'error'); } }}>保存规则</button>

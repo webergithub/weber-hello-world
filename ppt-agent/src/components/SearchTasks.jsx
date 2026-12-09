@@ -57,7 +57,7 @@ export default function SearchTasks({ onView, onRerun, onClose, currentId }) {
         <DataTable id="searchHistory" columns={cols} rows={rows} rowKey={(h) => h.id} rowClass={(h) => (h.id === currentId ? 'row-cur' : '')} defaultSort={{ k: 'at', d: -1 }} empty="还没有搜索历史"
           selectable selected={sel} onSelect={setSel}
           actions={<><button className="btn small" disabled={!sel.size} onClick={async () => { await api.searchHistoryDelete([...sel]); setSel(new Set()); load(); }}>删除所选</button>
-            <button className="btn small ghost" disabled={!rows.length} onClick={async () => { if (!confirm('清空全部搜索历史？')) return; await api.searchHistoryClear(); setSel(new Set()); load(); app.toast('已清空搜索历史'); }}>清空历史</button></>} />
+            <button className="btn small ghost" disabled={!rows.length} onClick={async () => { if (!confirm('清空全部搜索历史？（移到回收站，可还原）')) return; await api.searchHistoryClear(); setSel(new Set()); load(); app.toast('搜索历史已移到回收站', 'info', { label: '打开回收站', link: { type: 'view', view: { type: 'recycle' } } }); }}>清空历史</button></>} />
       </div>
     </div>
   );

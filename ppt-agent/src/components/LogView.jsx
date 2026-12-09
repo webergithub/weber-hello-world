@@ -47,7 +47,7 @@ export default function LogView({ taskId }) {
         <button className="btn" onClick={reloadLogs}>刷新</button>
         <button className="btn" disabled={!lines.length} title="导出当前显示的日志（含筛选条件）；未筛选时导出完整日志文件" onClick={exportLog}>⇩ 导出日志</button>
         <button className="btn" onClick={async () => api.showItem(await api.logPath())}>打开日志文件位置</button>
-        <button className="btn ghost" onClick={async () => { if (confirm('确定清空运行日志？')) { await api.logClear(); reloadLogs(); } }}>清空</button>
+        <button className="btn ghost" onClick={async () => { if (confirm('清空运行日志？（当前日志移到回收站，可还原）')) { await api.logClear(); reloadLogs(); } }}>清空</button>
       </div>
       <div className="log-box" ref={box}>
         {lines.map((l, i) => <div key={i} className={`log-line ${cls(l)}`}>{l}</div>)}

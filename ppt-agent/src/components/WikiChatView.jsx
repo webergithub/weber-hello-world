@@ -62,7 +62,7 @@ function ProjectRail({ projects, pid, setPid, reload, collapsed, setCollapsed, m
     try { const r = await api.wikiProjectSave({ id: edit.id, name: edit.name }); setEdit(null); await reload(); if (!edit.id) setPid(r.id); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki' }); }
   };
   const remove = async (p) => {
-    if (!confirm(`删除项目“${p.name}”？其中的 ${p.threads} 个问答会话与 ${p.runs} 条工作记录会移到 default 项目，不会删除。`)) return;
+    if (!confirm(`删除项目“${p.name}”？其中的 ${p.threads} 个问答会话与 ${p.runs} 条工作记录会移到 default 项目；项目移到回收站，还原时一并移回。`)) return;
     try { await api.wikiProjectDelete(p.id); if (pid === p.id) setPid(1); reload(); app.toast(`已删除项目“${p.name}”`, 'info', { cat: 'LLMWiki' }); } catch (e) { app.toast(e.message, 'error'); }
   };
   if (collapsed) {
@@ -139,7 +139,7 @@ function WorkPanel({ projectId, projects, onChanged }) {
   }, []);
   const job = st && st.job;
   const busy = !!job;
-  const remove = async (id) => { if (!confirm('删除这条工作记录？生成的 PPT 文件保留在数据目录中。')) return; try { await api.workDeleteRuns([id]); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
+  const remove = async (id) => { if (!confirm('把这条工作记录移到回收站？工作文件夹（上传的文件、生成的 PPT）一并移入，可在回收站还原。')) return; try { await api.workDeleteRuns([id]); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
   const move = async (id, p) => { setMoving(null); try { await api.wikiMoveToProject({ runs: [id], projectId: p }); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
   const start = async (o) => {
     try { const r = await api.workStart({ ...o, projectId }); setRunId(r.runId); MEMO.prompt = ''; await loadRun(r.runId); loadRuns(); return true; } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); return false; }

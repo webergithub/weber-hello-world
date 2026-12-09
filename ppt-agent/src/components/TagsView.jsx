@@ -124,7 +124,7 @@ export default function TagsView() {
               <span className="color-menu"><button className="btn small" disabled={!picked.length || picked.some((t) => t.state !== 'normal')} onClick={() => setColorFor(colorFor ? null : picked.map((t) => t.name))}>🎨 颜色</button>
                 {colorFor && <span className="color-pop"><ColorPick value="" onChange={(col) => { const list = colorFor; setColorFor(null); run(Promise.all(list.map((n) => api.tagSaveDef(n, { color: col }))).then(() => ({ title: `设置 ${list.length} 个标签的颜色` })), true); }} /></span>}
               </span>
-              <button className="btn small" disabled={!picked.length || picked.some((t) => t.state !== 'normal')} onClick={() => confirm(`删除所选的 ${picked.length} 个标签？\n\n所有文档都不再显示这些标签，以后重新识别出的同名标签也不显示；可在“操作记录”中撤销，或在“已删除 / 已合并”中恢复。`) && run(api.tagBlock(picked.map((t) => t.name)))}>🗑 删除</button>
+              <button className="btn small" disabled={!picked.length || picked.some((t) => t.state !== 'normal')} onClick={() => confirm(`删除所选的 ${picked.length} 个标签？\n\n所有文档都不再显示这些标签，以后重新识别出的同名标签也不显示；同时记入回收站；可在回收站还原、在“操作记录”中撤销，或在“已删除 / 已合并”中恢复。`) && run(api.tagBlock(picked.map((t) => t.name)))}>🗑 删除</button>
               <button className="btn small" disabled={!picked.length || picked.some((t) => t.state === 'normal')} onClick={() => run(api.tagRestore(picked.map((t) => t.name)))}>↺ 恢复</button>
             </>} />
         </>}

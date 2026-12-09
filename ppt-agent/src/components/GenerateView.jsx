@@ -321,7 +321,7 @@ function SkillManager({ onClose }) {
                 {!cur.isNew && <button className="btn" onClick={() => api.deckCopySkill(cur.id).then((s) => load(s.id)).catch(err)}>⧉ 复制</button>}
                 {cur.path && <button className="btn ghost" title="在资源管理器中显示" onClick={() => api.showItem(cur.path)}>📂</button>}
                 <div className="spacer" />
-                {!cur.builtin && !cur.isNew && <button className="btn ghost" onClick={() => confirm(`删除 Skill「${cur.name}」？`) && api.deckDeleteSkill(cur.id).then(() => load()).catch(err)}>🗑 删除</button>}
+                {!cur.builtin && !cur.isNew && <button className="btn ghost" onClick={() => confirm(`把 Skill「${cur.name}」移到回收站？`) && api.deckDeleteSkill(cur.id).then(() => load()).catch(err)}>🗑 删除</button>}
               </div>
             </div>
           )}
@@ -359,7 +359,7 @@ function GenHistory({ onClose, onOpen }) {
     <div className="gen-hist">
       <div className="wf-head"><b>🕘 生成历史</b><span className="muted small">{rows ? `${rows.length} 条` : ''}</span><div className="spacer" /><button className="btn small ghost" onClick={onClose}>✕ 关闭</button></div>
       <DataTable id="genHistory" columns={cols} rows={rows || []} rowKey={(r) => r.id} empty={rows ? '还没有生成记录' : '加载中…'} selectable selected={sel} onSelect={setSel}
-        actions={<button className="btn small" disabled={!sel.size} onClick={() => confirm(`删除所选的 ${sel.size} 条生成记录？（生成的 PPT 文件不会删除）`) && api.genHistoryDelete([...sel]).then(() => { setSel(new Set()); load(); })}>🗑 删除所选</button>} />
+        actions={<button className="btn small" disabled={!sel.size} onClick={() => confirm(`删除所选的 ${sel.size} 条生成记录移到回收站？（生成的 PPT 文件不受影响）`) && api.genHistoryDelete([...sel]).then(() => { setSel(new Set()); load(); })}>🗑 删除所选</button>} />
     </div>
   );
 }
