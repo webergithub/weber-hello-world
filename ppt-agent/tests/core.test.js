@@ -220,11 +220,11 @@ test('单机版：不创建大模型 / 语义向量客户端；搜索推荐词�
   const done = new Promise((res) => svc.on('task', (t) => { if (t.id === id && ['done', 'failed'].includes(t.status)) res(t); }));
   svc.startTask(id);
   await done;
-  const sg = svc.searchSuggestions({ limit: 10 });
+  const sg = await svc.searchSuggestions({ limit: 10 });
   assert.ok(sg.length >= 3, '应根据文档标签生成推荐词');
   assert.ok(sg.every((x) => !/^(白底|黑底|黑白混合|含视频|含表格|含图表|中文|英文|中英双语)$|页/.test(x.tag)), '不含底色 / 页数 / 语言等属性标签: ' + sg.map((x) => x.tag).join(','));
   for (let i = 1; i < sg.length; i++) assert.ok(sg[i - 1].files >= sg[i].files, '按覆盖文档数排序');
-  assert.deepStrictEqual(svc.searchSuggestions({ taskIds: [999] }), []);
+  assert.deepStrictEqual(await svc.searchSuggestions({ taskIds: [999] }), []);
   svc.store.close();
 });
 
@@ -373,8 +373,9 @@ test('任务中断后从断点继续；回收站移入 / 还原 / 彻底删除�
   assert.strictEqual(rules.toDark.text, 'FFFFFF');
   svc.resetConvertRules();
   // 总览分析
-  const a = svc.analytics();
+  const a = await svc.analytics();
   assert.ok(a.files.length >= 8 && a.files.every((x) => 'lastOpen' in x));
+  assert.ok(Array.isArray(a.viewDays) && Array.isArray(a.historyDays), 'v3.23：按天汇总的查看 / 解析记录');
   svc.close();
 });
 
@@ -1255,7 +1256,7 @@ test('LLMWiki 炼丹：增量吸收资料生成资料 / 概念 / 分类页与总
     assert.deepStrictEqual([...new Set(feed.map((x) => x.kind))].filter((k) => ['start', 'read', 'extract', 'write', 'compile', 'done'].includes(k)), ['start', 'read', 'extract', 'write', 'compile', 'done'], '炼丹过程按步骤记录');
     assert.ok(!fs.readFileSync(path.join(w.dir, 'log.md'), 'utf8').includes('吸收：'));
     // 探索：知识地图与推荐问题
-    const ex = w.explore();
+    const ex = await w.explore();
     assert.ok(ex.concepts.length > 0 && ex.questions.length > 0 && fs.existsSync(path.join(w.dir, ex.concepts[0].slug + '.md')), '知识地图的概念页存在');
     assert.ok(svc.fileDetail(src.file_id, { record: false }).wiki === src.slug, '文件详情带 Wiki 资料页');
     // 炼化记录（v3.19）：已炼化资料、每份的结果与处理记录、炼丹批次
@@ -1399,7 +1400,7 @@ test('手动标签（v3.14）：加 / 去标签、重新计算后保留、重命
     assert.ok(ops.length >= 5 && ops[0].undone === 1);
     await assert.rejects(() => svc.tagUndo(ops[3].id), /依次撤销/);
     // 颜色与说明
-    svc.tagSaveDef('重点', { color: 'c3', note: '领导关注' });
+    await svc.tagSaveDef('重点', { color: 'c3', note: '领导关注' });
     assert.strictEqual(svc.tagColors()['重点'], 'c3');
   } finally { svc.close(); }
 });

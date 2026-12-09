@@ -12,8 +12,28 @@ export const busy = {
   oldest: () => { let o = null; for (const c of inflight.values()) if (!o || c.t0 < o.t0) o = c; return o; },
 };
 
+// v3.23：大列表分页传输——主进程一次整理好、按页（3000 行）返回，渲染端逐页接收后合并，避免一次传几十 MB 时两边同时卡住
+// 键 = 界面调用的接口名，值 = (原参数) => [分页接口名, 分页参数]
+const PAGED = { library: (a) => ['libraryPage', a || {}], taskDetail: (id) => ['taskDetailPage', { id }], groups: (a) => ['groupsPage', { ...(a || {}), limit: 500 }], wikiSources: () => ['wikiSourcesPage', {}], summaryList: () => ['summaryListPage', {}] };
+const pagedCall = async ([method, arg]) => {
+  let token = null, offset = 0, out = [], head = null;
+  for (;;) {
+    const r = await api[method]({ ...arg, token, offset });
+    if (!r) break;
+    if (r.restart) out = [];
+    if (r.head) head = r.head;
+    out = out.length ? out.concat(r.rows) : r.rows;
+    if (r.next == null) break;
+    token = r.token; offset = r.next;
+  }
+  if (!head) return out;
+  if (head._null) return null;
+  const { _rows, ...rest } = head;
+  return { ...rest, [_rows]: out };
+};
+
 export const api = new Proxy({}, {
-  get: (_t, method) => (...args) => {
+  get: (_t, method) => PAGED[method] ? (arg) => pagedCall(PAGED[method](arg)) : (...args) => {
     if (!bridge) return Promise.reject(new Error('请在 PPT智能体 桌面程序中运行'));
     const track = !NO_BUSY.has(method);
     const id = ++callSeq;

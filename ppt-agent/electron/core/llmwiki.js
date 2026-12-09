@@ -12,6 +12,7 @@
 // 大模型只经 service.ai（AiGateway）；没有可用的大模型（单机版默认）时全部用离线规则完成（摘录式摘要 + 词表概念）。
 const fs = require('fs');
 const path = require('path');
+const ZH_COLL = new Intl.Collator('zh');
 const crypto = require('crypto');
 const glossary = require('./glossary');
 const { ticker } = require('./yieldy');
@@ -208,9 +209,8 @@ class LlmWiki {
     // v3.23：待炼化数与页面数只在资料库 / Wiki / 规则变化后重算（以前每次打开都逐条比较全部文档、读取目录）
     const key = this.statKey();
     if (!this.stHeavy || this.stHeavy.key !== key) {
-      const cand = this.candidates();
-      const have = new Map(this.db.prepare('SELECT file_id, fp FROM wiki_sources').all().map((r) => [r.file_id, r.fp]));
-      this.stHeavy = { key, candidates: cand.length, pending: cand.filter((x) => have.get(x.id) !== x.fp).length, concepts: this.countDir('concepts'), tags: this.countDir('tags'), topics: this.countDir('topics') };
+      const pc = this.pendingCount();
+      this.stHeavy = { key, candidates: pc.candidates, pending: pc.pending, concepts: this.countDir('concepts'), tags: this.countDir('tags'), topics: this.countDir('topics') };
     }
     const hv = this.stHeavy;
     const ai = this.svc.ai ? this.svc.ai.engine() : { ok: false };
@@ -221,6 +221,18 @@ class LlmWiki {
       queue: this.queue(),
     };
     return { ...this.stCache, job, feed: (this.feed || []).slice(-200) };
+  }
+  /** v3.23：可炼化数 / 待炼化数直接在数据库中统计（指纹规则与 candidates() 相同），不把上万条记录读进内存逐条比较 */
+  pendingCount() {
+    const scopes = (this.cfg().scopes || []).map(Number).filter(Boolean);
+    let src, args = [];
+    if (scopes.length) {
+      const ph = scopes.map(() => '?').join(',');
+      src = `SELECT DISTINCT f.id, f.fingerprint, f.parsed_at FROM files f JOIN task_files tf ON tf.file_id = f.id JOIN tasks t ON t.id = tf.task_id WHERE f.status = 'parsed' AND (t.id IN (${ph}) OR t.parent_id IN (${ph}))`;
+      args = [...scopes, ...scopes];
+    } else src = "SELECT id, fingerprint, parsed_at FROM files WHERE status = 'parsed'";
+    const r = this.db.prepare(`SELECT COUNT(*) n, SUM(CASE WHEN w.fp IS NULL OR w.fp <> (COALESCE(c.fingerprint, '') || '|' || COALESCE(c.parsed_at, 0) || '|' || ?) THEN 1 ELSE 0 END) p FROM (${src}) c LEFT JOIN wiki_sources w ON w.file_id = c.id`).get(this.rulesKey(), ...args);
+    return { candidates: r.n || 0, pending: r.p || 0 };
   }
   /** 统计缓存的键：资料库已解析文档、Wiki 资料、规则与范围任一变化即失效 */
   statKey() {
@@ -539,7 +551,7 @@ class LlmWiki {
     lines.push('## 概念\n', ...[...ctx.post].sort((a, b) => b[1].length - a[1].length).map(([k, l]) => `- ${link(ctx.conceptSlug(k), ctx.conceptTitle(k))}（${l.length}）`), '');
     lines.push('## 标签\n', [...ctx.tagOk].map(([t, l]) => `${link(ctx.tagSlug(t), '#' + t)}（${l.length}）`).join(' · '), '');
     if (qs.length) lines.push('## 问答\n', ...qs.map((q) => `- ${link(q.slug, q.q)}：${clip(String(q.answer).replace(/[#>*[\]|]/g, ' '), 60)}`), '');
-    lines.push('## 资料\n', ...rows.slice().sort((a, b) => a.title.localeCompare(b.title, 'zh')).map((r) => `- ${link(r.slug, r.title)}：${clip(r.summary, 60)}`), '');
+    lines.push('## 资料\n', ...rows.slice().sort((a, b) => ZH_COLL.compare(a.title, b.title)).map((r) => `- ${link(r.slug, r.title)}：${clip(r.summary, 60)}`), '');
     this.write('index', lines.join('\n'));
   }
 
@@ -579,7 +591,7 @@ class LlmWiki {
     return this.cache;
   }
   // v3.23：页面清单只给界面列表用到的字段（上万个页面时数据量减半）
-  async pages() { return (await this.scan()).list.map((p) => ({ slug: p.slug, type: p.type, title: p.title, sources: p.sources, links: p.links, inbound: p.inbound, mtime: p.mtime, broken: p.broken.length })); }
+  async pages() { return (await this.scan()).list.map((p) => ({ slug: p.slug, type: p.type, title: p.title, sources: p.sources, links: p.links, inbound: p.inbound, mtime: p.mtime, size: p.size, file_id: p.file_id, broken: p.broken.length })); }
   async readPage(slug) {
     this.init();
     slug = String(slug || 'index');
@@ -616,10 +628,12 @@ class LlmWiki {
     const cand = new Map(this.candidates({ all: true }).map((x) => [x.id, x.fp]));
     const out = [];
     const tk = ticker();
-    for (const r of this.db.prepare('SELECT s.file_id, s.slug, s.title, s.summary, s.points, s.concepts, s.extra, s.tags, s.category, s.engine, s.at, s.fp, s.path, f.name FROM wiki_sources s LEFT JOIN files f ON f.id = s.file_id').iterate()) {
+    // v3.23：数量与概要截断在数据库中完成，不把每份资料的全文 / 要点 / 概念读进内存
+    const len = (x) => `CASE WHEN json_valid(${x}) AND json_type(${x}) = 'array' THEN json_array_length(${x}) ELSE 0 END`;
+    const ent = "CASE WHEN json_valid(s.extra) AND json_type(s.extra, '$.entities') = 'array' THEN json_array_length(s.extra, '$.entities') ELSE 0 END";
+    for (const r of this.db.prepare(`SELECT s.file_id, s.slug, s.title, substr(s.summary, 1, 160) AS summary, ${len('s.points')} AS np, ${len('s.concepts')} AS nc, ${ent} AS ne, ${len('s.tags')} AS nt, s.category, s.engine, s.at, s.fp, s.path, f.name FROM wiki_sources s LEFT JOIN files f ON f.id = s.file_id`).iterate()) {
       const p = tk(); if (p) await p;
-      const pts = J(r.points, []), cs = J(r.concepts, []), es = J(r.extra, {}).entities || [];
-      out.push({ file_id: r.file_id, slug: r.slug, title: r.title, name: r.name || (r.path || '').split(/[\\/]/).pop(), path: r.path, summary: clip(r.summary, 120), points: pts.length, concepts: cs.length + es.length, tags: J(r.tags, []).length, category: r.category, engine: r.engine, at: r.at, state: !cand.has(r.file_id) ? 'removed' : cand.get(r.file_id) !== r.fp ? 'stale' : 'ok' });
+      out.push({ file_id: r.file_id, slug: r.slug, title: r.title, name: r.name || (r.path || '').split(/[\\/]/).pop(), path: r.path, summary: clip(r.summary, 120), points: r.np, concepts: r.nc + r.ne, tags: r.nt, category: r.category, engine: r.engine, at: r.at, state: !cand.has(r.file_id) ? 'removed' : cand.get(r.file_id) !== r.fp ? 'stale' : 'ok' });
     }
     return out;
   }
@@ -681,8 +695,15 @@ class LlmWiki {
   queue() {
     this.init();
     const items = this.queueItems();
-    const cand = new Map(this.candidates({ all: true }).map((x) => [x.id, x.fp]));
-    const have = new Map(this.db.prepare('SELECT file_id, fp FROM wiki_sources').all().map((r) => [r.file_id, r.fp]));
+    if (!items.length) return { items: [], total: 0 };
+    // v3.23：只读取队列中的文档（以前每次都读取全部已解析文档与全部炼化记录）
+    const all = [...new Set(items.flatMap((x) => x.ids))];
+    const cand = new Map(), have = new Map(), key = this.rulesKey();
+    for (let i = 0; i < all.length; i += 500) {
+      const part = all.slice(i, i + 500), ph = part.map(() => '?').join(',');
+      for (const r of this.db.prepare(`SELECT id, fingerprint, parsed_at FROM files WHERE status = 'parsed' AND id IN (${ph})`).all(...part)) cand.set(r.id, `${r.fingerprint || ''}|${r.parsed_at || 0}|${key}`);
+      for (const r of this.db.prepare(`SELECT file_id, fp FROM wiki_sources WHERE file_id IN (${ph})`).all(...part)) have.set(r.file_id, r.fp);
+    }
     const out = items.map((x) => { const ids = x.ids.filter((id) => cand.has(id)); const done = ids.filter((id) => have.get(id) === cand.get(id)).length; return { ...x, files: ids.length, done, pending: ids.length - done, ids: undefined }; });
     return { items: out, total: new Set(items.flatMap((x) => x.ids)).size };
   }

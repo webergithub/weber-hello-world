@@ -32,8 +32,8 @@ export default function TaskView({ taskId, back, onBack }) {
   curId.current = taskId;
   // 只接收当前任务的数据（快速切换任务时，旧任务较慢返回的数据不会覆盖新任务）
   const load = () => { const id = taskId; return api.taskDetail(id).then((d) => { if (curId.current === id) setData(d); }); };
-  useEffect(() => { setTabState(TAB_MEMO.get(taskId) || 'tree'); setFocusFile(null); load(); }, [taskId]);
-  useEffect(() => { load(); }, [app.taskTick]);
+  useEffect(() => { setTabState(TAB_MEMO.get(taskId) || 'tree'); setFocusFile(null); }, [taskId]);
+  useEffect(() => { load(); }, [taskId, app.taskTick]); // v3.23：切换任务只读取一次（以前两个 effect 各读一次）
   // 切换任务时，新任务的数据到达前不显示上一个任务的内容
   if (!data || !data.task || data.task.id !== taskId) return <div className="empty-tip">加载中…</div>;
   const { task, stats } = data;

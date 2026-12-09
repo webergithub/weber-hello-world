@@ -33,6 +33,7 @@ class DSU {
  * 计算相似分组。返回 [{id, key, title, members:[{file, reasons:[], score}], reasons}]
  * files: 文件行（含 duplicate），vecs: Map(id -> Float32Array)，slideTitles: Map(fileId -> Set(normTitle))
  */
+const ZH = new Intl.Collator('zh');
 async function computeGroups(files, vecs, slideTitles, { threshold = 0.82 } = {}) {
   const tk = ticker();
   const dsu = new DSU();
@@ -108,7 +109,7 @@ async function computeGroups(files, vecs, slideTitles, { threshold = 0.82 } = {}
   let n = 0;
   return [...groups.values()].map((g) => {
     const members = [...g.members.values()].map((m) => ({ file: byId.get(m.id), reasons: [...m.reasons], score: Math.round(m.score * 1000) / 1000 })).filter((m) => m.file);
-    members.sort((a, b) => a.file.name.localeCompare(b.file.name, 'zh'));
+    members.sort((a, b) => ZH.compare(a.file.name, b.file.name));
     const themes = new Set(members.map((m) => m.file.theme));
     return {
       id: ++n,

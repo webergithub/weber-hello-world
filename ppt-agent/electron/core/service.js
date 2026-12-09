@@ -17,6 +17,7 @@ const { hashVector, mean, embedder } = require('./vectors');
 const { fileTerms, fileConcepts, computeTags } = require('./tagger');
 const glossary = require('./glossary');
 const { computeGroups, computePairs, normSlideTitle } = require('./similarity');
+const ZH_COLL = new Intl.Collator('zh');
 const { slideKeywords, pageTags, computeLinks } = require('./relations');
 const { writeNotes, writeNotesBatch } = require('./noteswriter');
 const { SearchEngine } = require('./search');
@@ -519,17 +520,22 @@ class AgentService extends EventEmitter {
    * 智能搜索首页的推荐词：从已导入（已解析）文档的标签生成，按覆盖的文档数排序；
    * 去掉底色、页数、语言、含视频等属性类标签。taskIds 非空时只统计这些任务的文档。
    */
-  searchSuggestions({ taskIds = [], limit = 12 } = {}) {
+  async searchSuggestions({ taskIds = [], limit = 12 } = {}) {
     const ATTR = /^(白底|黑底|黑白混合|含视频|含字幕|含表格|含图表|含批注|含讲解词|全页讲解词|大文件|中文|英文|中英双语|Word文档|PDF文档|目录:.*|\d.*(页|节).*)$/;
-    // 只读 id 与 tags 两列（上万个文件时读整行很慢）
-    let files = this.store.db.prepare("SELECT id, tags FROM files WHERE status = 'parsed'").all().map((r) => { let tags = []; try { tags = JSON.parse(r.tags || '[]'); } catch { /* ignore */ } return { id: r.id, tags }; });
-    if (taskIds && taskIds.length) {
-      const ids = new Set(taskIds.flatMap((t) => this.store.taskFiles(t).map((f) => f.id)));
-      files = files.filter((f) => ids.has(f.id));
-    }
+    // v3.23：分页读取 id 与 tags 两列、按资料库版本缓存（每次打开智能搜索都会调用）
+    const key = [this.libraryRev, this.utags ? this.utags.ver : 0, (taskIds || []).join(','), limit].join('|');
+    if (this.sugCache && this.sugCache.key === key && Date.now() - this.sugCache.at < 600000) return this.sugCache.out;
+    const own = taskIds && taskIds.length ? new Set(taskIds.flatMap((t) => this.store.taskFileIdList(t))) : null;
     const count = new Map();
-    for (const f of files) for (const t of new Set(f.tags || [])) if (t && !ATTR.test(t)) count.set(t, (count.get(t) || 0) + 1);
-    return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit).map(([tag, files]) => ({ tag, files }));
+    await this.store.paged("SELECT id, tags FROM files WHERE status = 'parsed'", [], (r) => {
+      if (own && !own.has(r.id)) return 0;
+      let tags = []; try { tags = JSON.parse(r.tags || '[]'); } catch { /* ignore */ }
+      for (const t of new Set(tags)) if (t && !ATTR.test(t)) count.set(t, (count.get(t) || 0) + 1);
+      return 0;
+    });
+    const out = [...count.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, limit).map(([tag, files]) => ({ tag, files }));
+    this.sugCache = { key, at: Date.now(), out };
+    return out;
   }
 
   /** 批量删除任务（全部任务与历史中多选）：解析中 / 排队中的任务跳过；解析历史保留 */
@@ -688,7 +694,7 @@ class AgentService extends EventEmitter {
       let list;
       try { list = await fs.promises.readdir(d, { withFileTypes: true }); } catch (e) { if (!fullDisk) log.warn(`${pre}无法读取目录 ${d}：${e.code || e.message}`); continue; }
       dirs++;
-      list.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+      list.sort((a, b) => ZH_COLL.compare(a.name, b.name));
       const sub = [];
       for (const ent of list) {
         const p = path.join(d, ent.name);
@@ -1243,7 +1249,8 @@ class AgentService extends EventEmitter {
   }
 
   async computeGroupsNow({ exclude = null } = {}) {
-    let files = [...await this.store.listFilesAsync('parsed'), ...await this.store.listFilesAsync('duplicate')];
+    // v3.23：只读分组用到的字段（以前读完整文件行，含 terms / vec 等大字段，上万份文档时主进程卡顿）
+    let files = await this.store.paged("SELECT id, name, dir, path, size, slide_count, theme, mtime, author, status, dup_of FROM files WHERE status IN ('parsed', 'duplicate')", [], (r) => r);
     if (exclude && exclude.size) files = files.filter((f) => !exclude.has(f.id));
     const vecs = new Map((await this.store.fileVectorsAsync()).map((v) => [v.id, v.vec]));
     const titles = new Map();
@@ -1356,10 +1363,35 @@ class AgentService extends EventEmitter {
     return ids;
   }
   /** 资料库文件；taskId：只返回该任务解析到的文件 */
+  /** v3.23：大列表分页传输（界面 api.js 的 PAGED 自动逐页读取并合并）：第一页时整理好全部行并暂存 60 秒，后续页按 token 切片；
+   *  build() 返回行数组，或 { rows, head }（head 为其余字段，只随第一页返回，_rows 为行字段名） */
+  async pagedOut({ token, offset = 0, limit = 3000 } = {}, build) {
+    if (!this.outPages) this.outPages = new Map();
+    const now = Date.now();
+    for (const [k, v] of this.outPages) if (now - v.at > 60000) this.outPages.delete(k);
+    let ent = token && this.outPages.get(token);
+    const restart = !!token && !ent; // 暂存已过期：从第一页重新开始
+    if (!ent) {
+      const r = await build();
+      token = `${now}-${Math.random().toString(36).slice(2, 8)}`; offset = 0;
+      ent = Array.isArray(r) || !r ? { rows: r || [], head: null, at: now } : { rows: r.rows || [], head: r.head || null, at: now };
+      this.outPages.set(token, ent);
+    }
+    const rows = ent.rows.slice(offset, offset + limit);
+    const next = offset + limit < ent.rows.length ? offset + limit : null;
+    if (next == null) this.outPages.delete(token);
+    return { token, rows, next, total: ent.rows.length, head: offset === 0 ? ent.head : undefined, restart };
+  }
+  libraryPage(arg = {}) { return this.pagedOut(arg, () => this.library({ taskId: arg.taskId })); }
+  wikiSourcesPage(arg = {}) { return this.pagedOut(arg, () => this.wiki.sourcesList()); }
+  summaryListPage(arg = {}) { return this.pagedOut(arg, () => this.summary.list()); }
+  groupsPage(arg = {}) { return this.pagedOut(arg, () => this.groups(arg)); }
+  taskDetailPage(arg = {}) { return this.pagedOut(arg, async () => { const d = await this.taskDetail(arg.id); if (!d) return { rows: [], head: { _null: true } }; const { files, ...head } = d; return { rows: files, head: { ...head, _rows: 'files' } }; }); }
+
   async library({ taskId } = {}) {
     const all = await this.store.listLibraryAsync(); // 精简行：上万个文件时完整行有十几 MB，界面会卡住
     if (!taskId) return all;
-    const own = new Set(this.store.taskFiles(taskId).map((f) => f.id).filter(Boolean));
+    const own = new Set(this.store.taskFileIdList(taskId));
     return all.filter((f) => own.has(f.id));
   }
 
@@ -1408,7 +1440,8 @@ class AgentService extends EventEmitter {
     }
     const dir = order === 'desc' ? -1 : 1;
     const key = (m) => (sort === 'size' ? m.file.size : m.file.name);
-    const cmp = (a, b) => (sort === 'size' ? (a - b) : String(a).localeCompare(String(b), 'zh')) * dir;
+    const coll = new Intl.Collator('zh');
+    const cmp = (a, b) => (sort === 'size' ? (a - b) : coll.compare(String(a), String(b))) * dir;
     // v3.23：成员只带界面用到的文件字段（以前带完整文件行，上万份文档时几十 MB）
     const slim = (f) => ({ id: f.id, name: f.name, dir: f.dir, path: f.path, size: f.size, slide_count: f.slide_count, theme: f.theme, mtime: f.mtime, author: f.author, status: f.status });
     const out = groups.map((g) => ({ ...g, members: [...g.members].sort((a, b) => cmp(key(a), key(b))).map((m) => ({ ...m, file: slim(m.file) })) }));

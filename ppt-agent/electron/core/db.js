@@ -233,7 +233,7 @@ class Store {
   taskFileIdList(taskId) { return this.q(`SELECT DISTINCT tf.file_id FROM task_files tf WHERE tf.file_id IS NOT NULL AND tf.task_id IN (SELECT id FROM tasks WHERE (id = ? OR parent_id = ?) AND (deleted IS NULL OR deleted = 0)) AND tf.at >= (SELECT COALESCE(t2.run_started, 0) FROM tasks t2 WHERE t2.id = tf.task_id)`).all(taskId, taskId).map((r) => r.file_id); }
   /** 同 taskFilesLite，分页读取并在页之间让出主进程（上万条记录时不卡界面） */
   async taskFilesLiteAsync(taskId, size = 2000) {
-    const cols = this.liteCols().split(', ').map((c) => `f.${c}`).join(', ');
+    const cols = this.liteCols().split(', ').filter((c) => c !== '"auto_tags"').map((c) => (c === '"meta"' ? "json_object('slideSize', json_extract(f.meta, '$.slideSize'), 'legacy', json_extract(f.meta, '$.legacy')) AS meta" : `f.${c}`)).join(', ');
     const stmt = this.db.prepare(`SELECT tf.rowid AS _rid, tf.action, tf.message, tf.path AS link_path, tf.at, tf.task_id AS link_task, ${cols} FROM task_files tf LEFT JOIN files f ON f.id = tf.file_id WHERE tf.task_id IN (SELECT id FROM tasks WHERE (id = ? OR parent_id = ?) AND (deleted IS NULL OR deleted = 0)) AND tf.at >= (SELECT COALESCE(t2.run_started, 0) FROM tasks t2 WHERE t2.id = tf.task_id) AND tf.rowid > ? ORDER BY tf.rowid LIMIT ?`);
     const out = [];
     let last = -1;
@@ -424,7 +424,7 @@ class Store {
   };
   // v3.23：资料库清单不带解析 Markdown 路径与自动标签（界面不用；上万份文档时少传约 1/3）
   async listLibraryAsync() {
-    if (!this._libCols) this._libCols = this.liteCols().split(', ').filter((c) => !['"md_path"', '"auto_tags"'].includes(c)).join(', ');
+    if (!this._libCols) this._libCols = this.liteCols().split(', ').filter((c) => !['"md_path"', '"auto_tags"'].includes(c)).map((c) => (c === '"meta"' ? "json_object('slideSize', json_extract(meta, '$.slideSize'), 'legacy', json_extract(meta, '$.legacy')) AS meta" : c)).join(', ');
     return (await this.paged(`SELECT ${this._libCols} FROM files WHERE status != 'recycled'`, [], this.liteRow)).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   }
   async listAllFilesAsync() { return (await this.paged('SELECT * FROM files WHERE 1 = 1', [], this.fileRow)).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)); }
