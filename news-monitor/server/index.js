@@ -232,8 +232,8 @@ app.post('/api/sources/batch', wrap((req) => {
   return { ok: true };
 }));
 // 导入历史版本（设置与任务）
-app.get('/api/import/candidates', wrap(() => candidates()));
-app.post('/api/import/inspect', wrap((req) => inspect(req.body.path)));
+app.get('/api/import/candidates', wrap((req) => candidates(req.query.kind)));
+app.post('/api/import/inspect', wrap((req) => inspect(req.body.path, req.body.kind)));
 app.post('/api/import/run', wrap((req) => { const r = runImport(req.body || {}); for (const t of r.tasks) if (t.topicId) touchWorkspace(t.topicId); return r; }));
 app.get('/api/topics/:id/missing-features', wrap((req) => missingFeatures(id(req))));
 // 网站结构图

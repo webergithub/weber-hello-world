@@ -34,7 +34,7 @@ export function WorkspacePage({ topicId }: { topicId: number }) {
   const rows = (ws?.files || []).filter((f) => !cat || f.category === cat);
   return (
     <div className="page fill">
-      <div className="page-head"><BackButton /><h1>🗂 任务文件夹</h1><span className="sub" title={ws?.path}>{t?.name} · {ws?.path}</span><span className="spacer" />
+      <div className="page-head"><BackButton /><h1>🗂 任务文件夹</h1><span className="sub" title={ws?.path}>{t?.name} · {ws?.path}</span>{!!(t as any)?.ws_linked && <span className="tag t3" title="导入时选择了“在原位置关联”：任务使用原来的文件夹，不在当前数据目录中">🔗 原位置关联</span>}<span className="spacer" />
         <button className="btn" onClick={async () => { await POST(`/api/topics/${topicId}/workspace/refresh`); await load(); toast('success', '已更新任务清单与生成文件', { topicId }); }}>↻ 更新生成文件</button>
         <button className="btn primary" onClick={() => ws && reveal(`ws:${topicId}/topic.json`)}>📂 打开文件夹</button>
       </div>
@@ -49,7 +49,7 @@ export function WorkspacePage({ topicId }: { topicId: number }) {
         <ul>
           <li>每个监测任务在数据目录的“任务”文件夹下有一个子文件夹；切换或迁移数据目录（设置 → 数据目录）时随数据一起切换 / 迁移。</li>
           <li><b>topic.json</b> 是任务清单（跟踪词、相关厂商、监测范围）；<b>生成</b> 文件夹里是跟踪词、监测范围与基线小结；<b>文档</b> 里是从网站下载的 PDF / Office 文档（保持原文件名）；<b>截图</b>、<b>报告</b>（每次检查的新动态）也在这里。</li>
-          <li>升级或重装后打开原来的数据目录即可看到全部任务；旧版本或别处的任务可在“维护 → 📥 导入历史版本”中导入（复制进当前数据目录）。</li>
+          <li>升级或重装后打开原来的数据目录即可看到全部任务；旧版本或别处的任务可在“维护 → 📥 导入历史任务”中导入（复制进当前数据目录，或在原位置关联）。</li>
           <li>单击一行打开文件；📂 在资源管理器中显示；关联内容可跳转到对应的页面 / 文档详情。</li>
         </ul>
       </PageHelp>

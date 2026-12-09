@@ -214,16 +214,23 @@ try {
   await page.locator('.tour-card').waitFor(); await shot('20-tour');
   await page.getByRole('button', { name: '跳过' }).click();
 
-  step('import an earlier version');
-  await page.locator('.sb-item', { hasText: '导入历史版本' }).click();
+  step('import earlier settings, then earlier tasks');
+  await page.locator('.sb-item', { hasText: '导入历史设置' }).click();
   await page.locator('.imp-cand').first().waitFor();
   await page.locator('.imp-cand').first().click();
   await page.locator('.imp-row').first().waitFor();
-  await shot('24a-import-preview');
-  await page.getByRole('button', { name: /导入所选/ }).click();
+  await shot('24a-import-settings');
+  await page.getByRole('button', { name: /导入所选设置/ }).click();
+  await page.getByText('导入结果').waitFor();
+  await page.locator('.sb-item', { hasText: '导入历史任务' }).click();
+  await page.locator('.imp-cand').first().waitFor();
+  await page.locator('.imp-cand').first().click();
+  await page.locator('.imp-row').first().waitFor();
+  await shot('24b-import-tasks');
+  await page.getByRole('button', { name: /导入所选任务/ }).click();
   await page.getByText('导入结果').waitFor();
   await page.locator('.imp-missing').first().waitFor();
-  await shot('24b-import-result');
+  await shot('24c-import-result');
 
   step('dark theme');
   await api('/api/settings', null);

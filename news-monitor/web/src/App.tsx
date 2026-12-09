@@ -34,10 +34,10 @@ export function App() {
   // first start of a new version with no tasks: earlier versions found on this computer are offered for import (once)
   useEffect(() => {
     if (!state || topics.length || ls.get('importOffered', false)) return;
-    GET<{ path: string; tasks: number }[]>('/api/import/candidates').then((c) => {
+    GET<{ path: string; tasks: number }[]>('/api/import/candidates?kind=tasks').then((c) => {
       if (!c.length) return; ls.set('importOffered', true);
       const n = c.reduce((a, x) => a + x.tasks, 0);
-      toast('info', `在本机发现旧版本的数据${n ? `（${n} 个任务）` : '（设置）'}，点击导入`, { category: '导入', target: { view: 'import' } });
+      toast('info', `在本机发现旧版本的任务（${n} 个），点击导入`, { category: '导入', target: { view: 'import-tasks' } });
     }).catch(() => {});
   }, [state?.version, topics.length]); // eslint-disable-line
   useEffect(() => {
@@ -76,7 +76,8 @@ export function App() {
     case 'notifications': page = <NotificationsPage />; break;
     case 'logs': page = <LogsPage topicId={tid} />; break;
     case 'recycle': page = <RecyclePage />; break;
-    case 'import': page = <ImportPage key={key} />; break;
+    case 'import': case 'import-tasks': page = <ImportPage key={key} kind="tasks" />; break;
+    case 'import-settings': page = <ImportPage key={key} kind="settings" />; break;
     case 'settings': page = <SettingsPage params={p} />; break;
     case 'help': page = <HelpPage params={p} />; break;
     case 'model': page = <ModelPage />; break;

@@ -35,7 +35,7 @@ export const freeFolder = (name, topicId) => {
 export function ensureWorkspace(topicId) {
   const t = get('SELECT * FROM topics WHERE id = ?', topicId);
   if (!t) throw new Error('主题不存在');
-  if (t.workspace && path.isAbsolute(t.workspace)) moveIntoDataDir(t);
+  if (t.workspace && path.isAbsolute(t.workspace) && !t.ws_linked) moveIntoDataDir(t);
   const cur = get('SELECT workspace FROM topics WHERE id = ?', topicId).workspace;
   if (cur && fs.existsSync(wsDir({ workspace: cur }))) return wsDir({ workspace: cur });
   const rel = cur || freeFolder(t.input || t.name, t.id);
@@ -67,7 +67,7 @@ function moveIntoDataDir(t) {
 /** Start-up: bring every task folder into the data directory. */
 export function migrateWorkspaces() {
   fs.mkdirSync(TASKS_DIR, { recursive: true });
-  for (const t of all("SELECT * FROM topics WHERE workspace != '' AND workspace IS NOT NULL")) {
+  for (const t of all("SELECT * FROM topics WHERE workspace != '' AND workspace IS NOT NULL AND COALESCE(ws_linked, 0) = 0")) {
     if (!path.isAbsolute(t.workspace)) continue;
     try { moveIntoDataDir(t); } catch (e) { logError('workspace', e, `移动任务文件夹失败：${t.workspace}`, { topicId: t.id }); }
   }
@@ -219,7 +219,7 @@ export function listWorkspace(topicId) {
 
 /** Reopen a task from a task folder (after reinstalling, from another machine or another data folder, …).
  *  A folder outside the data directory is copied into <数据目录>/任务 first, so everything stays in one place. */
-export function importWorkspace(dir) {
+export function importWorkspace(dir, { link = false } = {}) {
   let abs = path.resolve(dir);
   const mf = path.join(abs, 'topic.json');
   if (!fs.existsSync(mf)) throw Object.assign(new Error('该文件夹里没有 topic.json，不是任务文件夹'), { status: 400 });
@@ -232,15 +232,15 @@ export function importWorkspace(dir) {
   const same = m.topic?.created_at && get('SELECT id FROM topics WHERE name = ? AND created_at = ? AND deleted_at IS NULL', m.topic.name || '', m.topic.created_at);
   if (same) return { topicId: same.id, existed: true };
   let copied = false;
-  if (!inside(abs, TASKS_DIR)) {
+  if (!inside(abs, TASKS_DIR) && !link) {
     const dest = path.join(TASKS_DIR, freeFolder(path.basename(abs), -1));
     fs.mkdirSync(TASKS_DIR, { recursive: true }); fs.cpSync(abs, dest, { recursive: true }); abs = dest; copied = true;
   }
-  const rel = path.relative(TASKS_DIR, abs);
+  const rel = inside(abs, TASKS_DIR) ? path.relative(TASKS_DIR, abs) : abs;   // linked in place: absolute path
   let topicId;
   tx(() => {
     const t = m.topic || {};
-    topicId = Number(run('INSERT INTO topics(name, input, description, languages, country, workspace, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)', t.name || t.input || abs, t.input || t.name || '', t.description || '', JSON.stringify(t.languages || []), t.country || '', rel, t.created_at || now(), now()).lastInsertRowid);
+    topicId = Number(run('INSERT INTO topics(name, input, description, languages, country, workspace, ws_linked, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)', t.name || t.input || abs, t.input || t.name || '', t.description || '', JSON.stringify(t.languages || []), t.country || '', rel, path.isAbsolute(rel) ? 1 : 0, t.created_at || now(), now()).lastInsertRowid);
     for (const x of m.terms || []) run('INSERT INTO terms(topic_id, term, lang, kind, origin, note, enabled, sort, role, website, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)', topicId, x.term, x.lang || '', x.kind || '', x.origin || 'manual', x.note || '', x.enabled ?? 1, x.sort || 0, x.role || 'entity', x.website || '', now());
     const idMap = new Map();
     for (const s of m.sources || []) {

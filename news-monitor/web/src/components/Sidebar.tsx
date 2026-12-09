@@ -63,7 +63,7 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
             <Popover anchor={addMenu.anchor} onClose={addMenu.close} width={220}>
               <div className="menu-item" onClick={() => { addMenu.close(); go({ name: 'new-topic' }); }}>🔑 从关键词新建（AI 解析）</div>
               <div className="menu-item" onClick={() => { addMenu.close(); go({ name: 'new-topic', params: { manual: true } }); }}>✍ 手工新建（不使用 AI）</div>
-              <div className="menu-item" onClick={() => { addMenu.close(); go({ name: 'import' }); }}>📥 导入历史版本 / 任务文件夹…</div>
+              <div className="menu-item" onClick={() => { addMenu.close(); go({ name: 'import-tasks' }); }}>📥 导入历史任务（任务文件夹）…</div>
               <div className="menu-item muted">📥 批量导入关键词 <span className="wip">建设中</span></div>
             </Popover>
           </div>
@@ -116,7 +116,8 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
           <Item icon="🔔" label="通知管理" name="notifications" badge={state?.unread} mc="var(--m-maint)" />
           <Item icon="📜" label="运行日志" name="logs" mc="var(--m-maint)" />
           <Item icon="🗑" label="回收站" name="recycle" mc="var(--m-maint)" />
-          <Item icon="📥" label="导入历史版本" name="import" mc="var(--m-maint)" />
+          <Item icon="⚙" label="导入历史设置" name="import-settings" mc="var(--m-maint)" />
+          <Item icon="📥" label="导入历史任务" name="import-tasks" mc="var(--m-maint)" />
         </Section>
       </div>
       <div className="sb-bottom">

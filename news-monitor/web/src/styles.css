@@ -379,3 +379,6 @@ label.check { display: inline-flex; gap: 6px; align-items: center; cursor: point
 .ai-judge.rel { border-left: 3px solid var(--ok); }
 .star-btn { border: none; background: none; cursor: pointer; font-size: 16px; line-height: 1; color: var(--text-3); padding: 2px 4px; border-radius: 4px; }
 .star-btn:hover { background: var(--subtle); color: #d99a00; } .star-btn.on-star { color: #e0a800; }
+.imp-assoc { background: var(--info-soft); border-radius: var(--r-control); padding: 8px 10px; margin-bottom: 8px; font-size: 12.5px; }
+.imp-assoc-line { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 3px; color: var(--text-2); }
+.imp-mode { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }

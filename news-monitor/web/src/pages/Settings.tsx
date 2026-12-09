@@ -224,7 +224,7 @@ function DataContents() {
   return (
     <>
       <F label="任务文件夹" hint="每个监测任务一个子文件夹：任务清单 topic.json、生成的跟踪词 / 监测范围 / 小结、下载的文档、截图、网站结构与新动态报告。它们都在数据目录里，切换 / 迁移数据目录时一起切换 / 迁移"><div className="row"><code className="small">{root}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '任务' })}>📂</button></div></F>
-      <F label="导入历史版本" hint="新版本解压到了别的文件夹、从安装版换成绿色版、或合并另一台电脑的数据时：按分组导入旧版本的设置，并把任务连同文件复制进当前数据目录"><button className="btn sm" onClick={() => goView({ name: 'import' })}>📥 导入历史版本…</button></F>
+      <F label="导入历史" hint="导入历史设置：按分组读取旧版本的设置文件。导入历史任务：选择一个任务文件夹，自动关联它原来所属的数据目录，连同采集记录、网站结构图、AI 识别与收藏导入（复制或原位置关联）"><div className="row" style={{ gap: 6 }}><button className="btn sm" onClick={() => goView({ name: 'import-settings' })}>⚙ 导入历史设置…</button><button className="btn sm" onClick={() => goView({ name: 'import-tasks' })}>📥 导入历史任务…</button></div></F>
       <F label="设置文件" hint="应用设置、大模型连接、数据目录位置与桌面偏好保存在系统用户文件夹：安装版和所有绿色版共用，新版本解压到任何位置打开即沿用，无需重新配置；切换数据目录不影响设置"><div className="row"><code className="small">{state?.settingsFile?.file}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '@settings' })}>📂</button></div></F>
     </>
   );

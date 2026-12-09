@@ -354,3 +354,51 @@ test('import from an earlier version: old-schema database, settings, files; cand
   await assert.rejects(call('POST', '/api/import/inspect', { path: process.env.NM_DATA_DIR }), /当前正在使用/);
   await call('PUT', '/api/settings', { theme: 'system' });
 });
+
+test('导入历史任务: a task folder is associated with its old database; copy or link in place; 导入历史设置 separately', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const old = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-oldtask-'));
+  const oldData = path.join(old, 'NewsMonitor', 'data');
+  // an older version (current schema) with a task: folder, a document, structure map, folder membership, AI judgement
+  execFileSync(process.execPath, ['--input-type=module', '-e', `
+    const db = await import(${JSON.stringify(path.resolve('server/db.js'))});
+    const ws = await import(${JSON.stringify(path.resolve('server/workspace.js'))});
+    const fs = await import('node:fs'); const path = await import('node:path');
+    const ts = '2026-10-01T00:00:00.000Z';
+    const tid = Number(db.run('INSERT INTO topics(name, input, created_at, updated_at) VALUES(?,?,?,?)', '旧任务·国航', '国航', ts, ts).lastInsertRowid);
+    const sid = Number(db.run("INSERT INTO sources(topic_id, name, url, type, status, site_map, created_at) VALUES(?, '国航官网', 'https://www.airchina.com.cn/', 'official', 'ready', 1, ?)", tid, ts).lastInsertRowid);
+    const dir = ws.ensureWorkspace(tid);
+    fs.mkdirSync(path.join(dir, '文档', '国航官网'), { recursive: true }); fs.writeFileSync(path.join(dir, '文档', '国航官网', 'annual.pdf'), 'PDF-CA');
+    const iid = Number(db.run("INSERT INTO items(source_id, topic_id, url, kind, title, file_path, is_baseline, first_seen, last_seen, ai_relevant, ai_aviation) VALUES(?,?,?,?,?,?,0,?,?,1,'strong')", sid, tid, 'https://www.airchina.com.cn/annual.pdf', 'doc', '年报', 'ws:' + tid + '/文档/国航官网/annual.pdf', ts, ts).lastInsertRowid);
+    db.run("INSERT INTO site_pages(source_id, url, title, first_seen, last_seen) VALUES(?, 'https://www.airchina.com.cn/', '首页', ?, ?)", sid, ts, ts);
+    const fid = Number(db.run("INSERT INTO folders(name, icon, created_at) VALUES('国航线索', '📁', ?)", ts).lastInsertRowid);
+    db.run('INSERT INTO item_folders(folder_id, item_id, added_at) VALUES(?,?,?)', fid, iid, ts);
+    ws.writeManifest(tid);`], { env: { ...process.env, NM_DATA_DIR: oldData, NM_SETTINGS_FILE: path.join(old, 's.json'), NM_LOG_FILE: path.join(old, 'l.log') } });
+  const folder = path.join(oldData, '任务', '国航');
+  assert.ok(fs.existsSync(path.join(folder, 'topic.json')));
+
+  await assert.rejects(call('POST', '/api/import/inspect', { path: folder, kind: 'settings' }), /没有找到可导入的设置/);
+  const ins = await call('POST', '/api/import/inspect', { path: folder, kind: 'tasks' });
+  assert.equal(ins.dataDir, oldData, 'the old database that owns the folder is found');
+  assert.equal(ins.tasks.length, 1); const t = ins.tasks[0];
+  assert.equal(t.key.startsWith('db:'), true);
+  assert.deepEqual({ updates: t.assoc.updates, judged: t.assoc.judged, sitePages: t.assoc.sitePages, folderItems: t.assoc.folderItems, linkable: t.linkable }, { updates: 1, judged: 1, sitePages: 1, folderItems: 1, linkable: true });
+  assert.ok(t.assoc.files >= 2 && t.assoc.folder === folder);
+
+  const r = await call('POST', '/api/import/run', { path: folder, tasks: [t.key], mode: 'link' });
+  const got = r.tasks[0];
+  assert.equal(got.linked, folder, JSON.stringify(got)); assert.equal(got.sitePages, 1); assert.equal(got.folderItems, 1);
+  const topic2 = await call('GET', `/api/topics/${got.topicId}`);
+  assert.equal(topic2.ws_linked, 1); assert.equal(topic2.workspace, folder, 'linked in place: the task uses the old folder');
+  const items = await call('GET', `/api/items?topicId=${got.topicId}`);
+  assert.equal(items[0].ai_relevant, 1); assert.equal(items[0].folder_ids.length, 1);
+  const f = await fetch(api + `/ws/${got.topicId}/${encodeURI('文档/国航官网/annual.pdf')}`);
+  assert.equal(await f.text(), 'PDF-CA');
+  // a start-up migration leaves linked folders where they are
+  const { migrateWorkspaces } = await import('../server/workspace.js');
+  migrateWorkspaces();
+  assert.equal((await call('GET', `/api/topics/${got.topicId}`)).workspace, folder);
+  assert.ok(fs.existsSync(path.join(folder, '文档', '国航官网', 'annual.pdf')), 'original folder untouched');
+  const again = await call('POST', '/api/import/inspect', { path: folder, kind: 'tasks' });
+  assert.equal(again.tasks[0].exists, true, 'importing it twice is detected');
+});

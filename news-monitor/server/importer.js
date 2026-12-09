@@ -37,13 +37,13 @@ function locate(input) {
   const out = { input: p, settingsFile: null, desktopJson: null, dataDir: null, taskFolders: [] };
   if (!isDir(p)) {
     const base = path.basename(p).toLowerCase();
-    if (base === 'topic.json') { out.taskFolders.push(path.dirname(p)); return out; }
+    if (base === 'topic.json') { out.taskFolders.push(path.dirname(p)); return ownerOf(out, path.dirname(p)); }
     if (base.endsWith('.db')) { out.dataDir = path.dirname(p); return finish(out); }
     if (base === 'desktop.json') { out.desktopJson = p; p = path.dirname(p); }
     else if (base.endsWith('.json')) { out.settingsFile = p; p = path.dirname(p); }
     else throw bad('请选择设置文件（.json）、数据库（monitor.db）或文件夹');
   }
-  if (exists(path.join(p, 'topic.json'))) { out.taskFolders.push(p); return out; }
+  if (exists(path.join(p, 'topic.json'))) { out.taskFolders.push(p); return ownerOf(out, p); }
   // an application folder, its parent (unzipped green version), a data directory or a userData folder
   for (const d of [p, path.join(p, 'NewsMonitor')]) {
     if (!out.settingsFile && exists(path.join(d, 'NewsMonitor.settings.json'))) out.settingsFile = path.join(d, 'NewsMonitor.settings.json');
@@ -64,6 +64,43 @@ function locate(input) {
     }
   }
   return finish(out);
+}
+/** Data directories an older version may have used: this user's history, the installed version, green copies nearby. */
+function knownDataDirs() {
+  const out = new Set();
+  const add = (d) => { if (d && exists(path.join(d, 'monitor.db')) && !same(d, DATA_DIR)) out.add(path.resolve(d)); };
+  for (const h of gs.section('desktop').dataDirHistory || []) add(h.path);
+  const installed = process.env.NM_INSTALLED_USERDATA || (process.env.APPDATA ? path.join(process.env.APPDATA, '业界动态监测') : null);
+  if (installed) add(path.join(installed, 'data'));
+  const appDir = process.env.NM_APP_DIR;
+  if (appDir) for (const par of [path.dirname(appDir), path.dirname(path.dirname(appDir))]) {
+    let list = []; try { list = fs.readdirSync(par, { withFileTypes: true }); } catch { continue; }
+    for (const e of list) if (e.isDirectory() && /newsmonitor|业界动态监测/i.test(e.name)) { add(path.join(par, e.name, 'data')); add(path.join(par, e.name, 'NewsMonitor', 'data')); }
+  }
+  return [...out];
+}
+/** A task folder picked on its own: find the database that owns it, so its records (all collected items, structure
+ *  map, AI judgements, folders) come along — <data>\任务\<task> next to <data>\monitor.db, or any known data dir
+ *  whose topic points at this folder (v0.4.0 kept task folders under 文档\业界动态监测). */
+function ownerOf(out, folder) {
+  out.focusFolder = folder;
+  const tryDb = (dataDir) => {
+    try {
+      const db = new DatabaseSync(path.join(dataDir, 'monitor.db'), { readOnly: true });
+      try {
+        if (!db.prepare("SELECT 1 FROM pragma_table_info('topics') WHERE name = 'workspace'").get()) return false;
+        for (const t of db.prepare("SELECT id, workspace FROM topics WHERE deleted_at IS NULL AND workspace != ''").all()) {
+          const ws = path.isAbsolute(t.workspace) ? t.workspace : path.join(dataDir, '任务', t.workspace);
+          if (same(ws, folder)) { out.dataDir = dataDir; out.focusTopicId = t.id; return true; }
+        }
+      } finally { db.close(); }
+    } catch { /* not readable */ }
+    return false;
+  };
+  const parent = path.dirname(folder);
+  if (path.basename(parent) === '任务' && exists(path.join(path.dirname(parent), 'monitor.db')) && !same(path.dirname(parent), DATA_DIR) && tryDb(path.dirname(parent))) return out;
+  for (const d of knownDataDirs()) if (tryDb(d)) return out;
+  return out;
 }
 function finish(out) {
   if (out.dataDir && same(out.dataDir, DATA_DIR)) throw bad('这是当前正在使用的数据目录，无需导入');
@@ -124,22 +161,38 @@ function dbTasks(dataDir) {
     const has = (t) => !!db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
     if (!has('topics')) return [];
     const cnt = (sql, id) => { try { return db.prepare(sql).get(id).n; } catch { return 0; } };
-    return db.prepare('SELECT * FROM topics WHERE deleted_at IS NULL ORDER BY id').all().map((t) => ({
-      key: `db:${t.id}`, name: t.name, created_at: t.created_at,
-      counts: { terms: cnt('SELECT COUNT(*) n FROM terms WHERE topic_id = ? AND deleted_at IS NULL', t.id), sources: cnt('SELECT COUNT(*) n FROM sources WHERE topic_id = ? AND deleted_at IS NULL', t.id), items: cnt('SELECT COUNT(*) n FROM items WHERE topic_id = ?', t.id) },
-    }));
+    return db.prepare('SELECT * FROM topics WHERE deleted_at IS NULL ORDER BY id').all().map((t) => {
+      const folder = t.workspace ? (path.isAbsolute(t.workspace) ? t.workspace : path.join(dataDir, '任务', t.workspace)) : null;
+      const hasFolder = !!(folder && exists(path.join(folder, 'topic.json')));
+      const legacy = cnt("SELECT COUNT(*) n FROM items WHERE topic_id = ? AND ((file_path != '' AND file_path NOT LIKE 'ws:%') OR (screenshot_path != '' AND screenshot_path NOT LIKE 'ws:%'))", t.id);
+      return {
+        key: `db:${t.id}`, name: t.name, created_at: t.created_at,
+        counts: { terms: cnt('SELECT COUNT(*) n FROM terms WHERE topic_id = ? AND deleted_at IS NULL', t.id), sources: cnt('SELECT COUNT(*) n FROM sources WHERE topic_id = ? AND deleted_at IS NULL', t.id), items: cnt('SELECT COUNT(*) n FROM items WHERE topic_id = ?', t.id) },
+        assoc: {
+          folder: hasFolder ? folder : null, files: hasFolder ? countFiles(folder) : 0, dataDir,
+          updates: cnt('SELECT COUNT(*) n FROM items WHERE topic_id = ? AND is_baseline = 0', t.id),
+          judged: cnt('SELECT COUNT(*) n FROM items WHERE topic_id = ? AND ai_relevant IS NOT NULL', t.id),
+          sitePages: has('site_pages') ? cnt('SELECT COUNT(*) n FROM site_pages WHERE source_id IN (SELECT id FROM sources WHERE topic_id = ?)', t.id) : 0,
+          folderItems: has('item_folders') ? cnt('SELECT COUNT(*) n FROM item_folders WHERE item_id IN (SELECT id FROM items WHERE topic_id = ?)', t.id) : 0,
+          legacyFiles: legacy,
+        },
+        linkable: hasFolder && !legacy,
+      };
+    });
   } finally { db.close(); }
 }
+function countFiles(dir) { let n = 0; const walk = (d) => { try { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walk(path.join(d, e.name)); else n++; } } catch { /* ignore */ } }; walk(dir); return n; }
 function folderTask(dir) {
   const m = readJson(path.join(dir, 'topic.json'));
   if (!m || m.app !== 'NewsMonitor') return null;
   let items = 0; try { items = fs.readFileSync(path.join(dir, SUB.data, 'items.jsonl'), 'utf8').split('\n').filter((l) => l.trim()).length; } catch { /* none */ }
-  return { key: `dir:${dir}`, name: m.topic?.name || path.basename(dir), created_at: m.topic?.created_at, version: m.appVersion, counts: { terms: (m.terms || []).length, sources: (m.sources || []).length, items } };
+  return { key: `dir:${dir}`, name: m.topic?.name || path.basename(dir), created_at: m.topic?.created_at, version: m.appVersion, counts: { terms: (m.terms || []).length, sources: (m.sources || []).length, items },
+    assoc: { folder: dir, files: countFiles(dir), dataDir: null, folderItems: (m.folders || []).reduce((a, f) => a + (f.items || []).length, 0) }, linkable: true };
 }
 const existing = (t) => !!(t.created_at && get('SELECT 1 FROM topics WHERE name = ? AND created_at = ? AND deleted_at IS NULL', t.name, t.created_at));
 
 /** Copy one topic (with terms, sources, items, files, structure map) out of an older version's database. */
-function importDbTopic(dataDir, oldId) {
+function importDbTopic(dataDir, oldId, { link = false } = {}) {
   const db = new DatabaseSync(path.join(dataDir, 'monitor.db'), { readOnly: true });
   try {
     const cols = (table) => new Set(all(`PRAGMA table_info(${table})`).map((c) => c.name));
@@ -159,8 +212,11 @@ function importDbTopic(dataDir, oldId) {
     });
     // task folder: copy the old one whole (keeps original document names, screenshots, reports)
     if (oldWs && exists(path.join(oldWs, 'topic.json'))) {
-      const rel = freeFolder(path.basename(oldWs), topicId); fs.mkdirSync(TASKS_DIR, { recursive: true });
-      fs.cpSync(oldWs, path.join(TASKS_DIR, rel), { recursive: true }); run('UPDATE topics SET workspace = ? WHERE id = ?', rel, topicId);
+      if (link) { run('UPDATE topics SET workspace = ?, ws_linked = 1 WHERE id = ?', path.resolve(oldWs), topicId); stats.linked = path.resolve(oldWs); }
+      else {
+        const rel = freeFolder(path.basename(oldWs), topicId); fs.mkdirSync(TASKS_DIR, { recursive: true });
+        fs.cpSync(oldWs, path.join(TASKS_DIR, rel), { recursive: true }); run('UPDATE topics SET workspace = ? WHERE id = ?', rel, topicId);
+      }
     }
     const ws = ensureWorkspace(topicId);
     const srcMap = new Map(); const srcName = new Map();
@@ -218,20 +274,28 @@ export function missingFeatures(topicId) {
 }
 
 // ---------------------------------------------------------------- public API
-export function inspect(input) {
+/** kind: 'settings' | 'tasks' | undefined (both) */
+export function inspect(input, kind) {
   const loc = locate(input);
-  const s = readSettings(loc);
-  const tasks = [];
+  const s = kind === 'tasks' ? null : readSettings(loc);
+  let tasks = [];
   const warnings = [];
-  if (loc.dataDir) { try { tasks.push(...dbTasks(loc.dataDir)); } catch (e) { warnings.push(`无法读取数据库：${e.message}`); } }
-  if (!tasks.length) for (const d of loc.taskFolders) { const t = folderTask(d); if (t) tasks.push(t); }
-  for (const t of tasks) t.exists = existing(t);
+  if (kind !== 'settings') {
+    if (loc.dataDir) { try { tasks.push(...dbTasks(loc.dataDir)); } catch (e) { warnings.push(`无法读取数据库：${e.message}`); } }
+    if (loc.focusTopicId) tasks = tasks.filter((t) => t.key === `db:${loc.focusTopicId}`);
+    if (!tasks.length) for (const d of loc.taskFolders) { const t = folderTask(d); if (t) tasks.push(t); }
+    for (const t of tasks) t.exists = existing(t);
+    if (loc.focusFolder && !loc.focusTopicId) warnings.push('没有找到这个任务文件夹原来所属的数据目录：只能导入文件夹里的任务清单、采集记录与文件（网站结构图、AI 识别结果以 topic.json / items.jsonl 中保存的为准）。');
+  }
+  if (kind === 'settings' && !s) throw bad('没有找到可导入的设置（NewsMonitor.settings.json，或旧版本数据库里的设置）');
+  if (kind === 'tasks' && !tasks.length) throw bad('没有找到可导入的任务（任务文件夹 topic.json，或旧版本的数据目录）');
   if (!s && !tasks.length) throw bad('没有找到可导入的内容（设置文件、数据库或任务文件夹）');
-  return { path: loc.input, settingsFile: s?.from || null, dataDir: loc.dataDir, settings: s ? describeGroups(s) : [], tasks, warnings };
+  return { path: loc.input, settingsFile: s?.from || null, dataDir: loc.dataDir, focusFolder: loc.focusFolder || null, settings: s ? describeGroups(s) : [], tasks, warnings };
 }
 
-export function runImport({ path: input, settings = [], tasks = [] }) {
+export function runImport({ path: input, settings = [], tasks = [], mode = 'copy' }) {
   const loc = locate(input);
+  const link = mode === 'link';
   const out = { settings: { done: [], warnings: [] }, tasks: [], warnings: [] };
   if (settings.length) { const s = readSettings(loc); if (s) out.settings = applySettings(s, settings); }
   for (const key of tasks) {
@@ -241,31 +305,32 @@ export function runImport({ path: input, settings = [], tasks = [] }) {
         if (!loc.dataDir) throw bad('找不到原数据库');
         const meta = dbTasks(loc.dataDir).find((t) => t.key === key); if (!meta) throw bad('任务不存在');
         if (existing(meta)) { out.tasks.push({ key, name: meta.name, skipped: '已存在' }); continue; }
-        r = { name: meta.name, ...importDbTopic(loc.dataDir, Number(key.slice(3))) };
+        if (link && !meta.linkable) out.warnings.push(`“${meta.name}”含旧版本放在数据目录中的文件，无法原位置关联，已改为复制`);
+        r = { name: meta.name, ...importDbTopic(loc.dataDir, Number(key.slice(3)), { link: link && meta.linkable }) };
       } else if (key.startsWith('dir:')) {
         const dir = key.slice(4);
         if (!loc.taskFolders.some((d) => same(d, dir))) throw bad('任务文件夹不在所选位置中');
-        const w = importWorkspace(dir);
+        const w = importWorkspace(dir, { link });
         if (w.existed) { out.tasks.push({ key, name: folderTask(dir)?.name, skipped: '已存在' }); continue; }
-        r = { name: get('SELECT name FROM topics WHERE id = ?', w.topicId).name, topicId: w.topicId };
+        r = { name: get('SELECT name FROM topics WHERE id = ?', w.topicId).name, topicId: w.topicId, ...(link ? { linked: path.resolve(dir) } : {}) };
       } else continue;
       r.missing = missingFeatures(r.topicId);
       out.tasks.push(r);
     } catch (e) { out.tasks.push({ key, error: e.message }); }
   }
-  log('info', 'import', `导入历史版本：${loc.input}；设置 ${out.settings.done.join('、') || '无'}；任务 ${out.tasks.filter((t) => t.topicId).length} 个${out.settings.warnings.length ? `；${out.settings.warnings.join('；')}` : ''}`);
+  log('info', 'import', `导入历史${settings.length && !tasks.length ? '设置' : tasks.length && !settings.length ? '任务' : '版本'}：${loc.input}；设置 ${out.settings.done.join('、') || '无'}；任务 ${out.tasks.filter((t) => t.topicId).length} 个${link ? '（原位置关联）' : ''}${out.settings.warnings.length ? `；${out.settings.warnings.join('；')}` : ''}`);
   return out;
 }
 
 /** Earlier versions on this computer. */
-export function candidates() {
+export function candidates(kind) {
   const found = []; const seen = new Set();
   const consider = (p, label) => {
     if (!p || seen.has(path.resolve(p).toLowerCase())) return; seen.add(path.resolve(p).toLowerCase());
     try {
       const r = inspect(p);
       const tasks = r.tasks.filter((t) => !t.exists).length;
-      if (!r.settings.length && !tasks) return;
+      if (kind === 'settings' ? !r.settings.length : kind === 'tasks' ? !tasks : !r.settings.length && !tasks) return;
       let mtime = null; try { mtime = fs.statSync(r.dataDir ? path.join(r.dataDir, 'monitor.db') : r.settingsFile || p).mtime.toISOString(); } catch { /* ignore */ }
       found.push({ path: r.path, label, settings: r.settings.length, tasks, taskNames: r.tasks.filter((t) => !t.exists).map((t) => t.name).slice(0, 5), modified: mtime });
     } catch { /* not an earlier version */ }
