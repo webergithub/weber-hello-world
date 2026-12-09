@@ -53,18 +53,24 @@ const methods = {
   runDir(r) { return path.join(this.svc.dataDir, r.dir || path.join('work', String(r.id))); },
   docFile(r, kind) { if (!DOC[kind]) throw new Error('未知的文档'); return path.join(this.runDir(r), DOC[kind]); },
   readDoc(r, kind) { try { return fs.readFileSync(this.docFile(r, kind), 'utf8'); } catch { return ''; } },
+  /** 把当前的 plan.md / content.md 存进“历史版本”（被覆盖或全部重写之前） */
+  backupDoc(r, kind) {
+    const f = this.docFile(r, kind);
+    let old = '';
+    try { old = fs.readFileSync(f, 'utf8'); } catch { return null; }
+    if (!old.trim()) return null;
+    const hd = path.join(path.dirname(f), '历史版本');
+    fs.mkdirSync(hd, { recursive: true });
+    let out = path.join(hd, `${kind}_${stamp()}.md`);
+    for (let i = 2; fs.existsSync(out); i++) out = path.join(hd, `${kind}_${stamp()}_${i}.md`);
+    fs.writeFileSync(out, old, 'utf8');
+    return out;
+  },
   /** 写 plan.md / content.md（临时文件 + 改名）；backup = 内容不同时先把旧文件存进“历史版本” */
   writeDoc(r, kind, text, { backup = false } = {}) {
     const f = this.docFile(r, kind);
     fs.mkdirSync(path.dirname(f), { recursive: true });
-    if (backup && fs.existsSync(f)) {
-      const old = fs.readFileSync(f, 'utf8');
-      if (old.trim() && old !== text) {
-        const hd = path.join(path.dirname(f), '历史版本');
-        fs.mkdirSync(hd, { recursive: true });
-        fs.writeFileSync(path.join(hd, `${kind}_${stamp()}.md`), old, 'utf8');
-      }
-    }
+    if (backup) { let old = ''; try { old = fs.readFileSync(f, 'utf8'); } catch { /* 还没有 */ } if (old !== text) this.backupDoc(r, kind); }
     const tmp = `${f}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, text, 'utf8');
     fs.renameSync(tmp, f);
@@ -232,7 +238,6 @@ const methods = {
       const plan = { ...framework, topic, requirement, source: `${info.name}（共 ${info.slideCount} 页）`, pages };
       this.writeDoc(r, 'plan', wp.planToMd(plan), { backup: true });
       const answer = `已生成 plan.md：${pages.length} 页、${plan.sections.length} 个章节、${pages.reduce((n, p) => n + p.cases.length, 0)} 个案例。请检查修改后点“确认计划，开始撰写”。`;
-      ctx.push({ type: 'doc', kind: 'plan', text: answer });
       return { status: 'review', stage: 'plan', reason: 'completed', answer, model };
     });
   },
@@ -262,7 +267,7 @@ const methods = {
     const label = only ? `重写第 ${[...only].join('、')} 页${extra ? `：${one(extra, 40)}` : ''}` : `逐页撰写 ${targets.length} 页（共 ${plan.pages.length} 页）`;
     return this.runJob(runId, 'write', label, async (ctx, job) => {
       let text = curText;
-      if (opts.redo && !only) { this.writeDoc(r, 'content', text, { backup: true }); text = ''; }
+      if (opts.redo && !only) { this.backupDoc(r, 'content'); text = ''; }
       if (!text.trim()) text = `# ${plan.title || r.title}\n`;
       else if (plan.title) text = text.replace(/^#\s+.*$/m, `# ${plan.title}`);
       const tpl = (() => { let p = null; return () => (p = p || pb.analyzeTemplate(r.template, { maxSlides: 300 })); })();
@@ -291,7 +296,6 @@ const methods = {
       this.progress(job, ok + failed.length, targets.length);
       const all = wp.parseContentMd(text).content.pages.length;
       const answer = `${job.cancel ? '已中止：' : ''}已写好 ${ok} 页${failed.length ? `，第 ${failed.join('、')} 页失败（可单页重写）` : ''}；content.md 共 ${all} 页。${job.cancel ? '再次点“开始撰写”会接着写未完成的页。' : '请检查修改 content.md 后点“生成 PPT”。'}`;
-      ctx.push({ type: 'doc', kind: 'content', text: answer });
       if (!ok && failed.length) return { status: 'failed', stage: 'write', reason: 'error', error: `${failed.length} 页撰写失败`, answer, model };
       return { status: job.cancel ? 'stopped' : 'review', stage: job.cancel ? 'write' : 'content', reason: job.cancel ? 'cancelled' : 'completed', answer, model };
     });

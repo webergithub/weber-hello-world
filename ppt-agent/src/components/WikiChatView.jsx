@@ -3,13 +3,15 @@ import { api, fmtTime, on } from '../api';
 import { useApp } from '../ctx';
 import { AskPanel, Md, useSideFold, FoldedSide } from './LlmWikiView';
 import { LibraryPicker } from './MergeView';
+import { Stepper, PipeActions, DocPanel, CheckPanel, PageProgress, SkillCard, useDrafts, useFeedWindow, STAGES } from './WorkPipeline';
 
 // 会话内记住模式、项目与选中的工作；项目栏折叠记在 localStorage
-const MEMO = { mode: 'ask', projectId: 1, runId: null, file: '', prompt: '' };
+const MEMO = { mode: 'ask', projectId: 1, runId: null, file: '', prompt: '', workMode: 'pipeline', allProjects: false, tab: {} };
 const readLS = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
 const writeLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
 const fileName = (p) => String(p || '').split(/[\\/]/).pop();
-const STATUS = { running: ['运行中', 'run'], done: ['完成', 'ok'], stopped: ['已中止', 'warn'], failed: ['失败', 'danger'] };
+const STATUS = { running: ['运行中', 'run'], done: ['完成', 'ok'], review: ['待确认', 'wait'], stopped: ['已中止', 'warn'], failed: ['失败', 'danger'] };
+const STAGE_NAME = Object.fromEntries(STAGES.concat([['build', '生成']]));
 const dayLabel = (t) => { const d = new Date(t), n = new Date(); const k = (x) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`; if (k(d) === k(n)) return '今天'; const y = new Date(n); y.setDate(n.getDate() - 1); if (k(d) === k(y)) return '昨天'; return d.getFullYear() === n.getFullYear() ? `${d.getMonth() + 1} 月 ${d.getDate()} 日` : `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`; };
 const secs = (ms) => (ms >= 60000 ? `${Math.floor(ms / 60000)} 分 ${Math.round((ms % 60000) / 1000)} 秒` : `${(ms / 1000).toFixed(1)} 秒`);
 
@@ -110,12 +112,15 @@ function WorkPanel({ projectId, projects, onChanged }) {
   const [st, setSt] = useState(null);
   const [delta, setDelta] = useState('');
   const [moving, setMoving] = useState(null);
+  const [allProj, setAllProjS] = useState(MEMO.allProjects);
+  const setAllProj = (v) => { MEMO.allProjects = v; setAllProjS(v); };
+  const [shown, setShown] = useState(200);
   const runRef = useRef(null); runRef.current = runId;
-  const loadRuns = () => api.workRuns({ projectId, q: kw }).then(setRuns).catch(() => {});
+  const loadRuns = () => api.workRuns({ projectId: MEMO.allProjects ? null : projectId, q: kw }).then(setRuns).catch(() => {});
   const loadRun = (id) => (id ? api.workRun(id).then((r) => { setRun(r); if (!r) setRunId(null); }) : Promise.resolve(setRun(null)));
-  useEffect(() => { loadRuns(); }, [projectId, kw]);
+  useEffect(() => { loadRuns(); setShown(200); }, [projectId, kw, allProj]);
   useEffect(() => { setDelta(''); loadRun(runId); }, [runId]);
-  useEffect(() => { if (run && (run.project_id || 1) !== projectId) setRunId(null); }, [projectId]);
+  useEffect(() => { if (run && !MEMO.allProjects && (run.project_id || 1) !== projectId) setRunId(null); }, [projectId]);
   useEffect(() => {
     api.workState().then(setSt).catch(() => {});
     return on('work', (e) => {
@@ -133,6 +138,7 @@ function WorkPanel({ projectId, projects, onChanged }) {
         if (e.run) setRun(e.run); else loadRun(e.runId);
         loadRuns(); onChanged();
         const ok = ev.status === 'done';
+        if (ev.status === 'review') { app.toast(ev.stage === 'plan' ? '已生成 plan.md，请检查后确认' : '已生成 content.md，请检查后生成 PPT', 'info', { cat: 'LLMWiki 工作', label: '查看', link: { type: 'view', view: { type: 'wikichat', mode: 'work', runId: e.runId } } }); return; }
         app.toast(ok ? `工作完成${e.run && e.run.outputs.length ? `：${fileName(e.run.outputs[e.run.outputs.length - 1].path)}` : ''}` : ev.reason === 'cancelled' ? '工作已中止' : `工作失败：${ev.error || ev.reason}`, ok ? 'info' : ev.reason === 'cancelled' ? 'warn' : 'error', { cat: 'LLMWiki 工作', label: '查看', link: { type: 'view', view: { type: 'wikichat', mode: 'work', runId: e.runId } } });
       }
     });
@@ -145,13 +151,15 @@ function WorkPanel({ projectId, projects, onChanged }) {
     try { const r = await api.workStart({ ...o, projectId }); setRunId(r.runId); MEMO.prompt = ''; await loadRun(r.runId); loadRuns(); return true; } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); return false; }
   };
   const groups = [];
-  for (const r of runs) { const g = dayLabel(r.updated); if (!groups.length || groups[groups.length - 1][0] !== g) groups.push([g, []]); groups[groups.length - 1][1].push(r); }
+  const projName = (id) => (projects.find((p) => p.id === (id || 1)) || { name: 'default' }).name;
+  for (const r of runs.slice(0, shown)) { const g = dayLabel(r.updated); if (!groups.length || groups[groups.length - 1][0] !== g) groups.push([g, []]); groups[groups.length - 1][1].push(r); }
   return (
     <div className={`qa wk${fold ? ' side-off' : ''}`}>
       {fold ? <FoldedSide newLabel="新的工作" onExpand={() => setFold(false)} onNew={() => setRunId(null)} items={[['🕘', '工作记录', () => {}]]} /> : (
       <aside className="qa-side">
         <div className="qa-new-row"><button className="btn primary qa-new" onClick={() => setRunId(null)}>＋ 新的工作</button><button className="icon-btn" title="收起" onClick={() => setFold(true)}>«</button></div>
         <input className="input" placeholder="🔎 搜索工作记录" value={kw} onChange={(e) => setKw(e.target.value)} />
+        <div className="wk-hist-bar muted small"><label className="chk"><input type="checkbox" checked={allProj} onChange={(e) => setAllProj(e.target.checked)} /> 全部项目</label><div className="spacer" /><span>共 {runs.length} 条</span></div>
         <div className="qa-list">
           {!runs.length && <div className="muted small qa-empty">还没有工作记录</div>}
           {groups.map(([g, list]) => (
@@ -162,7 +170,7 @@ function WorkPanel({ projectId, projects, onChanged }) {
                 return (
                   <div key={r.id} className={`qa-item ${r.id === runId ? 'on' : ''}`} onClick={() => setRunId(r.id)}>
                     <div className="qa-item-t">{r.title}</div>
-                    <div className="qa-item-m muted small"><span className={`tag tiny ${sk}`}>{sl}</span>{r.outputCount ? ` 📄 ${r.outputCount}` : ''} · {fmtTime(r.updated)}</div>
+                    <div className="qa-item-m muted small"><span className={`tag tiny ${sk}`}>{sl}</span>{r.mode === 'pipeline' && r.stage ? <span className="tag tiny">{STAGE_NAME[r.stage] || r.stage}</span> : null}{r.outputCount ? ` 📄 ${r.outputCount}` : ''} · {fmtTime(r.updated)}{allProj ? ` · 🗂 ${projName(r.project_id)}` : ''}</div>
                     <div className="qa-item-ops">
                       {projects.length > 1 && <button className="icon-btn" title="移到其他项目" onClick={(e) => { e.stopPropagation(); setMoving(moving === r.id ? null : r.id); }}>🗂</button>}
                       <button className="icon-btn" title="删除" disabled={r.running} onClick={(e) => { e.stopPropagation(); remove(r.id); }}>🗑</button>
@@ -173,6 +181,7 @@ function WorkPanel({ projectId, projects, onChanged }) {
               })}
             </div>
           ))}
+          {runs.length > shown && <button className="btn small ghost wk-hist-more" onClick={() => setShown(shown + 200)}>显示更早的记录（还有 {runs.length - shown} 条）</button>}
         </div>
       </aside>)}
       <section className="qa-main">
@@ -215,7 +224,9 @@ function NewWork({ st, busy, onStart }) {
   }, [file]);
   const choose = async () => { const ps = await api.selectFiles('选择 PPT 文档或模板'); if (ps && ps[0]) setFile(ps[0]); };
   const ok = file && info && prompt.trim() && st && st.engine && st.engine.ok && !busy;
-  const go = async () => { setSending(true); await onStart({ template: file, prompt }); setSending(false); };
+  const [wmode, setWmodeS] = useState(MEMO.workMode);
+  const setWmode = (m) => { MEMO.workMode = m; setWmodeS(m); };
+  const go = async () => { setSending(true); await onStart({ template: file, prompt, mode: wmode }); setSending(false); };
   return (
     <div className="wk-new">
       <div className="wk-new-card">
@@ -242,11 +253,13 @@ function NewWork({ st, busy, onStart }) {
         <div className="wk-step"><span className="wk-no">2</span><b>要求</b></div>
         <textarea className="input wk-prompt" rows={5} value={prompt} placeholder="例如：为某机场做一份 12 页左右的智慧机场建设方案汇报，重点讲 A-CDM 与行李系统" onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && ok) go(); }} />
+        <div className="wk-step"><span className="wk-no">3</span><b>方式</b></div>
+        <div className="seg wk-wmode">{[['pipeline', '🧭 分步生成'], ['agent', '⚡ 一次生成']].map(([k, l]) => <button key={k} className={wmode === k ? 'on' : ''} onClick={() => setWmode(k)}>{l}</button>)}</div>
         <EngineTags st={st} />
         <div className="wk-actions">
           {busy && <span className="muted small">另一项工作正在进行</span>}
           <div className="spacer" />
-          <button className="btn primary" disabled={!ok || sending} onClick={go}>▶ 开始工作</button>
+          <button className="btn primary" disabled={!ok || sending} onClick={go}>{wmode === 'pipeline' ? '▶ 拆解并生成计划' : '▶ 开始工作'}</button>
         </div>
       </div>
       {pick && <LibraryPicker id="workPicker" single title="🗂 从资料库选择 PPT 文档或模板" okLabel="使用这个文件" filter={(f) => /\.(pptx|potx|pptm)$/i.test(f.path)} onClose={() => setPick(false)} onPick={(fs) => { setPick(false); const f = fs && fs[0]; if (f) setFile(f.path || f); }} />}
@@ -254,18 +267,31 @@ function NewWork({ st, busy, onStart }) {
   );
 }
 
-/** 一次工作：进度、交互记录（工具调用默认折叠）、计划、生成结果、追问 */
+/** 一次工作：进度、交互记录（工具调用默认折叠）、计划、生成结果、追问；分步生成（v3.25）另有步骤条与 plan.md / content.md / 检查页签 */
 function RunView({ run, job, otherBusy, delta, onFollow }) {
   const app = useApp();
+  const pipe = run.mode === 'pipeline';
   const [input, setInput] = useState('');
   const [now, setNow] = useState(Date.now());
+  const autoTab = (r) => (r.stage === 'plan' ? 'plan' : r.stage === 'content' ? 'content' : r.stage === 'done' ? 'check' : 'feed');
+  const [tab, setTabS] = useState(() => MEMO.tab[run.id] || (pipe ? autoTab(run) : 'feed'));
+  const setTab = (t) => { MEMO.tab[run.id] = t; setTabS(t); };
+  const { drafts, setDraft, saveDraft } = useDrafts(run.id);
   const bodyRef = useRef(null);
   const stick = useRef(true);
+  const feed = run.feed || [];
+  const win = useFeedWindow(feed);
   useEffect(() => { if (!job) return undefined; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [!!job]);
-  useEffect(() => { const b = bodyRef.current; if (b && stick.current) b.scrollTop = b.scrollHeight; }, [run.feed && run.feed.length, delta]);
+  useEffect(() => { const b = bodyRef.current; if (b && stick.current) b.scrollTop = b.scrollHeight; }, [feed.length, delta, tab]);
+  // 步骤变化（拆解完成 → 计划，撰写完成 → 内容，生成完成 → 检查）时切到对应页签；运行中看过程
+  const stageKey = `${run.stage}|${run.status}|${job ? job.stage : ''}`;
+  const first = useRef(true);
+  useEffect(() => { if (first.current) { first.current = false; return; } if (!pipe) return; if (job) { if (!(job.stage === 'write' && tab === 'content')) setTab('feed'); } else setTab(autoTab(run)); }, [stageKey]);
+  // 文档在撰写过程中逐页更新：按过程中的页 / 文档事件刷新
+  const rev = feed.filter((x) => x.type === 'page' || x.type === 'doc' || x.type === 'stage-end').length;
   const [sl, sk] = STATUS[job ? 'running' : run.status] || [run.status, ''];
   const send = async () => { const t = input.trim(); if (!t) return; setInput(''); stick.current = true; const ok = await onFollow(t); if (ok === false) setInput(t); };
-  const feed = run.feed || [];
+  const pct = job ? (job.total ? (job.done / job.total) * 100 : (job.step / (job.maxSteps || 24)) * 100) : 0;
   return (
     <div className="wk-run">
       <div className="qa-head">
@@ -276,40 +302,59 @@ function RunView({ run, job, otherBusy, delta, onFollow }) {
         <div className="spacer" />
         {run.dir && <button className="btn small ghost" title="在资源管理器中显示工作文件夹" onClick={() => api.workOpenDir(run.id)}>📂 工作文件夹</button>}
       </div>
+      {pipe && (
+        <div className="wp-head">
+          <Stepper run={run} job={job} onTab={setTab} />
+          <div className="spacer" />
+          <PipeActions run={run} job={job} otherBusy={otherBusy} drafts={drafts} saveDraft={saveDraft} />
+        </div>
+      )}
       {job && (
         <div className="wk-prog">
-          <div className="wk-prog-bar"><i style={{ width: `${Math.min(100, (job.step / (job.maxSteps || 24)) * 100)}%` }} /></div>
+          <div className="wk-prog-bar"><i style={{ width: `${Math.min(100, pct)}%` }} /></div>
           <span className="wk-prog-l"><span className="spin" /> {job.label}</span>
-          <span className="muted small">第 {job.step} / {job.maxSteps} 步 · {secs(now - job.started)}</span>
+          <span className="muted small">{job.total ? `${job.done} / ${job.total}` : `第 ${job.step} / ${job.maxSteps} 步`} · {secs(now - job.started)}{job.eta && job.eta.remainingMs ? ` · 剩余约 ${secs(Math.max(0, job.eta.remainingMs - (now - job.eta.at)))}` : ''}</span>
           <div className="spacer" />
           <button className="btn small danger" disabled={job.cancelling} onClick={() => api.workCancel()}>{job.cancelling ? '正在中止…' : '⏹ 中止'}</button>
         </div>
       )}
-      <div className="wk-grid">
-        <div className="wk-feed" ref={bodyRef} onScroll={(e) => { const b = e.currentTarget; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40; }}>
-          {feed.map((it) => <FeedItem key={it.seq} it={it} />)}
-          {job && delta && <div className="wk-say live"><span className="qa-avatar">🛠</span><div className="wk-say-body"><Md text={delta} onLink={(s) => app.go({ type: 'llmwiki', slug: s })} /></div></div>}
-          {job && !delta && <div className="qa-thinking"><span className="qa-avatar">🛠</span> {job.label}…</div>}
+      {pipe && (
+        <div className="tabs wp-tabs">
+          {[['feed', '🧾 过程'], ['plan', '📝 plan.md'], ['content', '📄 content.md'], ['check', '🔍 检查']].map(([k, l]) => (
+            <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}{(k === 'plan' || k === 'content') && drafts[k] != null ? ' •' : ''}{k === 'check' && run.checks ? <span className={`tag tiny ${run.checks.errors ? 'danger' : run.checks.warns ? 'warn' : 'ok'}`}>{run.checks.errors + run.checks.warns}</span> : null}</button>
+          ))}
         </div>
-        <RunSide run={run} />
+      )}
+      <div className="wk-grid">
+        {(!pipe || tab === 'feed') && (
+          <div className="wk-feed" ref={bodyRef} onScroll={(e) => { const b = e.currentTarget; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40; }}>
+            {win.hidden > 0 && <div className="wk-feed-more"><button className="btn small ghost" onClick={() => { stick.current = false; win.more(); }}>↑ 显示更早的 {Math.min(300, win.hidden)} 条</button><button className="btn small ghost" onClick={() => { stick.current = false; win.all(); }}>全部显示（{feed.length}）</button></div>}
+            {win.items.map((it) => <FeedItem key={it.seq} it={it} />)}
+            {job && delta && <div className="wk-say live"><span className="qa-avatar">🛠</span><div className="wk-say-body"><Md text={delta} onLink={(s) => app.go({ type: 'llmwiki', slug: s })} /></div></div>}
+            {job && !delta && <div className="qa-thinking"><span className="qa-avatar">🛠</span> {job.label}…</div>}
+          </div>
+        )}
+        {pipe && (tab === 'plan' || tab === 'content') && <DocPanel key={tab} run={run} kind={tab} job={job} otherBusy={otherBusy} rev={rev} drafts={drafts} setDraft={setDraft} />}
+        {pipe && tab === 'check' && <CheckPanel run={run} />}
+        <RunSide run={run} job={job} />
       </div>
       <div className="qa-input">
-        <textarea className="input" rows={2} value={input} disabled={!!job} placeholder={job ? '工作进行中…' : '继续追问或修改（Enter 发送，Shift + Enter 换行）'} onChange={(e) => setInput(e.target.value)}
+        <textarea className="input" rows={2} value={input} disabled={!!job} placeholder={job ? '工作进行中…' : pipe ? '补充要求（Enter 发送，Shift + Enter 换行）' : '继续追问或修改（Enter 发送，Shift + Enter 换行）'} onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!job && !otherBusy) send(); } }} />
-        <button className="btn primary" disabled={!input.trim() || !!job || otherBusy} onClick={send}>追问</button>
+        <button className="btn primary" disabled={!input.trim() || !!job || otherBusy} onClick={send}>{pipe ? '补充' : '追问'}</button>
       </div>
     </div>
   );
 }
 
-const TOOL_ICON = { todo_write: '📋', template_info: '📐', read_slides: '📖', wiki_search: '⚗', wiki_read: '📄', library_search: '🔎', web_search: '🌐', web_fetch: '🌐', create_deck: '📊', read_output: '🔍' };
+const TOOL_ICON = { skill: '🧩', write_page: '✍', todo_write: '📋', template_info: '📐', read_slides: '📖', wiki_search: '⚗', wiki_read: '📄', library_search: '🔎', web_search: '🌐', web_fetch: '🌐', create_deck: '📊', read_output: '🔍' };
 function FeedItem({ it }) {
   const app = useApp();
   const [open, setOpen] = useState(false);
   if (it.type === 'user') return <div className="qa-q"><div className="qa-bubble">{it.text}</div></div>;
   if (it.type === 'assistant') {
     if (!it.text || !it.text.trim()) return null;
-    return <div className="wk-say"><span className="qa-avatar">🛠</span><div className="wk-say-body"><Md text={it.text} onLink={(s) => app.go({ type: 'llmwiki', slug: s })} /><div className="muted small">第 {it.step} 步{it.ms ? ` · ${secs(it.ms)}` : ''}</div></div></div>;
+    return <div className="wk-say"><span className="qa-avatar">🛠</span><div className="wk-say-body"><Md text={it.text} onLink={(s) => app.go({ type: 'llmwiki', slug: s })} /><div className="muted small">{it.page ? `第 ${it.page} 页 · ` : ''}第 {it.step} 步{it.ms ? ` · ${secs(it.ms)}` : ''}</div></div></div>;
   }
   if (it.type === 'tool') {
     const st = it.running ? '⏳' : it.ok ? '✅' : '⚠';
@@ -330,6 +375,12 @@ function FeedItem({ it }) {
       </div>
     );
   }
+  if (it.type === 'stage') return <div className={`wp-feed-stage ${it.level === 'warn' ? 'warn' : ''}`} onClick={() => it.detail && setOpen(!open)}><span>{it.level === 'warn' ? '⚠' : '▸'}</span><span>{it.text}</span>{it.ms ? <span className="muted small">{secs(it.ms)}</span> : null}{it.detail ? <span className="muted small">{open ? '▾' : '▸'}</span> : null}{open && it.detail && <pre>{it.detail}</pre>}</div>;
+  if (it.type === 'stage-end') return <div className={`wk-finish ${it.status === 'failed' ? 'bad' : it.status === 'stopped' ? 'warn' : 'ok'}`}>{it.status === 'failed' ? '✖ 失败' : it.status === 'stopped' ? '⏹ 已中止' : '✔ 完成'}{it.text ? `：${it.text}` : ''}<span className="muted small"> · {secs(it.ms || 0)}</span></div>;
+  if (it.type === 'page-start') return <div className="wp-feed-page">✍ 第 {it.no} 页｜{it.title}</div>;
+  if (it.type === 'page') return <div className={`wp-feed-pgend ${it.ok ? 'ok' : 'bad'}`}>{it.ok ? `✅ 第 ${it.no} 页写好：${it.title}` : `⚠ 第 ${it.no} 页失败：${it.error}`}<span className="muted small">{it.ok ? ` · 要点 ${it.bullets} 条 · 依据 ${it.sources} 条${it.skills && it.skills.length ? ` · 技能 ${it.skills.join('、')}` : ''}` : ''} · {secs(it.ms || 0)}</span></div>;
+  if (it.type === 'doc') return <div className="wp-feed-doc">📝 {it.text}</div>;
+  if (it.type === 'check') return <div className={`wp-feed-doc ${it.errors ? 'bad' : ''}`}>🔍 检查 {it.file}：{it.errors ? `错误 ${it.errors} 条、` : ''}提醒 {it.warns} 条</div>;
   if (it.type === 'finish') {
     const ok = it.reason === 'completed' || it.reason === 'stopped';
     return <div className={`wk-finish ${ok ? 'ok' : it.reason === 'cancelled' ? 'warn' : 'bad'}`}>{ok ? '✔ 完成' : it.reason === 'cancelled' ? '⏹ 已中止' : it.reason === 'max-steps' ? '⏱ 达到最多步数' : '✖ 失败'}{it.error ? `：${it.error}` : ''}<span className="muted small"> · {it.steps} 步 · {secs(it.ms)}</span></div>;
@@ -338,25 +389,27 @@ function FeedItem({ it }) {
 }
 const fmtArgs = (s) => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch { return s; } };
 
-function RunSide({ run }) {
+function RunSide({ run, job }) {
   const [outline, setOutline] = useState(null);
   const todos = run.todos || [];
   const outs = [...(run.outputs || [])].reverse();
   const done = todos.filter((t) => t.status === 'completed').length;
   return (
     <aside className="wk-side">
-      <div className="wk-card">
+      {run.mode === 'pipeline' && <PageProgress run={run} job={job} />}
+      {run.mode === 'pipeline' && <SkillCard />}
+      {run.mode !== 'pipeline' && <div className="wk-card">
         <div className="wk-card-h">📋 计划 {todos.length ? <span className="muted small">{done}/{todos.length}</span> : null}</div>
         {!todos.length && <div className="muted small">—</div>}
         {todos.map((t) => <div key={t.content} className={`wk-todo ${t.status}`}><span>{t.status === 'completed' ? '☑' : t.status === 'in_progress' ? '▶' : '☐'}</span><span>{t.content}</span></div>)}
-      </div>
+      </div>}
       <div className="wk-card">
         <div className="wk-card-h">📊 生成结果 {outs.length ? <span className="muted small">{outs.length} 版</span> : null}</div>
         {!outs.length && <div className="muted small">—</div>}
         {outs.map((o) => (
           <div key={o.path} className="wk-out">
             <div className="wk-out-t" title={o.path}><b>{fileName(o.path)}</b></div>
-            <div className="muted small">第 {o.version} 版 · {o.slides} 页 · {fmtTime(o.at)}{o.warnings && o.warnings.length ? ` · ⚠ ${o.warnings.length}` : ''}</div>
+            <div className="muted small">第 {o.version} 版 · {o.slides} 页 · {fmtTime(o.at)}{o.warnings && o.warnings.length ? ` · ⚠ ${o.warnings.length}` : ''}{o.check ? ` · 检查：${o.check.errors ? `错误 ${o.check.errors}、` : ''}提醒 ${o.check.warns}` : ''}</div>
             <div className="wk-out-ops">
               <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(o.path)}>📂</button>
               <button className="btn tiny" onClick={() => api.openPath(o.path)}>打开</button>
