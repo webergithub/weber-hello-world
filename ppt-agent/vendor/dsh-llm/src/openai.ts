@@ -3,6 +3,7 @@
  * 空闲看门狗（upstream/timeout）、SSE 分帧（eventsource-parser，与 upstream sse.ts 相同）、错误分类（upstream transport.ts
  * 的 providerError：HTTP 状态 + error.type / message）与整次请求重试（client.ts complete）。只做纯文本对话。
  * 适用：OpenAI、通义千问 DashScope 兼容模式、智谱、Kimi、豆包（火山方舟）、硅基流动、Ollama / vLLM / LM Studio 等。
+ * v3.22：支持工具调用（tools / tool_calls / role = tool），产出与 Messages 翻译结果相同的 block-end tool-call 块。
  */
 import { EventSourceParserStream } from 'eventsource-parser/stream'
 import { LlmError } from './shims/dsh-llm.ts'
@@ -19,12 +20,15 @@ export function chatCompletionsUrl(baseURL: string): string {
 
 function body(opts: ClientOptions, input: ChatInput) {
   const effort = opts.reasoningEffort ?? 'off'
-  const messages = [
-    ...input.system ? [{ role: 'system', content: input.system }] : [],
-    ...input.messages.map((m) => ({ role: m.role, content: m.text })),
-  ]
+  const messages: any[] = input.system ? [{ role: 'system', content: input.system }] : []
+  for (const m of input.messages) {
+    for (const r of m.toolResults ?? []) messages.push({ role: 'tool', tool_call_id: r.id, content: r.isError ? `ERROR: ${r.content}` : r.content || '(empty)' })
+    if (m.role === 'assistant' && m.toolCalls?.length) messages.push({ role: 'assistant', content: m.text || null, tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments || '{}' } })) })
+    else if (m.text) messages.push({ role: m.role, content: m.text })
+  }
   return {
     model: opts.model, stream: true, messages,
+    ...input.tools?.length ? { tools: input.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } })) } : {},
     max_tokens: input.maxTokens ?? opts.maxTokens ?? 4096,
     stream_options: { include_usage: true },
     ...effort === 'off' ? {} : { reasoning_effort: effort === 'max' ? 'high' : effort },
@@ -59,6 +63,7 @@ export async function* streamOpenAI(opts: ClientOptions, input: ChatInput): Asyn
     if (response.body === null) throw new LlmError('Model API returned no response body', 'EMPTY_RESPONSE')
     const events = (response.body as ReadableStream<BufferSource>).pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream({ onComment: activity }))
     let finish = 'stop'
+    const calls = new Map<number, { id: string; name: string; arguments: string }>()
     for await (const frame of events) {
       activity()
       if (frame.data.trim() === '[DONE]') break
@@ -69,10 +74,20 @@ export async function* streamOpenAI(opts: ClientOptions, input: ChatInput): Asyn
       const delta = choice && choice.delta ? choice.delta : {}
       if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) yield { type: 'reasoning-delta', text: delta.reasoning_content }
       if (typeof delta.content === 'string' && delta.content) yield { type: 'text-delta', text: delta.content }
+      for (const tc of Array.isArray(delta.tool_calls) ? delta.tool_calls : []) {
+        const k = Number.isSafeInteger(tc.index) ? tc.index : calls.size
+        const cur = calls.get(k) ?? { id: '', name: '', arguments: '' }
+        if (tc.id) cur.id = String(tc.id)
+        if (tc.function?.name) cur.name += String(tc.function.name)
+        if (typeof tc.function?.arguments === 'string') cur.arguments += tc.function.arguments
+        calls.set(k, cur)
+      }
       if (choice && choice.finish_reason) finish = String(choice.finish_reason)
       if (ev && ev.usage) yield { type: 'usage', usage: { inputTokens: ev.usage.prompt_tokens || 0, outputTokens: ev.usage.completion_tokens || 0, totalTokens: ev.usage.total_tokens } }
     }
-    yield { type: 'finish', reason: { kind: finish } }
+    let n = 0
+    for (const c of calls.values()) yield { type: 'block-end', block: { type: 'tool-call', id: c.id || `call_${++n}`, name: c.name, arguments: c.arguments || '{}' } }
+    yield { type: 'finish', reason: { kind: finish === 'tool_calls' ? 'tool-calls' : finish } }
   }
   const iterator = request()
   try {

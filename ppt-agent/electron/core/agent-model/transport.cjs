@@ -811,6 +811,7 @@ function localDelay(config, retry, random) {
 * 空闲看门狗（upstream/timeout）、SSE 分帧（eventsource-parser，与 upstream sse.ts 相同）、错误分类（upstream transport.ts
 * 的 providerError：HTTP 状态 + error.type / message）与整次请求重试（client.ts complete）。只做纯文本对话。
 * 适用：OpenAI、通义千问 DashScope 兼容模式、智谱、Kimi、豆包（火山方舟）、硅基流动、Ollama / vLLM / LM Studio 等。
+* v3.22：支持工具调用（tools / tool_calls / role = tool），产出与 Messages 翻译结果相同的 block-end tool-call 块。
 */
 /** baseURL 已带 /chat/completions 时原样使用，否则补上（用户通常填到 /v1 为止） */
 function chatCompletionsUrl(baseURL) {
@@ -819,17 +820,45 @@ function chatCompletionsUrl(baseURL) {
 }
 function body$1(opts, input) {
 	const effort = opts.reasoningEffort ?? "off";
-	const messages = [...input.system ? [{
+	const messages = input.system ? [{
 		role: "system",
 		content: input.system
-	}] : [], ...input.messages.map((m) => ({
-		role: m.role,
-		content: m.text
-	}))];
+	}] : [];
+	for (const m of input.messages) {
+		for (const r of m.toolResults ?? []) messages.push({
+			role: "tool",
+			tool_call_id: r.id,
+			content: r.isError ? `ERROR: ${r.content}` : r.content || "(empty)"
+		});
+		if (m.role === "assistant" && m.toolCalls?.length) messages.push({
+			role: "assistant",
+			content: m.text || null,
+			tool_calls: m.toolCalls.map((c) => ({
+				id: c.id,
+				type: "function",
+				function: {
+					name: c.name,
+					arguments: c.arguments || "{}"
+				}
+			}))
+		});
+		else if (m.text) messages.push({
+			role: m.role,
+			content: m.text
+		});
+	}
 	return {
 		model: opts.model,
 		stream: true,
 		messages,
+		...input.tools?.length ? { tools: input.tools.map((t) => ({
+			type: "function",
+			function: {
+				name: t.name,
+				description: t.description,
+				parameters: t.inputSchema
+			}
+		})) } : {},
 		max_tokens: input.maxTokens ?? opts.maxTokens ?? 4096,
 		stream_options: { include_usage: true },
 		...effort === "off" ? {} : { reasoning_effort: effort === "max" ? "high" : effort },
@@ -873,6 +902,7 @@ async function* streamOpenAI(opts, input) {
 		if (response.body === null) throw new LlmError("Model API returned no response body", "EMPTY_RESPONSE");
 		const events = response.body.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream({ onComment: activity }));
 		let finish = "stop";
+		const calls = /* @__PURE__ */ new Map();
 		for await (const frame of events) {
 			activity();
 			if (frame.data.trim() === "[DONE]") break;
@@ -893,6 +923,18 @@ async function* streamOpenAI(opts, input) {
 				type: "text-delta",
 				text: delta.content
 			};
+			for (const tc of Array.isArray(delta.tool_calls) ? delta.tool_calls : []) {
+				const k = Number.isSafeInteger(tc.index) ? tc.index : calls.size;
+				const cur = calls.get(k) ?? {
+					id: "",
+					name: "",
+					arguments: ""
+				};
+				if (tc.id) cur.id = String(tc.id);
+				if (tc.function?.name) cur.name += String(tc.function.name);
+				if (typeof tc.function?.arguments === "string") cur.arguments += tc.function.arguments;
+				calls.set(k, cur);
+			}
 			if (choice && choice.finish_reason) finish = String(choice.finish_reason);
 			if (ev && ev.usage) yield {
 				type: "usage",
@@ -903,9 +945,19 @@ async function* streamOpenAI(opts, input) {
 				}
 			};
 		}
+		let n = 0;
+		for (const c of calls.values()) yield {
+			type: "block-end",
+			block: {
+				type: "tool-call",
+				id: c.id || `call_${++n}`,
+				name: c.name,
+				arguments: c.arguments || "{}"
+			}
+		};
 		yield {
 			type: "finish",
-			reason: { kind: finish }
+			reason: { kind: finish === "tool_calls" ? "tool-calls" : finish }
 		};
 	}
 	const iterator = request();
@@ -933,33 +985,63 @@ async function* streamOpenAI(opts, input) {
 * (`packages/llm/llm-deepseek/src/adapter.ts`, `generate()` + `request()`):
 * same Messages endpoint, headers, idle watchdog, SSE parsing (`sse.ts`), event translation (`translate.ts`)
 * and error classification (`transport.ts`), all copied verbatim under ../upstream.
-* Removed versus upstream: cordis plugin wiring, Files API / image offload, request extensions, tool calls,
+* Removed versus upstream: cordis plugin wiring, Files API / image offload, request extensions,
 * replay of previous assistant turns, account auth. Added: a whole-request retry loop using the upstream retry policy.
+* v3.22: tool calls restored for the work-mode agent loop (wire `tools` / `tool_use` / `tool_result`, exactly the
+* upstream WireRequest shape; translate.ts already emits tool-call blocks).
 */
 /** PPT_Agent v3.15：不再默认任何服务商——接口地址、协议与模型都由用户在设置中选择（PROVIDERS 只是可选的预设）。 */
 const DEFAULT_BASE_URL = "";
 const DEFAULT_MODELS = [];
+function parseArgs(json) {
+	try {
+		const v = JSON.parse(json || "{}");
+		return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+	} catch (_badToolJson) {
+		return {};
+	}
+}
 function body(opts, input) {
 	const effort = opts.reasoningEffort ?? "off";
 	const messages = [];
 	for (const m of input.messages) {
-		const previous = messages.at(-1);
-		if (previous?.role === m.role) previous.content.push({
+		const blocks = [];
+		for (const r of m.toolResults ?? []) blocks.push({
+			type: "tool_result",
+			tool_use_id: r.id,
+			content: [{
+				type: "text",
+				text: r.content || "(empty)"
+			}],
+			...r.isError ? { is_error: true } : {}
+		});
+		if (m.text) blocks.push({
 			type: "text",
 			text: m.text
 		});
+		for (const c of m.toolCalls ?? []) blocks.push({
+			type: "tool_use",
+			id: c.id,
+			name: c.name,
+			input: parseArgs(c.arguments)
+		});
+		if (!blocks.length) continue;
+		const previous = messages.at(-1);
+		if (previous?.role === m.role) previous.content.push(...blocks);
 		else messages.push({
 			role: m.role,
-			content: [{
-				type: "text",
-				text: m.text
-			}]
+			content: blocks
 		});
 	}
 	return {
 		model: opts.model,
 		stream: true,
 		messages,
+		...input.tools?.length ? { tools: input.tools.map((t) => ({
+			name: t.name,
+			description: t.description,
+			input_schema: t.inputSchema
+		})) } : {},
 		max_tokens: input.maxTokens ?? opts.maxTokens ?? 4096,
 		thinking: { type: effort === "off" ? "disabled" : "enabled" },
 		...effort === "off" ? {} : { output_config: { effort } },
@@ -1050,21 +1132,28 @@ async function complete(opts, input) {
 	const t0 = Date.now();
 	for (let attempt = 1;; attempt++) {
 		let text = "", reasoning = "", finish = "", usage;
+		const toolCalls = [];
 		try {
 			for await (const chunk of stream(opts, input)) if (chunk.type === "text-delta") {
 				text += chunk.text;
 				input.onDelta?.(chunk.text);
 			} else if (chunk.type === "reasoning-delta") reasoning += chunk.text;
+			else if (chunk.type === "block-end" && chunk.block?.type === "tool-call") toolCalls.push({
+				id: String(chunk.block.id),
+				name: chunk.block.name,
+				arguments: chunk.block.arguments || "{}"
+			});
 			else if (chunk.type === "usage") usage = chunk.usage;
 			else if (chunk.type === "finish") finish = chunk.reason.kind;
-			if (!text.trim()) throw new LlmError("Model API returned no text", "EMPTY_RESPONSE");
+			if (!text.trim() && !toolCalls.length) throw new LlmError("Model API returned no text", "EMPTY_RESPONSE");
 			return {
 				text,
 				reasoning,
 				finish,
 				usage,
 				attempts: attempt,
-				ms: Date.now() - t0
+				ms: Date.now() - t0,
+				toolCalls
 			};
 		} catch (error) {
 			const code = error instanceof LlmError ? error.code : "TRANSPORT";

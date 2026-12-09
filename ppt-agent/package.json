@@ -26,12 +26,14 @@
     "yauzl": "3.2.0"
   },
   "devDependencies": {
+    "@joplin/turndown-plugin-gfm": "^1.0.67",
     "@vitejs/plugin-react": "6.1.1",
     "electron": "44.5.1",
     "electron-builder": "26.15.3",
     "eventsource-parser": "^3.1.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "turndown": "^7.2.4",
     "vite": "8.3.2"
   },
   "build": {
@@ -55,7 +57,9 @@
       "!node_modules/pdfjs-dist/build/*sandbox*",
       "!node_modules/@napi-rs/**",
       "vendor/dsh-llm/LICENSE",
-      "vendor/dsh-llm/SOURCE.md"
+      "vendor/dsh-llm/SOURCE.md",
+      "vendor/dsh-agent/LICENSE",
+      "vendor/dsh-agent/SOURCE.md"
     ],
     "extraResources": [
       {

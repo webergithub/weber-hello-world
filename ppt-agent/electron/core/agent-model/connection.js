@@ -71,10 +71,12 @@ class ModelConnection {
   }
 
   /**
-   * 一次对话：{ system, user, messages?, maxTokens, signal, timeoutMs, override, force, once } → { ok, text, ms, usage, attempts, error, code, aborted }
+   * 一次对话：{ system, user, messages?, tools?, onDelta?, maxTokens, signal, timeoutMs, override, force, once } → { ok, text, toolCalls, finish, ms, usage, attempts, error, code, aborted }
+   * tools（v3.22）：[{ name, description, inputSchema }]，模型要求调用工具时 toolCalls = [{ id, name, arguments(JSON 字符串) }]；
+   * messages 中 assistant 可带 toolCalls、user 可带 toolResults [{ id, content, isError }]（工具结果回传）。
    * signal：调用方的中止信号（例如“⏹ 中止”）；timeoutMs：整次超时（默认配置的 timeoutSec）。
    */
-  async chat({ system, user, messages, maxTokens, signal, timeoutMs, override, force = false, once = false } = {}) {
+  async chat({ system, user, messages, tools, onDelta, maxTokens, signal, timeoutMs, override, force = false, once = false } = {}) {
     if (!force) { const s = this.status(); if (!s.ok) return { ok: false, error: s.reason, code: 'NOT_CONFIGURED', ms: 0 }; }
     else if (!this.allowed() && !once) return { ok: false, error: `${this.text.name}未允许联网`, code: 'NOT_ALLOWED', ms: 0 };
     const opts = this.options(override);
@@ -84,10 +86,10 @@ class ModelConnection {
     const t0 = Date.now();
     this.log.info(`[模型连接] 请求 ${hostOf(opts.baseURL)}（${opts.protocol}，模型 ${opts.model}）`);
     try {
-      const r = await transport.complete(opts, { system, messages: messages || [{ role: 'user', text: String(user || '') }], maxTokens, signal: AbortSignal.any(sigs) });
+      const r = await transport.complete(opts, { system, messages: messages || [{ role: 'user', text: String(user || '') }], tools: tools && tools.length ? tools : undefined, onDelta, maxTokens, signal: AbortSignal.any(sigs) });
       this.calls.ok++;
       if (r.usage) { this.calls.inputTokens += r.usage.inputTokens || 0; this.calls.outputTokens += r.usage.outputTokens || 0; }
-      return { ok: true, text: r.text, ms: Date.now() - t0, usage: r.usage, attempts: r.attempts };
+      return { ok: true, text: r.text, toolCalls: r.toolCalls || [], finish: r.finish, ms: Date.now() - t0, usage: r.usage, attempts: r.attempts, model: opts.model };
     } catch (e) {
       this.calls.failed++;
       const timedOut = sigs[0].aborted && !(signal && signal.aborted);
