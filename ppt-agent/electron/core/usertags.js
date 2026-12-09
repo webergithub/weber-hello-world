@@ -101,7 +101,7 @@ class UserTags {
     this.changed();
     return ids.length;
   }
-  changed() { if (this.svc.search) this.svc.search.invalidate(); this.svc.emit('library', { at: Date.now(), tags: true }); }
+  changed() { this.ver = (this.ver || 0) + 1; if (this.svc.search) this.svc.search.invalidate(); this.svc.emit('library', { at: Date.now(), tags: true }); }
 
   /** 带有这些标签（生效 / 自动 / 修改记录中）的文档 */
   filesWith(names) {
@@ -193,12 +193,35 @@ class UserTags {
   }
 
   /** 标签目录：全部标签（含只定义未使用的）及文档数、手动 / 自动来源、颜色、说明、别名、屏蔽 */
-  catalog() {
+  // v3.23：标签目录异步计算——生效 / 自动标签的文档数分页读取、分片计数，并按（文档数、最近解析时间、回收站数、
+  // 修改次数、全库重算次数）缓存；手动标签与标签定义很少，每次直接读取
+  async catalog() {
     this.init();
+    const k = this.db.prepare("SELECT COUNT(*) n, MAX(parsed_at) m, SUM(status = 'recycled') r, MAX(id) i FROM files").get();
+    const key = `${k.n}|${k.m}|${k.r}|${k.i}|${this.ver || 0}|${this.svc.libraryRev || 0}`;
+    if (!this.cntCache || this.cntCache.key !== key) {
+      if (!this.cntJob || this.cntJob.key !== key) {
+        const job = { key };
+        job.p = this.countTags().then((c) => { this.cntCache = { key, ...c }; return c; }).finally(() => { if (this.cntJob === job) this.cntJob = null; });
+        this.cntJob = job;
+      }
+      await this.cntJob.p;
+    }
+    return this.catalogCompute(this.cntCache);
+  }
+  async countTags() {
+    const files = new Map(), auto = new Map();
+    const tk = ticker(15);
+    const add = (m, json) => { let a; try { a = JSON.parse(json || '[]'); } catch { a = []; } for (const t of new Set(a)) m.set(t, (m.get(t) || 0) + 1); };
+    await this.svc.store.paged(`SELECT id, tags, auto_tags FROM files WHERE ${LIVE}`, [], (r) => { add(files, r.tags); add(auto, r.auto_tags); return null; }, 'id', 2000);
+    const tp = tk(); if (tp) await tp;
+    return { files, auto };
+  }
+  catalogCompute(cnt) {
     const m = new Map();
     const get = (n) => { if (!m.has(n)) m.set(n, { name: n, files: 0, manual: 0, auto: 0, hidden: 0, color: '', note: '', alias_of: '', blocked: 0, updated_at: null, created_at: null }); return m.get(n); };
-    for (const r of this.db.prepare(`SELECT j.value t, COUNT(*) n FROM files f, json_each(COALESCE(f.tags, '[]')) j WHERE f.${LIVE} GROUP BY j.value`).all()) get(r.t).files = r.n;
-    for (const r of this.db.prepare(`SELECT j.value t, COUNT(*) n FROM files f, json_each(COALESCE(f.auto_tags, '[]')) j WHERE f.${LIVE} GROUP BY j.value`).all()) get(r.t).auto = r.n;
+    for (const [t, n] of cnt.files) get(t).files = n;
+    for (const [t, n] of cnt.auto) get(t).auto = n;
     for (const r of this.db.prepare(`SELECT ft.tag t, ft.op, COUNT(*) n FROM file_tags ft JOIN files f ON f.id = ft.file_id WHERE f.${LIVE} GROUP BY ft.tag, ft.op`).all()) get(r.t)[r.op === 'add' ? 'manual' : 'hidden'] = r.n;
     for (const d of this.db.prepare('SELECT * FROM tag_defs').all()) Object.assign(get(d.name), { color: d.color || '', note: d.note || '', alias_of: d.alias_of || '', blocked: d.blocked || 0, updated_at: d.updated_at, created_at: d.created_at });
     return [...m.values()].map((t) => ({ ...t, source: t.manual && t.auto ? 'both' : t.manual ? 'manual' : t.auto ? 'auto' : 'none', state: t.blocked ? 'blocked' : t.alias_of ? 'alias' : 'normal' }));
@@ -223,7 +246,7 @@ class UserTags {
     this.db.prepare(`UPDATE tag_defs SET ${sets.join(', ')} WHERE name = ?`).run(...vals, n);
     this.record('def', rename || `修改标签 ${n}`, snap);
     this.changed();
-    return this.catalog().find((t) => t.name === n);
+    return this.catalog().then((all) => all.find((t) => t.name === n));
   }
 
   /** 重命名 / 合并：from 中的每个标签都改为 to（以后重新计算出的自动标签也按此改名） */

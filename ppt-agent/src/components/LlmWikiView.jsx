@@ -14,7 +14,11 @@ const OP_LABEL = { ingest: '炼丹', query: '问答', lint: '体检', fix: '修�
 const MEMO = { tab: 'ingest', slug: 'index', hist: [], typeFilter: '', ask: null, lint: null, q: '' };
 
 /** 极简 Markdown 渲染：标题、列表、引用、段落、`代码`、**加粗**、[[页面|标题]] 链接（点击在 Wiki 内跳转） */
+// v3.23：很长的页面（如上万份资料的总目录）先显示前 MD_STEP 行，“显示更多”再追加，避免一次渲染几万个元素
+const MD_STEP = 1500;
 export function Md({ text, onLink }) {
+  const [limit, setLimit] = useState(MD_STEP);
+  useEffect(() => { setLimit(MD_STEP); }, [text]);
   const body = String(text || '');
   const fm = body.match(/^---\n([\s\S]*?)\n---\n/);
   const rest = fm ? body.slice(fm[0].length) : body;
@@ -35,7 +39,9 @@ export function Md({ text, onLink }) {
   const blocks = [];
   let list = null;
   const flush = () => { if (list) { blocks.push(<ul key={`ul-${blocks.length}`}>{list}</ul>); list = null; } };
-  rest.split('\n').forEach((line, n) => {
+  const allLines = rest.split('\n');
+  const more = Math.max(0, allLines.length - limit);
+  allLines.slice(0, limit).forEach((line, n) => {
     const h = line.match(/^(#{1,4})\s+(.*)$/);
     if (h) { flush(); const H = `h${Math.min(4, h[1].length + 1)}`; blocks.push(<H key={n}>{inline(h[2], n)}</H>); return; }
     const li = line.match(/^\s*[-*]\s+(.*)$/);
@@ -49,6 +55,7 @@ export function Md({ text, onLink }) {
     <div className="wiki-md">
       {fm && <div className="wiki-fm">{fm[1].split('\n').map((l) => { const i = l.indexOf(':'); return <span key={l}><b>{l.slice(0, i)}</b> {l.slice(i + 1)}</span>; })}</div>}
       {blocks}
+      {more > 0 && <div className="md-more"><button className="btn small" onClick={() => setLimit((x) => x + MD_STEP * 4)}>显示更多（还有 {more} 行）</button> <button className="btn small ghost" onClick={() => setLimit(allLines.length)}>全部显示</button></div>}
     </div>
   );
 }

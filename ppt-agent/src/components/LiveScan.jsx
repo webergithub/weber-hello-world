@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import EtaLine from './Eta';
 import { api, assetUrl, STATUS_LABEL, THEME_LABEL, isActive } from '../api';
 import { useApp } from '../ctx';
+import { useLive } from '../liveStore';
 import { renderMarkdown } from '../md';
 import { HtmlSlide } from './SlidePreview';
 import { drillTask } from './DrillDialog';
@@ -29,7 +30,7 @@ function preload(urls) {
 
 // 解析动态：用扫描线动画逐页展示正在解析的页面、提取的文字、生成的 Markdown 与标签标注
 export default function LiveScan({ taskId, onPick, lock = false }) {
-  const app = useApp();
+  const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const running = app.tasks.find((t) => isActive(t));
   const id = taskId || (running && running.id) || (app.tasks[0] && app.tasks[0].id);
   const t = app.tasks.find((x) => x.id === id);

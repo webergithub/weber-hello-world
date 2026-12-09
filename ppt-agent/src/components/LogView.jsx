@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useApp } from '../ctx';
+import { useLogLines, reloadLogs } from '../liveStore';
 
 // 运行日志：全局唯一的一份日志文件，可按任务 / 级别 / 关键字过滤；任务详情中默认只显示本任务的日志
 export default function LogView({ taskId }) {
-  const { logLines, reloadLogs } = useApp();
+  const logLines = useLogLines(); // v3.23：日志单独订阅，不经 App 上下文
   const [onlyTask, setOnlyTask] = useState(!!taskId);
   const [level, setLevel] = useState('');
   const [q, setQ] = useState('');

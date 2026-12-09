@@ -3,6 +3,7 @@ import EtaLine from './Eta';
 import Notice from './Notice';
 import { api, fmtSize, fmtTime, THEME_LABEL, ACTION_LABEL, STATUS_LABEL, isActive, KIND_LABEL, unitOf } from '../api';
 import { useApp } from '../ctx';
+import { useLive } from '../liveStore';
 import SlideWorkspace from './SlideWorkspace';
 import LogView from './LogView';
 import { ReparseDialog } from './TaskMonitor';
@@ -21,7 +22,7 @@ const TAB_MEMO = new Map();
 const BACK_LABEL = { monitor: '全部任务与历史', alllib: '所有资料库', analytics: '总览分析', search: '智能搜索', notices: '通知管理', file: '文件详情', task: '任务概览', tmonitor: '解析过程' };
 
 export default function TaskView({ taskId, back, onBack }) {
-  const app = useApp();
+  const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const [tab, setTabState] = useState(() => TAB_MEMO.get(taskId) || 'tree');
   const setTab = (t) => { TAB_MEMO.set(taskId, t); setTabState(t); };
   const [data, setData] = useState(null);
@@ -105,7 +106,7 @@ function dedupe(rows) {
 }
 
 export function FilesStats({ files, stats, onOpen, title = '', task = null }) {
-  const app = useApp();
+  const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const [q, setQ] = useState('');
   const [act, setAct] = useState('');
   const [sel, setSel] = useState(() => new Set());

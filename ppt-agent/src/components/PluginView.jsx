@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import EtaLine from './Eta';
 import { api, on, fmtTime, KIND_LABEL, STATUS_LABEL } from '../api';
 import { useApp } from '../ctx';
@@ -23,16 +23,27 @@ export default function PluginView() {
   const setTab = (t) => { TAB = t; setTabState(t); };
   const [sel, setSel] = useState(() => new Set());
   const [force, setForce] = useState(false);
-  const loadList = () => api.summaryList().then(setList).catch(() => {});
+  // v3.23：已生成的总结清单只在打开该页签时读取；总结进行中最多每 5 秒刷新一次（以前每完成一份就重新读取全部清单）
+  const tabRef = useRef(tab); tabRef.current = tab;
+  const listStale = useRef(true);
+  const loadList = () => { listStale.current = false; return api.summaryList().then(setList).catch(() => {}); };
+  const listTimer = useRef(null);
+  const listChanged = () => {
+    listStale.current = true;
+    if (tabRef.current !== 'list' || listTimer.current) return;
+    listTimer.current = setTimeout(() => { listTimer.current = null; if (tabRef.current === 'list') loadList(); }, 5000);
+  };
+  useEffect(() => { if (tab === 'list' && listStale.current) loadList(); }, [tab]);
+  useEffect(() => () => clearTimeout(listTimer.current), []);
   const loadTasks = () => api.pptAgentTasks().then(setTasks).catch(() => {});
   useEffect(() => {
     api.pluginState().then(setSt);
-    loadList(); loadTasks();
+    loadTasks();
     let last = 0, lastT = '', tm = null;
     const off = on('plugin', (s) => {
       setSt(s);
       const key = `${s.counts.done}/${s.counts.failed}/${s.counts.queued}/${s.counts.running}`;
-      if (s.counts.done !== last) { last = s.counts.done; loadList(); }
+      if (s.counts.done !== last) { last = s.counts.done; listChanged(); }
       // 任务表的数量：队列状态变化时刷新（最多每 0.8 秒一次，最后一次变化一定刷新）
       clearTimeout(tm); tm = setTimeout(() => { if (key !== lastT) { lastT = key; loadTasks(); } }, 800);
     });

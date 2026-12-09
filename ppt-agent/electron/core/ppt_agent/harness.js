@@ -263,7 +263,7 @@ class PptAgentHarness extends EventEmitter {
   }
 
   list() {
-    return this.store.db.prepare('SELECT s.file_id, s.md_path, s.model, s.at, s.ms, s.src_md, f.name, f.path, f.md_path AS file_md, f.kind, f.slide_count, substr(s.summary, 1, 400) AS preview FROM doc_summaries s LEFT JOIN files f ON f.id = s.file_id ORDER BY s.at DESC').all();
+    return this.store.db.prepare('SELECT s.file_id, s.md_path, s.model, s.at, s.ms, s.src_md, f.name, f.path, f.md_path AS file_md, f.kind, f.slide_count, substr(s.summary, 1, 200) AS preview FROM doc_summaries s LEFT JOIN files f ON f.id = s.file_id ORDER BY s.at DESC').all();
   }
 
   search(terms, fileIds = null) {

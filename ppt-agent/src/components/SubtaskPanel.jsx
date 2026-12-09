@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import EtaLine from './Eta';
 import { api, STATUS_LABEL, isActive, fmtSize } from '../api';
 import { useApp } from '../ctx';
+import { useLive } from '../liveStore';
 import DataTable from './DataTable';
 import { StatCards } from './DrillDialog';
 
@@ -12,7 +13,7 @@ const processed = (c) => (c.parsed || 0) + (c.skipped || 0) + (c.duplicate || 0)
  * 每个数字都可点击查看文件清单；每个子任务可单独开始、暂停、继续、重新处理。数据来自 app.allTasks（实时合并的任务状态）。
  */
 export default function SubtaskPanel({ task }) {
-  const app = useApp();
+  const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const kids = useMemo(() => app.allTasks.filter((t) => t.parent_id === task.id).sort((a, b) => (a.part_no || 0) - (b.part_no || 0)), [app.allTasks, task.id]);
   const title = (c) => `${task.name} · 子任务 ${c.part_no}${c.part_label ? ` · ${c.part_label}` : ''}`;
   const filesOf = (list, act) => Promise.all(list.map((c) => api.subtaskFiles(c.id))).then((rs) => rs.flat().filter((r) => !act || (act === 'done' ? r.action !== 'pending' : r.action === act)));

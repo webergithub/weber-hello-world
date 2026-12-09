@@ -150,6 +150,9 @@ class LlmWiki {
     if (!this.db.prepare('SELECT 1 FROM wiki_projects WHERE id = 1').get()) this.db.prepare("INSERT INTO wiki_projects(id, name, note, created, updated) VALUES (1, 'default', '', ?, ?)").run(Date.now(), Date.now());
     if (!qc.has('project_id')) this.db.exec('ALTER TABLE wiki_queries ADD COLUMN project_id INTEGER DEFAULT 1');
     this.db.exec('UPDATE wiki_queries SET project_id = 1 WHERE project_id IS NULL OR project_id NOT IN (SELECT id FROM wiki_projects)');
+    // v3.23：会话列表按 thread_id 分组取首问 / 最近一问，没有索引时上千条记录就要几秒
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_wq_thread ON wiki_queries(thread_id, id)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_wlog_at ON wiki_log(at)');
     for (const d of ['', 'sources', 'concepts', 'tags', 'topics', 'queries']) fs.mkdirSync(path.join(this.dir, d), { recursive: true });
     if (!fs.existsSync(this.schemaFile)) fs.writeFileSync(this.schemaFile, DEFAULT_SCHEMA, 'utf8');
     this.inited = true;
@@ -202,17 +205,28 @@ class LlmWiki {
     if (light && this.stCache) return { ...this.stCache, job, feed: (this.feed || []).slice(-200) };
     const c = this.cfg();
     const n = (sql, ...a) => this.db.prepare(sql).get(...a).n;
-    const cand = this.candidates();
-    const have = new Map(this.db.prepare('SELECT file_id, fp FROM wiki_sources').all().map((r) => [r.file_id, r.fp]));
-    const pending = cand.filter((x) => have.get(x.id) !== x.fp).length;
+    // v3.23：待炼化数与页面数只在资料库 / Wiki / 规则变化后重算（以前每次打开都逐条比较全部文档、读取目录）
+    const key = this.statKey();
+    if (!this.stHeavy || this.stHeavy.key !== key) {
+      const cand = this.candidates();
+      const have = new Map(this.db.prepare('SELECT file_id, fp FROM wiki_sources').all().map((r) => [r.file_id, r.fp]));
+      this.stHeavy = { key, candidates: cand.length, pending: cand.filter((x) => have.get(x.id) !== x.fp).length, concepts: this.countDir('concepts'), tags: this.countDir('tags'), topics: this.countDir('topics') };
+    }
+    const hv = this.stHeavy;
     const ai = this.svc.ai ? this.svc.ai.engine() : { ok: false };
     this.stCache = {
       dir: this.dir, config: c, ai: { ok: !!ai.ok, model: ai.model || '', reason: ai.reason || '' }, aiOn: this.aiOn(),
-      counts: { sources: n('SELECT COUNT(*) n FROM wiki_sources'), candidates: cand.length, pending, queries: n('SELECT COUNT(*) n FROM wiki_queries'), concepts: this.countDir('concepts'), tags: this.countDir('tags'), topics: this.countDir('topics'), logs: n('SELECT COUNT(*) n FROM wiki_log') },
+      counts: { sources: n('SELECT COUNT(*) n FROM wiki_sources'), candidates: hv.candidates, pending: hv.pending, queries: n('SELECT COUNT(*) n FROM wiki_queries'), concepts: hv.concepts, tags: hv.tags, topics: hv.topics, logs: n('SELECT COUNT(*) n FROM wiki_log') },
       lastIngest: (this.db.prepare("SELECT at FROM wiki_log WHERE op = 'ingest' ORDER BY id DESC LIMIT 1").get() || {}).at || null,
       queue: this.queue(),
     };
     return { ...this.stCache, job, feed: (this.feed || []).slice(-200) };
+  }
+  /** 统计缓存的键：资料库已解析文档、Wiki 资料、规则与范围任一变化即失效 */
+  statKey() {
+    const f = this.db.prepare("SELECT COUNT(*) n, MAX(parsed_at) m, MAX(id) i FROM files WHERE status = 'parsed'").get();
+    const w = this.db.prepare('SELECT COUNT(*) n, MAX(at) m FROM wiki_sources').get();
+    return [f.n, f.m, f.i, w.n, w.m, this.rulesKey(), JSON.stringify(this.cfg().scopes || []), this.cache ? 1 : 0].join('|');
   }
   countDir(d) { try { return fs.readdirSync(path.join(this.dir, d)).filter((n) => n.endsWith('.md')).length; } catch { return 0; } }
   eta() {
@@ -564,7 +578,8 @@ class LlmWiki {
     this.cache = { list: all.map((p) => ({ ...p, links: p.links.length, broken: p.links.filter((l) => !bySlug.has(l)), inbound: (back.get(p.slug) || []).length })), back, bySlug };
     return this.cache;
   }
-  async pages() { return (await this.scan()).list.map(({ broken, ...p }) => ({ ...p, broken: broken.length })); }
+  // v3.23：页面清单只给界面列表用到的字段（上万个页面时数据量减半）
+  async pages() { return (await this.scan()).list.map((p) => ({ slug: p.slug, type: p.type, title: p.title, sources: p.sources, links: p.links, inbound: p.inbound, mtime: p.mtime, broken: p.broken.length })); }
   async readPage(slug) {
     this.init();
     slug = String(slug || 'index');
@@ -685,12 +700,22 @@ class LlmWiki {
   }
 
   // ---------- 探索（v3.14）：知识地图、分类、推荐问题 ----------
-  explore() {
+  // v3.23：探索页的统计分页读取、分片计算，结果按 statKey 缓存（资料没有变化时直接返回）
+  async explore() {
     this.init();
-    const rows = this.db.prepare('SELECT file_id, slug, title, summary, concepts, extra, category, at FROM wiki_sources').all();
+    const ekey = this.statKey();
+    if (this.exploreCache && this.exploreCache.key === ekey) return this.exploreCache.data;
+    if (this.exploreJob) return this.exploreJob;
+    this.exploreJob = this.exploreCompute().then((data) => { this.exploreCache = { key: ekey, data }; return data; }).finally(() => { this.exploreJob = null; });
+    return this.exploreJob;
+  }
+  async exploreCompute() {
+    const rows = await this.svc.store.paged('SELECT file_id AS id, file_id, slug, title, summary, concepts, extra, category, at FROM wiki_sources WHERE 1 = 1', [], (r) => r, 'file_id');
     const cnt = new Map(), co = new Map(), topics = new Map();
     const key = (r) => [...J(r.concepts, []).map((c) => 'c-' + c), ...(J(r.extra, {}).entities || []).map((e) => 'e-' + md5(e).slice(0, 10) + '|' + e)];
+    const tk = ticker(15);
     for (const r of rows) {
+      const tp = tk(); if (tp) await tp;
       const ks = [...new Set(key(r))];
       for (const k of ks) cnt.set(k, (cnt.get(k) || 0) + 1);
       if (ks.length <= 40) for (const a of ks) for (const b of ks) if (a < b) { const p = a + '§' + b; co.set(p, (co.get(p) || 0) + 1); }
@@ -850,13 +875,19 @@ class LlmWiki {
   /** 会话列表：archived = true 只看归档；q = 关键字（问题或答案） */
   threads({ archived = null, q = '', projectId = null } = {}) {
     this.init();
-    const rows = this.db.prepare(`SELECT thread_id, COUNT(*) n, MIN(at) started, MAX(at) last, MAX(archived) archived, MAX(slug) slug, MIN(project_id) project_id,
-      (SELECT q FROM wiki_queries x WHERE x.id = w.thread_id) first, (SELECT q FROM wiki_queries x WHERE x.thread_id = w.thread_id ORDER BY id DESC LIMIT 1) latest,
-      (SELECT answer FROM wiki_queries x WHERE x.thread_id = w.thread_id ORDER BY id DESC LIMIT 1) answer
-      FROM wiki_queries w GROUP BY thread_id ORDER BY last DESC LIMIT 1000`).all();
+    // v3.23：筛选（项目 / 归档 / 关键字）在数据库中完成，再取最近 1000 个会话（以前先取 1000 个再筛选，且没有索引）
     const k = String(q || '').trim().toLowerCase();
     const pid = projectId == null || projectId === '' ? null : Number(projectId);
-    return rows.filter((r) => (archived === null || !!r.archived === !!archived) && (pid == null || (r.project_id || 1) === pid) && (!k || `${r.first} ${r.latest} ${r.answer}`.toLowerCase().includes(k)))
+    const having = [], args = [];
+    let where = '';
+    if (k) { where = 'WHERE thread_id IN (SELECT thread_id FROM wiki_queries WHERE LOWER(q) LIKE ? OR LOWER(answer) LIKE ?)'; args.push(`%${k}%`, `%${k}%`); }
+    if (archived !== null) having.push(archived ? 'MAX(archived) = 1' : 'COALESCE(MAX(archived), 0) = 0');
+    if (pid != null) { having.push('COALESCE(MIN(project_id), 1) = ?'); args.push(pid); }
+    const groups = this.db.prepare(`SELECT thread_id, COUNT(*) n, MIN(id) first_id, MAX(id) last_id, MIN(at) started, MAX(at) last, MAX(archived) archived, MAX(slug) slug, MIN(project_id) project_id
+      FROM wiki_queries ${where} GROUP BY thread_id ${having.length ? 'HAVING ' + having.join(' AND ') : ''} ORDER BY last DESC LIMIT 1000`).all(...args);
+    const one = this.db.prepare('SELECT q, substr(answer, 1, 400) answer FROM wiki_queries WHERE id = ?');
+    const rows = groups.map((g) => { const f = one.get(g.first_id) || {}; const l = g.last_id === g.first_id ? f : one.get(g.last_id) || {}; return { ...g, first: f.q, latest: l.q, answer: l.answer }; });
+    return rows
       .map((r) => ({ id: r.thread_id, project_id: r.project_id || 1, title: r.first || r.latest, latest: r.latest, turns: r.n, started: r.started, last: r.last, archived: !!r.archived, slug: r.slug || null, preview: clip(String(r.answer || '').replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (m, a, b) => b || a).replace(/[#>*]/g, ''), 80) }));
   }
   thread(id) {

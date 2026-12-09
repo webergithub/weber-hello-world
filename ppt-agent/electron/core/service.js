@@ -1111,6 +1111,7 @@ class AgentService extends EventEmitter {
   /** 资料库变化后：重算标签/分类、相似分组、黑白底对应 */
   async afterLibraryChange(log = this.log, tag = '', taskId = null) {
     const t0 = Date.now();
+    this.libraryRev = (this.libraryRev || 0) + 1; // v3.23：标签目录等缓存据此失效
     const files = await this.store.listFilesAsync('parsed');
     const termRows = await this.store.fileTermsAsync();
     const df = new Map();
@@ -1158,6 +1159,7 @@ class AgentService extends EventEmitter {
     log.info(`${tag} 相似分组 ${groups.length} 组，黑白底对应页 ${pairs.length} 对（${Date.now() - t1}ms）`);
     await this.computeRelations(log, tag, taskId);
     if (this.postInfo) this.postInfo.delete(taskId);
+    this.libraryRev++;
     this.search.invalidate();
   }
 
@@ -1400,14 +1402,16 @@ class AgentService extends EventEmitter {
   async groups({ sort = 'name', order = 'asc', taskId } = {}) {
     let groups = this.groupsCache || await this.computeGroupsNow();
     if (taskId) {
-      const own = new Set(this.store.taskFiles(taskId).map((f) => f.id).filter(Boolean));
+      const own = new Set(this.store.taskFileIdList(taskId));
       groups = groups.map((g) => ({ ...g, members: g.members.filter((m) => own.has(m.file.id)) })).filter((g) => g.members.length > 1)
         .map((g) => ({ ...g, totalSize: g.members.reduce((a, m) => a + (m.file.size || 0), 0) }));
     }
     const dir = order === 'desc' ? -1 : 1;
     const key = (m) => (sort === 'size' ? m.file.size : m.file.name);
     const cmp = (a, b) => (sort === 'size' ? (a - b) : String(a).localeCompare(String(b), 'zh')) * dir;
-    const out = groups.map((g) => ({ ...g, members: [...g.members].sort((a, b) => cmp(key(a), key(b))) }));
+    // v3.23：成员只带界面用到的文件字段（以前带完整文件行，上万份文档时几十 MB）
+    const slim = (f) => ({ id: f.id, name: f.name, dir: f.dir, path: f.path, size: f.size, slide_count: f.slide_count, theme: f.theme, mtime: f.mtime, author: f.author, status: f.status });
+    const out = groups.map((g) => ({ ...g, members: [...g.members].sort((a, b) => cmp(key(a), key(b))).map((m) => ({ ...m, file: slim(m.file) })) }));
     out.sort((a, b) => (sort === 'size' ? cmp(a.totalSize, b.totalSize) : cmp(a.title, b.title)));
     return out;
   }
@@ -2163,43 +2167,57 @@ class AgentService extends EventEmitter {
    * 再与“在本工具中查看 / 打开”的记录合并，得到“最近一次被打开”。
    */
   /** 总览分析（带缓存）：按设置的刷新频率复用上次的统计结果；force 立即重新统计 */
-  analytics({ force = false } = {}) {
+  // v3.23：统计改为异步——分页读取（只取统计用的列）、分批读取文件时间（每批 64 个，批之间让出主进程），
+  // 每日处理 / 查看次数在主进程按天汇总后再发给界面（不再把每一条记录发过去）；并发调用共用同一次计算。
+  async analytics({ force = false } = {}) {
     const mode = this.config.analyticsRefresh || 'open';
     const period = { daily: 86400000, weekly: 7 * 86400000 }[mode];
-    if (!this.analyticsCache) { try { this.analyticsCache = JSON.parse(fs.readFileSync(path.join(this.dataDir, 'analytics-cache.json'), 'utf8')); } catch { this.analyticsCache = null; } }
+    if (!this.analyticsCache) { try { this.analyticsCache = JSON.parse(await fs.promises.readFile(path.join(this.dataDir, 'analytics-cache.json'), 'utf8')); } catch { this.analyticsCache = null; } }
     const c = this.analyticsCache;
-    const fresh = c && (mode === 'manual' || (period && Date.now() - c.computedAt < period));
+    const fresh = c && c.v === 2 && (mode === 'manual' || (period && Date.now() - c.computedAt < period));
     if (!force && mode !== 'open' && fresh) return { ...c, mode, nextAt: period ? c.computedAt + period : null, cached: true };
-    const data = this.computeAnalytics();
-    this.analyticsCache = { ...data, computedAt: Date.now() };
-    if (mode !== 'open') { try { fs.writeFileSync(path.join(this.dataDir, 'analytics-cache.json'), JSON.stringify(this.analyticsCache)); } catch (e) { this.log.warn('保存统计缓存失败', e); } }
+    if (!this.analyticsJob) this.analyticsJob = this.computeAnalytics().finally(() => { this.analyticsJob = null; });
+    const data = await this.analyticsJob;
+    this.analyticsCache = { ...data, v: 2, computedAt: Date.now() };
+    if (mode !== 'open') fs.promises.writeFile(path.join(this.dataDir, 'analytics-cache.json'), JSON.stringify(this.analyticsCache)).catch((e) => this.log.warn('保存统计缓存失败', e));
     return { ...this.analyticsCache, mode, nextAt: period ? this.analyticsCache.computedAt + period : null, cached: false };
   }
 
-  computeAnalytics() {
+  async computeAnalytics() {
     const now = Date.now();
     const views = new Map(this.store.viewStats().map((v) => [v.file_id, v]));
-    const files = this.store.listFiles().filter((f) => f.status === 'parsed' || f.status === 'duplicate').map((f) => {
-      let st = null;
-      try { st = fs.statSync(f.path); } catch { /* 文件已移动或删除 */ }
-      const v = views.get(f.id) || { views: 0, opens: 0, last: null };
-      let atime = st ? Math.round(st.atimeMs) : null;
-      let atimeSrc = 'system';
-      if (atime && f.parsed_at && atime >= f.parsed_at - 5000 && atime <= f.parsed_at + 3600 * 1000) {
-        atime = f.atime_pre && f.atime_pre < f.parsed_at - 5000 ? f.atime_pre : null;
-        atimeSrc = atime ? 'pre-parse' : 'unknown';
-      }
-      const mtimeNow = st ? Math.round(st.mtimeMs) : f.mtime;
-      const candidates = [atime, mtimeNow, v.last].filter(Boolean);
-      const lastOpen = candidates.length ? Math.max(...candidates) : null;
-      return {
-        id: f.id, name: f.name, path: f.path, dir: f.dir, kind: f.kind || 'ppt', size: f.size, slide_count: f.slide_count, author: f.author, category: f.category, tags: f.tags, theme: f.theme, status: f.status,
-        mtime: mtimeNow, modifiedSinceParse: st ? Math.abs(st.mtimeMs - f.mtime) > 2000 : false, ctime: f.ctime || (st ? Math.round(st.birthtimeMs || st.ctimeMs) : null),
-        atime, atimeSrc, views: v.views || 0, opens: v.opens || 0, lastView: v.last, lastOpen, exists: !!st, parsed_at: f.parsed_at,
-      };
-    });
-    const since = now - 30 * 86400000;
-    return { now, files, viewTimes: this.store.viewDaily(since), history: this.store.historyDaily(since) };
+    const rows = await this.store.paged("SELECT id, name, path, dir, kind, size, slide_count, author, category, mtime, ctime, atime_pre, parsed_at FROM files WHERE status IN ('parsed', 'duplicate')", [], (r) => r);
+    const files = [];
+    const tick = ticker(15);
+    for (let i = 0; i < rows.length; i += 64) {
+      const batch = rows.slice(i, i + 64);
+      const sts = await Promise.all(batch.map((f) => fs.promises.stat(f.path).catch(() => null)));
+      batch.forEach((f, k) => {
+        const st = sts[k];
+        const v = views.get(f.id) || { views: 0, opens: 0, last: null };
+        let atime = st ? Math.round(st.atimeMs) : null;
+        if (atime && f.parsed_at && atime >= f.parsed_at - 5000 && atime <= f.parsed_at + 3600 * 1000) atime = f.atime_pre && f.atime_pre < f.parsed_at - 5000 ? f.atime_pre : null;
+        const mtimeNow = st ? Math.round(st.mtimeMs) : f.mtime;
+        const candidates = [atime, mtimeNow, v.last].filter(Boolean);
+        files.push({
+          id: f.id, name: f.name, path: f.path, dir: f.dir, kind: f.kind || 'ppt', size: f.size, slide_count: f.slide_count, author: f.author, category: f.category,
+          mtime: mtimeNow, modifiedSinceParse: st ? Math.abs(st.mtimeMs - f.mtime) > 2000 : false, ctime: f.ctime || (st ? Math.round(st.birthtimeMs || st.ctimeMs) : null),
+          atime, views: v.views || 0, opens: v.opens || 0, lastView: v.last, lastOpen: candidates.length ? Math.max(...candidates) : null, exists: !!st, parsed_at: f.parsed_at,
+        });
+      });
+      await tick();
+    }
+    // 近 30 天每日的处理 / 查看：按天汇总（次数 + 涉及的文件 id）
+    const since = now - 31 * 86400000;
+    const byDay = (list) => {
+      const m = new Map();
+      for (const r of list) { const d = new Date(r.at); d.setHours(0, 0, 0, 0); const k = d.getTime(); let e = m.get(k); if (!e) m.set(k, (e = { d: k, n: 0, ids: new Set() })); e.n++; if (r.file_id) e.ids.add(r.file_id); }
+      return [...m.values()].map((e) => ({ d: e.d, n: e.n, ids: [...e.ids] }));
+    };
+    const viewDays = byDay(this.store.viewDaily(since));
+    await tick();
+    const historyDays = byDay(this.store.historyDaily(since));
+    return { now, files, viewDays, historyDays };
   }
 
   /** 资料库总览：tasksOnly 时只返回任务与其文件 id（界面复用已加载的文件列表） */

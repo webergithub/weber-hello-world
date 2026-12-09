@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, on, STATUS_LABEL, isActive, fmtSize } from './api';
 import { AppCtx } from './ctx';
+import { appendLog, reloadLogs, logStore, liveStore } from './liveStore';
 import TaskView from './components/TaskView';
 import TaskMonitor from './components/TaskMonitor';
 import DrillDialog from './components/DrillDialog';
@@ -152,9 +153,7 @@ export default function App() {
   // 选中的任务不在可见范围时滚动到它
   useEffect(() => { const el = tasksBox.current && tasksBox.current.querySelector('.sb-task.active'); if (el) el.scrollIntoView({ block: 'nearest' }); }, [curTask]);
   const [liveTasks, setLiveTasks] = useState({});
-  const [progress, setProgress] = useState({});
   const [taskTick, setTaskTick] = useState(0);
-  const [logLines, setLogLines] = useState([]);
   const [basket, setBasket] = useState(readBasket);
   const [toasts, setToasts] = useState([]);
   const [modal, setModal] = useState(null);
@@ -192,7 +191,6 @@ export default function App() {
   const tasksRef = useRef([]);
   useEffect(() => { tasksRef.current = allTasks; }, [allTasks]);
   useEffect(() => { if (tasks.length && !tasks.some((t) => t.id === curTask)) setCurTask(tasks[0].id); if (!tasks.length && curTask) setCurTask(null); }, [tasks]);
-  const reloadLogs = useCallback(() => api.logTail(5000).then(setLogLines), []);
   const bump = () => { clearSlideCache(); clearFileCache(); clearRelatedCache(); setTaskTick((x) => x + 1); };
 
   // 用户操作界面时通知主进程（每秒最多一次）：解析任务据此让路（设置 → 常规 → 资源与优先级，v3.11）
@@ -245,10 +243,11 @@ export default function App() {
     // 插件（智能总结脚本）失败 / 自动暂停：只提示，不影响解析任务
     const offApp = on('appNotice', (n) => toast(n.msg, n.kind === 'error' ? 'error' : n.kind === 'warn' ? 'warn' : 'info', { label: n.label, link: n.link, cat: n.cat || '系统' }));
     const offPlug = on('pluginNotice', (n) => toast(n.msg, n.kind === 'error' ? 'error' : 'info', { label: '查看 PPT_Agent', link: { type: 'view', view: { type: 'plugins' } }, cat: 'PPT_Agent' }));
-    const off2 = on('log', (lines) => setLogLines((l) => (l.length > 20000 ? l.slice(-15000) : l).concat(lines)));
+    const off2 = on('log', appendLog); // v3.23：日志不进 App 状态，只有运行日志页订阅
     // 内存超过上限时（主进程通知）：只保留正在执行的任务的解析动态，日志只留最近 2000 行
-    const offMem = on('releaseMemory', () => { setLogLines((l) => l.slice(-2000)); setProgress((p) => { const keep = {}; for (const [k, v] of Object.entries(p)) if (v && v.stage !== 'done') keep[k] = v; return keep; }); });
-    const off3 = on('progressBatch', (list) => setProgress((p) => list.reduce(reduceProgress, p)));
+    const offMem = on('releaseMemory', () => { logStore.set((l) => l.slice(-2000)); liveStore.set((s) => ({ ...s, progress: ((p) => { const keep = {}; for (const [k, v] of Object.entries(p)) if (v && v.stage !== 'done') keep[k] = v; return keep; })(s.progress) })); });
+    // 解析进度（每 120ms 一批）只进 liveStore，不让整个界面重新渲染（v3.23）
+    const off3 = on('progressBatch', (list) => liveStore.set((st) => ({ ...st, progress: list.reduce(reduceProgress, st.progress) })));
     return () => { off0(); off1(); off2(); off3(); offLib(); offPlug(); offApp(); offMem(); if (mq) mq.removeEventListener('change', onMq); };
   }, []);
   useEffect(() => { try { localStorage.setItem(BASKET_KEY, JSON.stringify(basket)); } catch { /* ignore */ } }, [basket]);
@@ -369,10 +368,29 @@ export default function App() {
     if (next === 'tour') startTour();
     else if (next === 'help') setView({ type: 'help' });
   };
-  const ctx = {
-    tasks, allTasks, liveTasks, progress, taskTick, logLines, reloadLogs, refreshTasks, toast, basket: basketApi, config, setConfig, bump, setTheme,
-    exportSlides, openSlide, openCompare, startParse, notices, setNotices, openLink, modalOpen: !!modal || !!compare, openFile: (id) => { setView({ type: 'file', id, back: view, backDrill: drill }); setDrill(null); }, go: setView, drill: setDrill, addDir, addAllLocal, view,
-  };
+  // v3.23：上下文只在需要时变化。任务列表在解析时每 120ms 更新：上下文中的任务列表只在任务增减 / 状态 / 名称变化时立即更新，
+  // 其余最多 3 秒更新一次；需要实时进度的页面（任务概览、解析动态、解析历史、子任务）用 liveStore 的 useLive()。
+  useEffect(() => { liveStore.set((st) => ({ ...st, liveTasks, allTasks, tasks })); }, [liveTasks, allTasks, tasks]);
+  const [ctxAll, setCtxAll] = useState([]);
+  const ctxKey = useRef('');
+  const ctxTimer = useRef(null);
+  useEffect(() => {
+    const key = allTasks.map((t) => `${t.id}:${t.status}:${t.name}:${t.watch ? 1 : 0}:${t.deleted ? 1 : 0}`).join('|');
+    if (key !== ctxKey.current) { ctxKey.current = key; clearTimeout(ctxTimer.current); ctxTimer.current = null; setCtxAll(allTasks); return; }
+    if (!ctxTimer.current) ctxTimer.current = setTimeout(() => { ctxTimer.current = null; setCtxAll(tasksRef.current); }, 3000);
+  }, [allTasks]);
+  useEffect(() => () => clearTimeout(ctxTimer.current), []);
+  const ctxTasks = useMemo(() => ctxAll.filter((t) => !t.parent_id), [ctxAll]);
+  // 函数一律经稳定的包装调用最新版本（不因 App 重新渲染而变化）
+  const fns = useRef({});
+  fns.current = { exportSlides, openSlide, openCompare, startParse, openLink, addDir, addAllLocal, bump, setTheme, setView, setDrill, startTour,
+    openFile: (id) => { setView({ type: 'file', id, back: view, backDrill: drill }); setDrill(null); } };
+  const stableFns = useMemo(() => { const o = {}; for (const k of Object.keys(fns.current)) o[k] = (...a) => fns.current[k](...a); return o; }, []);
+  const modalOpen = !!modal || !!compare;
+  const ctx = useMemo(() => ({
+    ...stableFns, go: stableFns.setView, drill: setDrill, tasks: ctxTasks, allTasks: ctxAll, taskTick, reloadLogs, refreshTasks, toast, basket: basketApi, config, setConfig,
+    notices, setNotices, modalOpen, view,
+  }), [ctxTasks, ctxAll, taskTick, basketApi, config, notices, modalOpen, view]);
 
   const cur = tasks.find((t) => t.id === curTask) || null;
   const SCOPED = ['task', 'tmonitor'];
@@ -519,32 +537,8 @@ export default function App() {
             <button className={`sb-gear ${view.type === 'settings' ? 'active' : ''}`} title={view.type === 'settings' ? '收起设置，回到原来的界面' : '设置'} data-tour="nav-settings" onClick={toggleSettings}>⚙</button>
           </div>
         </aside>
-        <main className="main">
-          <div className="page-help-fab"><PageHelp page={view.type} /></div>
-          {view.type === 'task' && (view.sub ? <TaskView key={`sub-${view.sub}`} taskId={view.sub} back={view.back} onBack={() => setViewState(view.back)} /> : cur ? <TaskView taskId={cur.id} back={view.back} onBack={() => setViewState(view.back)} /> : <NoTask />)}
-          {view.type === 'tmonitor' && (cur ? <TaskMonitor scoped tab={view.tab || 'live'} taskId={cur.id} setTab={(tab) => setViewState({ type: 'tmonitor', tab, back: view.back })} back={view.back} onBack={() => setViewState(view.back)} /> : <NoTask />)}
-          {view.type === 'search' && <SearchView defaultAll taskId={cur ? cur.id : undefined} taskName={cur ? cur.name : ''} state={searchState} setState={setSearchState} />}
-          {view.type === 'groups' && <GroupsView />}
-          {view.type === 'alllib' && <LibraryView key="alllib" title="🗂 所有资料库" mode={allLibMode} setMode={setAllLibMode} />}
-          {view.type === 'monitor' && <TaskMonitor tab={view.tab || 'queue'} taskId={view.taskId} setTab={(tab, taskId) => setViewState({ type: 'monitor', tab, taskId: taskId || view.taskId })} />}
-          {view.type === 'basket' && <BasketView />}
-          {view.type === 'convert' && <ConvertView />}
-          {view.type === 'analytics' && <AnalyticsView />}
-          {view.type === 'recycle' && <RecycleView />}
-          {view.type === 'notices' && <NoticesView />}
-          {view.type === 'notesreview' && <NotesReviewView />}
-          {view.type === 'generate' && <GenerateView state={genState} setState={setGenState} />}
-          {view.type === 'merge' && <MergeView />}
-          {view.type === 'fontunify' && <FontUnifyView />}
-          {view.type === 'llmwiki' && <LlmWikiView />}
-          {view.type === 'wikichat' && <WikiChatView />}
-          {view.type === 'tags' && <TagsView key={view.tab || 'tags'} />}
-          {view.type === 'plugins' && <PluginView />}
-          {view.type === 'settings' && <SettingsView focus={view.focus} />}
-          {view.type === 'help' && <HelpView focus={view.focus} onTour={startTour} onWelcome={() => setWelcome(true)} />}
-          {view.type === 'logs' && <div className="view"><div className="view-head"><div className="vh-title">📜 运行日志 <span className="muted small">工具只保留一份日志文件，记录全部工作过程</span></div></div><div className="tab-body"><LogView /></div></div>}
-          {view.type === 'file' && <FileView id={view.id} onBack={() => { setView(view.back || { type: 'search' }); if (view.backDrill) setDrill(view.backDrill); }} />}
-        </main>
+        <MainArea view={view} curId={cur ? cur.id : null} curName={cur ? cur.name : ''} setViewState={setViewState} searchState={searchState} setSearchState={setSearchState}
+          genState={genState} setGenState={setGenState} allLibMode={allLibMode} setAllLibMode={setAllLibMode} fns={stableFns} setWelcome={setWelcome} />
         {modal && (
           <div className="overlay" onClick={() => setModal(null)}>
             <div className="modal viewer-modal" onClick={(e) => e.stopPropagation()}>
@@ -571,6 +565,40 @@ export default function App() {
     </AppCtx.Provider>
   );
 }
+
+
+// v3.23：主区域单独记忆化——侧栏的任务进度（每 120ms）、日志等更新不再让当前页面整体重新渲染
+const MainArea = React.memo(function MainArea({ view, curId, curName, setViewState, searchState, setSearchState, genState, setGenState, allLibMode, setAllLibMode, fns, setWelcome }) {
+  const cur = curId ? { id: curId, name: curName } : null;
+  return (
+    <main className="main">
+          <div className="page-help-fab"><PageHelp page={view.type} /></div>
+          {view.type === 'task' && (view.sub ? <TaskView key={`sub-${view.sub}`} taskId={view.sub} back={view.back} onBack={() => setViewState(view.back)} /> : cur ? <TaskView taskId={cur.id} back={view.back} onBack={() => setViewState(view.back)} /> : <NoTask />)}
+          {view.type === 'tmonitor' && (cur ? <TaskMonitor scoped tab={view.tab || 'live'} taskId={cur.id} setTab={(tab) => setViewState({ type: 'tmonitor', tab, back: view.back })} back={view.back} onBack={() => setViewState(view.back)} /> : <NoTask />)}
+          {view.type === 'search' && <SearchView defaultAll taskId={cur ? cur.id : undefined} taskName={cur ? cur.name : ''} state={searchState} setState={setSearchState} />}
+          {view.type === 'groups' && <GroupsView />}
+          {view.type === 'alllib' && <LibraryView key="alllib" title="🗂 所有资料库" mode={allLibMode} setMode={setAllLibMode} />}
+          {view.type === 'monitor' && <TaskMonitor tab={view.tab || 'queue'} taskId={view.taskId} setTab={(tab, taskId) => setViewState({ type: 'monitor', tab, taskId: taskId || view.taskId })} />}
+          {view.type === 'basket' && <BasketView />}
+          {view.type === 'convert' && <ConvertView />}
+          {view.type === 'analytics' && <AnalyticsView />}
+          {view.type === 'recycle' && <RecycleView />}
+          {view.type === 'notices' && <NoticesView />}
+          {view.type === 'notesreview' && <NotesReviewView />}
+          {view.type === 'generate' && <GenerateView state={genState} setState={setGenState} />}
+          {view.type === 'merge' && <MergeView />}
+          {view.type === 'fontunify' && <FontUnifyView />}
+          {view.type === 'llmwiki' && <LlmWikiView />}
+          {view.type === 'wikichat' && <WikiChatView />}
+          {view.type === 'tags' && <TagsView key={view.tab || 'tags'} />}
+          {view.type === 'plugins' && <PluginView />}
+          {view.type === 'settings' && <SettingsView focus={view.focus} />}
+          {view.type === 'help' && <HelpView focus={view.focus} onTour={fns.startTour} onWelcome={() => setWelcome(true)} />}
+          {view.type === 'logs' && <div className="view"><div className="view-head"><div className="vh-title">📜 运行日志 <span className="muted small">工具只保留一份日志文件，记录全部工作过程</span></div></div><div className="tab-body"><LogView /></div></div>}
+          {view.type === 'file' && <FileView id={view.id} onBack={() => { fns.setView(view.back || { type: 'search' }); if (view.backDrill) fns.setDrill(view.backDrill); }} />}
+    </main>
+  );
+});
 
 function NoTask() {
   return <div className="view"><div className="empty-tip">还没有解析任务。点击左上角“＋ 添加目录”添加要解析的文件夹，然后在左侧选择该任务。</div></div>;

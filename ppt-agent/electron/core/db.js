@@ -123,6 +123,11 @@ class Store {
     const sl = cols('slides');
     if (!sl.has('notes_user')) this.db.exec('ALTER TABLE slides ADD COLUMN notes_user TEXT');
     if (!sl.has('md_user')) this.db.exec('ALTER TABLE slides ADD COLUMN md_user TEXT');
+    // v3.23：大资料库常用查询的索引（完善讲解词、文件的处理记录、近 30 天统计）
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_slides_nu ON slides(file_id) WHERE notes_user IS NOT NULL');
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_tf_file ON task_files(file_id)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_tf_at ON task_files(at)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_views_at ON file_views(at)');
     if (!sl.has('notes_ai')) this.db.exec('ALTER TABLE slides ADD COLUMN notes_ai TEXT');
     if (!sl.has('notes_user_at')) this.db.exec('ALTER TABLE slides ADD COLUMN notes_user_at INTEGER');
     if (!sl.has('kw')) this.db.exec('ALTER TABLE slides ADD COLUMN kw TEXT');
@@ -417,7 +422,11 @@ class Store {
     const m = J(r.meta, {});
     return { ...r, tags: J(r.tags, []), auto_tags: undefined, manual_tags: J(r.manual_tags, []), meta: { slideSize: m.slideSize, legacy: m.legacy }, preview: J(r.preview, null) };
   };
-  async listLibraryAsync() { return (await this.paged(`SELECT ${this.liteCols()} FROM files WHERE status != 'recycled'`, [], this.liteRow)).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)); }
+  // v3.23：资料库清单不带解析 Markdown 路径与自动标签（界面不用；上万份文档时少传约 1/3）
+  async listLibraryAsync() {
+    if (!this._libCols) this._libCols = this.liteCols().split(', ').filter((c) => !['"md_path"', '"auto_tags"'].includes(c)).join(', ');
+    return (await this.paged(`SELECT ${this._libCols} FROM files WHERE status != 'recycled'`, [], this.liteRow)).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
   async listAllFilesAsync() { return (await this.paged('SELECT * FROM files WHERE 1 = 1', [], this.fileRow)).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)); }
   listFilesAsync(status, onPage) { return this.paged('SELECT * FROM files WHERE status = ?', [status], this.fileRow, 'id', 2000, onPage); }
   fileTermsAsync() { return this.paged("SELECT id, terms FROM files WHERE status = 'parsed'", [], (r) => ({ id: r.id, terms: J(r.terms, {}) })); }

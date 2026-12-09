@@ -644,11 +644,17 @@ app.whenReady().then(async () => {
     openDataDir: () => shell.openPath(service.dataDir),
   };
 
+  const PERF = process.env.PPTA_PERF === '1' ? (global.__pptaPerf = []) : null;
   ipcMain.handle('api', async (_e, method, args) => {
     const fn = api[method];
     if (!fn) throw new Error('未知接口 ' + method);
     const t0 = Date.now();
-    try { return await fn(...(args || [])); } catch (e) {
+    try {
+      const r = await fn(...(args || []));
+      // 性能剖析（只在 PPTA_PERF=1 时）：记录每个接口的耗时与返回数据大小
+      if (PERF) { let bytes = 0; try { bytes = r === undefined ? 0 : JSON.stringify(r).length; } catch { bytes = -1; } PERF.push({ method, ms: Date.now() - t0, bytes, at: t0 }); if (PERF.length > 5000) PERF.splice(0, 1000); }
+      return r;
+    } catch (e) {
       logger.child('ipc').error(`接口 ${method} 出错`, e);
       throw e;
     } finally {

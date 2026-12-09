@@ -140,14 +140,17 @@ function Stats({ data, onPick }) {
     return [...m.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, n).map(([label, rows]) => ({ label: fmt(label), value: rows.length, rows }));
   };
   const days = useMemo(() => {
+    const hDay = new Map((data.historyDays || []).map((x) => [x.d, x]));
+    const vDay = new Map((data.viewDays || []).map((x) => [x.d, x]));
     const out = [];
     for (let i = 29; i >= 0; i--) {
       const start = new Date(now - i * DAY); start.setHours(0, 0, 0, 0);
       const end = start.getTime() + DAY;
-      const hs = data.history.filter((h) => h.at >= start.getTime() && h.at < end);
-      const vs = data.viewTimes.filter((v) => (v.at || v) >= start.getTime() && (v.at || v) < end);
-      const uniq = (list) => [...new Set(list.map((x) => x.file_id).filter(Boolean))].map((id) => byId.get(id)).filter(Boolean);
-      out.push({ label: `${start.getMonth() + 1}/${start.getDate()}`, full: `${start.getMonth() + 1} 月 ${start.getDate()} 日`, value: hs.length, rows: uniq(hs), views: vs.length, viewRows: uniq(vs) });
+      // v3.23：主进程已按天汇总（次数 + 文件 id）
+      const hs = hDay.get(start.getTime()) || { n: 0, ids: [] };
+      const vs = vDay.get(start.getTime()) || { n: 0, ids: [] };
+      const uniq = (ids) => ids.map((id) => byId.get(id)).filter(Boolean);
+      out.push({ label: `${start.getMonth() + 1}/${start.getDate()}`, full: `${start.getMonth() + 1} 月 ${start.getDate()} 日`, value: hs.n, rows: uniq(hs.ids), views: vs.n, viewRows: uniq(vs.ids) });
     }
     return out;
   }, [data, now]);

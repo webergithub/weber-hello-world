@@ -1379,7 +1379,7 @@ test('手动标签（v3.14）：加 / 去标签、重新计算后保留、重命
     await svc.afterLibraryChange(svc.log, '[测试]');
     fa = svc.store.getFile(a.id);
     assert.ok(fa.tags.includes('重点项目') && !fa.tags.includes(auto), '重新计算后手动修改仍然有效');
-    let cat = svc.tagCatalog();
+    let cat = await svc.tagCatalog();
     assert.strictEqual(cat.find((t) => t.name === '重点项目').manual, 2);
     assert.deepStrictEqual(svc.tagFileRows('重点项目').map((r) => r.id).sort(), [a.id, b.id].sort());
     // 重命名

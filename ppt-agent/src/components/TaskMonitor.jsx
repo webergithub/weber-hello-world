@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Notice from './Notice';
 import { api, fmtSize, fmtTime, STATUS_LABEL, ACTION_LABEL, KIND_LABEL, isActive } from '../api';
 import { useApp } from '../ctx';
+import { useLive } from '../liveStore';
 import LiveScan from './LiveScan';
 import DataTable from './DataTable';
 import { drillTask } from './DrillDialog';
@@ -14,7 +15,7 @@ const SUB_TITLE = { queue: '任务队列', live: '解析动态（实时）', his
 // 解析任务：子视图（任务队列 / 解析动态 / 解析历史）由左侧子菜单切换；添加目录等入口统一在左侧
 // scoped：只显示所选任务（任务详情 → 解析过程）；否则为全部任务（总览分析 → 全部任务与历史）
 export default function TaskMonitor({ tab = 'queue', taskId, setTab, scoped = false, back, onBack }) {
-  const app = useApp();
+  const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const t = scoped && app.tasks.find((x) => x.id === taskId);
   return (
     <div className="view">
@@ -36,7 +37,7 @@ export default function TaskMonitor({ tab = 'queue', taskId, setTab, scoped = fa
 const LAST_SEL = { id: null }; // 任务队列中上次选中的任务（从任务概览返回时恢复）
 
 function QueuePanel({ initial, onLive }) {
-  const app = useApp();
+  const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const { tasks } = app;
   const runningId = (tasks.find((t) => isActive(t)) || {}).id;
   const [sel, setSelState] = useState(initial || LAST_SEL.id || null);
@@ -119,7 +120,7 @@ function QueuePanel({ initial, onLive }) {
 }
 
 function LivePanel({ taskId }) {
-  const app = useApp();
+  const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const t = app.tasks.find((x) => x.id === taskId);
   const p = app.progress[taskId] || {};
   const [dupes, setDupes] = useState(null);
@@ -193,7 +194,7 @@ function LivePanel({ taskId }) {
 const STAGE = { file: '准备', parse: '解析内容', slide: '逐页扫描', thumb: '生成页面截图', store: '入库', parsed: '完成', tag: '标签标注', done: '任务完成' };
 
 export function ReparseDialog({ files, onClose }) {
-  const app = useApp();
+  const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const [sel, setSel] = useState(() => new Set(files.map((f) => f.link_path || f.path)));
   const toggle = (p) => { const n = new Set(sel); if (n.has(p)) n.delete(p); else n.add(p); setSel(n); };
   return (
@@ -222,7 +223,7 @@ export function ReparseDialog({ files, onClose }) {
 const HIST_STATE = new Map();
 
 function HistoryPanel({ taskId }) {
-  const app = useApp();
+  const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const skey = `history-${taskId || 'all'}`;
   const saved = HIST_STATE.get(skey);
   const [rows, setRows] = useState([]);
