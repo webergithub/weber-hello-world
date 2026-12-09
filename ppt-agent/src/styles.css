@@ -1874,3 +1874,47 @@ tr.row-click { cursor: pointer; }
 .snap-bar.compact { gap: 4px; }
 .snap-new { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: var(--warn-soft, var(--bg3)); color: var(--warn); border: 1px solid var(--warn); }
 .skill-edit .row > .input.grow { flex: 1; min-width: 0; width: auto; }
+
+/* v3.24 设置 → 菜单布局 */
+.menu-edit { display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
+.menu-edit .me-fixed { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px dashed var(--line); border-radius: var(--radius); color: var(--fg2); }
+.me-group { --mc: var(--m-over); border: 1px solid var(--line); border-left: 3px solid rgb(var(--mc)); border-radius: var(--radius); background: var(--bg2); }
+.me-group.m-over { --mc: var(--m-over); } .me-group.m-smart { --mc: var(--m-smart); } .me-group.m-maint { --mc: var(--m-maint); } .me-group.m-detail { --mc: var(--m-detail); }
+.me-group.off { opacity: .55; }
+.me-group.drop-before { box-shadow: 0 -3px 0 0 var(--accent); }
+.me-group.drop-after { box-shadow: 0 3px 0 0 var(--accent); }
+.me-ghead { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); cursor: grab; }
+.me-ghead .me-icon { width: 44px; text-align: center; }
+.me-ghead .me-title { flex: 1; min-width: 0; }
+.me-ghead .me-color { width: 64px; }
+.me-items { padding: 4px 6px 6px; display: flex; flex-direction: column; gap: 2px; }
+.me-item { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 6px; cursor: grab; }
+.me-item:hover { background: var(--bg3); }
+.me-item.off .me-lbl, .me-item.off .me-ic { opacity: .45; text-decoration: line-through; }
+.me-item.dragging { opacity: .4; }
+.me-item.drop-before { box-shadow: inset 0 2px 0 0 var(--accent); }
+.me-item .me-lbl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.me-item .me-move { width: 150px; height: 26px; }
+.me-grip { color: var(--fg3); cursor: grab; user-select: none; letter-spacing: -2px; }
+.me-grip.off { visibility: hidden; }
+.me-empty { padding: 8px; text-align: center; color: var(--fg3); border: 1px dashed var(--line); border-radius: 6px; }
+.me-empty.drop-before { border-color: var(--accent); color: var(--accent); }
+.me-drop-end { height: 2px; background: var(--accent); border-radius: 2px; }
+
+/* v3.24 导出篮归类 */
+.bk-body { flex: 1; min-height: 0; display: flex; }
+.bk-side { width: 230px; flex: none; border-right: 1px solid var(--line); padding: 10px 8px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.bk-side .seg { margin-bottom: 8px; align-self: flex-start; }
+.bk-g { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.bk-g:hover { background: var(--bg3); }
+.bk-g.on { background: var(--accent-soft, var(--bg3)); box-shadow: inset 3px 0 0 var(--accent); }
+.bk-g .bk-gname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bk-g .icon-btn { visibility: hidden; }
+.bk-g:hover .icon-btn { visibility: visible; }
+.bk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bk-tools { padding: 8px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; gap: 8px; }
+.bk-tools .bk-q { width: 260px; }
+.bk-tools .bk-move { width: 150px; }
+.view-head .bk-cur { width: 190px; }
+.bk-naming { padding: 6px 14px; gap: 8px; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.bk-naming .input { width: 260px; }

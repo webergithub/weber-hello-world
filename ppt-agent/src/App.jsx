@@ -34,12 +34,17 @@ import { WatchAskDialog } from './components/WatchSettings';
 import { clearRelatedCache } from './components/RelatedRail';
 import { Tour, WelcomeDialog, HelpView } from './components/Guide';
 import PageHelp from './components/PageHelp';
+import { MENU_ITEMS, normalizeMenu } from './menuLayout';
 
 const NOTICE_KEY = 'ppta.notices';
 const NOTICE_CATS = [[/任务|解析|扫描/, '解析任务'], [/搜索|检索/, '智能搜索'], [/导出/, '导出'], [/转换|黑底|白底/, '黑白底互转'], [/回收站|删除|还原/, '回收站'], [/设置|快捷键|主题|接口/, '设置']];
 const noticeCat = (msg) => (NOTICE_CATS.find(([re]) => re.test(msg)) || [null, '其他'])[1];
 const BASKET_KEY = 'ppta.basket';
 const readBasket = () => { try { return JSON.parse(localStorage.getItem(BASKET_KEY) || '[]'); } catch { return []; } };
+// v3.24 导出篮归类：每页记录加入时间与归类（默认按加入日期自动归类，也可新建自定义名称的归类并设为“加入到”）
+const BASKET_META_KEY = 'ppta.basketMeta';
+const readBasketMeta = () => { try { const m = JSON.parse(localStorage.getItem(BASKET_META_KEY) || 'null'); if (m && Array.isArray(m.groups) && m.items) return m; } catch { /* ignore */ } return { groups: [], cur: null, items: {} }; };
+const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const readLS = (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
 const base = (p) => String(p || '').split(/[\\/]/).pop();
 
@@ -155,6 +160,7 @@ export default function App() {
   const [liveTasks, setLiveTasks] = useState({});
   const [taskTick, setTaskTick] = useState(0);
   const [basket, setBasket] = useState(readBasket);
+  const [basketMeta, setBasketMeta] = useState(readBasketMeta);
   const [toasts, setToasts] = useState([]);
   const [modal, setModal] = useState(null);
   const [drill, setDrill] = useState(null); // 统计数字下钻清单
@@ -252,6 +258,7 @@ export default function App() {
     return () => { off0(); off1(); off2(); off3(); offLib(); offPlug(); offApp(); offMem(); if (mq) mq.removeEventListener('change', onMq); };
   }, []);
   useEffect(() => { try { localStorage.setItem(BASKET_KEY, JSON.stringify(basket)); } catch { /* ignore */ } }, [basket]);
+  useEffect(() => { try { localStorage.setItem(BASKET_META_KEY, JSON.stringify(basketMeta)); } catch { /* ignore */ } }, [basketMeta]);
 
   const addDir = async () => {
     setAddMenu(false);
@@ -297,11 +304,45 @@ export default function App() {
 
   const basketApi = useMemo(() => ({
     items: basket,
-    add: (ids) => { setBasket((b) => { const s = new Set(b); const n = [...b, ...ids.filter((x) => !s.has(x))]; toast(`已加入导出篮：${n.length - b.length} 页（共 ${n.length} 页）`); return n; }); },
+    meta: basketMeta,
+    add: (ids) => {
+      const now = Date.now();
+      const fresh = ids.filter((x) => !basket.includes(x) || !basketMeta.items[x]); // 已在导出篮但没有归类记录的页面也记入当前归类
+      setBasketMeta((m) => {
+        let { groups, cur } = m;
+        if (cur && !groups.some((g) => g.id === cur)) cur = null;
+        let gid = cur;
+        if (!gid) { // 默认：按加入日期自动归类
+          gid = `d-${dayKey(now)}`;
+          if (!groups.some((g) => g.id === gid)) groups = [...groups, { id: gid, name: dayKey(now), at: now, auto: true }];
+        }
+        const items = { ...m.items };
+        for (const id of fresh) items[id] = { at: now, g: gid };
+        return { groups, cur, items };
+      });
+      setBasket((b) => { const s = new Set(b); const n = [...b, ...ids.filter((x) => !s.has(x))]; toast(`已加入导出篮：${n.length - b.length} 页（共 ${n.length} 页）`); return n; });
+    },
+    setCur: (gid) => setBasketMeta((m) => ({ ...m, cur: gid || null })),
+    newGroup: (name) => { const id = `c-${Date.now().toString(36)}`; setBasketMeta((m) => ({ ...m, groups: [...m.groups, { id, name: String(name || '').trim() || dayKey(Date.now()), at: Date.now() }] })); return id; },
+    renameGroup: (gid, name) => setBasketMeta((m) => ({ ...m, groups: m.groups.map((g) => (g.id === gid ? { ...g, name: String(name || '').trim() || g.name, auto: false } : g)) })),
+    assign: (ids, gid) => setBasketMeta((m) => { const items = { ...m.items }; for (const id of ids) items[id] = { at: (items[id] && items[id].at) || null, g: gid }; return { ...m, items }; }),
+    dropGroup: (gid) => setBasketMeta((m) => ({ ...m, groups: m.groups.filter((g) => g.id !== gid), cur: m.cur === gid ? null : m.cur })),
     remove: (id) => setBasket((b) => b.filter((x) => x !== id)),
     move: (i, d) => setBasket((b) => { const n = [...b]; const j = i + d; if (j < 0 || j >= n.length) return b; [n[i], n[j]] = [n[j], n[i]]; return n; }),
+    swap: (a, b) => setBasket((l) => { const i = l.indexOf(a), j = l.indexOf(b); if (i < 0 || j < 0) return l; const n = [...l]; [n[i], n[j]] = [n[j], n[i]]; return n; }),
     clear: () => setBasket([]),
-  }), [basket]);
+  }), [basket, basketMeta]);
+  // 移出导出篮的页面不再保留归类记录（空的自动日期归类一并去掉）
+  useEffect(() => {
+    const keep = new Set(basket.map(String));
+    setBasketMeta((m) => {
+      const stale = Object.keys(m.items).filter((k) => !keep.has(k));
+      if (!stale.length) return m;
+      const items = { ...m.items }; for (const k of stale) delete items[k];
+      const used = new Set(Object.values(items).map((x) => x.g));
+      return { ...m, items, groups: m.groups.filter((g) => !g.auto || used.has(g.id) || g.id === m.cur) };
+    });
+  }, [basket]);
 
   // results：从搜索结果打开时的结果页面顺序（左右键在搜索结果之间翻页）
   const openSlide = async (id, fileIds, terms, matched, results, opts = {}) => {
@@ -400,30 +441,16 @@ export default function App() {
     { key: 'task', icon: '📁', label: '任务概览' },
     { key: 'tmonitor', icon: '⚙️', label: '解析过程', sub: [['live', '解析动态'], ['history', '解析历史']] },
   ];
-  const overNav = [
-    { key: 'search', icon: '🔍', label: '智能搜索' },
-    { key: 'analytics', icon: '📈', label: '总览分析' },
-    { key: 'alllib', icon: '🗂', label: '所有资料库' },
-    { key: 'monitor', icon: '🕘', label: `全部任务与历史${tasks.some((t) => isActive(t)) ? ' ●' : ''}`, sub: [['queue', '任务队列'], ['live', '解析动态'], ['history', '解析历史']] },
-    { key: 'groups', icon: '🧩', label: '相似分组' },
-    { key: 'tags', icon: '🏷', label: '标签管理' },
-    { key: 'notesreview', icon: '✍', label: '完善讲解词' },
-  ];
-  const maintNav = [
-    { key: 'recycle', icon: '🗑', label: '回收站' },
-    { key: 'logs', icon: '📜', label: '运行日志' },
-    { key: 'notices', icon: '🔔', label: '通知管理', badge: notices.filter((n) => !n.read).length || '' },
-  ];
-  const smartNav = [
-    { key: 'basket', icon: '🧺', label: '导出篮', badge: basket.length || '' },
-    { key: 'convert', icon: '🌓', label: 'PPT 黑白底互转' },
-    { key: 'fontunify', icon: '🔤', label: '字体统一' },
-    { key: 'generate', icon: '✨', label: '智能生成' },
-    { key: 'merge', icon: '🧬', label: '智能合成', wip: true },
-    { key: 'llmwiki', icon: '⚗', label: 'LLMWiki 炼丹' },
-    { key: 'wikichat', icon: '💬', label: 'LLMWiki 问答与工作' }, // v3.22：问答从炼丹中独立出来 + 工作模式（Agent 按模板生成 PPT）
-    { key: 'plugins', icon: '🤖', label: 'PPT_Agent', plugin: true }, // 插件位（v3.5）；v3.11 PPT_Agent：大模型解析入库
-  ];
+  // v3.24：总览 / 智能 / 维护等分组与菜单项的顺序、归属、隐藏由“设置 → 菜单布局”决定（config.menu）
+  const navDefs = {
+    monitor: { label: `全部任务与历史${tasks.some((t) => isActive(t)) ? ' ●' : ''}`, sub: [['queue', '任务队列'], ['live', '解析动态'], ['history', '解析历史']] },
+    notices: { badge: notices.filter((n) => !n.read).length || '' },
+    basket: { badge: basket.length || '' },
+    merge: { wip: true },
+    plugins: { plugin: true }, // 插件位（v3.5）；v3.11 PPT_Agent：大模型解析入库
+  };
+  const menu = useMemo(() => normalizeMenu(config && config.menu), [config && config.menu]);
+  const hiddenItems = new Set(menu.hidden);
   // 点击任务：选中并在任务下方展开“任务详情”菜单（任务概览 / 解析过程）；再次点击已选中的任务收起菜单
   const selectTask = (t) => {
     if (t.id === curTask && SCOPED.includes(view.type)) { setTaskMenu((v) => !v); return; }
@@ -515,18 +542,16 @@ export default function App() {
           </div>
           </div>
           {/* 其余功能模块：各用一种主题色的卡片区分 */}
-          <div className={`sb-mod m-over ${folded.over ? 'is-folded' : ''}`}>
-            {secHead('over', '📊 总览分析', '📊')}
-            {!folded.over && <div className="sb-group">{overNav.map((n) => navItem(n))}</div>}
-          </div>
-          <div className={`sb-mod m-smart ${folded.smart ? 'is-folded' : ''}`}>
-            {secHead('smart', <>🤖 智能模块</>, '🤖')}
-            {!folded.smart && <div className="sb-group">{smartNav.map((n) => navItem(n))}</div>}
-          </div>
-          <div className={`sb-mod m-maint ${folded.maint ? 'is-folded' : ''}`}>
-            {secHead('maint', '🧰 维护', '🧰')}
-            {!folded.maint && <div className="sb-group">{maintNav.map((n) => navItem(n))}</div>}
-          </div>
+          {menu.groups.filter((g) => !g.hidden).map((g) => {
+            const items = g.items.filter((k) => !hiddenItems.has(k));
+            if (!items.length) return null;
+            return (
+              <div key={g.key} className={`sb-mod m-${g.color} ${folded[g.key] ? 'is-folded' : ''}`} data-menu-group={g.key}>
+                {secHead(g.key, `${g.icon} ${g.title}`, g.icon)}
+                {!folded[g.key] && <div className="sb-group">{items.map((k) => navItem({ key: k, ...MENU_ITEMS[k], ...(navDefs[k] || {}) }))}</div>}
+              </div>
+            );
+          })}
           <div className="spacer" />
           <div className="sb-foot">
             {collapsed && <button className={`sb-gear ${view.type === 'help' ? 'active' : ''}`} data-tour="help" title="帮助指南" onClick={toggleHelp}>❓</button>}

@@ -12,12 +12,13 @@ import GlossarySettings from './GlossarySettings';
 import WorkSettings from './WorkSettings';
 import { LANG_NAMES } from './Panels';
 import { NotesGenSettings } from './NotesGen';
+import MenuLayoutEditor from './MenuLayoutEditor';
 
 // 设置（v3.21）：左侧固定的导航卡片列出全部条目（图标列 + 文字列对齐），右侧一页滚动；当前条目随滚动高亮，点击平滑滚动
 export const SET_SECS = [
   ['types', '📄', '解析文档类型', '常规'], ['startup', '🚀', '启动与后台处理', '常规'], ['watch', '⏰', '定时监测更新', '常规'], ['perf', '⚡', '资源与优先级', '常规'], ['procs', '🧹', '后台 Office 进程', '常规'],
   ['thumbs', '🖼', '页面截图', '常规'], ['maint', '🛠', '相似分组与维护', '常规'], ['langs', '🌐', '讲解词小语种', '常规'],
-  ['theme', '🎨', '界面主题', '界面'], ['keys', '⌨️', '快捷键与滚轮', '界面'], ['close', '🚪', '关闭窗口时', '界面'], ['notices', '🔔', '已关闭的提示栏', '界面'],
+  ['theme', '🎨', '界面主题', '界面'], ['menu', '🧭', '菜单布局', '界面'], ['keys', '⌨️', '快捷键与滚轮', '界面'], ['close', '🚪', '关闭窗口时', '界面'], ['notices', '🔔', '已关闭的提示栏', '界面'],
   ['mail', '✉', '反馈邮件', '反馈'], ['agent', '🤖', 'PPT_Agent', '大模型'], ['plugin', '📜', 'AI 调用脚本', '大模型'], ['wikiwork', '🧰', 'LLMWiki 工作模式', '大模型'], ['notesgen', '🧩', '讲解词生成', '大模型'], ['glossary', '📖', '词条', '词条'],
   ['datadir', '💾', '数据保存目录', '数据'], ['data', '🗄', '数据', '数据'],
 ];
@@ -175,6 +176,10 @@ export default function SettingsView({ focus }) {
           <div className="seg">
             {[['dark', '🌙 黑色'], ['light', '☀️ 白色'], ['system', '🖥 跟随系统']].map(([k, v]) => <button key={k} className={(cfg.uiTheme || 'system') === k ? 'on' : ''} onClick={() => { set({ uiTheme: k }); app.setTheme(k); }}>{v}</button>)}
           </div>
+        </section>
+        <section {...sec('menu')}>
+          <h3>菜单布局</h3>
+          <MenuLayoutEditor />
         </section>
         <section {...sec('keys')}>
           <h3>快捷键（逐页浏览 / 对比窗口）</h3>
