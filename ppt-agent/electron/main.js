@@ -574,6 +574,7 @@ app.whenReady().then(async () => {
     libraryPage: (a) => service.libraryPage(a),
     taskDetailPage: (a) => service.taskDetailPage(a),
     groupsPage: (a) => service.groupsPage(a),
+    analyticsPage: (a) => service.analyticsPage(a),
     wikiSourcesPage: (a) => service.wikiSourcesPage(a),
     summaryListPage: (a) => service.summaryListPage(a),
     fileDetail: (id) => service.fileDetail(id),

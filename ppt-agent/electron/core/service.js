@@ -1374,18 +1374,22 @@ class AgentService extends EventEmitter {
     if (!ent) {
       const r = await build();
       token = `${now}-${Math.random().toString(36).slice(2, 8)}`; offset = 0;
-      ent = Array.isArray(r) || !r ? { rows: r || [], head: null, at: now } : { rows: r.rows || [], head: r.head || null, at: now };
+      ent = Array.isArray(r) || !r ? { rows: r || [], head: null, at: now } : { rows: r.rows || [], head: r.head || null, weight: r.weight || null, at: now };
       this.outPages.set(token, ent);
     }
-    const rows = ent.rows.slice(offset, offset + limit);
-    const next = offset + limit < ent.rows.length ? offset + limit : null;
+    // weight(row)：一行的分量（如相似分组的成员数），每页合计不超过 limit（至少一行）
+    let end = Math.min(ent.rows.length, offset + limit);
+    if (ent.weight) { let w = 0; end = offset; while (end < ent.rows.length && (end === offset || w + ent.weight(ent.rows[end]) <= limit)) w += ent.weight(ent.rows[end++]); }
+    const rows = ent.rows.slice(offset, end);
+    const next = end < ent.rows.length ? end : null;
     if (next == null) this.outPages.delete(token);
     return { token, rows, next, total: ent.rows.length, head: offset === 0 ? ent.head : undefined, restart };
   }
   libraryPage(arg = {}) { return this.pagedOut(arg, () => this.library({ taskId: arg.taskId })); }
   wikiSourcesPage(arg = {}) { return this.pagedOut(arg, () => this.wiki.sourcesList()); }
   summaryListPage(arg = {}) { return this.pagedOut(arg, () => this.summary.list()); }
-  groupsPage(arg = {}) { return this.pagedOut(arg, () => this.groups(arg)); }
+  analyticsPage(arg = {}) { return this.pagedOut(arg, async () => { const { files, ...head } = await this.analytics(arg); return { rows: files || [], head: { ...head, _rows: 'files' } }; }); }
+  groupsPage(arg = {}) { return this.pagedOut(arg, async () => ({ rows: await this.groups(arg), weight: (g) => g.members.length + 1 })); }
   taskDetailPage(arg = {}) { return this.pagedOut(arg, async () => { const d = await this.taskDetail(arg.id); if (!d) return { rows: [], head: { _null: true } }; const { files, ...head } = d; return { rows: files, head: { ...head, _rows: 'files' } }; }); }
 
   async library({ taskId } = {}) {

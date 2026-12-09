@@ -14,7 +14,7 @@ export const busy = {
 
 // v3.23：大列表分页传输——主进程一次整理好、按页（3000 行）返回，渲染端逐页接收后合并，避免一次传几十 MB 时两边同时卡住
 // 键 = 界面调用的接口名，值 = (原参数) => [分页接口名, 分页参数]
-const PAGED = { library: (a) => ['libraryPage', a || {}], taskDetail: (id) => ['taskDetailPage', { id }], groups: (a) => ['groupsPage', { ...(a || {}), limit: 500 }], wikiSources: () => ['wikiSourcesPage', {}], summaryList: () => ['summaryListPage', {}] };
+const PAGED = { library: (a) => ['libraryPage', a || {}], taskDetail: (id) => ['taskDetailPage', { id }], groups: (a) => ['groupsPage', { ...(a || {}), limit: 3000 }], wikiSources: () => ['wikiSourcesPage', {}], summaryList: () => ['summaryListPage', {}], analytics: (a) => ['analyticsPage', a || {}] };
 const pagedCall = async ([method, arg]) => {
   let token = null, offset = 0, out = [], head = null;
   for (;;) {
