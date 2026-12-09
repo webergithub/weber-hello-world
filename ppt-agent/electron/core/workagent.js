@@ -15,6 +15,8 @@ const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n
 const one = (s, n) => clip(String(s ?? '').replace(/\s+/g, ' ').trim(), n);
 const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || '新PPT';
 
+// v3.25：工作过程完整保存（不再只留最近 600 条、工具结果不再截到 4000 字）
+const FEED_CONTENT_MAX = 30000;
 const DEFAULTS = { allowWeb: false, searchUrl: '', maxSteps: 24 };
 const TOOL_LABEL = {
   todo_write: '更新计划', template_info: '分析模板', read_slides: '读取上传文档', wiki_search: '检索 Wiki', wiki_read: '阅读 Wiki 页面',
@@ -62,6 +64,9 @@ class WorkAgent {
     this.db.exec(`CREATE TABLE IF NOT EXISTS work_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER DEFAULT 1, title TEXT, prompt TEXT, template TEXT, template_name TEXT,
       status TEXT, reason TEXT, error TEXT, answer TEXT, outputs TEXT, todos TEXT, feed TEXT, messages TEXT, turns TEXT, steps INTEGER DEFAULT 0, ms INTEGER DEFAULT 0,
       usage TEXT, model TEXT, dir TEXT, created INTEGER, updated INTEGER)`);
+    // v3.25 分步生成：mode = pipeline（拆解 → plan.md → 逐页撰写 → content.md → 生成 PPT）| agent（v3.22 的一次性生成）；stage = 当前步骤；checks = 最近一次生成检查
+    const cols = new Set(this.db.prepare('PRAGMA table_info(work_runs)').all().map((c) => c.name));
+    for (const [c, t] of [['mode', "TEXT DEFAULT 'agent'"], ['stage', 'TEXT'], ['checks', 'TEXT']]) if (!cols.has(c)) this.db.exec(`ALTER TABLE work_runs ADD COLUMN ${c} ${t}`);
     // 上次异常退出时还在运行的记录
     this.db.prepare("UPDATE work_runs SET status = 'stopped', reason = 'interrupted' WHERE status = 'running'").run();
     this.inited = true;
@@ -73,13 +78,14 @@ class WorkAgent {
     if (!r) return null;
     const v = { id: r.id, project_id: r.project_id || 1, title: r.title, prompt: r.prompt, template: r.template, template_name: r.template_name, status: r.status, reason: r.reason, error: r.error,
       answer: r.answer || '', outputs: J(r.outputs, []), todos: J(r.todos, []), steps: r.steps || 0, ms: r.ms || 0, usage: J(r.usage, null), model: r.model || '', dir: r.dir, created: r.created, updated: r.updated,
-      turns: J(r.turns, []), running: !!(this.job && this.job.runId === r.id) };
+      turns: J(r.turns, []), running: !!(this.job && this.job.runId === r.id), mode: r.mode || 'agent', stage: r.stage || null, checks: J(r.checks, null) };
     if (full) v.feed = J(r.feed, []);
     return v;
   }
   runs({ projectId = null, q = '' } = {}) {
     this.init();
-    const rows = this.db.prepare('SELECT id, project_id, title, prompt, template, template_name, status, reason, error, answer, outputs, todos, steps, ms, usage, model, dir, created, updated, turns FROM work_runs ORDER BY updated DESC LIMIT 1000').all();
+    // v3.25：显示全部历史（不再截取最近 1000 条；行内不带 feed / messages）
+    const rows = this.db.prepare('SELECT id, project_id, title, prompt, template, template_name, status, reason, error, answer, outputs, todos, steps, ms, usage, model, dir, created, updated, turns, mode, stage FROM work_runs ORDER BY updated DESC').all();
     const k = String(q || '').trim().toLowerCase();
     const pid = projectId == null || projectId === '' ? null : Number(projectId);
     return rows.filter((r) => (pid == null || (r.project_id || 1) === pid) && (!k || `${r.title} ${r.prompt} ${r.answer}`.toLowerCase().includes(k))).map((r) => {
@@ -111,7 +117,7 @@ class WorkAgent {
 
   state() {
     const j = this.job;
-    return { job: j ? { runId: j.runId, started: j.started, label: j.label, step: j.step, maxSteps: j.maxSteps, cancelling: !!j.cancel } : null, config: this.cfg(), engine: this.engineInfo() };
+    return { job: j ? { runId: j.runId, started: j.started, label: j.label, step: j.step, maxSteps: j.maxSteps, cancelling: !!j.cancel, stage: j.stage || null, done: j.done || 0, total: j.total || 0, eta: j.eta || null } : null, config: this.cfg(), engine: this.engineInfo() };
   }
   engineInfo() {
     const s = this.svc.ai.llm.status();
@@ -136,6 +142,7 @@ class WorkAgent {
     if (!eng.ok) throw new Error(`工作模式需要大模型：${eng.reason}`);
     let r = opts.runId ? this.row(opts.runId) : null;
     if (opts.runId && !r) throw new Error('工作记录不存在');
+    if (r && r.mode === 'pipeline') return this.pipeFollowUp(r.id, prompt);
     const template = String(opts.template || (r && r.template) || '').trim();
     if (!template) throw new Error('请先上传一份 PPT 文档或模板');
     if (!/\.(pptx|potx|pptm)$/i.test(template)) throw new Error('只支持 .pptx / .potx / .pptm（旧版 .ppt 请先另存为 .pptx）');
@@ -144,13 +151,15 @@ class WorkAgent {
     if (!r) {
       const pid = this.svc.wiki.projectIdOf(opts.projectId);
       const title = one(prompt.split(/\r?\n/)[0], 40);
-      const info = this.db.prepare("INSERT INTO work_runs(project_id, title, prompt, template, template_name, status, todos, feed, messages, turns, outputs, created, updated) VALUES (?, ?, ?, ?, ?, 'running', '[]', '[]', '[]', '[]', '[]', ?, ?)").run(pid, title, prompt, template, path.basename(template), now, now);
+      const mode = opts.mode === 'agent' ? 'agent' : 'pipeline';
+      const info = this.db.prepare("INSERT INTO work_runs(project_id, title, prompt, template, template_name, status, todos, feed, messages, turns, outputs, mode, stage, created, updated) VALUES (?, ?, ?, ?, ?, 'running', '[]', '[]', '[]', '[]', '[]', ?, ?, ?, ?)").run(pid, title, prompt, template, path.basename(template), mode, mode === 'pipeline' ? 'analyze' : null, now, now);
       const id = Number(info.lastInsertRowid);
       const dir = path.join(this.root, `${id}_${safeName(title)}`);
       fs.mkdirSync(dir, { recursive: true });
       this.save(id, { dir: path.relative(this.svc.dataDir, dir) });
       r = this.row(id);
       this.svc.wiki.touchProject(pid);
+      if (mode === 'pipeline') return this.pipeStart(id, prompt);
     } else {
       if (template !== r.template) this.save(r.id, { template, template_name: path.basename(template) });
       this.save(r.id, { status: 'running', reason: null, error: null });
@@ -173,7 +182,7 @@ class WorkAgent {
     const turns = J(r0.turns, []);
     turns.push({ prompt, at: t0 });
     let seq = feed.length ? feed[feed.length - 1].seq : 0;
-    const push = (e) => { const it = { seq: ++seq, at: Date.now(), turn: turns.length, ...e }; feed.push(it); if (feed.length > 600) feed.splice(0, feed.length - 600); this.emit({ type: 'feed', item: it }); return it; };
+    const push = (e) => { const it = { seq: ++seq, at: Date.now(), turn: turns.length, ...e }; feed.push(it); this.emit({ type: 'feed', item: it }); return it; };
     push({ type: 'user', text: prompt });
     let todos = J(r0.todos, []);
     const outputs = J(r0.outputs, []);
@@ -190,6 +199,93 @@ class WorkAgent {
       agent.todoTool({ onWrite: (t) => { todos = t; this.save(runId, { todos }); this.emit({ type: 'todos', todos }); } }),
       T({ name: 'template_info', description: 'Describe the uploaded PPT / template: slide size, layouts (number, name, type, placeholders) and existing slides (shape ids and texts). Call it before create_deck.', inputSchema: { type: 'object', additionalProperties: false, properties: {} },
         execute: async () => { const i = await tpl(); return { content: pb.describeTemplate(i), meta: { layouts: i.layouts.length, slides: i.slideCount } }; } }),
+      ...this.researchTools(runId, { tpl, sources }),
+      T({ name: 'create_deck', description: 'Generate the new PPT from the uploaded template (the original file is never modified). Give ALL slides at once; calling again regenerates a new version. slides[i] = {layout, title, subtitle, bullets, bullets2, table:{header,rows}, notes, section} or {from: templateSlideNo, title?, subtitle?, bullets?, set:{shapeId:text}, replace:[{find,with}], notes}. bullets items: strings (two leading spaces per sub-level) or {text, level}.',
+        inputSchema: { type: 'object', additionalProperties: false, required: ['title', 'slides'], properties: {
+          title: { type: 'string', description: 'Title of the new PPT (also the file name).' },
+          slides: { type: 'array', maxItems: 120, items: { type: 'object', properties: {
+            layout: { description: 'title | section | content | twoContent | comparison | titleOnly | blank | end, a layout name, or a layout number from template_info' },
+            from: { type: 'integer', description: 'Reuse this slide number of the uploaded file instead of a layout' },
+            title: { type: 'string' }, subtitle: { type: 'string' }, section: { type: 'string', description: 'Section name (PowerPoint sections)' },
+            bullets: { type: 'array' }, bullets2: { type: 'array' }, notes: { type: 'string', description: 'Speaker notes incl. sources' },
+            table: { type: 'object' }, set: { type: 'object' }, replace: { type: 'array' } } } },
+        } },
+        timeoutMs: 120000,
+        execute: async (a) => {
+          const ver = outputs.length + 1;
+          const out = pb.uniquePath(path.join(runDir, `${safeName(a.title)}${ver > 1 ? `_v${ver}` : ''}.pptx`));
+          const r = await pb.buildDeck(template, { title: a.title, slides: a.slides }, out, { log: this.svc.log });
+          const o = { path: out, title: a.title, slides: r.slides, size: r.size, at: Date.now(), warnings: r.warnings, layouts: r.layoutsUsed, version: ver };
+          outputs.push(o);
+          this.save(runId, { outputs });
+          this.emit({ type: 'output', output: o });
+          return { content: `已生成第 ${ver} 版：${path.basename(out)}（${r.slides} 页；版式 ${r.layoutsUsed.map((x) => `${x.name}×${x.n}`).join('、')}）${r.warnings.length ? `\n提示：\n- ${r.warnings.slice(0, 12).join('\n- ')}` : ''}`, meta: o };
+        } }),
+      T({ name: 'read_output', description: 'Read back the text of the latest generated PPT (per slide) to check it.', inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+        execute: async () => {
+          if (!outputs.length) return { content: '还没有生成 PPT', isError: true };
+          const o = await pb.outline(outputs[outputs.length - 1].path);
+          return clip(o.map((s) => `${s.no}. ${s.title}\n${s.text}`).join('\n\n'), 12000);
+        } }),
+    ];
+    // ----- 对话：追问时把较早的工具结果压缩，控制上下文 -----
+    let messages = J(r0.messages, []);
+    if (followUp) messages = messages.map((m) => (m.toolResults ? { ...m, toolResults: m.toolResults.map((x) => ({ ...x, content: clip(x.content, 1500) })) } : m));
+    const userText = followUp ? prompt : `${prompt}\n\n（上传的文件：${path.basename(template)}）`;
+    messages.push({ role: 'user', text: userText });
+    const system = SYSTEM({ web: c.allowWeb, skill });
+    let deltaBuf = '', deltaStep = 0, deltaTimer = null;
+    const flush = () => { if (deltaBuf) { this.emit({ type: 'delta', step: deltaStep, text: deltaBuf }); deltaBuf = ''; } deltaTimer = null; };
+    const usage = J(r0.usage, null) || { inputTokens: 0, outputTokens: 0 };
+    let model = r0.model || '';
+    const fake = this.fakeStep.bind(this, { template, prompt });
+    const res = await agent.runAgent({
+      system, messages, tools, maxSteps: c.maxSteps, signal: this.job.abort.signal, finalTools: outputs.length ? undefined : ['create_deck'],
+      step: async ({ system: sys, messages: ms, tools: specs, signal, onDelta }) => {
+        const r = await this.svc.ai.agentStep({ system: sys, messages: ms, tools: specs, signal, onDelta, timeoutMs: 300000, label: '工作模式', fakeStep: fake });
+        if (!r.ok) throw Object.assign(new Error(r.error || '大模型请求失败'), { code: r.code });
+        return { text: r.text || '', toolCalls: r.toolCalls || [], usage: r.usage, ms: r.ms, model: r.model };
+      },
+      onEvent: (e) => {
+        if (e.type === 'step-start') { this.job.step = e.step; this.job.label = `第 ${e.step} 步：等待大模型`; this.emit({ type: 'state' }); }
+        else if (e.type === 'text-delta') { deltaStep = e.step; deltaBuf += e.text; if (!deltaTimer) deltaTimer = setTimeout(flush, 150); }
+        else if (e.type === 'assistant') {
+          flush();
+          if (e.usage) { usage.inputTokens += e.usage.inputTokens || 0; usage.outputTokens += e.usage.outputTokens || 0; }
+          if (e.model) model = e.model;
+          push({ type: 'assistant', step: e.step, text: e.text, calls: e.toolCalls.map((x) => x.name), ms: e.ms, usage: e.usage });
+        } else if (e.type === 'tool-start') { this.job.label = `第 ${e.step} 步：${TOOL_LABEL[e.name] || e.name}`; push({ type: 'tool', step: e.step, id: e.id, name: e.name, label: TOOL_LABEL[e.name] || e.name, args: clip(JSON.stringify(e.args), e.name === 'create_deck' ? 20000 : 1500), running: true }); }
+        else if (e.type === 'tool-end') {
+          const it = [...feed].reverse().find((x) => x.type === 'tool' && x.id === e.id);
+          const upd = { running: false, ok: e.ok, content: clip(e.content, FEED_CONTENT_MAX), ms: e.ms, meta: e.meta && typeof e.meta === 'object' && JSON.stringify(e.meta).length <= 6000 ? e.meta : null };
+          if (it) Object.assign(it, upd);
+          this.emit({ type: 'tool-end', id: e.id, item: it || upd });
+          this.svc.log[e.ok ? 'info' : 'warn'](`[工作] #${runId} 第 ${e.step} 步 ${TOOL_LABEL[e.name] || e.name}：${e.ok ? '完成' : '失败'}（${e.ms}ms）${e.ok ? '' : '：' + one(e.content, 200)}`);
+        }
+      },
+    }).catch((e) => ({ reason: 'error', error: String(e.message || e), steps: this.job.step, messages, text: '' }));
+    if (deltaTimer) { clearTimeout(deltaTimer); flush(); }
+    const reason = this.job.cancel ? 'cancelled' : res.reason;
+    const status = reason === 'completed' || reason === 'stopped' ? 'done' : reason === 'cancelled' ? 'stopped' : reason === 'max-steps' ? (outputs.length ? 'done' : 'failed') : 'failed';
+    let answer = res.text || '';
+    if (reason === 'max-steps') answer = `${answer ? answer + '\n\n' : ''}（已达到最多 ${c.maxSteps} 步，自动结束${outputs.length ? '；已生成的 PPT 可以直接使用，或追问继续完善' : ''}）`;
+    if (reason === 'cancelled') answer = `${answer ? answer + '\n\n' : ''}（已中止）`;
+    push({ type: 'finish', reason, error: res.error || null, text: answer, steps: res.steps, ms: Date.now() - t0 });
+    turns[turns.length - 1] = { ...turns[turns.length - 1], reason, steps: res.steps, ms: Date.now() - t0, answer: clip(answer, 4000), outputs: outputs.length };
+    const prev = this.row(runId);
+    this.save(runId, { status, reason, error: res.error || null, answer, messages: res.messages || messages, feed, turns, todos, outputs, steps: (prev.steps || 0) + (res.steps || 0), ms: (prev.ms || 0) + (Date.now() - t0), usage, model });
+    try { this.writeReport(runId, sources); } catch (e) { this.svc.log.warn(`[工作] 写工作记录失败：${e.message}`); }
+    this.svc.log[status === 'failed' ? 'warn' : 'info'](`[工作] #${runId} 结束：${{ completed: '完成', stopped: '完成', cancelled: '已中止', 'max-steps': '达到最多步数', error: '失败' }[reason] || reason}（${res.steps} 步，${((Date.now() - t0) / 1000).toFixed(1)} 秒${outputs.length ? `，生成 ${outputs.length} 版` : ''}）${res.error ? '：' + res.error : ''}`);
+    this.job = null;
+    this.svc.wiki.touchProject(prev.project_id || 1);
+    this.svc.emit('work', { runId, ev: { type: 'finish', reason, status, error: res.error || null }, state: this.state(), run: this.run(runId) });
+  }
+
+  /** 查资料的工具（工作模式与分步生成的逐页撰写共用）：read_slides / wiki_search / wiki_read / library_search（+ 允许联网时 web_fetch / web_search） */
+  researchTools(runId, { tpl, sources }) {
+    const T = agent.defineTool;
+    const c = this.cfg();
+    const tools = [
       T({ name: 'read_slides', description: 'Read the text of the uploaded PPT (titles, body text, speaker notes) page by page. Use it when the upload has real content to reuse or rewrite.', inputSchema: { type: 'object', additionalProperties: false, properties: { from: { type: 'integer', description: 'First slide number (default 1)' }, to: { type: 'integer', description: 'Last slide number (default from+29)' } } },
         execute: async (a) => {
           const i = await tpl(); const from = Math.max(1, a.from || 1), to = Math.min(i.slides.length, a.to || from + 29);
@@ -225,33 +321,6 @@ class WorkAgent {
           if (!out.length) return { content: `资料库中没有与“${a.query}”相关的页面。`, meta: { n: 0 } };
           return { content: out.join('\n'), meta: { n: out.length, files: [...new Set(sl.map((s) => fileOf(s.file_id).name))].slice(0, 10) } };
         } }),
-      T({ name: 'create_deck', description: 'Generate the new PPT from the uploaded template (the original file is never modified). Give ALL slides at once; calling again regenerates a new version. slides[i] = {layout, title, subtitle, bullets, bullets2, table:{header,rows}, notes, section} or {from: templateSlideNo, title?, subtitle?, bullets?, set:{shapeId:text}, replace:[{find,with}], notes}. bullets items: strings (two leading spaces per sub-level) or {text, level}.',
-        inputSchema: { type: 'object', additionalProperties: false, required: ['title', 'slides'], properties: {
-          title: { type: 'string', description: 'Title of the new PPT (also the file name).' },
-          slides: { type: 'array', maxItems: 120, items: { type: 'object', properties: {
-            layout: { description: 'title | section | content | twoContent | comparison | titleOnly | blank | end, a layout name, or a layout number from template_info' },
-            from: { type: 'integer', description: 'Reuse this slide number of the uploaded file instead of a layout' },
-            title: { type: 'string' }, subtitle: { type: 'string' }, section: { type: 'string', description: 'Section name (PowerPoint sections)' },
-            bullets: { type: 'array' }, bullets2: { type: 'array' }, notes: { type: 'string', description: 'Speaker notes incl. sources' },
-            table: { type: 'object' }, set: { type: 'object' }, replace: { type: 'array' } } } },
-        } },
-        timeoutMs: 120000,
-        execute: async (a) => {
-          const ver = outputs.length + 1;
-          const out = pb.uniquePath(path.join(runDir, `${safeName(a.title)}${ver > 1 ? `_v${ver}` : ''}.pptx`));
-          const r = await pb.buildDeck(template, { title: a.title, slides: a.slides }, out, { log: this.svc.log });
-          const o = { path: out, title: a.title, slides: r.slides, size: r.size, at: Date.now(), warnings: r.warnings, layouts: r.layoutsUsed, version: ver };
-          outputs.push(o);
-          this.save(runId, { outputs });
-          this.emit({ type: 'output', output: o });
-          return { content: `已生成第 ${ver} 版：${path.basename(out)}（${r.slides} 页；版式 ${r.layoutsUsed.map((x) => `${x.name}×${x.n}`).join('、')}）${r.warnings.length ? `\n提示：\n- ${r.warnings.slice(0, 12).join('\n- ')}` : ''}`, meta: o };
-        } }),
-      T({ name: 'read_output', description: 'Read back the text of the latest generated PPT (per slide) to check it.', inputSchema: { type: 'object', additionalProperties: false, properties: {} },
-        execute: async () => {
-          if (!outputs.length) return { content: '还没有生成 PPT', isError: true };
-          const o = await pb.outline(outputs[outputs.length - 1].path);
-          return clip(o.map((s) => `${s.no}. ${s.title}\n${s.text}`).join('\n\n'), 12000);
-        } }),
     ];
     if (c.allowWeb) {
       const web = { fetchImpl: (u, init) => (this.svc.ai.llm.fetchImpl || globalThis.fetch)(u, init), searchUrl: c.searchUrl, onLog: (t) => this.svc.log.info(`[工作] #${runId} ${t}`) };
@@ -259,57 +328,7 @@ class WorkAgent {
       tools.push({ ...wf, execute: async (a, ctx) => { const r = await wf.execute(a, ctx); if (!r.isError && r.meta) sources.web.set(r.meta.url, r.meta.url); return r; } });
       if (c.searchUrl) tools.push(ws);
     }
-    // ----- 对话：追问时把较早的工具结果压缩，控制上下文 -----
-    let messages = J(r0.messages, []);
-    if (followUp) messages = messages.map((m) => (m.toolResults ? { ...m, toolResults: m.toolResults.map((x) => ({ ...x, content: clip(x.content, 1500) })) } : m));
-    const userText = followUp ? prompt : `${prompt}\n\n（上传的文件：${path.basename(template)}）`;
-    messages.push({ role: 'user', text: userText });
-    const system = SYSTEM({ web: c.allowWeb, skill });
-    let deltaBuf = '', deltaStep = 0, deltaTimer = null;
-    const flush = () => { if (deltaBuf) { this.emit({ type: 'delta', step: deltaStep, text: deltaBuf }); deltaBuf = ''; } deltaTimer = null; };
-    const usage = J(r0.usage, null) || { inputTokens: 0, outputTokens: 0 };
-    let model = r0.model || '';
-    const fake = this.fakeStep.bind(this, { template, prompt });
-    const res = await agent.runAgent({
-      system, messages, tools, maxSteps: c.maxSteps, signal: this.job.abort.signal, finalTools: outputs.length ? undefined : ['create_deck'],
-      step: async ({ system: sys, messages: ms, tools: specs, signal, onDelta }) => {
-        const r = await this.svc.ai.agentStep({ system: sys, messages: ms, tools: specs, signal, onDelta, timeoutMs: 300000, label: '工作模式', fakeStep: fake });
-        if (!r.ok) throw Object.assign(new Error(r.error || '大模型请求失败'), { code: r.code });
-        return { text: r.text || '', toolCalls: r.toolCalls || [], usage: r.usage, ms: r.ms, model: r.model };
-      },
-      onEvent: (e) => {
-        if (e.type === 'step-start') { this.job.step = e.step; this.job.label = `第 ${e.step} 步：等待大模型`; this.emit({ type: 'state' }); }
-        else if (e.type === 'text-delta') { deltaStep = e.step; deltaBuf += e.text; if (!deltaTimer) deltaTimer = setTimeout(flush, 150); }
-        else if (e.type === 'assistant') {
-          flush();
-          if (e.usage) { usage.inputTokens += e.usage.inputTokens || 0; usage.outputTokens += e.usage.outputTokens || 0; }
-          if (e.model) model = e.model;
-          push({ type: 'assistant', step: e.step, text: e.text, calls: e.toolCalls.map((x) => x.name), ms: e.ms, usage: e.usage });
-        } else if (e.type === 'tool-start') { this.job.label = `第 ${e.step} 步：${TOOL_LABEL[e.name] || e.name}`; push({ type: 'tool', step: e.step, id: e.id, name: e.name, label: TOOL_LABEL[e.name] || e.name, args: clip(JSON.stringify(e.args), e.name === 'create_deck' ? 20000 : 1500), running: true }); }
-        else if (e.type === 'tool-end') {
-          const it = [...feed].reverse().find((x) => x.type === 'tool' && x.id === e.id);
-          const upd = { running: false, ok: e.ok, content: clip(e.content, 4000), ms: e.ms, meta: e.meta && typeof e.meta === 'object' && JSON.stringify(e.meta).length <= 6000 ? e.meta : null };
-          if (it) Object.assign(it, upd);
-          this.emit({ type: 'tool-end', id: e.id, item: it || upd });
-          this.svc.log[e.ok ? 'info' : 'warn'](`[工作] #${runId} 第 ${e.step} 步 ${TOOL_LABEL[e.name] || e.name}：${e.ok ? '完成' : '失败'}（${e.ms}ms）${e.ok ? '' : '：' + one(e.content, 200)}`);
-        }
-      },
-    }).catch((e) => ({ reason: 'error', error: String(e.message || e), steps: this.job.step, messages, text: '' }));
-    if (deltaTimer) { clearTimeout(deltaTimer); flush(); }
-    const reason = this.job.cancel ? 'cancelled' : res.reason;
-    const status = reason === 'completed' || reason === 'stopped' ? 'done' : reason === 'cancelled' ? 'stopped' : reason === 'max-steps' ? (outputs.length ? 'done' : 'failed') : 'failed';
-    let answer = res.text || '';
-    if (reason === 'max-steps') answer = `${answer ? answer + '\n\n' : ''}（已达到最多 ${c.maxSteps} 步，自动结束${outputs.length ? '；已生成的 PPT 可以直接使用，或追问继续完善' : ''}）`;
-    if (reason === 'cancelled') answer = `${answer ? answer + '\n\n' : ''}（已中止）`;
-    push({ type: 'finish', reason, error: res.error || null, text: answer, steps: res.steps, ms: Date.now() - t0 });
-    turns[turns.length - 1] = { ...turns[turns.length - 1], reason, steps: res.steps, ms: Date.now() - t0, answer: clip(answer, 4000), outputs: outputs.length };
-    const prev = this.row(runId);
-    this.save(runId, { status, reason, error: res.error || null, answer, messages: res.messages || messages, feed, turns, todos, outputs, steps: (prev.steps || 0) + (res.steps || 0), ms: (prev.ms || 0) + (Date.now() - t0), usage, model });
-    try { this.writeReport(runId, sources); } catch (e) { this.svc.log.warn(`[工作] 写工作记录失败：${e.message}`); }
-    this.svc.log[status === 'failed' ? 'warn' : 'info'](`[工作] #${runId} 结束：${{ completed: '完成', stopped: '完成', cancelled: '已中止', 'max-steps': '达到最多步数', error: '失败' }[reason] || reason}（${res.steps} 步，${((Date.now() - t0) / 1000).toFixed(1)} 秒${outputs.length ? `，生成 ${outputs.length} 版` : ''}）${res.error ? '：' + res.error : ''}`);
-    this.job = null;
-    this.svc.wiki.touchProject(prev.project_id || 1);
-    this.svc.emit('work', { runId, ev: { type: 'finish', reason, status, error: res.error || null }, state: this.state(), run: this.run(runId) });
+    return tools;
   }
 
   /** 每次结束写 工作记录.md（要求、计划、依据、结果） */
@@ -357,3 +376,4 @@ class WorkAgent {
 }
 
 module.exports = { WorkAgent, TOOL_LABEL };
+Object.assign(WorkAgent.prototype, require('./workpipe').methods);

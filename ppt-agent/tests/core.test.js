@@ -1774,8 +1774,8 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
     svc.pptAgentSetConfig({ llm: { provider: 'custom', protocol: 'openai', baseURL: `http://127.0.0.1:${srvO.address().port}/v1`, model: 'm', apiKey: 'k' }, allowNetwork: true });
     await assert.rejects(svc.workStart({ prompt: 'x' }), /上传/);
     const finished = new Promise((res) => svc.on('work', (e) => { if (e.ev.type === 'finish') res(e); }));
-    const { runId } = await svc.workStart({ prompt: '做一份机场方案', template: tpl, projectId: pid });
-    await assert.rejects(svc.workStart({ prompt: 'y', template: tpl }), /进行中/);
+    const { runId } = await svc.workStart({ prompt: '做一份机场方案', template: tpl, projectId: pid, mode: 'agent' });
+    await assert.rejects(svc.workStart({ prompt: 'y', template: tpl, mode: 'agent' }), /进行中/);
     const fin = await finished;
     assert.strictEqual(fin.ev.status, 'done', JSON.stringify(fin.ev));
     const run = svc.workRun(runId);
@@ -1825,11 +1825,113 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
     svc.pptAgentSetConfig({ allowNetwork: false });
     process.env.PPTA_FAKE_LLM = '1';
     const fin3 = new Promise((res) => svc.on('work', (e) => { if (e.ev.type === 'finish') res(e); }));
-    const r3 = await svc.workStart({ prompt: '测试替身', template: tpl });
+    const r3 = await svc.workStart({ prompt: '测试替身', template: tpl, mode: 'agent' });
     const e3 = await fin3;
     assert.strictEqual(e3.ev.status, 'done');
     assert.strictEqual(svc.workRun(r3.runId).outputs[0].slides, 5);
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); srvO.close(); }
+});
+
+test('LLMWiki 工作模式分步生成（v3.25）：拆解 → plan.md（可改）→ 逐页撰写（技能 + 查资料）→ content.md（可改、单页重写）→ 生成 PPT 并检查', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const wp = require('../electron/core/workplan');
+  const pb = require('../electron/core/pptbuild');
+  // Markdown 往返
+  const c0 = { title: 'T', pages: [{ no: 1, title: '封面', subtitle: 's', layout: 'title', section: '开篇', bullets: [], cases: [], table: null, notes: '', sources: [] }, { no: 2, title: 'A', subtitle: '', layout: 'content', section: '正文', bullets: [{ text: 'a', level: 0 }, { text: 'a1', level: 1 }], cases: [{ text: '某客户', level: 0 }], table: { header: ['x', 'y'], rows: [['1', '2']] }, notes: '讲\n两行', sources: ['Wiki：x'] }] };
+  assert.deepStrictEqual(wp.parseContentMd(wp.contentToMd(c0)).content, c0, 'content.md 往返');
+  assert.deepStrictEqual(wp.parseContentMd(wp.replacePageBlock(wp.contentToMd(c0), { ...c0.pages[1], no: 5, title: 'E' })).content.pages.map((x) => x.no), [1, 2, 5]);
+  assert.strictEqual(wp.normLayout('两栏内容'), 'twoContent');
+  assert.strictEqual(wp.normLayout('标题和内容（content）'), 'content');
+  const tpl = path.join(tmp, 'tpl-v325.pptx');
+  fs.copyFileSync(P('机场运营', '航班过站保障Turnaround_白底.pptx'), tpl);
+  const hash = (p) => require('crypto').createHash('md5').update(fs.readFileSync(p)).digest('hex');
+  const h0 = hash(tpl);
+  const info = await pb.analyzeTemplate(tpl);
+  const plan0 = wp.heuristicDecompose(info, { topic: '智慧机场', requirement: '面向高层' });
+  const rp = wp.parsePlanMd(wp.planToMd(plan0));
+  assert.deepStrictEqual(rp.plan.pages, plan0.pages, 'plan.md 往返');
+  assert.deepStrictEqual(rp.plan.sections, plan0.sections);
+  assert.ok(wp.parsePlanMd('# x').warnings.length, '没有页面时提醒');
+  const svc = new AgentService(path.join(tmp, 'data-v325'));
+  svc.setConfig({ thumbnails: 'off' });
+  process.env.PPTA_FAKE_LLM = '1';
+  const next = () => new Promise((res) => { const f = (e) => { if (e.ev.type === 'finish') { svc.off('work', f); res(e); } }; svc.on('work', f); });
+  try {
+    // ① 拆解 → plan.md，停在计划等确认
+    let fin = next();
+    const { runId } = await svc.workStart({ prompt: '智慧机场运行方案\n面向机场高层，10 页左右', template: tpl });
+    let e = await fin;
+    assert.strictEqual(e.ev.status, 'review', JSON.stringify(e.ev));
+    assert.strictEqual(e.run.stage, 'plan');
+    assert.strictEqual(e.run.mode, 'pipeline');
+    let d = svc.work.doc(runId, 'plan');
+    assert.strictEqual(d.pages.length, 7);
+    assert.ok(/## 一、PPT 框架/.test(d.text) && /## 二、每页重心与要求/.test(d.text) && /## 三、每页对应的案例/.test(d.text));
+    assert.ok(e.run.feed.some((x) => x.type === 'stage' && /已拆解第 1~7 页/.test(x.text)), '分批拆解');
+    // 手工修改计划：改第 2 页标题、删掉第 7 页
+    const edited = d.text.replace(/### 第 2 页｜.*/, '### 第 2 页｜数据与对比').replace(/### 第 7 页[\s\S]*?(?=## 三)/, '');
+    assert.throws(() => svc.work.docSave(runId, 'plan', '# 空'), /页/);
+    d = svc.work.docSave(runId, 'plan', edited);
+    assert.strictEqual(d.pages.length, 6);
+    assert.strictEqual(d.versions.length, 1, '旧版本存进历史版本');
+    // ② 逐页撰写 → content.md
+    fin = next();
+    await svc.work.pipeWrite(runId, {});
+    e = await fin;
+    assert.strictEqual(e.ev.status, 'review', JSON.stringify(e.run.feed.filter((x) => x.type === 'page' && !x.ok)));
+    assert.strictEqual(e.run.stage, 'content');
+    let c = svc.work.doc(runId, 'content');
+    assert.deepStrictEqual(c.pages.map((x) => x.no), [1, 2, 3, 4, 5, 6]);
+    assert.strictEqual(c.pages[1].title, '数据与对比');
+    const feed = svc.workRun(runId).feed;
+    assert.ok(feed.some((x) => x.type === 'tool' && x.name === 'skill' && x.ok && x.page === 2), '加载写作技能');
+    assert.ok(feed.some((x) => x.type === 'tool' && x.name === 'write_page' && x.ok));
+    assert.strictEqual(feed.filter((x) => x.type === 'page' && x.ok).length, 6);
+    assert.ok(/### 表格/.test(c.text), '数据页写了表格');
+    await assert.rejects(svc.work.pipeWrite(runId, {}), /都已写好/);
+    // 手工改第 3 页，再单页重写第 2 页：第 3 页的修改保留
+    const ct = c.text.replace(/## 第 3 页｜.*/, '## 第 3 页｜手工改的标题');
+    svc.work.docSave(runId, 'content', ct);
+    fin = next();
+    await svc.work.pipeWrite(runId, { pages: [2], extra: '加上数据来源' });
+    await fin;
+    c = svc.work.doc(runId, 'content');
+    assert.strictEqual(c.pages[2].title, '手工改的标题');
+    assert.ok(svc.workRun(runId).feed.some((x) => x.type === 'tool' && x.name === 'write_page' && x.page === 2 && x.seq > feed.length));
+    // ④ 生成 PPT 并检查
+    fin = next();
+    await svc.work.pipeBuild(runId, {});
+    e = await fin;
+    assert.strictEqual(e.ev.status, 'done', JSON.stringify(e.ev));
+    const run = svc.workRun(runId);
+    assert.strictEqual(run.stage, 'done');
+    assert.strictEqual(run.outputs.length, 1);
+    assert.strictEqual(run.outputs[0].slides, 6);
+    const ol = await pb.outline(run.outputs[0].path);
+    assert.strictEqual(ol[2].title, '手工改的标题');
+    assert.ok(run.checks && Array.isArray(run.checks.items) && run.checks.titles.length === 6);
+    assert.ok(run.feed.some((x) => x.type === 'check'));
+    assert.ok(fs.existsSync(path.join(svc.dataDir, run.dir, '检查报告.md')) && fs.existsSync(path.join(svc.dataDir, run.dir, '工作记录.md')));
+    assert.strictEqual(hash(tpl), h0, '上传的文件不变');
+    // 补充要求：内容之后 → 全部重写（旧 content.md 进历史版本）并停在内容
+    fin = next();
+    await svc.workStart({ runId, prompt: '语气更正式' });
+    e = await fin;
+    assert.strictEqual(e.run.stage, 'content');
+    assert.strictEqual(e.run.turns.length, 2);
+    assert.ok(svc.work.doc(runId, 'content').versions.length >= 1);
+    // 中止：停在撰写，可接着写
+    fin = next();
+    await svc.work.pipeWrite(runId, { redo: true });
+    svc.workCancel();
+    e = await fin;
+    assert.strictEqual(e.ev.status, 'stopped');
+    assert.strictEqual(e.run.stage, 'write');
+    // 全部历史：列表带 mode / stage
+    const list = svc.workRuns({});
+    assert.ok(list.some((x) => x.id === runId && x.mode === 'pipeline' && x.stage === 'write'));
+    assert.ok(svc.work.skillList().skills.some((x) => x.name === 'case-story') && svc.work.skillList().skills.find((x) => x.name === 'office-pptx-check').modelInvocable === false);
+  } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
 });
 
 test('讲解词生成（v3.24）：初稿与关键词（skill 工具选择讲解技能）→ 检索 LLMWiki → 按技能整合；技能管理；整份文件批量生成与中止', async () => {
