@@ -10,6 +10,8 @@
 // relative to <数据目录>/任务; files are referenced as "ws:<topicId>/<relative path>".
 // v0.4.0 kept task folders under 文档/业界动态监测 — migrateWorkspaces() moves them in at start-up.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { all, get, run, now, tx, parseJson } from './db.js';
 import { DATA_DIR, APP_ROOT } from './paths.js';
@@ -139,22 +141,38 @@ export function touchWorkspace(topicId) {
 }
 export function flushWorkspaces() { for (const [id, t] of pending) { clearTimeout(t); pending.delete(id); try { writeManifest(id); } catch { /* logged elsewhere */ } } }
 
+let afterWrite = null;
+/** taskspace.js registers its lock keeper here (no import cycle) */
+export const onWorkspaceWrite = (f) => { afterWrite = f; };
+export const FORMAT = 2;
+export const uidOf = (topicId) => {
+  const t = get('SELECT uid FROM topics WHERE id = ?', topicId);
+  if (t?.uid) return t.uid;
+  const uid = crypto.randomUUID(); run('UPDATE topics SET uid = ? WHERE id = ?', uid, topicId); return uid;
+};
+export const taskFileName = (name) => `${safeName(name, 60)}.nmtask`;
+
 export function writeManifest(topicId) {
   const t = get('SELECT * FROM topics WHERE id = ?', topicId); if (!t || t.deleted_at || !t.workspace) return;
   const ws = wsDir(t);
+  const uid = uidOf(topicId);
   for (const s of Object.values(SUB)) fs.mkdirSync(path.join(ws, s), { recursive: true });
   const terms = all('SELECT term, lang, kind, origin, note, enabled, sort, role, website FROM terms WHERE topic_id = ? AND deleted_at IS NULL ORDER BY sort, id', topicId);
   const sources = all('SELECT id, name, url, type, category, feed_url, origin, reason, enabled, keyword_filter, site_map, max_pages, max_depth, status, status_note, watch_urls, summary, baseline_at, last_checked FROM sources WHERE topic_id = ? AND deleted_at IS NULL ORDER BY id', topicId)
     .map((s) => ({ ...s, watch_urls: parseJson(s.watch_urls, []) }));
   const manifest = {
-    app: 'NewsMonitor', appVersion: VERSION, format: 1, savedAt: now(),
-    topic: { id: t.id, name: t.name, input: t.input, description: t.description, languages: parseJson(t.languages, []), country: t.country, created_at: t.created_at },
+    app: 'NewsMonitor', appVersion: VERSION, format: FORMAT, savedAt: now(), uid,
+    topic: { id: t.id, uid, name: t.name, input: t.input, description: t.description, languages: parseJson(t.languages, []), country: t.country, created_at: t.created_at },
     terms, sources,
     // folders (收藏夹) this topic's items are filed in — matched by URL on import
     folders: Object.values(all('SELECT d.name, d.icon, i.url FROM item_folders f JOIN folders d ON d.id = f.folder_id AND d.deleted_at IS NULL JOIN items i ON i.id = f.item_id WHERE i.topic_id = ? ORDER BY d.sort, d.id', topicId)
       .reduce((m, r) => { (m[r.name] ||= { name: r.name, icon: r.icon, items: [] }).items.push(r.url); return m; }, {})),
   };
+  snapshot(ws, manifest);
   writeAtomic(path.join(ws, 'topic.json'), JSON.stringify(manifest, null, 2));
+  writeTaskData(topicId, ws);
+  writeTaskFile(t, ws, uid);
+  try { afterWrite?.(ws); } catch { /* ignore */ }
   const items = all('SELECT i.*, s.url source_url FROM items i JOIN sources s ON s.id = i.source_id WHERE i.topic_id = ? AND s.deleted_at IS NULL ORDER BY i.id', topicId);
   writeAtomic(path.join(ws, SUB.data, 'items.jsonl'), items.map((i) => JSON.stringify({ ...i, matched_terms: parseJson(i.matched_terms, []) })).join('\n'));
   // generated, human-readable files
@@ -172,6 +190,58 @@ export function writeManifest(topicId) {
   }
   const withSummary = sources.filter((s) => s.summary);
   if (withSummary.length) writeAtomic(path.join(gen, '基线小结.md'), [`# ${t.name} · 基线小结`, '', ...withSummary.flatMap((s) => [`## ${s.name}`, '', `${s.url}　基线：${(s.baseline_at || '').slice(0, 16).replace('T', ' ')}`, '', s.summary, ''])].join('\n'));
+}
+
+// ---------------------------------------------------------------- task space v2: self-contained data, .nmtask, README, snapshots
+const SNAP_DIR = '.history'; const SNAP_KEEP = 30;
+const strip = (m) => JSON.stringify({ ...m, savedAt: undefined, appVersion: undefined });
+/** Keep the previous topic.json in .history/ whenever the task definition changes (like an editor's local history). */
+function snapshot(ws, next) {
+  const cur = path.join(ws, 'topic.json');
+  let prev = null; try { prev = JSON.parse(fs.readFileSync(cur, 'utf8')); } catch { return; }
+  if (strip(prev) === strip(next)) return;
+  const dir = path.join(ws, SNAP_DIR); fs.mkdirSync(dir, { recursive: true });
+  const stamp = (prev.savedAt || now()).replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
+  fs.copyFileSync(cur, path.join(dir, `topic-${stamp}.json`));
+  const old = fs.readdirSync(dir).filter((f) => /^topic-.*\.json$/.test(f)).sort();
+  for (const f of old.slice(0, Math.max(0, old.length - SNAP_KEEP))) { try { fs.unlinkSync(path.join(dir, f)); } catch { /* ignore */ } }
+}
+/** Everything the database knows about the task, so the folder alone restores it: structure map, digests, runs. */
+function writeTaskData(topicId, ws) {
+  const srcs = all('SELECT id, url FROM sources WHERE topic_id = ? AND deleted_at IS NULL', topicId);
+  const siteMap = { sources: srcs.map((s) => ({
+    url: s.url,
+    pages: all('SELECT url, title, kind, depth, status, sig, lastmod, first_seen, last_seen, last_changed FROM site_pages WHERE source_id = ?', s.id),
+    scans: all('SELECT id, kind, at, pages, added, changed, removed FROM site_scans WHERE source_id = ? ORDER BY id', s.id),
+    changes: all('SELECT scan_id, url, change, title, detail, at FROM site_changes WHERE source_id = ? ORDER BY id', s.id),
+  })).filter((x) => x.pages.length || x.scans.length) };
+  writeAtomic(path.join(ws, SUB.data, 'site-map.json'), JSON.stringify(siteMap));
+  writeAtomic(path.join(ws, SUB.data, 'digests.jsonl'), all('SELECT day, headline, summary, items, total, engine, imported, source_file, created_at, updated_at FROM digests WHERE topic_id = ? ORDER BY day', topicId).map((d) => JSON.stringify({ ...d, items: parseJson(d.items, []) })).join('\n'));
+  const urlOf = new Map(all('SELECT id, url FROM sources WHERE topic_id = ?', topicId).map((s) => [s.id, s.url]));
+  const runs = all("SELECT * FROM runs WHERE status IN ('done', 'cancelled', 'failed') ORDER BY id").filter((r) => r.topic_id === topicId || parseJson(r.source_ids, []).some((x) => urlOf.has(x)));
+  writeAtomic(path.join(ws, SUB.data, 'runs.jsonl'), runs.map((r) => JSON.stringify({ type: r.type, trigger: r.trigger, status: r.status, stats: parseJson(r.stats, {}), queued_at: r.queued_at, started_at: r.started_at, finished_at: r.finished_at, sources: parseJson(r.source_ids, []).map((x) => urlOf.get(x)).filter(Boolean) })).join('\n'));
+}
+/** <任务名>.nmtask — the task-space file (double-click to open), plus README.md describing the folder. */
+function writeTaskFile(t, ws, uid) {
+  const name = taskFileName(t.name);
+  for (const f of fs.readdirSync(ws)) if (f.endsWith('.nmtask') && f !== name) { try { fs.unlinkSync(path.join(ws, f)); } catch { /* ignore */ } } // renamed task
+  const file = { app: 'NewsMonitor', kind: 'task-space', format: FORMAT, uid, name: t.name, created: t.created_at, appVersion: VERSION, savedAt: now(),
+    files: { manifest: 'topic.json', items: `${SUB.data}/items.jsonl`, siteMap: `${SUB.data}/site-map.json`, digests: `${SUB.data}/digests.jsonl`, runs: `${SUB.data}/runs.jsonl`, snapshots: SNAP_DIR },
+    open: '双击用“业界动态监测”打开这个任务；或在应用中“导入历史任务”选择本文件 / 所在文件夹' };
+  writeAtomic(path.join(ws, name), JSON.stringify(file, null, 2));
+  const readme = path.join(ws, 'README.md');
+  if (!fs.existsSync(readme) || !fs.readFileSync(readme, 'utf8').includes(`format ${FORMAT}`)) writeAtomic(readme, [
+    `# ${t.name} · 任务空间`, '', `由“业界动态监测”维护（任务空间 format ${FORMAT}）。双击 \`${name}\` 即可在应用中打开；整个文件夹可复制、备份或打包分享。`, '',
+    '| 位置 | 内容 |', '| --- | --- |',
+    `| ${name} | 任务空间文件：任务的唯一 ID、格式版本与数据文件索引 |`,
+    '| topic.json | 任务清单：跟踪词、相关厂商、监测范围、收藏文件夹 |',
+    '| 数据/items.jsonl | 全部采集内容（含 AI 识别结果） |',
+    '| 数据/site-map.json | 网站结构图（页面、每次扫描与变化） |',
+    '| 数据/digests.jsonl | 每日要闻 |', '| 数据/runs.jsonl | 运行记录 |',
+    '| 文档/<来源>/ | 下载的 PDF / Office 文档（原文件名）；也可以把自己的文档放进来，在“检查与修复”中“同步文件夹”收录 |',
+    '| 截图/<来源>/ | 新内容的网页截图 |', '| 生成/ | 跟踪词、监测范围、基线小结、网站结构等生成文件 |', '| 报告/ | 每次检查的新动态报告、每日要闻 |',
+    '| .history/ | 任务清单的历史快照（可在应用中恢复） |', '| .nmtask.lock | 正在使用此任务空间的程序（应用退出时删除） |', '',
+  ].join('\n'));
 }
 
 /** Append the new items found by one check run to 报告/新动态-<date>.md */
@@ -205,11 +275,12 @@ export function listWorkspace(topicId) {
   const out = [];
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (e.name.startsWith('.')) continue;                 // .history, .nmtask.lock
       const p = path.join(d, e.name);
       if (e.isDirectory()) walk(p);
       else if (e.isFile() && !e.name.endsWith('.tmp')) {
         const rel = path.relative(ws, p).split(path.sep).join('/'); const st = fs.statSync(p); const ref = `ws:${topicId}/${rel}`; const it = linked.get(ref);
-        out.push({ ref, rel, name: e.name, folder: path.dirname(rel) === '.' ? '' : path.dirname(rel), category: CATEGORY[rel.split('/')[0]] || (rel === 'topic.json' ? '任务清单' : '其他'), size: st.size, mtime: st.mtime.toISOString(), itemId: it?.id || null, itemTitle: it?.title || '' });
+        out.push({ ref, rel, name: e.name, folder: path.dirname(rel) === '.' ? '' : path.dirname(rel), category: CATEGORY[rel.split('/')[0]] || (rel === 'topic.json' || rel.endsWith('.nmtask') ? '任务清单' : rel === 'README.md' ? '说明' : '其他'), size: st.size, mtime: st.mtime.toISOString(), itemId: it?.id || null, itemTitle: it?.title || '' });
       }
     }
   };
@@ -221,6 +292,8 @@ export function listWorkspace(topicId) {
  *  A folder outside the data directory is copied into <数据目录>/任务 first, so everything stays in one place. */
 export function importWorkspace(dir, { link = false } = {}) {
   let abs = path.resolve(dir);
+  if (abs.toLowerCase().endsWith('.nmtask') || path.basename(abs) === 'topic.json') abs = path.dirname(abs);   // the task-space file itself
+  dir = abs;
   const mf = path.join(abs, 'topic.json');
   if (!fs.existsSync(mf)) throw Object.assign(new Error('该文件夹里没有 topic.json，不是任务文件夹'), { status: 400 });
   if (inside(abs, TASKS_DIR)) {
@@ -229,7 +302,10 @@ export function importWorkspace(dir, { link = false } = {}) {
   }
   const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
   if (m.app !== 'NewsMonitor') throw Object.assign(new Error('topic.json 不是本应用的任务清单'), { status: 400 });
-  const same = m.topic?.created_at && get('SELECT id FROM topics WHERE name = ? AND created_at = ? AND deleted_at IS NULL', m.topic.name || '', m.topic.created_at);
+  if ((m.format || 1) > FORMAT) log('warn', 'workspace', `任务空间格式 ${m.format} 比本版本（${FORMAT}）新，按兼容方式读取：${abs}`);
+  const uid = m.uid || m.topic?.uid || '';
+  const same = (uid && get('SELECT id FROM topics WHERE uid = ? AND deleted_at IS NULL', uid))
+    || (m.topic?.created_at && get('SELECT id FROM topics WHERE name = ? AND created_at = ? AND deleted_at IS NULL', m.topic.name || '', m.topic.created_at));
   if (same) return { topicId: same.id, existed: true };
   let copied = false;
   if (!inside(abs, TASKS_DIR) && !link) {
@@ -240,7 +316,7 @@ export function importWorkspace(dir, { link = false } = {}) {
   let topicId;
   tx(() => {
     const t = m.topic || {};
-    topicId = Number(run('INSERT INTO topics(name, input, description, languages, country, workspace, ws_linked, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)', t.name || t.input || abs, t.input || t.name || '', t.description || '', JSON.stringify(t.languages || []), t.country || '', rel, path.isAbsolute(rel) ? 1 : 0, t.created_at || now(), now()).lastInsertRowid);
+    topicId = Number(run('INSERT INTO topics(name, input, description, languages, country, workspace, ws_linked, uid, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)', t.name || t.input || abs, t.input || t.name || '', t.description || '', JSON.stringify(t.languages || []), t.country || '', rel, path.isAbsolute(rel) ? 1 : 0, uid || crypto.randomUUID(), t.created_at || now(), now()).lastInsertRowid);
     for (const x of m.terms || []) run('INSERT INTO terms(topic_id, term, lang, kind, origin, note, enabled, sort, role, website, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)', topicId, x.term, x.lang || '', x.kind || '', x.origin || 'manual', x.note || '', x.enabled ?? 1, x.sort || 0, x.role || 'entity', x.website || '', now());
     const idMap = new Map();
     for (const s of m.sources || []) {
@@ -263,8 +339,9 @@ export function importWorkspace(dir, { link = false } = {}) {
     }
   });
   restoreFolders(topicId, m.folders);
+  const extra = restoreTaskData(topicId, abs);
   writeManifest(topicId);
-  log('info', 'workspace', `已从任务文件夹恢复任务：${dir}${copied ? `（已复制到 ${abs}）` : ''}`, { topicId });
+  log('info', 'workspace', `已从任务文件夹恢复任务（结构图 ${extra.sitePages} 页、每日要闻 ${extra.digests} 天、运行记录 ${extra.runs} 条）：${dir}${copied ? `（已复制到 ${abs}）` : ''}`, { topicId });
   return { topicId, existed: false, path: abs, copied };
 }
 
@@ -280,4 +357,34 @@ export function restoreFolders(topicId, folders) {
     }
   });
   return n;
+}
+
+/** Restore what format 2 keeps beside topic.json: structure map, daily digests, run history (sources matched by URL). */
+export function restoreTaskData(topicId, dir) {
+  const out = { sitePages: 0, digests: 0, runs: 0 };
+  const srcByUrl = new Map(all('SELECT id, url FROM sources WHERE topic_id = ? AND deleted_at IS NULL', topicId).map((s) => [s.url, s.id]));
+  const read = (f) => { try { return fs.readFileSync(path.join(dir, SUB.data, f), 'utf8'); } catch { return ''; } };
+  const lines = (f) => read(f).split('\n').filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  tx(() => {
+    let sm = null; try { sm = JSON.parse(read('site-map.json') || 'null'); } catch { /* none */ }
+    for (const s of sm?.sources || []) {
+      const sid = srcByUrl.get(s.url); if (!sid || get('SELECT 1 FROM site_pages WHERE source_id = ? LIMIT 1', sid)) continue;
+      for (const p of s.pages || []) { run('INSERT OR IGNORE INTO site_pages(source_id, url, title, kind, depth, status, sig, lastmod, first_seen, last_seen, last_changed) VALUES(?,?,?,?,?,?,?,?,?,?,?)', sid, p.url, p.title || '', p.kind || 'page', p.depth ?? 1, p.status || 'ok', p.sig || '', p.lastmod || '', p.first_seen || now(), p.last_seen || now(), p.last_changed || null); out.sitePages++; }
+      const scanMap = new Map();
+      for (const c of s.scans || []) scanMap.set(c.id, Number(run('INSERT INTO site_scans(source_id, run_id, kind, at, pages, added, changed, removed) VALUES(?,?,?,?,?,?,?,?)', sid, null, c.kind || 'check', c.at || now(), c.pages || 0, c.added || 0, c.changed || 0, c.removed || 0).lastInsertRowid));
+      for (const c of s.changes || []) { const sc = scanMap.get(c.scan_id); if (sc) run('INSERT INTO site_changes(scan_id, source_id, url, change, title, detail, at) VALUES(?,?,?,?,?,?,?)', sc, sid, c.url, c.change, c.title || '', c.detail || '', c.at || now()); }
+    }
+    for (const d of lines('digests.jsonl')) {
+      if (!d.day) continue;
+      run(`INSERT OR IGNORE INTO digests(topic_id, day, headline, summary, items, total, engine, imported, source_file, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+        topicId, d.day, d.headline || '', d.summary || '', JSON.stringify((d.items || []).map((x) => ({ ...x, itemId: null }))), d.total || 0, d.engine || '', d.imported ? 1 : 0, d.source_file || '', d.created_at || now(), d.updated_at || now());
+      out.digests++;
+    }
+    for (const r of lines('runs.jsonl')) {
+      const ids = (r.sources || []).map((u) => srcByUrl.get(u)).filter(Boolean);
+      run('INSERT INTO runs(type, trigger, topic_id, source_ids, status, progress, stats, queued_at, started_at, finished_at) VALUES(?,?,?,?,?,?,?,?,?,?)', r.type || 'check', r.trigger || 'manual', topicId, JSON.stringify(ids), r.status || 'done', JSON.stringify({ stage: '完成（导入的记录）' }), JSON.stringify(r.stats || {}), r.queued_at || now(), r.started_at || null, r.finished_at || null);
+      out.runs++;
+    }
+  });
+  return out;
 }

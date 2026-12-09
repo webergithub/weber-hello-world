@@ -40,7 +40,7 @@ export type Settings = {
   crawl: { delayMs: number; maxPages: number; maxDepth: number; maxDocs: number; maxDocMB: number; timeoutSec: number; respectRobots: boolean; screenshots: boolean; notifyPageChange: boolean; changeMinLines: number; userAgent: string };
   shortcuts?: Record<string, string>;
 };
-export type AppState = { logFile?: { file: string; fallbackFrom: string | null }; settingsFile?: { file: string; fallbackFrom: string | null }; settingsMigratedFrom?: string | null; version: string; settings: Settings; ai: { ready: boolean; reason?: string; engine?: string }; screenshot: { ok: boolean; reason?: string }; schedule: { next: string | null; sources: number }; unread: number; dataDir: string };
+export type AppState = { logFile?: { file: string; fallbackFrom: string | null }; settingsFile?: { file: string; fallbackFrom: string | null }; settingsMigratedFrom?: string | null; settingsStatus?: any; version: string; settings: Settings; ai: { ready: boolean; reason?: string; engine?: string }; screenshot: { ok: boolean; reason?: string }; schedule: { next: string | null; sources: number }; unread: number; dataDir: string };
 
 export class ApiError extends Error { code?: string; status: number; constructor(m: string, status: number, code?: string) { super(m); this.status = status; this.code = code; } }
 

@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('desktop', {
   dataDirs: () => ipcRenderer.invoke('desktop:data-dirs'),
   pickDir: (title) => ipcRenderer.invoke('desktop:pick-dir', title),
   pickFile: (opts) => ipcRenderer.invoke('desktop:pick-file', opts),
+  associateFiles: () => ipcRenderer.invoke('desktop:associate-files'),
+  relaunch: () => ipcRenderer.invoke('desktop:relaunch'),
   planDataDir: (dir, mode) => ipcRenderer.invoke('desktop:plan-data-dir', { dir, mode }),
   switchDataDir: (dir, mode, restart = true) => ipcRenderer.invoke('desktop:switch-data-dir', { dir, mode, restart }),
   forgetDataDir: (dir) => ipcRenderer.invoke('desktop:forget-data-dir', dir),

@@ -24,7 +24,7 @@ const launch = () => pw._electron.launch({ executablePath: electronBin, args: [r
 const portOf = (w) => Number(new URL(w.url()).port);
 const call = async (port, m, p, b) => (await fetch(`http://127.0.0.1:${port}${p}`, { method: m, headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) })).json();
 const closeApp = async (app) => { await app.evaluate(({ app: a }) => { a.emit('before-quit'); a.quit(); }).catch(() => {}); await app.close().catch(() => {}); };
-const mainWindow = async (app) => { const w = app.windows().find((x) => x.url().startsWith('http://127.0.0.1')) || await app.waitForEvent('window', { predicate: (x) => x.url().startsWith('http://127.0.0.1'), timeout: 30000 }); await w.waitForSelector('.sb-title', { timeout: 30000 }); await w.locator('.modal-head .icon-btn').click({ timeout: 3000 }).catch(() => {}); return w; };
+const mainWindow = async (app) => { const w = app.windows().find((x) => x.url().startsWith('http://127.0.0.1')) || await app.waitForEvent('window', { predicate: (x) => x.url().startsWith('http://127.0.0.1'), timeout: 30000 }); await w.waitForSelector('.sb-title', { timeout: 30000 }); for (let i = 0; i < 2; i++) await w.locator('.modal-head .icon-btn').first().click({ timeout: 3000 }).catch(() => {}); return w; }; // closes the settings notice, then the welcome
 
 try {
   // 1) first run: create data, then ask to migrate it (no restart inside the test harness)

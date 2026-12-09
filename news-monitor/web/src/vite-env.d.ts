@@ -8,6 +8,8 @@ interface Window {
     revealLog: () => Promise<void>;
     dataDirs: () => Promise<{ current: DirInfo & { size: number }; askOnStart: boolean; history: (DirInfo & { lastUsed: string; current: boolean })[] }>;
     pickDir: (title?: string) => Promise<DirInfo | null>;
+    associateFiles: () => Promise<{ ok: boolean; reason?: string; exe?: string }>;
+    relaunch: () => Promise<void>;
     pickFile: (opts?: { title?: string; filters?: { name: string; extensions: string[] }[] }) => Promise<{ path: string } | null>;
     planDataDir: (dir: string, mode: 'open' | 'copy') => Promise<DirPlan>;
     switchDataDir: (dir: string, mode: 'open' | 'copy', restart?: boolean) => Promise<DirPlan & { restarting?: boolean }>;

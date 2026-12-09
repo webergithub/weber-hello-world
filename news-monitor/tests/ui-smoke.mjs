@@ -185,9 +185,19 @@ try {
   await page.locator('thead input[type=checkbox]').first().uncheck();
 
   step('workspace page + task wizard from the item menu');
-  await page.locator('.scoped .sb-item', { hasText: '任务文件夹' }).click();
+  await page.locator('.scoped .sb-item', { hasText: '任务空间' }).click();
   await page.locator('tr.clickable').first().waitFor();
+  await page.locator('.space-info').waitFor();
   await shot('12c-workspace');
+  await page.getByRole('button', { name: '🩺 检查与修复' }).click();
+  await page.locator('.modal').getByText(/任务空间完好|需要处理/).waitFor();
+  await shot('12c2-space-check');
+  await page.locator('.modal-foot .btn', { hasText: '修复所选' }).click();
+  await page.locator('.modal-foot .btn', { hasText: '关闭' }).click();
+  await page.getByRole('button', { name: '🕘 历史快照' }).click();
+  await page.locator('.modal').getByText('历史快照').first().waitFor();
+  await shot('12c3-space-snapshots');
+  await page.locator('.modal-foot .btn', { hasText: '关闭' }).click();
   step('website structure map with red badges');
   await page.locator('.scoped .sb-item', { hasText: '网站结构' }).click();
   await page.locator('.sm-node').first().waitFor();
@@ -263,13 +273,13 @@ try {
   await page.locator('.scoped .sb-item', { hasText: 'AI 识别新动态' }).click(); await page.locator('tr.clickable').first().waitFor(); await shot('21-dark-updates');
   await page.locator('tr.clickable', { hasText: 'orders 50 new' }).click(); await page.getByText('网页截图').waitFor(); await shot('22-dark-detail');
   await page.locator('.sb-item', { hasText: '仪表盘' }).click(); await page.locator('.chart-col').first().waitFor(); await shot('23-dark-dashboard');
-  await page.locator('.topic-card').first().click(); await page.locator('.scoped .sb-item', { hasText: '网站结构' }).click(); await page.locator('.sm-badge').first().waitFor(); await shot('23b-dark-sitemap');
+  await page.locator('.topic-card').first().click(); await page.locator('.scoped .sb-item', { hasText: '网站结构' }).click(); await page.locator('.scan-chip').first().waitFor(); await page.locator('.scan-chip:has(.dot-badge)').first().click(); await page.locator('.sm-badge').first().waitFor(); await shot('23b-dark-sitemap');
 
   step('narrow window');
   await page.setViewportSize({ width: 1024, height: 700 });
   await page.locator('.sb-item', { hasText: '全部新动态' }).first().click(); await page.locator('tr.clickable').first().waitFor(); await shot('24-narrow');
 } catch (e) {
-  errors.push(`step failed: ${e.message.split('\n')[0]}`);
+  errors.push(`step failed: ${e.message.split('\n')[0]} @ ${(e.stack || '').split('\n').find((l) => l.includes('ui-smoke.mjs')) || ''}`);
   await page.screenshot({ path: path.join(outDir, 'zz-failure.png') }).catch(() => {});
 } finally {
   await browser.close();

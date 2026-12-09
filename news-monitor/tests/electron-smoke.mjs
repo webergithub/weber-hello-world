@@ -35,7 +35,7 @@ try {
   const state = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
   check(state.dataDir.startsWith(userData), `data stored under userData (${state.dataDir})`);
   check(fs.existsSync(path.join(userData, 'master.key.enc')) || true, 'master key handled (safeStorage may be unavailable on Linux CI)');
-  await win.locator('.modal-head .icon-btn').click({ timeout: 10000 }).catch(() => {}); // close the first-launch welcome
+  for (let i = 0; i < 2; i++) await win.locator('.modal-head .icon-btn').first().click({ timeout: 10000 }).catch(() => {}); // close the settings notice, then the first-launch welcome
   await win.waitForTimeout(500);
   await win.screenshot({ path: path.join(out, 'e1-desktop.png') });
   await win.locator('[data-tour="settings"]').click();

@@ -1,5 +1,6 @@
 // HTTP API + static UI. Listens on 127.0.0.1 only (a local, single-user app).
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import express from 'express';
@@ -10,6 +11,7 @@ import { log, logError, logFile, readLog, clearLog } from './log.js';
 import { getSettings, saveSettings, publicSettings, setSecret, settingsFile } from './settings.js';
 import { aiStatus, runTask, models, LANGS, LANG_NAMES } from './ai.js';
 import { siteMap, nodeHistory, scanSite } from './sitemap.js';
+import { spaceInfo, snapshots as spaceSnapshots, restoreSnapshot, check as spaceCheck, repair as spaceRepair, pack as spacePack, unpack as spaceUnpack, open as spaceOpen, acquireLocks, releaseLocks } from './taskspace.js';
 import { startJob, cancelJob, currentJob, ready as classifyReady } from './classify.js';
 import { generate as generateDigest, read as readDigest, days as digestDays } from './digest.js';
 import { exportDigests, parseDigests, FORMATS as DIGEST_FORMATS, detectFormat as detectDigestFormat } from './digest-io.js';
@@ -44,6 +46,7 @@ app.get('/api/state', wrap(() => ({
   schedule: { next: nextRunAt(), sources: scheduledSources().length },
   unread: get('SELECT COUNT(*) n FROM notifications WHERE read = 0').n,
   settingsMigratedFrom: process.env.NM_SETTINGS_MIGRATED_FROM || null,
+  settingsStatus: settingsStatus(),
   dataDir: DATA_DIR,
   logFile: logFile(),
   settingsFile: settingsFile(),
@@ -258,6 +261,18 @@ app.post('/api/sources/delete', wrap((req) => {
 app.get('/api/topics/:id/workspace', wrap((req) => listWorkspace(id(req))));
 app.post('/api/topics/:id/workspace/refresh', wrap((req) => { ensureWorkspace(id(req)); writeManifest(id(req)); return listWorkspace(id(req)); }));
 app.post('/api/workspaces/import', wrap((req) => importWorkspace(String(req.body.dir || '').trim())));
+// 任务空间（.nmtask）：概况、快照、检查与修复、打包、打开
+app.get('/api/topics/:id/space', wrap((req) => spaceInfo(id(req))));
+app.get('/api/topics/:id/space/snapshots', wrap((req) => spaceSnapshots(id(req))));
+app.post('/api/topics/:id/space/restore', wrap((req) => { const r = restoreSnapshot(id(req), req.body.file); emit('settings', publicSettings()); return r; }));
+app.get('/api/topics/:id/space/check', wrap((req) => spaceCheck(id(req))));
+app.post('/api/topics/:id/space/repair', wrap((req) => spaceRepair(id(req), req.body || {})));
+app.get('/api/topics/:id/space/pack', async (req, res) => {
+  try { const { buf, name } = await spacePack(id(req)); res.setHeader('Content-Type', 'application/zip'); res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`); res.send(buf); }
+  catch (e) { logError('workspace', e, '打包任务空间失败'); res.status(e.status || 500).json({ error: e.message }); }
+});
+app.post('/api/workspaces/open', wrap(async (req) => { const r = await spaceOpen(req.body.path); emit('settings', publicSettings()); return r; }));
+app.post('/api/workspaces/unpack', express.raw({ type: () => true, limit: '2gb' }), wrap(async (req) => { if (!req.body?.length) throw bad('文件是空的'); const r = await spaceUnpack(req.body); emit('settings', publicSettings()); return r; }));
 app.get('/api/workspace-root', wrap(() => ({ root: workspaceRoot(), dataDir: DATA_DIR })));
 app.get('/api/files/resolve', wrap((req) => { const p = resolveRef(String(req.query.ref || '')); if (!p) throw bad('文件引用无效'); return { path: p, exists: fs.existsSync(p) }; }));
 app.get(/^\/ws\/(\d+)\/(.+)$/, (req, res) => {
@@ -428,6 +443,29 @@ app.get('/api/log/export', (req, res) => {
 
 // ---------------------------------------------------------------- settings & AI
 app.get('/api/settings', wrap(() => publicSettings()));
+// settings shown at start-up: new / migrated / adopted from another version (desktop only)
+function settingsStatus() {
+  let st = null; try { st = JSON.parse(process.env.NM_SETTINGS_STATUS || 'null'); } catch { /* none */ }
+  if (!st || st.kind === 'same') return st;
+  const gsx = createRequire(import.meta.url)('./global-settings.cjs');
+  const a = getSettings(); const dsk = gsx.section('desktop'); const llm = a.ai?.llm || {};
+  return { ...st, file: settingsFile().file, summary: { dataDir: dsk.dataDir || '', model: llm.model ? `${llm.provider || ''} · ${llm.model}` : '', hasKey: !!llm.apiKeyEnc, schedule: a.schedule?.enabled === false ? '关闭' : a.schedule?.time, theme: a.theme, topics: get('SELECT COUNT(*) n FROM topics WHERE deleted_at IS NULL').n } };
+}
+app.post('/api/settings/ack', wrap(() => {
+  const gsx = createRequire(import.meta.url)('./global-settings.cjs');
+  gsx.patchSection('meta', { lastAppVersion: pkg.version, lastAppDir: process.env.NM_RUN_DIR || APP_ROOT, lastAck: now() });
+  try { const st = JSON.parse(process.env.NM_SETTINGS_STATUS || 'null'); if (st) { log('info', 'settings', `设置：${{ new: '使用新设置', migrated: '沿用导入的旧版本设置', existing: '沿用本机已有的设置' }[st.kind] || '确认'}（${settingsFile().file}）`); process.env.NM_SETTINGS_STATUS = JSON.stringify({ ...st, kind: 'same' }); } } catch { /* ignore */ }
+  return { ok: true };
+}));
+/** start over with new settings: the current file is kept as a backup next to it; the desktop app then restarts */
+app.post('/api/settings/reset', wrap(() => {
+  const gsx = createRequire(import.meta.url)('./global-settings.cjs');
+  const f = settingsFile().file; const backup = f.replace(/\.json$/, `.${now().replace(/[-:]/g, '').slice(0, 15)}.bak.json`);
+  try { fs.copyFileSync(f, backup); } catch { /* nothing to back up */ }
+  gsx.save({ meta: { lastAppVersion: pkg.version, lastAppDir: process.env.NM_RUN_DIR || APP_ROOT, lastAck: now() } });
+  log('info', 'settings', `改用新设置；原设置已备份到 ${backup}`);
+  return { ok: true, backup };
+}));
 app.put('/api/settings', wrap((req) => {
   const { ai, ...patch } = req.body;
   saveSettings(patch); log('info', 'settings', '设置已保存'); emit('settings', publicSettings());
@@ -504,6 +542,7 @@ function catchProcessErrors() {
 
 function startup() {
   try { migrateWorkspaces(); } catch (e) { logError('workspace', e, '移动任务文件夹失败'); }
+  try { acquireLocks(); } catch (e) { logError('workspace', e, '任务空间加锁失败'); }
   recoverRuns();
 }
 export function startEmbedded(port) {
@@ -515,7 +554,7 @@ export function startEmbedded(port) {
     server.on('error', reject);
   });
 }
-export const shutdown = () => { flushWorkspaces(); return closeBrowser(); };
+export const shutdown = () => { flushWorkspaces(); releaseLocks(); return closeBrowser(); };
 
 export function start(port = Number(process.env.PORT || 5320)) {
   catchProcessErrors();
@@ -530,7 +569,7 @@ export function start(port = Number(process.env.PORT || 5320)) {
     if (e.code === 'EADDRINUSE') { console.log(`已有实例在运行：http://127.0.0.1:${port}`); if (process.env.NM_OPEN === '1') openBrowser(`http://127.0.0.1:${port}`); process.exit(0); }
     throw e;
   });
-  const quit = async () => { await closeBrowser(); process.exit(0); };
+  const quit = async () => { flushWorkspaces(); releaseLocks(); await closeBrowser(); process.exit(0); };
   process.on('SIGINT', quit); process.on('SIGTERM', quit);
   return server;
 }

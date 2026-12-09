@@ -91,7 +91,7 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
                     <Item icon="📚" label="基线资料库" name="library" topicId={t.id} cnt={t.baseline_count} mc="var(--m-topic)" />
                     <UpdatesGroup topicId={t.id} t={t} mc="var(--m-topic)" />
                     <Item icon="⏱" label="运行记录" name="runs" topicId={t.id} mc="var(--m-topic)" />
-                    <Item icon="🗂" label="任务文件夹" name="workspace" topicId={t.id} mc="var(--m-topic)" />
+                    <Item icon="🗂" label="任务空间" name="workspace" topicId={t.id} mc="var(--m-topic)" />
                   </div>
                 )}
               </div>

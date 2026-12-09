@@ -36,8 +36,19 @@ process.env.NM_SETTINGS_FALLBACK_DIR = userData();
 // where the importer looks for earlier versions (sibling folders of this application folder, the installed version)
 process.env.NM_APP_DIR = process.env.NM_APP_DIR || (PORTABLE || app.isPackaged ? EXE_DIR : '');
 process.env.NM_INSTALLED_USERDATA = USER_DIR;
+const SETTINGS_EXISTED = fs.existsSync(process.env.NM_SETTINGS_FILE);
 const migratedFrom = migrateOldSettings();
 const gs = require('../server/global-settings.cjs');
+// what the app should tell the user about the settings on this start (shown once, then acknowledged):
+//   new      — no settings in the user folder yet: new settings were created
+//   migrated — an older version's settings file was imported by default
+//   existing — the shared settings were last used by another version / another green copy: adopted by default
+{
+  const meta = gs.section('meta');
+  const kind = !SETTINGS_EXISTED ? (migratedFrom ? 'migrated' : 'new') : (meta.lastAppVersion !== app.getVersion() || meta.lastAppDir !== EXE_DIR ? 'existing' : 'same');
+  process.env.NM_RUN_DIR = EXE_DIR;
+  process.env.NM_SETTINGS_STATUS = JSON.stringify({ kind, from: migratedFrom, last: meta.lastAppVersion ? { version: meta.lastAppVersion, dir: meta.lastAppDir, at: meta.lastAck } : null, current: { version: app.getVersion(), dir: EXE_DIR, portable: PORTABLE } });
+}
 if (!gs.has('desktop')) { // one-time import of v0.2–v0.3 desktop.json
   let old = {}; try { old = JSON.parse(fs.readFileSync(path.join(userData(), 'desktop.json'), 'utf8')); } catch { /* none */ }
   gs.setSection('desktop', old);
@@ -262,7 +273,7 @@ function createTray() {
 
 function quit() { quitting = true; stopServer(); app.quit(); }
 /** restart once so the service opens the newly chosen data folder */
-function relaunch() { mainLog('info', '重新启动以使用新的数据目录'); quitting = true; stopServer(); app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--hidden') }); app.exit(0); }
+function relaunch(why = '重新启动以使用新的数据目录') { mainLog('info', why); quitting = true; stopServer(); app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--hidden') }); app.exit(0); }
 dd.registerIpc({ relaunch });
 
 ipcMain.handle('desktop:info', () => ({ portable: PORTABLE, appDir: EXE_DIR, userDir: USER_DIR, migratedFrom, settingsFile: gs.location().file, dataDir: dataDir(), version: app.getVersion(), closeAction: prefs().closeAction || 'ask', openAtLogin: app.getLoginItemSettings().openAtLogin }));
@@ -271,7 +282,40 @@ ipcMain.handle('desktop:set-open-at-login', (_e, v) => { app.setLoginItemSetting
 ipcMain.handle('desktop:open-data-dir', () => shell.openPath(dataDir()));
 ipcMain.handle('desktop:reveal-log', () => shell.showItemInFolder(LOG));
 
-app.on('second-instance', showWindow);
+// ---------------------------------------------------------------- open a task space (double-clicked .nmtask / .nmpack)
+const spaceArgs = (argv) => argv.filter((a) => /\.(nmtask|nmpack)$/i.test(a) && fs.existsSync(a));
+let pendingOpen = spaceArgs(process.argv.slice(1));
+async function openSpaces(files) {
+  for (const f of files) {
+    try {
+      const r = await api('POST', '/api/workspaces/open', { path: f });
+      const msg = { same: '已打开任务空间', existed: '这个任务已在列表中', 'existed-elsewhere': '这个任务已在列表中（使用的是另一个位置的任务空间）', imported: '已打开任务空间', linked: '已在原位置关联并打开任务空间', unpacked: '已从任务包导入任务' }[r.how] || '已打开任务空间';
+      mainLog('info', `${msg}：${f}`);
+      showWindow();
+      win?.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('nm-open-target', { detail: ${JSON.stringify({ view: 'topic', topicId: r.topicId })} }))`).catch(() => {});
+      new Notification({ title: APP_NAME, body: `${msg}：${path.basename(f)}` }).show();
+    } catch (e) { mainLog('error', `打开任务空间失败：${f}`, e); dialog.showErrorBox(APP_NAME, `无法打开任务空间：${f}\n\n${e.message || e}`); }
+  }
+}
+app.on('second-instance', (_e, argv) => { showWindow(); const f = spaceArgs(argv); if (f.length) { if (server) openSpaces(f); else pendingOpen.push(...f); } });
+app.on('open-file', (e, f) => { e.preventDefault(); if (server) openSpaces([f]); else pendingOpen.push(f); }); // macOS
+/** Windows: let .nmtask / .nmpack files open with this exe (per user, no admin rights) */
+ipcMain.handle('desktop:relaunch', () => relaunch('重新启动以使用新的设置'));
+ipcMain.handle('desktop:associate-files', async () => {
+  if (process.platform !== 'win32') return { ok: false, reason: '只有 Windows 需要关联文件类型' };
+  const { execFileSync } = require('node:child_process');
+  const exe = process.execPath; const reg = (...a) => execFileSync('reg', ['add', ...a, '/f'], { windowsHide: true });
+  try {
+    for (const [ext, id, label] of [['.nmtask', 'NewsMonitor.TaskSpace', '业界动态监测 任务空间'], ['.nmpack', 'NewsMonitor.TaskPack', '业界动态监测 任务包']]) {
+      reg(`HKCU\\Software\\Classes\\${ext}`, '/ve', '/d', id);
+      reg(`HKCU\\Software\\Classes\\${id}`, '/ve', '/d', label);
+      reg(`HKCU\\Software\\Classes\\${id}\\DefaultIcon`, '/ve', '/d', `"${exe}",0`);
+      reg(`HKCU\\Software\\Classes\\${id}\\shell\\open\\command`, '/ve', '/d', `"${exe}" "%1"`);
+    }
+    mainLog('info', `已把 .nmtask / .nmpack 文件关联到 ${exe}`);
+    return { ok: true, exe };
+  } catch (e) { mainLog('error', '关联文件类型失败', e); return { ok: false, reason: e.message }; }
+});
 app.on('before-quit', () => { quitting = true; stopServer(); });
 app.on('window-all-closed', () => { /* stay in tray */ });
 process.on('exit', stopServer);
@@ -303,4 +347,5 @@ app.whenReady().then(async () => {
   }
   try { await startServer(); dd.markUsed(dataDir()); } catch (e) { mainLog('error', '后台服务启动失败', e); dialog.showErrorBox(APP_NAME, `${String(e.message || e)}\n\n详细信息见日志：${LOG}`); quitting = true; stopServer(); app.exit(1); return; }
   createWindow(); createTray(); listenEvents();
+  if (pendingOpen.length) { const f = pendingOpen; pendingOpen = []; win.webContents.once('did-finish-load', () => setTimeout(() => openSpaces(f), 500)); }
 }).catch((e) => { mainLog('error', '启动失败', e); dialog.showErrorBox(APP_NAME, `${String(e)}\n\n详细信息见日志：${LOG}`); app.exit(1); });

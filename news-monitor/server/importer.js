@@ -37,7 +37,7 @@ function locate(input) {
   const out = { input: p, settingsFile: null, desktopJson: null, dataDir: null, taskFolders: [] };
   if (!isDir(p)) {
     const base = path.basename(p).toLowerCase();
-    if (base === 'topic.json') { out.taskFolders.push(path.dirname(p)); return ownerOf(out, path.dirname(p)); }
+    if (base === 'topic.json' || base.endsWith('.nmtask')) { out.taskFolders.push(path.dirname(p)); return ownerOf(out, path.dirname(p)); }
     if (base.endsWith('.db')) { out.dataDir = path.dirname(p); return finish(out); }
     if (base === 'desktop.json') { out.desktopJson = p; p = path.dirname(p); }
     else if (base.endsWith('.json')) { out.settingsFile = p; p = path.dirname(p); }
@@ -166,7 +166,7 @@ function dbTasks(dataDir) {
       const hasFolder = !!(folder && exists(path.join(folder, 'topic.json')));
       const legacy = cnt("SELECT COUNT(*) n FROM items WHERE topic_id = ? AND ((file_path != '' AND file_path NOT LIKE 'ws:%') OR (screenshot_path != '' AND screenshot_path NOT LIKE 'ws:%'))", t.id);
       return {
-        key: `db:${t.id}`, name: t.name, created_at: t.created_at,
+        key: `db:${t.id}`, uid: t.uid || '', name: t.name, created_at: t.created_at,
         counts: { terms: cnt('SELECT COUNT(*) n FROM terms WHERE topic_id = ? AND deleted_at IS NULL', t.id), sources: cnt('SELECT COUNT(*) n FROM sources WHERE topic_id = ? AND deleted_at IS NULL', t.id), items: cnt('SELECT COUNT(*) n FROM items WHERE topic_id = ?', t.id) },
         assoc: {
           folder: hasFolder ? folder : null, files: hasFolder ? countFiles(folder) : 0, dataDir,
@@ -186,10 +186,10 @@ function folderTask(dir) {
   const m = readJson(path.join(dir, 'topic.json'));
   if (!m || m.app !== 'NewsMonitor') return null;
   let items = 0; try { items = fs.readFileSync(path.join(dir, SUB.data, 'items.jsonl'), 'utf8').split('\n').filter((l) => l.trim()).length; } catch { /* none */ }
-  return { key: `dir:${dir}`, name: m.topic?.name || path.basename(dir), created_at: m.topic?.created_at, version: m.appVersion, counts: { terms: (m.terms || []).length, sources: (m.sources || []).length, items },
+  return { key: `dir:${dir}`, uid: m.uid || m.topic?.uid || '', name: m.topic?.name || path.basename(dir), created_at: m.topic?.created_at, version: m.appVersion, counts: { terms: (m.terms || []).length, sources: (m.sources || []).length, items },
     assoc: { folder: dir, files: countFiles(dir), dataDir: null, folderItems: (m.folders || []).reduce((a, f) => a + (f.items || []).length, 0) }, linkable: true };
 }
-const existing = (t) => !!(t.created_at && get('SELECT 1 FROM topics WHERE name = ? AND created_at = ? AND deleted_at IS NULL', t.name, t.created_at));
+const existing = (t) => !!((t.uid && get('SELECT 1 FROM topics WHERE uid = ? AND deleted_at IS NULL', t.uid)) || (t.created_at && get('SELECT 1 FROM topics WHERE name = ? AND created_at = ? AND deleted_at IS NULL', t.name, t.created_at)));
 
 /** Copy one topic (with terms, sources, items, files, structure map) out of an older version's database. */
 function importDbTopic(dataDir, oldId, { link = false } = {}) {
@@ -252,6 +252,8 @@ function importDbTopic(dataDir, oldId, { link = false } = {}) {
         for (const r of db.prepare('SELECT * FROM site_changes WHERE source_id IN (SELECT id FROM sources WHERE topic_id = ?)').all(oldId)) { const sid = srcMap.get(r.source_id); const sc = scanMap.get(r.scan_id); if (sid && sc) ins('site_changes', { ...r, source_id: sid, scan_id: sc }); }
       }
     });
+    // 每日要闻 (v0.4.6+)
+    if (has('digests')) for (const d of db.prepare('SELECT * FROM digests WHERE topic_id = ?').all(oldId)) { run(`INSERT OR IGNORE INTO digests(topic_id, day, headline, summary, items, total, engine, imported, source_file, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, topicId, d.day, d.headline || '', d.summary || '', JSON.stringify(parseJson(d.items, []).map((x) => ({ ...x, itemId: null }))), d.total || 0, d.engine || '', d.imported || 0, d.source_file || '', d.created_at || now(), d.updated_at || now()); stats.digests = (stats.digests || 0) + 1; }
     // folders (v0.4.4+): membership by folder name and item URL
     if (has('item_folders') && has('folders')) {
       const rows = db.prepare('SELECT d.name, d.icon, i.url FROM item_folders f JOIN folders d ON d.id = f.folder_id AND d.deleted_at IS NULL JOIN items i ON i.id = f.item_id WHERE i.topic_id = ?').all(oldId);

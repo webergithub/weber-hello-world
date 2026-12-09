@@ -2,7 +2,7 @@
 //   导入历史设置 — the settings file of an older version (or an old database's settings), by group
 //   导入历史任务 — a task's folder (topic.json) together with the records its old data directory holds about it
 //                  (all collected items, structure map, AI judgements, folders); copied in, or linked in place
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { GET, POST } from '../api';
 import { useApp } from '../store';
 import { BackButton, Empty, PageHelp } from '../components/ui';
@@ -49,6 +49,21 @@ export function ImportPage({ kind }: { kind: Kind }) {
       setSelT(new Set());
     } catch (e: any) { toast('error', e.message, { category: '导入' }); } finally { setBusy(''); }
   };
+  const packInput = useRef<HTMLInputElement>(null);
+  /** .nmtask → preview like a folder; .nmpack → import the packed task (a copy) */
+  const openSpaceFile = async () => {
+    if (!window.desktop) { packInput.current?.click(); return; }
+    const f = (await window.desktop.pickFile({ title: '选择任务空间文件（.nmtask）或任务包（.nmpack）', filters: [{ name: '任务空间 / 任务包', extensions: ['nmtask', 'nmpack'] }] }))?.path;
+    if (!f) return;
+    if (/\.nmpack$/i.test(f)) { setBusy('run'); try { const r = await POST<{ topicId: number; how: string }>('/api/workspaces/open', { path: f }); await refreshTopics(); toast('success', r.how === 'existed' || r.how === 'same' ? '这个任务已在列表中' : '已从任务包导入任务', { category: '导入', target: { view: 'topic', topicId: r.topicId } }); go({ name: 'topic', topicId: r.topicId }); } catch (e: any) { toast('warn', e.message); } finally { setBusy(''); } }
+    else open(f);
+  };
+  const uploadPack = async (file: File) => {
+    setBusy('run');
+    try { const r = await fetch('/api/workspaces/unpack', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }).then(async (x) => { const j = await x.json(); if (!x.ok) throw new Error(j.error); return j; });
+      await refreshTopics(); toast('success', r.existed ? '这个任务已在列表中' : '已从任务包导入任务', { category: '导入' }); go({ name: 'topic', topicId: r.topicId });
+    } catch (e: any) { toast('warn', e.message); } finally { setBusy(''); if (packInput.current) packInput.current.value = ''; }
+  };
   const tog = (set: Set<string>, k: string, f: (s: Set<string>) => void) => { const n = new Set(set); if (n.has(k)) n.delete(k); else n.add(k); f(n); };
   const chosen = ins ? ins.tasks.filter((t) => selT.has(t.key)) : [];
   const linkOk = chosen.length > 0 && chosen.every((t) => t.linkable);
@@ -64,7 +79,9 @@ export function ImportPage({ kind }: { kind: Kind }) {
           <button className="btn primary" disabled={!!busy} onClick={() => pickFile('选择旧版本的设置文件', [{ name: '设置文件 / 数据库', extensions: ['json', 'db'] }], '设置文件（NewsMonitor.settings.json）或旧数据库（monitor.db）的完整路径')}>📄 选择设置文件…</button>
         </> : <>
           <button className="btn" disabled={!!busy} onClick={async () => open(await ask('选择旧版本的数据目录（导入其中的全部任务）', '旧数据目录（含 monitor.db）的完整路径'))}>🗄 选择旧数据目录…</button>
+          <button className="btn" disabled={!!busy} onClick={() => openSpaceFile()}>📘 选择任务空间文件 / 任务包…</button>
           <button className="btn primary" disabled={!!busy} onClick={async () => open(await ask('选择历史任务的任务文件夹（含 topic.json）', '任务文件夹（含 topic.json）的完整路径'))}>📂 选择任务文件夹…</button>
+          <input ref={packInput} type="file" hidden accept=".nmpack" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadPack(f); }} />
         </>}
       </div>
 

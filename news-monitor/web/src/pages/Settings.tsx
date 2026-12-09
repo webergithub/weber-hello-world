@@ -226,13 +226,14 @@ function DataDirSection({ dataDir }: { dataDir: string }) {
 
 /** 数据目录里有什么：数据库 + 每个任务一个文件夹（任务/<任务名>）；设置文件在应用旁边，不随数据目录变化 */
 function DataContents() {
-  const { state, go: goView } = useApp();
+  const { state, go: goView, toast } = useApp();
   const [root, setRoot] = useState('');
   useEffect(() => { GET<{ root: string }>('/api/workspace-root').then((r) => setRoot(r.root)); }, []);
   return (
     <>
       <F label="任务文件夹" hint="每个监测任务一个子文件夹：任务清单 topic.json、生成的跟踪词 / 监测范围 / 小结、下载的文档、截图、网站结构与新动态报告。它们都在数据目录里，切换 / 迁移数据目录时一起切换 / 迁移"><div className="row"><code className="small">{root}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '任务' })}>📂</button></div></F>
       <F label="导入历史" hint="导入历史设置：按分组读取旧版本的设置文件。导入历史任务：选择一个任务文件夹，自动关联它原来所属的数据目录，连同采集记录、网站结构图、AI 识别与收藏导入（复制或原位置关联）"><div className="row" style={{ gap: 6 }}><button className="btn sm" onClick={() => goView({ name: 'import-settings' })}>⚙ 导入历史设置…</button><button className="btn sm" onClick={() => goView({ name: 'import-tasks' })}>📥 导入历史任务…</button></div></F>
+      {window.desktop && <F label="任务空间文件" hint="让 .nmtask（任务空间）和 .nmpack（任务包）文件双击时用本应用打开（仅 Windows，仅当前用户，不需要管理员权限）"><button className="btn sm" onClick={async () => { const r = await window.desktop!.associateFiles(); toast(r.ok ? 'success' : 'warn', r.ok ? '已关联 .nmtask / .nmpack 文件，双击即可打开任务' : `未关联：${r.reason}`, { category: '设置' }); }}>🔗 关联 .nmtask / .nmpack 文件</button></F>}
       <F label="设置文件" hint="应用设置、大模型连接、数据目录位置与桌面偏好保存在系统用户文件夹：安装版和所有绿色版共用，新版本解压到任何位置打开即沿用，无需重新配置；切换数据目录不影响设置"><div className="row"><code className="small">{state?.settingsFile?.file}</code><button className="btn xs" onClick={() => POST('/api/reveal', { path: '@settings' })}>📂</button></div></F>
     </>
   );

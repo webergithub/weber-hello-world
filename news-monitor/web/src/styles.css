@@ -400,3 +400,8 @@ label.check { display: inline-flex; gap: 6px; align-items: center; cursor: point
 .dg-mark { font-size: 12px; }
 .digest-set { padding: 8px 12px; display: flex; flex-direction: column; gap: 10px; } .digest-set label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
 .fmt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px 10px 8px; } .fmt-grid .btn { justify-content: flex-start; }
+
+/* ---------- task space overview ---------- */
+.space-info { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 10px; }
+.space-info .si-main { flex: 1; min-width: 280px; } .space-info .si-file { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.space-info .si-kv { flex: 1.3; min-width: 320px; }

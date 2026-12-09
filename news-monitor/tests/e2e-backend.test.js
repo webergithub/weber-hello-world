@@ -324,13 +324,18 @@ test('task workspace: manifest, generated files, documents, report; reopen in a 
     const t = db.get('SELECT * FROM topics WHERE id = ?', r.topicId);
     console.log(JSON.stringify({ r, name: t.name, terms: db.all('SELECT * FROM terms WHERE topic_id = ?', r.topicId).length, sources: db.all('SELECT * FROM sources WHERE topic_id = ?', r.topicId).length,
       items: db.all('SELECT * FROM items WHERE topic_id = ?', r.topicId).length, folderItems: db.all('SELECT d.name FROM item_folders f JOIN folders d ON d.id = f.folder_id JOIN items i ON i.id = f.item_id WHERE i.topic_id = ?', r.topicId).map((x) => x.name).sort(),
-      judged: db.all('SELECT 1 FROM items WHERE topic_id = ? AND ai_relevant = 1', r.topicId).length, doc: db.get("SELECT file_path FROM items WHERE topic_id = ? AND kind = 'doc'", r.topicId).file_path, again: ws.importWorkspace(${JSON.stringify(ws.path)}) }));`],
+      judged: db.all('SELECT 1 FROM items WHERE topic_id = ? AND ai_relevant = 1', r.topicId).length,
+      sitePages: db.all('SELECT 1 FROM site_pages p JOIN sources s ON s.id = p.source_id WHERE s.topic_id = ?', r.topicId).length,
+      digests: db.all('SELECT 1 FROM digests WHERE topic_id = ?', r.topicId).length, runs: db.all('SELECT 1 FROM runs WHERE topic_id = ?', r.topicId).length,
+      uid: t.uid, doc: db.get("SELECT file_path FROM items WHERE topic_id = ? AND kind = 'doc'", r.topicId).file_path, again: ws.importWorkspace(${JSON.stringify(ws.path)}) }));`],
     { env: { ...process.env, NM_DATA_DIR: fresh, NM_SETTINGS_FILE: path.join(fresh, 's.json'), NM_LOG_FILE: path.join(fresh, 'l.log') } }).toString().trim().split('\n').pop();
   const re = JSON.parse(out);
   assert.equal(re.name, (await call('GET', `/api/topics/${topic.id}`)).name); assert.ok(re.terms >= 6 && re.sources === 4 && re.items > 5, out);
   assert.match(re.doc, new RegExp(`^ws:${re.r.topicId}/文档/`)); assert.equal(re.again.existed, true);
   assert.deepEqual(re.folderItems, ['ICT 重点', '收藏'], 'folder membership travels with the task folder');
   assert.ok(re.judged > 0, 'AI judgements travel with the task folder');
+  assert.ok(re.sitePages > 0 && re.digests > 0 && re.runs > 0, `structure map, digests and run history travel with the task folder: ${out}`);
+  assert.equal(re.uid, (await call('GET', `/api/topics/${topic.id}`)).uid, 'same task identity (uid) after re-opening');
   assert.ok(re.r.copied && re.r.path.startsWith(path.join(fresh, '任务')), 'a task folder from elsewhere is copied into the data directory');
   assert.ok(ws.path.startsWith(path.join(process.env.NM_DATA_DIR, '任务')), 'task folders live inside the data directory');
 });
@@ -444,4 +449,59 @@ test('导入历史任务: a task folder is associated with its old database; cop
   assert.ok(fs.existsSync(path.join(folder, '文档', '国航官网', 'annual.pdf')), 'original folder untouched');
   const again = await call('POST', '/api/import/inspect', { path: folder, kind: 'tasks' });
   assert.equal(again.tasks[0].exists, true, 'importing it twice is detected');
+});
+
+test('任务空间 v2: .nmtask file, lock, snapshots + restore, check / repair / sync, pack, open', async () => {
+  const sp = await call('GET', `/api/topics/${topic.id}/space`);
+  const t = await call('GET', `/api/topics/${topic.id}`);
+  assert.ok(sp.taskFile && sp.taskFile.endsWith('.nmtask') && sp.format === 2 && sp.uid === t.uid, JSON.stringify(sp));
+  assert.ok(sp.lock?.mine, 'this app holds the lock');
+  const nm = JSON.parse(fs.readFileSync(sp.taskFile, 'utf8'));
+  assert.equal(nm.kind, 'task-space'); assert.equal(nm.uid, t.uid);
+  for (const f of ['README.md', 'topic.json', '数据/items.jsonl', '数据/site-map.json', '数据/digests.jsonl', '数据/runs.jsonl']) assert.ok(fs.existsSync(path.join(sp.dir, f)), f);
+
+  // snapshots: a change keeps the previous definition; restoring brings it back (and is itself undoable)
+  const termsBefore = (await call('GET', `/api/topics/${topic.id}/terms`)).length;
+  await call('POST', `/api/topics/${topic.id}/workspace/refresh`, {});
+  await call('POST', `/api/topics/${topic.id}/terms`, { terms: [{ term: '快照测试词' }] });
+  await call('POST', `/api/topics/${topic.id}/workspace/refresh`, {});
+  const snaps = await call('GET', `/api/topics/${topic.id}/space/snapshots`);
+  assert.ok(snaps.length >= 1 && snaps[0].file.startsWith('topic-'), JSON.stringify(snaps));
+  const r = await call('POST', `/api/topics/${topic.id}/space/restore`, { file: snaps[0].file });
+  assert.ok(r.removed >= 1, JSON.stringify(r));
+  assert.equal((await call('GET', `/api/topics/${topic.id}/terms`)).length, termsBefore, 'term added after the snapshot is gone');
+  await assert.rejects(call('POST', `/api/topics/${topic.id}/space/restore`, { file: '../x.json' }), /无效/);
+
+  // check & repair: a document dropped into 文档/<来源>/ is synced; a deleted file is reported and dropped
+  const drop = path.join(sp.dir, '文档', 'Fixture 官网', '我放进来的资料.pdf');
+  fs.writeFileSync(drop, '%PDF-1.1 dropped');
+  const shot = (await call('GET', `/api/items?topicId=${topic.id}`)).find((i) => i.screenshot_path);
+  const shotFile = shot && path.join(sp.dir, shot.screenshot_path.replace(/^ws:\d+\//, ''));
+  if (shotFile) fs.renameSync(shotFile, shotFile + '.moved');
+  const c = await call('GET', `/api/topics/${topic.id}/space/check`);
+  assert.ok(c.orphans.some((o) => o.rel.endsWith('我放进来的资料.pdf') && o.syncable), JSON.stringify(c.orphans));
+  if (shotFile) assert.ok(c.missing.some((m) => m.itemId === shot.id), 'missing screenshot reported');
+  const rp = await call('POST', `/api/topics/${topic.id}/space/repair`, { sync: true, dropMissing: true });
+  assert.equal(rp.synced, 1); if (shotFile) assert.ok(rp.dropped >= 1);
+  assert.ok((await call('GET', `/api/items?topicId=${topic.id}`)).some((i) => i.title === '我放进来的资料.pdf' && i.kind === 'doc'));
+  assert.equal(rp.check.missing.length, 0);
+  if (shotFile) fs.renameSync(shotFile + '.moved', shotFile);
+
+  // another live instance holding the lock is reported
+  const lockFile = path.join(sp.dir, '.nmtask.lock'); const mine = fs.readFileSync(lockFile, 'utf8');
+  fs.writeFileSync(lockFile, JSON.stringify({ instance: 'other', pid: 1, host: 'PC-2', user: 'someone', heartbeat: new Date().toISOString() }));
+  assert.ok((await call('GET', `/api/topics/${topic.id}/space/check`)).problems.some((p) => /另一个程序/.test(p)));
+  fs.writeFileSync(lockFile, mine);
+
+  // pack: one .nmpack file; opening it (or the .nmtask) finds the same task by uid
+  const pk = await fetch(api + `/api/topics/${topic.id}/space/pack`);
+  assert.equal(pk.status, 200); const buf = Buffer.from(await pk.arrayBuffer());
+  assert.equal(buf.toString('utf8', 0, 2), 'PK'); assert.match(decodeURIComponent(pk.headers.get('content-disposition')), /\.nmpack$/);
+  const JSZip = (await import('jszip')).default; const z = await JSZip.loadAsync(buf);
+  const names = Object.keys(z.files);
+  assert.ok(names.some((n) => n.endsWith('.nmtask')) && names.some((n) => n.endsWith('数据/site-map.json')) && !names.some((n) => n.endsWith('.nmtask.lock')), names.join(' '));
+  const up = await fetch(api + '/api/workspaces/unpack', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: buf }).then((x) => x.json());
+  assert.equal(up.existed, true); assert.equal(up.topicId, topic.id);
+  const op = await call('POST', '/api/workspaces/open', { path: sp.taskFile });
+  assert.deepEqual([op.topicId, op.how], [topic.id, 'same']);
 });

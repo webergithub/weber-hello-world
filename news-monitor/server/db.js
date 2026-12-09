@@ -117,7 +117,8 @@ function addColumn(table, col, decl) {
 addColumn('topics', 'workspace', "TEXT DEFAULT ''");
 addColumn('topics', 'languages', "TEXT DEFAULT '[]'");
 addColumn('topics', 'country', "TEXT DEFAULT ''");
-addColumn('topics', 'ws_linked', 'INTEGER DEFAULT 0'); // 1 = task folder linked in place (imported without copying)
+addColumn('topics', 'ws_linked', 'INTEGER DEFAULT 0');
+addColumn('topics', 'uid', "TEXT DEFAULT ''");                 // stable identity of a task across machines and copies // 1 = task folder linked in place (imported without copying)
 addColumn('terms', 'sort', 'INTEGER DEFAULT 0');
 addColumn('terms', 'role', "TEXT DEFAULT 'entity'"); // entity = matched in content; vendor = related company (context, sources)
 addColumn('terms', 'website', "TEXT DEFAULT ''");

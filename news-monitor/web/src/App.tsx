@@ -16,6 +16,7 @@ import { ModelPage } from './pages/ModelPage';
 import { SiteMapPage } from './pages/SiteMapPage';
 import { DigestPage } from './pages/DigestPage';
 import { ImportPage } from './pages/ImportPage';
+import { SettingsStartup, SettingsStatus } from './components/SettingsStartup';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { ls } from './lib/format';
 
@@ -26,12 +27,9 @@ export function App() {
   const [tour, setTour] = useState(false);
 
   useEffect(() => { if (state && (state.settings.welcome.showOnStart && !ls.get('welcomeSeen', false))) setWelcome(true); }, [state?.version]); // eslint-disable-line
-  // settings carried over from an older version's file (once per source file)
-  useEffect(() => {
-    const f = state?.settingsMigratedFrom; if (!f || ls.get('migratedNotice', '') === f) return;
-    ls.set('migratedNotice', f);
-    toast('success', `已沿用旧版本的设置（${f}），设置文件现保存在系统用户文件夹，所有版本共用`, { category: '设置', target: { view: 'settings', params: { section: 'data' } } as any });
-  }, [state?.settingsMigratedFrom]); // eslint-disable-line
+  const [stDone, setStDone] = useState(false);
+  const st = state?.settingsStatus as SettingsStatus | undefined;
+  const showSt = !!st && st.kind !== 'same' && !stDone;
   // first start of a new version with no tasks: earlier versions found on this computer are offered for import (once)
   useEffect(() => {
     if (!state || topics.length || ls.get('importOffered', false)) return;
@@ -92,7 +90,8 @@ export function App() {
       <Toasts />
       {slow && <div className="loading-hint">正在加载…</div>}
       {feedback && <Feedback onClose={() => setFeedback(false)} />}
-      {welcome && <Welcome onClose={() => setWelcome(false)} onTour={() => setTour(true)} />}
+      {showSt && <SettingsStartup st={st!} onDone={() => setStDone(true)} />}
+      {welcome && !showSt && <Welcome onClose={() => setWelcome(false)} onTour={() => setTour(true)} />}
       {tour && <Tour onClose={() => setTour(false)} />}
       {dialog}
     </div>

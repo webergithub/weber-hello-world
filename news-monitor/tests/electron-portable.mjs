@@ -21,9 +21,9 @@ const appDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'nm-pt-')), 'U盘
 fs.mkdirSync(appDir, { recursive: true });
 const fails = [];
 const check = (ok, msg) => { console.log(ok ? '✓' : '✗', msg); if (!ok) fails.push(msg); };
-const launch = (dir, home) => pw._electron.launch({ executablePath: electronBin, args: [root, '--no-sandbox'], cwd: root, timeout: 60000,
+const launch = (dir, home, extra = []) => pw._electron.launch({ executablePath: electronBin, args: [root, '--no-sandbox', ...extra], cwd: root, timeout: 60000,
   env: { ...process.env, XDG_CONFIG_HOME: home, NM_AI_MOCK: '1', NM_PORTABLE: '1', NM_PORTABLE_DIR: dir, NM_SETTINGS_FILE: '', NM_LOG_FILE: '' } });
-const mainWindow = async (app) => { const w = app.windows().find((x) => x.url().startsWith('http://127.0.0.1')) || await app.waitForEvent('window', { predicate: (x) => x.url().startsWith('http://127.0.0.1'), timeout: 30000 }); await w.waitForSelector('.sb-title', { timeout: 30000 }); await w.locator('.modal-head .icon-btn').click({ timeout: 3000 }).catch(() => {}); return w; };
+const mainWindow = async (app) => { const w = app.windows().find((x) => x.url().startsWith('http://127.0.0.1')) || await app.waitForEvent('window', { predicate: (x) => x.url().startsWith('http://127.0.0.1'), timeout: 30000 }); await w.waitForSelector('.sb-title', { timeout: 30000 }); for (let i = 0; i < 2; i++) await w.locator('.modal-head .icon-btn').first().click({ timeout: 3000 }).catch(() => {}); return w; }; // closes the settings notice, then the welcome
 const closeApp = async (app) => { await app.evaluate(({ app: a }) => { a.emit('before-quit'); a.quit(); }).catch(() => {}); await app.close().catch(() => {}); };
 const call = async (w, m, p, b) => (await fetch(`http://127.0.0.1:${new URL(w.url()).port}${p}`, { method: m, headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) })).json();
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -32,9 +32,11 @@ try {
   // 1) first run of a green copy
   let app = await launch(appDir, home1);
   let win = await mainWindow(app);
+  check(win && true, 'started');
   await call(win, 'POST', '/api/topics', { input: '绿色版主题' });
   await call(win, 'PUT', '/api/settings', { schedule: { time: '07:07' } });
   const st = await call(win, 'GET', '/api/state');
+  check(['new', 'same'].includes(st.settingsStatus?.kind), `first start: new settings notice (${st.settingsStatus?.kind})`);
   check(path.resolve(st.dataDir) === path.join(appDir, 'data'), `default data folder inside the app folder (${st.dataDir})`);
   const info = await win.evaluate(() => window.desktop.info());
   check(info.portable === true, 'desktop reports the green version');
@@ -52,6 +54,7 @@ try {
   fs.mkdirSync(appDir2, { recursive: true });
   app = await launch(appDir2, home1); win = await mainWindow(app);
   const st2 = await call(win, 'GET', '/api/state'); const t2 = await call(win, 'GET', '/api/topics');
+  check(st2.settingsStatus?.kind === 'same' && readJson(path.join(userDir1, 'NewsMonitor.settings.json')).meta?.lastAppDir === appDir2, 'another copy: the existing settings are adopted and acknowledged');
   check(path.resolve(st2.dataDir) === path.join(appDir, 'data') && t2.some((t) => t.name.includes('绿色版主题')) && st2.settings.schedule.time === '07:07', 'another copy reads the shared settings — no setup, same data');
   await closeApp(app);
 
@@ -75,17 +78,34 @@ try {
   fs.writeFileSync(path.join(oldApp, 'NewsMonitor.settings.json'), JSON.stringify({ version: 1, app: { theme: 'dark', schedule: { enabled: true, time: '06:06' } }, desktop: { dataDir: 'data', closeAction: 'tray' } }));
   const newApp = path.join(par, 'NewsMonitor-Portable-0.4.5-x64', 'NewsMonitor');
   fs.mkdirSync(newApp, { recursive: true });
-  app = await launch(newApp, home2); win = await mainWindow(app);
+  app = await launch(newApp, home2);
+  { // the start-up notice says the old settings were imported by default, before it is closed
+    const w = app.windows().find((x) => x.url().startsWith('http://127.0.0.1')) || await app.waitForEvent('window', { predicate: (x) => x.url().startsWith('http://127.0.0.1'), timeout: 30000 });
+    await w.getByText('已导入旧版本的设置').first().waitFor({ timeout: 20000 }).then(() => check(true, 'start-up notice: old settings imported by default'), () => check(false, 'start-up notice shown'));
+    await w.screenshot({ path: path.join(out, 'portable-migrated.png') });
+  }
+  win = await mainWindow(app);
   const st4 = await call(win, 'GET', '/api/state'); const t4 = await call(win, 'GET', '/api/topics');
   check(st4.settingsMigratedFrom === path.join(oldApp, 'NewsMonitor.settings.json'), `old settings found and migrated (${st4.settingsMigratedFrom})`);
   check(st4.settings.schedule.time === '06:06' && st4.settings.theme === 'dark', 'old settings in effect');
   check(path.resolve(st4.dataDir) === path.join(oldApp, 'data') && t4.some((t) => t.name.includes('绿色版主题')), `old data opens (${st4.dataDir})`);
-  await win.getByText('已沿用旧版本的设置').first().waitFor({ timeout: 5000 }).then(() => check(true, 'user is told the settings were carried over'), () => check(false, 'migration notice shown'));
-  await win.screenshot({ path: path.join(out, 'portable-migrated.png') });
   await closeApp(app);
   const s2 = readJson(path.join(userDir2, 'NewsMonitor.settings.json'));
   check(s2.desktop?.dataDir === path.join(oldApp, 'data') && s2.desktop?.closeAction === 'tray', 'user-folder settings written with the absolute data folder');
   check(fs.existsSync(path.join(userDir2, 'master.key.enc')) && fs.readFileSync(path.join(userDir2, 'master.key.enc'), 'utf8') === 'sealed-by-the-old-copy', 'the old key store came along (API key keeps working)');
+
+  // 4) double-clicking a .nmtask (exe started with the file) on a fresh install opens that task in place
+  const taskDir = path.join(moved, 'data', '任务');
+  const nm = fs.readdirSync(taskDir).map((d) => path.join(taskDir, d)).flatMap((d) => fs.readdirSync(d).filter((f) => f.endsWith('.nmtask')).map((f) => path.join(d, f)))[0];
+  check(!!nm, `task folder has a .nmtask file (${nm})`);
+  const home3 = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-pt-home3-'));
+  const fresh = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'nm-pt-fresh-')), 'NewsMonitor'); fs.mkdirSync(fresh, { recursive: true });
+  app = await launch(fresh, home3, [nm]); win = await mainWindow(app);
+  let opened = null;
+  for (let i = 0; i < 40 && !opened; i++) { await new Promise((ok) => setTimeout(ok, 250)); const ts = await call(win, 'GET', '/api/topics'); opened = ts.find((t) => t.name.includes('绿色版主题')); }
+  check(opened && opened.ws_linked === 1 && opened.workspace === path.dirname(nm), `the task opens from its .nmtask, linked in place (${opened?.workspace})`);
+  await win.locator('.page-head h1').filter({ hasText: '绿色版主题' }).first().waitFor({ timeout: 10000 }).then(() => check(true, 'the window shows the opened task'), () => check(false, 'window shows the opened task'));
+  await closeApp(app);
 } catch (e) { fails.push(String(e.stack || e)); console.error(e); }
 if (fails.length) { console.log(`❌ ${fails.length} failed`); process.exit(1); }
 console.log('✅ portable test passed');
