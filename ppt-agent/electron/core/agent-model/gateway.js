@@ -59,6 +59,30 @@ class TaskGateway {
     return r.ok ? { ok: true, text: r.text, usage: r.usage } : { ok: false, error: r.error, aborted: r.aborted };
   }
 
+  /**
+   * Agent 的一步（v3.22，工具调用）：{ system, messages, tools, onDelta, signal, timeoutMs, label, fakeStep }
+   * → { ok, text, toolCalls, usage, ms, model, error, aborted }。只走大模型接口（脚本引擎不支持工具调用）；
+   * 测试替身用 fakeStep({ system, messages, tools }) 返回 { text, toolCalls }。
+   */
+  async agentStep({ system, messages, tools, onDelta, signal, timeoutMs, label = 'Agent', fakeStep = null } = {}) {
+    const t0 = Date.now();
+    const s = this.conn.status();
+    let r;
+    if (s.ok) {
+      r = await this.conn.chat({ system, messages, tools, onDelta, signal, timeoutMs, maxTokens: Math.max(4096, Number(this.conn.cfg().maxTokens) || 0) });
+      r = { ...r, model: `${s.providerName} · ${s.model}`, engine: 'llm' };
+    } else if (this.fake() && fakeStep) {
+      await new Promise((res) => setTimeout(res, 150));
+      const f = await fakeStep({ system, messages, tools });
+      if (f.text && onDelta) onDelta(f.text);
+      r = { ok: true, text: f.text || '', toolCalls: f.toolCalls || [], usage: { inputTokens: 0, outputTokens: 0 }, model: '本地测试替身', engine: 'fake' };
+    } else return { ok: false, error: `${label}需要大模型接口：${s.reason}`, code: 'NOT_CONFIGURED', ms: 0 };
+    r.ms = Date.now() - t0;
+    this.calls[r.ok ? 'ok' : 'failed']++;
+    this.log[r.ok ? 'info' : 'warn'](`[AI] ${label}：${r.ok ? `完成（${r.ms}ms，${r.model}${r.toolCalls && r.toolCalls.length ? `，工具调用 ${r.toolCalls.length} 个` : ''}）` : `失败：${r.error}`}`);
+    return r;
+  }
+
   /** 必须用大模型的功能：不可用 / 失败 / 空回复时抛出带原因的错误 */
   async require(task, input, opts = {}) {
     const e = this.engine();

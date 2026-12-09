@@ -96,6 +96,8 @@ const DEFAULT_CONFIG = {
   // scopes 轮询范围（任务 / 子任务 id），pollSec 轮询间隔；llm.apiKeyEnc 为加密保存的 API Key（不发给界面）；prompt 自定义总结提示词
   // 启动（v3.21）：autoProcess = 启动后自动继续后台处理（补扫错过的定时扫描、PPT_Agent 轮询、旧数据补算 / 乱码修复），默认关闭——启动时不解析文档，一律手动开始
   startup: { autoProcess: false },
+  // v3.22 LLMWiki 工作模式：allowWeb = 允许 Agent 联网搜集公开信息（默认关闭，打开需确认）；searchUrl = 搜索接口（{q} 为关键词，可返回 JSON 或 HTML）
+  wikiWork: { allowWeb: false, searchUrl: '', maxSteps: 24 },
   // 词条（v3.21）：内置中英领域词表的修改 / 停用与自定义词条（id ≥ 10000），见 glossary.configure
   glossary: { disabled: [], edits: {}, custom: [] },
   pptAgent: { allowNetwork: false, auto: false, pollSec: 30, scopes: [], prompt: '', llm: { provider: '', protocol: '', baseURL: '', model: '', reasoningEffort: 'off', maxTokens: 4096, timeoutSec: 300 } }, // v3.15：不默认任何服务商
@@ -136,6 +138,7 @@ class AgentService extends EventEmitter {
     this.wiki = new (require('./llmwiki').LlmWiki)(this); // LLMWiki 炼丹（v3.13）
     this.utags = new (require('./usertags').UserTags)(this); // 手动标签与标签管理（v3.14）
     this.deck = new (require('./deckagent').DeckAgent)(this); // AI 智能生成 PPT（v3.18）
+    this.work = new (require('./workagent').WorkAgent)(this); // LLMWiki 工作模式（v3.22，DeepSeek Harness Agent 框架）
     this.utags.init();
     try { glossary.configure(this.config.glossary); } catch (e) { this.log.warn('词条设置读取失败，使用内置词表', e); }
     this.search = new SearchEngine(this.store, () => this.config, logger.child('search'), () => this.ai);
@@ -1678,6 +1681,20 @@ class AgentService extends EventEmitter {
   wikiThread(id) { return this.wiki.thread(id); }
   wikiArchive(id, on) { return this.wiki.archiveThread(id, on !== false); }
   wikiDeleteThreads(ids) { return this.wiki.deleteThreads(ids || []); }
+  // v3.22 LLMWiki 问答与工作：项目与工作模式
+  wikiProjects() { return this.wiki.projects(); }
+  wikiProjectSave(p) { return this.wiki.projectSave(p || {}); }
+  wikiProjectDelete(id) { return this.wiki.projectDelete(id); }
+  wikiMoveToProject(o) { return this.wiki.moveToProject(o || {}); }
+  workState() { return this.work.state(); }
+  workStart(o) { return this.work.start(o || {}); }
+  workCancel() { return this.work.cancel(); }
+  workRuns(o) { return this.work.runs(o || {}); }
+  workRun(id) { return this.work.run(id); }
+  workDeleteRuns(ids) { return this.work.deleteRuns(ids || []); }
+  workSetConfig(p) { return this.work.setConfig(p || {}); }
+  async workTemplateInfo(file) { const pb = require('./pptbuild'); return pb.analyzeTemplate(file, { maxSlides: 200 }); }
+  async workOutline(file) { return require('./pptbuild').outline(file); }
   wikiFilterInfo() { return this.wiki.filterInfo(); }
   wikiDeleteQueries(ids) { return this.wiki.deleteQueries(ids || []); }
   wikiLint() { return this.wiki.lint(); }

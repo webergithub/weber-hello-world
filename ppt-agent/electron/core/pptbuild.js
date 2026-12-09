@@ -1,0 +1,544 @@
+'use strict';
+// v3.22 LLMWiki 工作模式：按上传的 PPT 文档或模板生成新 PPT。
+// - analyzeTemplate(file)：版式（类型 / 名称 / 占位符）、原有页面（每个文字形状的 id / 占位符类型 / 文字 / 备注）。
+// - buildDeck(file, spec, outPath)：只读打开模板，按 spec 生成新的 .pptx（原文件不改）：
+//   slides[i] = { layout: 'title'|'section'|'content'|'twoContent'|'comparison'|'titleOnly'|'blank'|'end'|<版式名>|<版式序号>,
+//                 title, subtitle, bullets[], bullets2[], table: { header[], rows[][] }, notes }
+//            或 { from: <模板页码>, title?, subtitle?, bullets?, set: { <形状 id>: 文字 | [行] }, replace: [{ find, with }], notes }
+//   bullets 的每项可以是字符串（行首每两个空格 = 下一级）或 { text, level }。
+//   新文件 = 模板中从演示文稿可达的部件（母版 / 版式 / 主题 / 媒体…，不含原有页面与备注）+ 新页面。
+const fs = require('fs');
+const path = require('path');
+const posix = path.posix;
+const crypto = require('crypto');
+const { ZipWriter } = require('./zipwriter');
+const { openZip } = require('./zip');
+
+const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const NS_P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+const RT = {
+  slide: `${NS_R}/slide`, slideLayout: `${NS_R}/slideLayout`, notesSlide: `${NS_R}/notesSlide`, notesMaster: `${NS_R}/notesMaster`,
+};
+const CT_PRES = 'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml';
+const CT_SLIDE = 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml';
+const CT_NOTES = 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml';
+const DROP_REL = /\/(slide|notesSlide|comments|commentAuthors|authors|vbaProject|printerSettings)$|\/relationships\/comments$/i;
+const SHAREABLE = /^ppt\/(slideLayouts|slideMasters|theme|notesMasters|handoutMasters|media|fonts)\//;
+const BINARY_STORE = /\.(mp4|m4v|mov|wmv|avi|mkv|webm|mp3|wav|m4a|wma|png|jpe?g|gif|emf|wmf|tiff?)$/i;
+
+const relsPathOf = (part) => posix.join(posix.dirname(part), '_rels', posix.basename(part) + '.rels');
+const resolveTarget = (part, target) => (target.startsWith('/') ? target.slice(1) : posix.normalize(posix.join(posix.dirname(part), target)));
+const relTarget = (from, to) => posix.relative(posix.dirname(from), to);
+const esc = (s) => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const unesc = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, '&');
+const attrs = (tag) => { const o = {}; for (const m of String(tag).matchAll(/([\w:]+)="([^"]*)"/g)) o[m[1]] = unesc(m[2]); return o; };
+const SP_RE = /<p:sp(?:\s[^>]*)?>[\s\S]*?<\/p:sp>/g;
+
+function parseRels(xml, part) {
+  if (!xml) return [];
+  return [...xml.matchAll(/<Relationship\b[^>]*\/?>/g)].map((m) => {
+    const a = attrs(m[0]);
+    const external = a.TargetMode === 'External';
+    return { id: a.Id, type: a.Type, target: a.Target, external, abs: external ? null : resolveTarget(part, a.Target) };
+  });
+}
+
+class Pkg {
+  constructor(zip) { this.zip = zip; this.relCache = new Map(); this.textCache = new Map(); }
+  async text(part) { if (!this.textCache.has(part)) this.textCache.set(part, await this.zip.text(part)); return this.textCache.get(part); }
+  has(part) { return this.zip.has(part); }
+  async rels(part) {
+    if (this.relCache.has(part)) return this.relCache.get(part);
+    const p = relsPathOf(part);
+    const list = this.zip.has(p) ? parseRels(await this.zip.text(p), part) : [];
+    this.relCache.set(part, list);
+    return list;
+  }
+  async init() {
+    const ct = await this.zip.text('[Content_Types].xml');
+    this.defaults = new Map([...ct.matchAll(/<Default\b[^>]*>/g)].map((m) => { const a = attrs(m[0]); return [String(a.Extension).toLowerCase(), a.ContentType]; }));
+    this.overrides = new Map([...ct.matchAll(/<Override\b[^>]*>/g)].map((m) => { const a = attrs(m[0]); return [String(a.PartName).replace(/^\//, '').toLowerCase(), a.ContentType]; }));
+    const root = parseRels(this.zip.has('_rels/.rels') ? await this.zip.text('_rels/.rels') : '', '');
+    const main = root.find((r) => /\/officeDocument$/.test(r.type));
+    this.presPart = main ? main.abs : 'ppt/presentation.xml';
+    if (this.presPart !== 'ppt/presentation.xml') throw new Error('不支持的演示文稿结构（主部件不在 ppt/presentation.xml）');
+    this.rootRels = root;
+    this.presXml = await this.text(this.presPart);
+    this.presRels = await this.rels(this.presPart);
+    const byId = new Map(this.presRels.map((r) => [r.id, r]));
+    this.slides = [...this.presXml.matchAll(/<p:sldId\b[^>]*>/g)].map((m) => (byId.get(attrs(m[0])['r:id']) || {}).abs).filter(Boolean);
+    this.masters = [...this.presXml.matchAll(/<p:sldMasterId\b[^>]*>/g)].map((m) => (byId.get(attrs(m[0])['r:id']) || {}).abs).filter(Boolean);
+    const sz = /<p:sldSz\b[^>]*>/.exec(this.presXml);
+    const a = sz ? attrs(sz[0]) : {};
+    this.size = { cx: +a.cx || 12192000, cy: +a.cy || 6858000 };
+    return this;
+  }
+  contentType(part) { return this.overrides.get(part.toLowerCase()) || this.defaults.get(posix.extname(part).slice(1).toLowerCase()) || 'application/octet-stream'; }
+}
+
+// ---------- 形状 / 占位符 ----------
+function phOf(spXml) {
+  const m = /<p:ph\b[^>]*\/?>/.exec(spXml);
+  if (!m) return null;
+  const a = attrs(m[0]);
+  return { tag: m[0].replace(/>$/, '').replace(/\/$/, '').trim() + '/>', type: a.type || 'obj', idx: a.idx != null ? String(a.idx) : null };
+}
+function paragraphsOf(spXml) {
+  const body = /<p:txBody>([\s\S]*?)<\/p:txBody>/.exec(spXml);
+  if (!body) return [];
+  return [...body[1].matchAll(/<a:p>[\s\S]*?<\/a:p>|<a:p\b[^>]*>[\s\S]*?<\/a:p>|<a:p\/>/g)].map((m) => {
+    const lvl = /<a:pPr\b[^>]*\blvl="(\d+)"/.exec(m[0]);
+    return { level: lvl ? +lvl[1] : 0, text: unesc([...m[0].matchAll(/<a:t>([\s\S]*?)<\/a:t>|<a:t\s[^>]*>([\s\S]*?)<\/a:t>/g)].map((t) => t[1] ?? t[2] ?? '').join('')) };
+  });
+}
+function shapeInfo(spXml) {
+  const c = /<p:cNvPr\b[^>]*>/.exec(spXml);
+  const a = c ? attrs(c[0]) : {};
+  const ph = phOf(spXml);
+  const paras = paragraphsOf(spXml);
+  return { id: a.id ? String(a.id) : null, name: a.name || '', ph: ph ? ph.type : null, idx: ph ? ph.idx : null, text: paras.map((p) => p.text).join('\n').trim(), hasText: /<p:txBody>/.test(spXml) };
+}
+const xfrmOf = (spXml) => { const m = /<a:xfrm\b[^>]*>\s*<a:off\b([^>]*)\/>\s*<a:ext\b([^>]*)\/>/.exec(spXml); if (!m) return null; const o = attrs(m[1]), e = attrs(m[2]); return { x: +o.x, y: +o.y, cx: +e.cx, cy: +e.cy }; };
+const NON_CONTENT_PH = new Set(['dt', 'ftr', 'sldNum', 'hdr', 'sldImg']);
+
+// ---------- 版式 ----------
+const LAYOUT_KINDS = {
+  title: ['title', 'ctrTitle'], section: ['secHead'], content: ['obj', 'tx', 'objOnly', 'txOnly'], twoContent: ['twoObj', 'twoTxTwoObj', 'objTx', 'txAndObj'],
+  comparison: ['twoTxTwoObj', 'twoObj'], titleOnly: ['titleOnly'], blank: ['blank'], end: ['titleOnly', 'title', 'secHead'],
+};
+const KIND_LABEL = { title: '封面', section: '章节页', content: '标题和内容', twoContent: '两栏内容', comparison: '对比', titleOnly: '仅标题', blank: '空白', end: '结束页' };
+
+async function readLayouts(pkg) {
+  const out = [];
+  for (const m of pkg.masters) {
+    const rels = await pkg.rels(m);
+    for (const r of rels.filter((x) => x.type === RT.slideLayout && !x.external)) {
+      if (!pkg.has(r.abs) || out.some((l) => l.part === r.abs)) continue;
+      const xml = await pkg.text(r.abs);
+      const root = /<p:sldLayout\b[^>]*>/.exec(xml);
+      const a = root ? attrs(root[0]) : {};
+      const nm = /<p:cSld\b[^>]*\bname="([^"]*)"/.exec(xml);
+      const phs = [];
+      for (const sp of xml.match(SP_RE) || []) {
+        const ph = phOf(sp);
+        if (!ph || NON_CONTENT_PH.has(ph.type)) continue;
+        phs.push({ ...ph, name: (attrs((/<p:cNvPr\b[^>]*>/.exec(sp) || [''])[0]).name) || '', xfrm: xfrmOf(sp) });
+      }
+      out.push({ no: out.length + 1, part: r.abs, master: m, type: a.type || 'cust', name: nm ? unesc(nm[1]) : '', placeholders: phs });
+    }
+  }
+  return out;
+}
+const isTitlePh = (p) => p.type === 'title' || p.type === 'ctrTitle';
+const isBodyPh = (p) => ['body', 'obj', 'subTitle', 'tbl', 'chart', 'dgm', 'media', 'clipArt', 'pic'].includes(p.type) && p.type !== 'subTitle';
+
+function chooseLayout(layouts, want) {
+  if (want == null || want === '') want = 'content';
+  if (typeof want === 'number' || /^\d+$/.test(String(want))) { const l = layouts[+want - 1]; if (l) return l; }
+  const w = String(want).trim();
+  const byName = layouts.find((l) => l.name && l.name.toLowerCase() === w.toLowerCase());
+  if (byName) return byName;
+  const kinds = LAYOUT_KINDS[w] || LAYOUT_KINDS.content;
+  for (const k of kinds) { const l = layouts.find((x) => x.type === k); if (l) return l; }
+  const bodies = (l) => l.placeholders.filter(isBodyPh).length;
+  const hasTitle = (l) => l.placeholders.some(isTitlePh);
+  if (w === 'twoContent' || w === 'comparison') { const l = layouts.find((x) => hasTitle(x) && bodies(x) >= 2); if (l) return l; }
+  if (w === 'blank') { const l = layouts.find((x) => !x.placeholders.length); if (l) return l; }
+  if (w === 'title' || w === 'end' || w === 'section' || w === 'titleOnly') { const l = layouts.find((x) => hasTitle(x) && !bodies(x)); if (l) return l; }
+  return layouts.find((x) => hasTitle(x) && bodies(x) >= 1) || layouts.find(hasTitle) || layouts[0];
+}
+
+/** 模板分析：给 Agent 的 template_info 与界面使用。 */
+async function analyzeTemplate(file, { maxSlides = 60 } = {}) {
+  const zip = await openZip(file);
+  try {
+    const pkg = await new Pkg(zip).init();
+    const layouts = await readLayouts(pkg);
+    const slides = [];
+    for (let i = 0; i < pkg.slides.length; i++) {
+      if (i >= maxSlides) break;
+      const part = pkg.slides[i];
+      if (!pkg.has(part)) continue;
+      const xml = await pkg.text(part);
+      const rels = await pkg.rels(part);
+      const lay = rels.find((r) => r.type === RT.slideLayout);
+      const shapes = (xml.match(SP_RE) || []).map(shapeInfo).filter((s) => s.hasText && (s.text || s.ph) && !NON_CONTENT_PH.has(s.ph));
+      const notesRel = rels.find((r) => r.type === RT.notesSlide);
+      let notes = '';
+      if (notesRel && pkg.has(notesRel.abs)) {
+        const nx = await pkg.text(notesRel.abs);
+        notes = (nx.match(SP_RE) || []).filter((sp) => (phOf(sp) || {}).type === 'body').map((sp) => paragraphsOf(sp).map((p) => p.text).join('\n')).join('\n').trim();
+      }
+      const titleShape = shapes.find((s) => s.ph === 'title' || s.ph === 'ctrTitle');
+      const pics = (xml.match(/<p:pic\b/g) || []).length, charts = (xml.match(/\/chart"/g) || []).length, tables = (xml.match(/<a:tbl>/g) || []).length;
+      slides.push({ no: i + 1, layout: lay ? (layouts.find((l) => l.part === lay.abs) || {}).no || null : null, title: titleShape ? titleShape.text : (shapes[0] ? shapes[0].text.split('\n')[0] : ''), shapes: shapes.map(({ hasText, ...s }) => s), notes, pics, charts, tables });
+    }
+    return {
+      file, name: path.basename(file), size: pkg.size, slideCount: pkg.slides.length, masters: pkg.masters.length,
+      layouts: layouts.map((l) => ({ no: l.no, type: l.type, name: l.name, kind: Object.keys(LAYOUT_KINDS).find((k) => LAYOUT_KINDS[k][0] === l.type) || null, placeholders: l.placeholders.map((p) => ({ type: p.type, idx: p.idx, name: p.name })) })),
+      slides,
+    };
+  } finally { zip.close(); }
+}
+
+/** 给模型看的简要文字版。 */
+function describeTemplate(info, { maxSlides = 40, maxChars = 12000 } = {}) {
+  const lines = [`文件：${info.name}；页面尺寸 ${(info.size.cx / 914400 * 2.54).toFixed(1)}×${(info.size.cy / 914400 * 2.54).toFixed(1)} cm；原有 ${info.slideCount} 页；母版 ${info.masters} 个`, '', '版式（layout 可写序号、名称或类别 title/section/content/twoContent/comparison/titleOnly/blank/end）：'];
+  for (const l of info.layouts) lines.push(`  ${l.no}. ${l.name || '(未命名)'} [type=${l.type}${l.kind ? `，类别 ${l.kind}` : ''}] 占位符：${l.placeholders.map((p) => p.type + (p.idx ? `#${p.idx}` : '')).join('、') || '无'}`);
+  if (info.slides.length) {
+    lines.push('', '原有页面（可用 from=页码 复用该页的版面并替换文字；set 的键是形状 id）：');
+    for (const s of info.slides.slice(0, maxSlides)) {
+      lines.push(`  第 ${s.no} 页（版式 ${s.layout ?? '-'}${s.pics ? `，图片 ${s.pics}` : ''}${s.charts ? `，图表 ${s.charts}` : ''}${s.tables ? `，表格 ${s.tables}` : ''}）：${s.title || '(无标题)'}`);
+      for (const sh of s.shapes.slice(0, 12)) lines.push(`     - 形状 id=${sh.id}${sh.ph ? ` [${sh.ph}]` : ''}：${sh.text.replace(/\n/g, ' / ').slice(0, 120)}`);
+      if (s.notes) lines.push(`     备注：${s.notes.replace(/\n/g, ' ').slice(0, 160)}`);
+    }
+  }
+  const t = lines.join('\n');
+  return t.length > maxChars ? t.slice(0, maxChars) + '\n…' : t;
+}
+
+// ---------- 文字生成 ----------
+function normItems(list) {
+  if (list == null) return [];
+  const arr = Array.isArray(list) ? list : String(list).split(/\r?\n/);
+  const out = [];
+  for (const it of arr) {
+    if (it == null) continue;
+    if (typeof it === 'object') { const t = String(it.text ?? '').trim(); if (t) out.push({ text: t, level: Math.max(0, Math.min(4, +it.level || 0)) }); continue; }
+    const s = String(it);
+    if (!s.trim()) continue;
+    const lead = (/^(\s*)/.exec(s)[1] || '').replace(/\t/g, '  ').length;
+    out.push({ text: s.trim().replace(/^[-•*·]\s+/, ''), level: Math.min(4, Math.floor(lead / 2)) });
+  }
+  return out;
+}
+const runXml = (text, rPr) => `<a:r>${rPr || '<a:rPr lang="zh-CN" altLang="en-US" dirty="0"/>'}<a:t>${esc(text)}</a:t></a:r>`;
+function parasXml(items, { pPr = '', rPr = '', endRPr = '' } = {}) {
+  if (!items.length) return `<a:p>${endRPr || '<a:endParaRPr lang="zh-CN" altLang="en-US" dirty="0"/>'}</a:p>`;
+  return items.map((it) => {
+    let pp = pPr;
+    if (it.level) pp = pp ? (/\blvl="/.test(pp) ? pp.replace(/\blvl="\d+"/, `lvl="${it.level}"`) : pp.replace(/^<a:pPr\b/, `<a:pPr lvl="${it.level}"`)) : `<a:pPr lvl="${it.level}"/>`;
+    else if (pp) pp = pp.replace(/\s?\blvl="\d+"/, '');
+    return `<a:p>${pp}${runXml(it.text, rPr)}</a:p>`;
+  }).join('');
+}
+
+/** 替换一个形状的文字：保留 bodyPr / lstStyle、第一段的段落格式与第一个文字段的字符格式。 */
+function setShapeText(spXml, items) {
+  const body = /<p:txBody>([\s\S]*?)<\/p:txBody>/.exec(spXml);
+  if (!body) return spXml;
+  const inner = body[1];
+  const bodyPr = (/<a:bodyPr\b[^>]*\/>|<a:bodyPr\b[^>]*>[\s\S]*?<\/a:bodyPr>/.exec(inner) || ['<a:bodyPr/>'])[0];
+  const lst = (/<a:lstStyle\/>|<a:lstStyle>[\s\S]*?<\/a:lstStyle>/.exec(inner) || ['<a:lstStyle/>'])[0];
+  const firstP = (/<a:p>[\s\S]*?<\/a:p>|<a:p\b[^>]*>[\s\S]*?<\/a:p>/.exec(inner) || [''])[0];
+  const pPr = (/<a:pPr\b[^>]*\/>|<a:pPr\b[^>]*>[\s\S]*?<\/a:pPr>/.exec(firstP) || [''])[0];
+  const rPr = (/<a:r>\s*(<a:rPr\b[^>]*\/>|<a:rPr\b[^>]*>[\s\S]*?<\/a:rPr>)/.exec(firstP) || [])[1] || (/<a:endParaRPr\b([^>]*?)(\/>|>[\s\S]*?<\/a:endParaRPr>)/.exec(firstP) || [''])[0].replace(/^<a:endParaRPr/, '<a:rPr').replace(/<\/a:endParaRPr>$/, '</a:rPr>') || '';
+  const newBody = `<p:txBody>${bodyPr}${lst}${parasXml(items, { pPr, rPr })}</p:txBody>`;
+  return spXml.slice(0, body.index) + newBody + spXml.slice(body.index + body[0].length);
+}
+
+function placeholderSp(id, ph, items, { autofit = false } = {}) {
+  const nm = isTitlePh(ph) ? `标题 ${id}` : ph.type === 'subTitle' ? `副标题 ${id}` : `内容占位符 ${id}`;
+  const bodyPr = autofit ? '<a:bodyPr><a:normAutofit/></a:bodyPr>' : '<a:bodyPr/>';
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(nm)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph.tag}</p:nvPr></p:nvSpPr><p:spPr/><p:txBody>${bodyPr}<a:lstStyle/>${parasXml(items)}</p:txBody></p:sp>`;
+}
+
+function tableFrame(id, table, box) {
+  const header = (table.header || []).map((x) => String(x ?? ''));
+  const rows = (table.rows || []).map((r) => (Array.isArray(r) ? r : [r]).map((x) => String(x ?? '')));
+  const cols = Math.max(1, header.length, ...rows.map((r) => r.length));
+  const all = header.length ? [header, ...rows] : rows;
+  const nRows = Math.max(1, all.length);
+  const colW = Math.floor(box.cx / cols);
+  const rowH = Math.min(Math.floor(box.cy / nRows), 600000);
+  const sz = nRows > 10 || cols > 5 ? 1000 : 1200;
+  const cell = (t, head) => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" altLang="en-US" sz="${sz}"${head ? ' b="1"' : ''} dirty="0"/><a:t>${esc(t)}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>`;
+  const grid = Array.from({ length: cols }, () => `<a:gridCol w="${colW}"/>`).join('');
+  const trs = all.map((r, i) => `<a:tr h="${rowH}">${Array.from({ length: cols }, (_, k) => cell(r[k] ?? '', i === 0 && header.length)).join('')}</a:tr>`).join('');
+  return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="表格 ${id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${box.x}" y="${box.y}"/><a:ext cx="${colW * cols}" cy="${rowH * nRows}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="${header.length ? 1 : 0}" bandRow="1"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr><a:tblGrid>${grid}</a:tblGrid>${trs}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
+}
+
+const SLIDE_OPEN = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">`;
+const TREE_OPEN = '<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
+const TREE_CLOSE = '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>';
+
+async function masterBox(pkg, layout, type) {
+  // 占位符位置：版式中的 → 母版中同类型的 → 页面边距
+  const own = layout.placeholders.find((p) => p.type === type && p.xfrm);
+  if (own) return own.xfrm;
+  try {
+    const mx = await pkg.text(layout.master);
+    for (const sp of mx.match(SP_RE) || []) { const ph = phOf(sp); if (ph && (ph.type === type || (type === 'obj' && ph.type === 'body'))) { const x = xfrmOf(sp); if (x) return x; } }
+  } catch (_noMaster) { /* 用默认边距 */ }
+  const { cx, cy } = pkg.size;
+  return { x: Math.round(cx * 0.06), y: Math.round(cy * 0.2), cx: Math.round(cx * 0.88), cy: Math.round(cy * 0.7) };
+}
+
+/** 用版式生成一页：标题 / 副标题 / 要点 / 第二栏 / 表格。返回 { xml, warn[] } */
+async function slideFromLayout(pkg, layout, s) {
+  const warn = [];
+  let id = 2;
+  const parts = [];
+  const phs = layout.placeholders;
+  const title = phs.find(isTitlePh);
+  const sub = phs.find((p) => p.type === 'subTitle');
+  const bodies = phs.filter(isBodyPh);
+  const items1 = normItems(s.bullets), items2 = normItems(s.bullets2);
+  if (title) parts.push(placeholderSp(id++, title, normItems(s.title ? [String(s.title)] : [])));
+  else if (s.title) warn.push(`版式“${layout.name}”没有标题占位符，标题未放入`);
+  let bodyIdx = 0;
+  const subText = s.subtitle ? [String(s.subtitle)] : [];
+  if (sub) parts.push(placeholderSp(id++, sub, normItems(subText)));
+  else if (subText.length) {
+    if (bodies.length && !items1.length && !s.table) { parts.push(placeholderSp(id++, bodies[bodyIdx++], normItems(subText))); }
+    else items1.unshift({ text: subText[0], level: 0 });
+  }
+  if (s.table && (s.table.rows || s.table.header)) {
+    const target = bodies[bodyIdx];
+    const box = target && target.xfrm ? target.xfrm : await masterBox(pkg, layout, target ? target.type : 'body');
+    if (items1.length && target) {
+      // 要点放在表格上方的一小段：用占位符放要点，表格放在占位符下半部分
+      const top = { ...box, cy: Math.round(box.cy * 0.3) };
+      parts.push(placeholderSp(id++, target, items1, { autofit: true }).replace('<p:spPr/>', `<p:spPr><a:xfrm><a:off x="${top.x}" y="${top.y}"/><a:ext cx="${top.cx}" cy="${top.cy}"/></a:xfrm></p:spPr>`));
+      parts.push(tableFrame(id++, s.table, { x: box.x, y: box.y + top.cy, cx: box.cx, cy: box.cy - top.cy }));
+    } else parts.push(tableFrame(id++, s.table, box));
+    bodyIdx++;
+  } else if (items1.length) {
+    if (bodies[bodyIdx]) parts.push(placeholderSp(id++, bodies[bodyIdx++], items1, { autofit: true }));
+    else warn.push(`版式“${layout.name}”没有内容占位符，要点未放入`);
+  }
+  if (items2.length) {
+    if (bodies[bodyIdx]) parts.push(placeholderSp(id++, bodies[bodyIdx++], items2, { autofit: true }));
+    else if (bodies.length && bodyIdx > 0) warn.push(`版式“${layout.name}”只有 ${bodies.length} 个内容占位符，第二栏未放入`);
+  }
+  return { xml: SLIDE_OPEN + TREE_OPEN + parts.join('') + TREE_CLOSE, warn };
+}
+
+/** 复用模板中的一页：替换标题 / 副标题 / 要点（按占位符）、set（按形状 id）、replace（按文字）。 */
+function slideFromCopy(xml, s) {
+  const warn = [];
+  const used = new Set();
+  const setBy = (pred, items, label) => {
+    let done = false;
+    xml = xml.replace(SP_RE, (sp) => {
+      if (done) return sp;
+      const info = shapeInfo(sp);
+      if (used.has(info.id) || !pred(info) || !info.hasText) return sp;
+      done = true; used.add(info.id);
+      return setShapeText(sp, items);
+    });
+    if (!done && items.length) warn.push(`第 ${s.from} 页没有${label}，未替换`);
+  };
+  if (s.set && typeof s.set === 'object') {
+    for (const [sid, val] of Object.entries(s.set)) {
+      let hit = false;
+      xml = xml.replace(SP_RE, (sp) => { const info = shapeInfo(sp); if (info.id !== String(sid)) return sp; hit = true; used.add(info.id); return setShapeText(sp, normItems(Array.isArray(val) ? val : [String(val ?? '')])); });
+      if (!hit) warn.push(`第 ${s.from} 页没有 id=${sid} 的形状`);
+    }
+  }
+  if (s.title != null) setBy((i) => i.ph === 'title' || i.ph === 'ctrTitle', normItems([String(s.title)]), '标题占位符');
+  if (s.subtitle != null) setBy((i) => i.ph === 'subTitle', normItems([String(s.subtitle)]), '副标题占位符');
+  if (s.bullets != null) setBy((i) => i.ph === 'body' || i.ph === 'obj', normItems(s.bullets), '内容占位符');
+  if (s.bullets2 != null) setBy((i) => i.ph === 'body' || i.ph === 'obj', normItems(s.bullets2), '第二个内容占位符');
+  for (const r of Array.isArray(s.replace) ? s.replace : []) {
+    if (!r || !r.find) continue;
+    const f = esc(r.find), w = esc(r.with ?? '');
+    let n = 0;
+    xml = xml.replace(/(<a:t(?:\s[^>]*)?>)([\s\S]*?)(<\/a:t>)/g, (all, a, t, b) => { if (!t.includes(f)) return all; n++; return a + t.split(f).join(w) + b; });
+    if (!n) warn.push(`第 ${s.from} 页没有找到文字“${r.find}”`);
+  }
+  return { xml, warn };
+}
+
+function notesXml(id, text) {
+  const items = normItems(String(text || '').split(/\r?\n/).map((x) => x.trim()));
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<p:notes xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="幻灯片图像占位符 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="备注占位符 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>${parasXml(items)}</p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
+}
+
+/** 不覆盖已有文件：同名时加序号。 */
+function uniquePath(p) {
+  if (!fs.existsSync(p)) return p;
+  const ext = path.extname(p), stem = p.slice(0, -ext.length);
+  for (let i = 2; ; i++) { const q = `${stem}(${i})${ext}`; if (!fs.existsSync(q)) return q; }
+}
+
+/**
+ * 生成新 PPT。spec = { title, slides[], sections? }；返回 { path, slides, warnings[], layoutsUsed }
+ */
+async function buildDeck(templatePath, spec, outPath, opts = {}) {
+  const log = opts.log || { info() {}, warn() {} };
+  const list = Array.isArray(spec && spec.slides) ? spec.slides.filter(Boolean) : [];
+  if (!list.length) throw new Error('没有要生成的页面（slides 为空）');
+  if (list.length > 200) throw new Error('页面太多（最多 200 页）');
+  if (path.resolve(outPath) === path.resolve(templatePath)) throw new Error('输出文件不能与模板相同');
+  const zip = await openZip(templatePath);
+  try {
+    const pkg = await new Pkg(zip).init();
+    const layouts = await readLayouts(pkg);
+    if (!layouts.length) throw new Error('模板中没有可用的版式');
+    const parts = new Map(); // name -> { data } | { src part }
+    const used = new Set(['[content_types].xml', '_rels/.rels', 'ppt/presentation.xml', 'ppt/_rels/presentation.xml.rels']);
+    const memo = new Map();
+    const counters = new Map();
+    const alloc = (part) => {
+      const dir = posix.dirname(part), ext = posix.extname(part), stem = posix.basename(part, ext).replace(/\d+$/, '') || 'part';
+      const key = `${dir}/${stem}${ext}`;
+      let n = counters.get(key) || 0, name;
+      do { n++; name = `${dir}/${stem}${n}${ext}`; } while (used.has(name.toLowerCase()));
+      counters.set(key, n); used.add(name.toLowerCase());
+      return name;
+    };
+    // 共享部件（母版 / 版式 / 主题 / 媒体）保留原名；页内部件（图表、嵌入对象等）每页复制一份
+    async function importPart(part, occ) {
+      const shared = SHAREABLE.test(part) || occ == null;
+      const key = shared ? part : `${part}|${occ}`;
+      if (memo.has(key)) return memo.get(key);
+      if (!pkg.has(part)) return null;
+      let name = part;
+      if (!shared || used.has(part.toLowerCase())) name = alloc(part); else used.add(part.toLowerCase());
+      memo.set(key, name);
+      const entry = { src: part, ct: pkg.contentType(part) };
+      parts.set(name, entry);
+      const rels = await pkg.rels(part);
+      if (rels.length) {
+        const out = [];
+        for (const r of rels) {
+          if (r.external) { out.push(r); continue; }
+          if (DROP_REL.test(r.type)) continue;
+          const t = await importPart(r.abs, SHAREABLE.test(r.abs) ? null : occ);
+          if (t) out.push({ ...r, target: relTarget(name, t) });
+        }
+        entry.rels = out;
+      }
+      return name;
+    }
+    // 演示文稿级部件（除原有页面）
+    const presRels = [];
+    let notesMaster = null;
+    for (const r of pkg.presRels) {
+      if (r.external) { presRels.push(r); continue; }
+      if (DROP_REL.test(r.type)) continue;
+      const t = await importPart(r.abs, null);
+      if (!t) continue;
+      presRels.push({ ...r, target: relTarget('ppt/presentation.xml', t) });
+      if (r.type === RT.notesMaster) notesMaster = t;
+    }
+    const rootRels = [];
+    for (const r of pkg.rootRels) {
+      if (r.external || /\/officeDocument$/.test(r.type)) { if (!r.external) rootRels.push({ ...r, target: 'ppt/presentation.xml' }); else rootRels.push(r); continue; }
+      if (/thumbnail$/.test(r.type)) continue;
+      const t = await importPart(r.abs, null);
+      if (t) rootRels.push({ ...r, target: t });
+    }
+    // 新页面
+    const warnings = [];
+    const slideNames = [];
+    const layoutsUsed = new Map();
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      const name = `ppt/slides/slide${i + 1}.xml`;
+      used.add(name.toLowerCase());
+      slideNames.push(name);
+      let xml, rels;
+      if (s.from != null && s.from !== '') {
+        const src = pkg.slides[+s.from - 1];
+        if (!src || !pkg.has(src)) throw new Error(`第 ${i + 1} 页：模板没有第 ${s.from} 页`);
+        const r0 = slideFromCopy(await pkg.text(src), s);
+        xml = r0.xml;
+        r0.warn.forEach((w) => warnings.push(`第 ${i + 1} 页：${w}`));
+        rels = [];
+        for (const r of await pkg.rels(src)) {
+          if (r.external) { rels.push(r); continue; }
+          if (DROP_REL.test(r.type)) continue;
+          const t = await importPart(r.abs, SHAREABLE.test(r.abs) ? null : i);
+          if (t) rels.push({ ...r, target: relTarget(name, t) });
+        }
+        layoutsUsed.set(`复用第 ${s.from} 页`, (layoutsUsed.get(`复用第 ${s.from} 页`) || 0) + 1);
+      } else {
+        const layout = chooseLayout(layouts, s.layout);
+        const r0 = await slideFromLayout(pkg, layout, s);
+        xml = r0.xml;
+        r0.warn.forEach((w) => warnings.push(`第 ${i + 1} 页：${w}`));
+        const lt = await importPart(layout.part, null);
+        rels = [{ id: 'rId1', type: RT.slideLayout, target: relTarget(name, lt) }];
+        const ln = layout.name || layout.type;
+        layoutsUsed.set(ln, (layoutsUsed.get(ln) || 0) + 1);
+      }
+      if (s.notes && String(s.notes).trim()) {
+        if (notesMaster) {
+          const nn = alloc('ppt/notesSlides/notesSlide.xml');
+          parts.set(nn, { data: notesXml(i, s.notes), ct: CT_NOTES, rels: [{ id: 'rId1', type: RT.notesMaster, target: relTarget(nn, notesMaster) }, { id: 'rId2', type: RT.slide, target: relTarget(nn, name) }] });
+          let k = rels.length + 1; while (rels.some((r) => r.id === `rId${k}`)) k++;
+          rels.push({ id: `rId${k}`, type: RT.notesSlide, target: relTarget(name, nn) });
+        } else if (i === 0) warnings.push('模板没有备注母版，讲解词写在生成说明中');
+      }
+      parts.set(name, { data: xml, ct: CT_SLIDE, rels });
+    }
+    // presentation.xml
+    let rid = 1;
+    const takenIds = new Set(presRels.map((r) => r.id));
+    const newRid = () => { while (takenIds.has(`rId${rid}`)) rid++; takenIds.add(`rId${rid}`); return `rId${rid}`; };
+    const slideEntries = slideNames.map((n, i) => { const id = newRid(); presRels.push({ id, type: RT.slide, target: relTarget('ppt/presentation.xml', n) }); return `<p:sldId id="${256 + i}" r:id="${id}"/>`; });
+    let pres = pkg.presXml;
+    pres = pres.replace(/<p:custShowLst>[\s\S]*?<\/p:custShowLst>|<p:custShowLst\/>/, '');
+    pres = pres.replace(/<p:ext\b[^>]*uri="\{521415D9-36F7-43E2-AB2F-B90AF26B5E84\}"[^>]*>[\s\S]*?<\/p:ext>/, '');
+    pres = pres.replace(/<p:extLst>\s*<\/p:extLst>/, '');
+    // 宏工程等已丢弃的关系在 presentation.xml 中不再引用
+    const keep = new Set(presRels.map((r) => r.id));
+    pres = pres.replace(/<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>|<p:sldIdLst\/>/, '');
+    const anchor = /<\/p:handoutMasterIdLst>|<\/p:notesMasterIdLst>|<\/p:sldMasterIdLst>/g;
+    let last = null; for (const m of pres.matchAll(anchor)) last = m;
+    if (!last) throw new Error('模板的 presentation.xml 缺少母版列表');
+    pres = pres.slice(0, last.index + last[0].length) + `<p:sldIdLst>${slideEntries.join('')}</p:sldIdLst>` + pres.slice(last.index + last[0].length);
+    for (const m of pres.matchAll(/\br:id="([^"]+)"/g)) if (!keep.has(m[1])) log.warn(`[工作] presentation.xml 引用了已移除的关系 ${m[1]}`);
+    if (list.some((s) => s.section)) {
+      const guid = (k) => { const h = crypto.createHash('md5').update(`${outPath}|${k}`).digest('hex').toUpperCase(); return `{${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}}`; };
+      const secs = [];
+      list.forEach((s, i) => { const nm = String(s.section || '').trim() || (secs.length ? secs[secs.length - 1].name : '默认节'); const lastSec = secs[secs.length - 1]; if (lastSec && lastSec.name === nm) lastSec.ids.push(256 + i); else secs.push({ name: nm, ids: [256 + i] }); });
+      const ext = `<p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">${secs.map((x, k) => `<p14:section name="${esc(x.name)}" id="${guid(k)}"><p14:sldIdLst>${x.ids.map((id) => `<p14:sldId id="${id}"/>`).join('')}</p14:sldIdLst></p14:section>`).join('')}</p14:sectionLst></p:ext>`;
+      if (/<p:extLst>/.test(pres)) pres = pres.replace(/<p:extLst>/, `<p:extLst>${ext}`);
+      else pres = pres.replace(/<\/p:presentation>\s*$/, `<p:extLst>${ext}</p:extLst></p:presentation>`);
+    }
+    // [Content_Types].xml
+    const ctDefaults = new Map([['rels', 'application/vnd.openxmlformats-package.relationships+xml'], ['xml', 'application/xml']]);
+    for (const [ext, c] of pkg.defaults) if (!ctDefaults.has(ext)) ctDefaults.set(ext, c);
+    const ctOverrides = new Map([['/ppt/presentation.xml', CT_PRES]]);
+    for (const [name, e] of parts) {
+      const ext = posix.extname(name).slice(1).toLowerCase();
+      if (/xml$/.test(e.ct) && e.ct !== 'application/xml') ctOverrides.set('/' + name, e.ct);
+      else if (!ctDefaults.has(ext)) ctDefaults.set(ext, e.ct);
+      else if (ctDefaults.get(ext) !== e.ct) ctOverrides.set('/' + name, e.ct);
+    }
+    const relsXml = (rs) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rs.map((r) => `<Relationship Id="${esc(r.id)}" Type="${esc(r.type)}" Target="${esc(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`;
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    const tmp = outPath + '.part';
+    const zw = new ZipWriter(tmp);
+    try {
+      zw.addBuffer('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${[...ctDefaults].map(([e, c]) => `<Default Extension="${esc(e)}" ContentType="${esc(c)}"/>`).join('')}${[...ctOverrides].map(([p, c]) => `<Override PartName="${esc(p)}" ContentType="${esc(c)}"/>`).join('')}</Types>`);
+      zw.addBuffer('_rels/.rels', relsXml(rootRels));
+      zw.addBuffer('ppt/presentation.xml', pres);
+      zw.addBuffer('ppt/_rels/presentation.xml.rels', relsXml(presRels));
+      for (const [name, e] of parts) {
+        if (e.data != null) zw.addBuffer(name, e.data);
+        else if (/^docProps\/app\.xml$/i.test(name)) zw.addBuffer(name, (await pkg.text(e.src)).replace(/<Slides>\d+<\/Slides>/, `<Slides>${list.length}</Slides>`).replace(/<Notes>\d+<\/Notes>/, '<Notes>0</Notes>').replace(/<HeadingPairs>[\s\S]*?<\/HeadingPairs>|<TitlesOfParts>[\s\S]*?<\/TitlesOfParts>/g, ''));
+        else if (/^docProps\/core\.xml$/i.test(name) && spec.title) zw.addBuffer(name, (await pkg.text(e.src)).replace(/<dc:title>[\s\S]*?<\/dc:title>|<dc:title\/>/, `<dc:title>${esc(spec.title)}</dc:title>`));
+        else zw.addBuffer(name, await zip.buffer(e.src), { store: BINARY_STORE.test(name) });
+        if (e.rels && e.rels.length) zw.addBuffer(relsPathOf(name), relsXml(e.rels));
+      }
+      zw.finish();
+    } catch (err) { zw.abort(); fs.rmSync(tmp, { force: true }); throw err; }
+    fs.renameSync(tmp, outPath);
+    const size = fs.statSync(outPath).size;
+    log.info(`[工作] 生成 PPT：${outPath}（${list.length} 页，${(size / 1024 / 1024).toFixed(2)} MB，模板 ${path.basename(templatePath)}${warnings.length ? `，提示 ${warnings.length} 条` : ''}）`);
+    return { path: outPath, slides: list.length, size, warnings, layoutsUsed: [...layoutsUsed].map(([name, n]) => ({ name, n })) };
+  } finally { zip.close(); }
+}
+
+/** 读取生成结果（或任意 pptx）的每页文字，供界面预览与 Agent 自检。 */
+async function outline(file) {
+  const info = await analyzeTemplate(file, { maxSlides: 400 });
+  return info.slides.map((s) => ({ no: s.no, title: s.title, text: s.shapes.filter((x) => !(x.ph === 'title' || x.ph === 'ctrTitle')).map((x) => x.text).filter(Boolean).join('\n'), notes: s.notes }));
+}
+
+module.exports = { analyzeTemplate, describeTemplate, buildDeck, outline, uniquePath, chooseLayout, normItems, LAYOUT_KINDS, KIND_LABEL };

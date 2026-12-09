@@ -1630,3 +1630,189 @@ test('启动不自动处理 + 词条设置（v3.21）：错过的定时扫描 / 
     assert.ok(r2.started && !svc.glossaryList().dirty);
   } finally { svc.close && svc.close(); glossary.configure(null); }
 });
+
+test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两种协议）、Harness Agent 循环、按模板生成 PPT、项目归类、联网工具的 URL 策略', async () => {
+  const http = require('http');
+  const crypto = require('crypto');
+  const transport = require('../electron/core/agent-model/transport.cjs');
+  const agentLoop = require('../electron/core/agent-model/agent-loop.cjs');
+  const pb = require('../electron/core/pptbuild');
+  const { AgentService } = require('../electron/core/service');
+  delete process.env.PPTA_FAKE_LLM;
+  // 1) Messages 协议：tools / tool_use / tool_result
+  const bodies = [];
+  const ev = (type, o) => `event: ${type}\ndata: ${JSON.stringify({ type, ...o })}\n\n`;
+  const srvM = http.createServer((req, res) => {
+    let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+      const body = JSON.parse(b); bodies.push(body);
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const start = ev('message_start', { message: { id: 'm1', type: 'message', role: 'assistant', model: 'mm', content: [], stop_reason: null, usage: { input_tokens: 5, output_tokens: 0 } } });
+      if (bodies.length === 1) res.end(start + ev('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'tu_1', name: 'add', input: {} } }) + ev('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: '{"a":2,' } }) + ev('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: '"b":3}' } }) + ev('content_block_stop', { index: 0 }) + ev('message_delta', { delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 7 } }) + ev('message_stop', {}));
+      else res.end(start + ev('content_block_start', { index: 0, content_block: { type: 'text', text: '' } }) + ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: '结果是 5' } }) + ev('content_block_stop', { index: 0 }) + ev('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 3 } }) + ev('message_stop', {}));
+    });
+  });
+  await new Promise((r) => srvM.listen(0, '127.0.0.1', r));
+  try {
+    const opts = { baseURL: `http://127.0.0.1:${srvM.address().port}`, protocol: 'messages', apiKey: 'k', model: 'mm', maxTokens: 512 };
+    const add = agentLoop.defineTool({ name: 'add', description: 'add', inputSchema: { type: 'object', required: ['a', 'b'], properties: { a: { type: 'number' }, b: { type: 'number' } } }, execute: (x) => String(x.a + x.b) });
+    const evs = [];
+    const r = await agentLoop.runAgent({ system: 's', messages: [{ role: 'user', text: '2+3' }], tools: [add], onEvent: (e) => evs.push(e.type),
+      step: async (i) => { const o = await transport.complete(opts, { system: i.system, messages: i.messages, tools: i.tools, signal: i.signal }); return { text: o.text, toolCalls: o.toolCalls }; } });
+    assert.strictEqual(r.reason, 'completed');
+    assert.strictEqual(r.text, '结果是 5');
+    assert.deepStrictEqual(bodies[0].tools[0], { name: 'add', description: 'add', input_schema: add.inputSchema });
+    const m = bodies[1].messages;
+    assert.deepStrictEqual(m[1].content.find((c) => c.type === 'tool_use'), { type: 'tool_use', id: 'tu_1', name: 'add', input: { a: 2, b: 3 } }, '回传 assistant 的 tool_use');
+    assert.deepStrictEqual(m[2].content[0], { type: 'tool_result', tool_use_id: 'tu_1', content: [{ type: 'text', text: '5' }] }, '工具结果作为 tool_result');
+    assert.ok(evs.includes('tool-start') && evs.includes('tool-end') && evs[evs.length - 1] === 'finish');
+  } finally { srvM.close(); }
+
+  // 2) 循环：参数校验 / 未知工具 / 工具出错都回给模型；中止；最多步数
+  const calls = [];
+  const loopR = await agentLoop.runAgent({ system: '', messages: [{ role: 'user', text: 'x' }], maxSteps: 2,
+    tools: [agentLoop.defineTool({ name: 't', description: '', inputSchema: { type: 'object', additionalProperties: false, required: ['n'], properties: { n: { type: 'integer' } } }, execute: (a) => { if (a.n === 0) throw new Error('boom'); return 'ok'; } })],
+    step: async (i) => { calls.push(i.messages); return { text: '', toolCalls: [{ id: '1', name: 't', arguments: '{"n":"x"}' }, { id: '2', name: 'nope', arguments: '{}' }, { id: '3', name: 't', arguments: '{"n":0}' }, { id: '4', name: 't', arguments: '{bad' }] }; } });
+  assert.strictEqual(loopR.reason, 'max-steps');
+  const tr = calls[1][calls[1].length - 1].toolResults;
+  assert.ok(tr.every((x) => x.isError) && /must be integer/.test(tr[0].content) && /unknown tool/.test(tr[1].content) && tr[2].content === 'boom' && /invalid JSON/.test(tr[3].content));
+  const ac = new AbortController(); ac.abort();
+  assert.strictEqual((await agentLoop.runAgent({ system: '', messages: [], tools: [], signal: ac.signal, step: async () => ({ text: '', toolCalls: [] }) })).reason, 'cancelled');
+  assert.throws(() => agentLoop.toTodoList([{ content: 'a', status: 'in_progress' }, { content: 'b', status: 'in_progress' }], false), /at most one/);
+  // 联网工具：URL 策略与 HTML 转 Markdown（隐藏内容去掉）
+  assert.throws(() => agentLoop.validateFetchUrl('file:///etc/passwd'), /only http and https/);
+  assert.throws(() => agentLoop.validateFetchUrl('http://u:p@example.com/'), /credentials/);
+  const md = agentLoop.htmlToMarkdown('<h2>标题</h2><p>正文</p><div style="display:none">隐藏</div><script>x()</script><table><tr><th>a</th></tr><tr><td>1</td></tr></table>');
+  assert.ok(md.includes('## 标题') && md.includes('| a') && !md.includes('隐藏') && !md.includes('x()'));
+  assert.ok(agentLoop.htmlToMarkdown('<div>'.repeat(600)).includes('unable to convert safely'));
+  const web = http.createServer((req, res) => {
+    if (req.url === '/r') { res.writeHead(302, { location: '/page' }); res.end(); return; }
+    if (req.url === '/x') { res.writeHead(302, { location: 'http://example.com/' }); res.end(); return; }
+    if (req.url.startsWith('/search')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ results: [{ title: '结果', url: 'http://a.test/1', content: '摘要' }] })); return; }
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<h1>页面</h1><p>内容</p>');
+  });
+  await new Promise((r) => web.listen(0, '127.0.0.1', r));
+  try {
+    const base = `http://127.0.0.1:${web.address().port}`;
+    const wopts = { fetchImpl: (u, i) => fetch(u, i), searchUrl: `${base}/search?q={q}` };
+    const sig = new AbortController().signal;
+    const f = await agentLoop.webFetchTool(wopts).execute({ url: `${base}/r` }, { signal: sig });
+    assert.ok(f.content.startsWith(agentLoop.EXTERNAL_WEB_CONTENT_NOTICE) && f.content.includes('# 页面') && f.meta.url.endsWith('/page'), '同源重定向');
+    await assert.rejects(agentLoop.webFetchTool(wopts).execute({ url: `${base}/x` }, { signal: sig }), /another origin/);
+    const s = await agentLoop.webSearchTool(wopts).execute({ query: '机场' }, { signal: sig });
+    assert.ok(s.content.includes('http://a.test/1') && s.meta.results.length === 1);
+  } finally { web.close(); }
+
+  // 3) 按模板生成 PPT（版式 / 复用原页 / 表格 / 备注 / 分节），原文件不变
+  const tpl = path.join(tmp, 'tpl-v322.pptx');
+  fs.copyFileSync(P('机场运营', '航班过站保障Turnaround_白底.pptx'), tpl);
+  const hash = (p) => crypto.createHash('md5').update(fs.readFileSync(p)).digest('hex');
+  const h0 = hash(tpl);
+  const info = await pb.analyzeTemplate(tpl);
+  assert.ok(info.layouts.length >= 5 && info.slides.length === 7 && info.slides[0].shapes.length);
+  assert.match(pb.describeTemplate(info), /版式/);
+  const out = path.join(tmp, 'v322-out.pptx');
+  const built = await pb.buildDeck(tpl, { title: 'T', slides: [
+    { layout: 'title', title: '封面 & <测试>', subtitle: '副标题', notes: '讲解\n第二行', section: 'A' },
+    { layout: 'content', title: '要点', bullets: ['一', '  一点一', { text: '二', level: 0 }], section: 'B' },
+    { layout: 'twoContent', title: '对比', bullets: ['左'], bullets2: ['右'] },
+    { layout: 'content', title: '表格', table: { header: ['项', '值'], rows: [['a', '1']] } },
+    { from: 2, title: '复用第二页' },
+    { layout: 99, title: '不存在的序号用默认版式' },
+  ] }, out);
+  assert.strictEqual(built.slides, 6);
+  assert.strictEqual(hash(tpl), h0, '模板不变');
+  const ol = await pb.outline(out);
+  assert.deepStrictEqual(ol.map((s) => s.title), ['封面 & <测试>', '要点', '对比', '表格', '复用第二页', '不存在的序号用默认版式']);
+  assert.ok(ol[0].notes.includes('讲解') && ol[1].text.includes('一点一') && ol[2].text.includes('右'));
+  const z = await require('../electron/core/zip').openZip(out);
+  try {
+    const names = z.names();
+    assert.ok(!names.some((n) => /slides\/slide7\.xml/.test(n)), '原有页面不带入');
+    const pres = await z.text('ppt/presentation.xml');
+    assert.ok((pres.match(/<p:sldId /g) || []).length === 6 && /p14:section name="A"/.test(pres));
+    assert.ok((await z.text('ppt/slides/slide4.xml')).includes('<a:tbl>'));
+    assert.ok((await z.text('[Content_Types].xml')).includes('/ppt/slides/slide6.xml'));
+  } finally { z.close(); }
+  await assert.rejects(pb.buildDeck(tpl, { slides: [{ from: 50 }] }, path.join(tmp, 'bad.pptx')), /没有第 50 页/);
+  await assert.rejects(pb.buildDeck(tpl, { slides: [{}] }, tpl), /不能与模板相同/);
+
+  // 4) 服务：项目 + 工作模式（OpenAI 兼容协议的工具调用，脚本化的模拟大模型）
+  const reqs = [];
+  const srvO = http.createServer((req, res) => {
+    let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+      const body = JSON.parse(b); reqs.push(body);
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const d = (o) => `data: ${JSON.stringify(o)}\n\n`;
+      const tc = (id, name, args) => d({ choices: [{ delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: '' } }] } }] }) + d({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: JSON.stringify(args) } }] }, finish_reason: 'tool_calls' }] });
+      const n = reqs.length;
+      if (n === 1) res.end(tc('c1', 'template_info', {}) + 'data: [DONE]\n\n');
+      else if (n === 2) res.end(tc('c2', 'create_deck', { title: '机场方案', slides: [{ layout: 'title', title: '机场方案' }, { layout: 'content', title: '要点', bullets: ['a', 'b'], notes: '来源：测试' }] }) + 'data: [DONE]\n\n');
+      else res.end(d({ choices: [{ delta: { content: '已生成 2 页。' }, finish_reason: 'stop' }] }) + 'data: [DONE]\n\n');
+    });
+  });
+  await new Promise((r) => srvO.listen(0, '127.0.0.1', r));
+  const svc = new AgentService(path.join(tmp, 'data-v322'));
+  svc.setConfig({ thumbnails: 'off' });
+  try {
+    // 项目
+    assert.deepStrictEqual(svc.wikiProjects().map((p) => p.name), ['default']);
+    const { id: pid } = svc.wikiProjectSave({ name: '机场项目' });
+    assert.throws(() => svc.wikiProjectSave({ name: '机场项目' }), /同名/);
+    assert.throws(() => svc.wikiProjectDelete(1), /不能删除/);
+    const q1 = await svc.wikiQuery('过站保障', {});
+    const q2 = await svc.wikiQuery('行李', { projectId: pid });
+    assert.strictEqual(q1.project_id, 1);
+    assert.strictEqual(q2.project_id, pid);
+    const q3 = await svc.wikiQuery('追问一下', { threadId: q2.thread_id });
+    assert.strictEqual(q3.project_id, pid, '追问留在原项目');
+    assert.deepStrictEqual(svc.wikiThreads({ projectId: pid }).map((t) => t.id), [q2.thread_id]);
+    svc.wikiMoveToProject({ threads: [q1.thread_id], projectId: pid });
+    assert.strictEqual(svc.wikiThreads({ projectId: pid }).length, 2);
+    // 没有大模型时工作模式给出原因
+    await assert.rejects(svc.workStart({ prompt: 'x', template: tpl }), /需要大模型/);
+    svc.pptAgentSetConfig({ llm: { provider: 'custom', protocol: 'openai', baseURL: `http://127.0.0.1:${srvO.address().port}/v1`, model: 'm', apiKey: 'k' }, allowNetwork: true });
+    await assert.rejects(svc.workStart({ prompt: 'x' }), /上传/);
+    const finished = new Promise((res) => svc.on('work', (e) => { if (e.ev.type === 'finish') res(e); }));
+    const { runId } = await svc.workStart({ prompt: '做一份机场方案', template: tpl, projectId: pid });
+    await assert.rejects(svc.workStart({ prompt: 'y', template: tpl }), /进行中/);
+    const fin = await finished;
+    assert.strictEqual(fin.ev.status, 'done', JSON.stringify(fin.ev));
+    const run = svc.workRun(runId);
+    assert.strictEqual(run.project_id, pid);
+    assert.strictEqual(run.answer, '已生成 2 页。');
+    assert.strictEqual(run.outputs.length, 1, JSON.stringify(run.feed.filter((x) => x.type === 'tool')));
+    assert.ok(fs.existsSync(run.outputs[0].path) && run.outputs[0].path.startsWith(path.join(svc.dataDir, 'work')), '输出在数据目录 work 下');
+    assert.ok(fs.existsSync(path.join(svc.dataDir, run.dir, '工作记录.md')));
+    assert.strictEqual(hash(tpl), h0, '上传的文件不变');
+    assert.ok(reqs[0].tools.some((t) => t.function.name === 'create_deck') && !reqs[0].tools.some((t) => t.function.name === 'web_fetch'), '默认不提供联网工具');
+    const m2 = reqs[1].messages;
+    assert.ok(m2.some((x) => x.role === 'assistant' && x.tool_calls && x.tool_calls[0].function.name === 'template_info'));
+    assert.ok(m2.some((x) => x.role === 'tool' && x.tool_call_id === 'c1' && /版式/.test(x.content)), '工具结果以 role: tool 回传');
+    assert.ok(run.feed.some((x) => x.type === 'tool' && x.name === 'create_deck' && x.ok));
+    assert.strictEqual(svc.wikiProjects().find((p) => p.id === pid).runs, 1);
+    // 追问：在同一条记录上继续（带上之前的对话）
+    reqs.length = 0;
+    const fin2 = new Promise((res) => svc.on('work', (e) => { if (e.ev.type === 'finish') res(e); }));
+    await svc.workStart({ runId, prompt: '再加一页总结' });
+    await fin2;
+    assert.ok(reqs[0].messages.filter((x) => x.role === 'user').length >= 2, '追问带上之前的对话');
+    assert.strictEqual(svc.workRun(runId).turns.length, 2);
+    assert.strictEqual(svc.workRun(runId).outputs.length, 2, '第二版');
+    // 联网开关
+    assert.throws(() => svc.workSetConfig({ searchUrl: 'ftp://x' }), /http/);
+    svc.workSetConfig({ allowWeb: true, searchUrl: 'http://127.0.0.1:1/s?q={q}' });
+    // 删除项目：内容移回 default
+    const del = svc.wikiProjectDelete(pid);
+    assert.ok(del.moved >= 2 && del.runs === 1);
+    assert.strictEqual(svc.workRun(runId).project_id, 1);
+    assert.strictEqual(svc.workDeleteRuns([runId]).deleted, 1);
+    // 测试替身
+    svc.pptAgentSetConfig({ allowNetwork: false });
+    process.env.PPTA_FAKE_LLM = '1';
+    const fin3 = new Promise((res) => svc.on('work', (e) => { if (e.ev.type === 'finish') res(e); }));
+    const r3 = await svc.workStart({ prompt: '测试替身', template: tpl });
+    const e3 = await fin3;
+    assert.strictEqual(e3.ev.status, 'done');
+    assert.strictEqual(svc.workRun(r3.runId).outputs[0].slides, 5);
+  } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); srvO.close(); }
+});

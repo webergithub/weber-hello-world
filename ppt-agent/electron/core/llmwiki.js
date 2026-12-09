@@ -145,6 +145,11 @@ class LlmWiki {
     if (!qc.has('thread_id')) { this.db.exec('ALTER TABLE wiki_queries ADD COLUMN thread_id INTEGER'); this.db.exec('UPDATE wiki_queries SET thread_id = id'); }
     if (!qc.has('archived')) { this.db.exec('ALTER TABLE wiki_queries ADD COLUMN archived INTEGER DEFAULT 0'); this.db.exec('UPDATE wiki_queries SET archived = 1 WHERE slug IS NOT NULL'); }
     if (!qc.has('ms')) this.db.exec('ALTER TABLE wiki_queries ADD COLUMN ms INTEGER');
+    // v3.22：项目（问答会话与工作记录都归到项目中，未指定 = default 项目 id 1）
+    this.db.exec('CREATE TABLE IF NOT EXISTS wiki_projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, note TEXT, created INTEGER, updated INTEGER)');
+    if (!this.db.prepare('SELECT 1 FROM wiki_projects WHERE id = 1').get()) this.db.prepare("INSERT INTO wiki_projects(id, name, note, created, updated) VALUES (1, 'default', '', ?, ?)").run(Date.now(), Date.now());
+    if (!qc.has('project_id')) this.db.exec('ALTER TABLE wiki_queries ADD COLUMN project_id INTEGER DEFAULT 1');
+    this.db.exec('UPDATE wiki_queries SET project_id = 1 WHERE project_id IS NULL OR project_id NOT IN (SELECT id FROM wiki_projects)');
     for (const d of ['', 'sources', 'concepts', 'tags', 'topics', 'queries']) fs.mkdirSync(path.join(this.dir, d), { recursive: true });
     if (!fs.existsSync(this.schemaFile)) fs.writeFileSync(this.schemaFile, DEFAULT_SCHEMA, 'utf8');
     this.inited = true;
@@ -717,7 +722,7 @@ class LlmWiki {
 
   // ---------- 问答（query） ----------
   /** 先读总目录（数据表）挑选相关页面，再基于这些页面作答 */
-  async query(q, { save = false, limit = 8, threadId = null } = {}) {
+  async query(q, { save = false, limit = 8, threadId = null, projectId = null } = {}) {
     this.init();
     const t0 = Date.now();
     const question = String(q || '').trim();
@@ -772,35 +777,93 @@ class LlmWiki {
       }
     }
     const tid = threadId && this.db.prepare('SELECT 1 FROM wiki_queries WHERE thread_id = ? LIMIT 1').get(threadId) ? threadId : null;
-    const info = this.db.prepare('INSERT INTO wiki_queries(q, answer, pages, engine, at, thread_id, ms, archived) VALUES (?, ?, ?, ?, ?, ?, ?, 0)').run(question, answer, JSON.stringify(pages.map((p) => ({ slug: p.slug, title: p.title, type: p.type, score: Math.round(p.score * 100) / 100 }))), engine, Date.now(), tid, Date.now() - t0);
+    const pid = tid ? (this.db.prepare('SELECT project_id FROM wiki_queries WHERE thread_id = ? ORDER BY id LIMIT 1').get(tid) || {}).project_id || 1 : this.projectIdOf(projectId);
+    const info = this.db.prepare('INSERT INTO wiki_queries(q, answer, pages, engine, at, thread_id, ms, archived, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)').run(question, answer, JSON.stringify(pages.map((p) => ({ slug: p.slug, title: p.title, type: p.type, score: Math.round(p.score * 100) / 100 }))), engine, Date.now(), tid, Date.now() - t0, pid);
     const id = Number(info.lastInsertRowid);
     if (!tid) this.db.prepare('UPDATE wiki_queries SET thread_id = ? WHERE id = ?').run(id, id);
     if (tid && this.db.prepare('SELECT archived FROM wiki_queries WHERE id = ?').get(tid).archived) await this.archiveThread(tid, true); // 已归档的会话追问后同步更新页面
     this.log('query', question, `引用 ${pages.length} 个页面（${engine}）`);
-    const res = { id, thread_id: tid || id, ms: Date.now() - t0, q: question, answer, engine, pages: pages.map((p) => ({ slug: p.slug, title: p.title, type: p.type, score: Math.round(p.score * 100) / 100 })) };
+    this.touchProject(pid);
+    const res = { id, thread_id: tid || id, project_id: pid, ms: Date.now() - t0, q: question, answer, engine, pages: pages.map((p) => ({ slug: p.slug, title: p.title, type: p.type, score: Math.round(p.score * 100) / 100 })) };
     if (save) res.slug = await this.saveQuery(id);
     return res;
   }
   pageText(slug) { try { return fs.readFileSync(path.join(this.dir, slug + '.md'), 'utf8').replace(/^---\n[\s\S]*?\n---\n/, ''); } catch { return ''; } }
   queries(limit = 200) { this.init(); return this.db.prepare('SELECT * FROM wiki_queries ORDER BY id DESC LIMIT ?').all(limit).map((r) => ({ ...r, pages: J(r.pages, []) })); }
 
+  // ---------- 项目（v3.22）：问答会话与工作记录的归类，默认项目 id = 1（default，不可删除） ----------
+  projectIdOf(id) { this.init(); const n = Number(id); return n && this.db.prepare('SELECT 1 FROM wiki_projects WHERE id = ?').get(n) ? n : 1; }
+  touchProject(id) { try { this.db.prepare('UPDATE wiki_projects SET updated = ? WHERE id = ?').run(Date.now(), id); } catch { /* ignore */ } }
+  projects() {
+    this.init();
+    const q = new Map(this.db.prepare('SELECT project_id p, COUNT(DISTINCT thread_id) n, MAX(at) last FROM wiki_queries GROUP BY project_id').all().map((r) => [r.p || 1, r]));
+    let w = new Map();
+    try { w = new Map(this.db.prepare('SELECT project_id p, COUNT(*) n, MAX(updated) last FROM work_runs GROUP BY project_id').all().map((r) => [r.p || 1, r])); } catch { /* 工作记录表尚未创建 */ }
+    return this.db.prepare('SELECT * FROM wiki_projects ORDER BY id').all().map((r) => {
+      const a = q.get(r.id) || {}, b = w.get(r.id) || {};
+      return { id: r.id, name: r.name, note: r.note || '', created: r.created, updated: Math.max(r.updated || 0, a.last || 0, b.last || 0), threads: a.n || 0, runs: b.n || 0, isDefault: r.id === 1 };
+    });
+  }
+  projectSave({ id, name, note } = {}) {
+    this.init();
+    const nm = String(name || '').trim();
+    if (!nm) throw new Error('请输入项目名称');
+    if (nm.length > 60) throw new Error('项目名称太长（最多 60 个字）');
+    const dup = this.db.prepare('SELECT id FROM wiki_projects WHERE lower(name) = lower(?)').get(nm);
+    if (dup && dup.id !== Number(id)) throw new Error(`已有同名项目“${nm}”`);
+    if (id) {
+      if (Number(id) === 1 && nm !== 'default') throw new Error('默认项目 default 不能改名');
+      this.db.prepare('UPDATE wiki_projects SET name = ?, note = ?, updated = ? WHERE id = ?').run(nm, String(note || ''), Date.now(), Number(id));
+      this.log('project', `修改项目 ${nm}`, '');
+      return { id: Number(id), projects: this.projects() };
+    }
+    const info = this.db.prepare('INSERT INTO wiki_projects(name, note, created, updated) VALUES (?, ?, ?, ?)').run(nm, String(note || ''), Date.now(), Date.now());
+    this.log('project', `新建项目 ${nm}`, '');
+    return { id: Number(info.lastInsertRowid), projects: this.projects() };
+  }
+  /** 删除项目：其中的会话与工作记录移到 default 项目（不删除内容） */
+  projectDelete(id) {
+    this.init();
+    const n = Number(id);
+    if (n === 1) throw new Error('默认项目 default 不能删除');
+    const r = this.db.prepare('SELECT name FROM wiki_projects WHERE id = ?').get(n);
+    if (!r) return { projects: this.projects() };
+    const moved = this.db.prepare('UPDATE wiki_queries SET project_id = 1 WHERE project_id = ?').run(n).changes;
+    let runs = 0;
+    try { runs = this.db.prepare('UPDATE work_runs SET project_id = 1 WHERE project_id = ?').run(n).changes; } catch { /* 工作记录表尚未创建 */ }
+    this.db.prepare('DELETE FROM wiki_projects WHERE id = ?').run(n);
+    this.log('project', `删除项目 ${r.name}`, `问答 ${moved} 条、工作 ${runs} 条移到 default`);
+    return { moved, runs, projects: this.projects() };
+  }
+  /** 把会话 / 工作记录移到另一个项目 */
+  moveToProject({ threads = [], runs = [], projectId } = {}) {
+    this.init();
+    const pid = this.projectIdOf(projectId);
+    let n = 0;
+    for (const t of threads) n += this.db.prepare('UPDATE wiki_queries SET project_id = ? WHERE thread_id = ?').run(pid, Number(t)).changes ? 1 : 0;
+    for (const r of runs) { try { n += this.db.prepare('UPDATE work_runs SET project_id = ? WHERE id = ?').run(pid, Number(r)).changes; } catch { /* ignore */ } }
+    this.touchProject(pid);
+    return { moved: n, projects: this.projects() };
+  }
+
   // ---------- 问答会话、历史与归档（v3.16） ----------
   /** 会话列表：archived = true 只看归档；q = 关键字（问题或答案） */
-  threads({ archived = null, q = '' } = {}) {
+  threads({ archived = null, q = '', projectId = null } = {}) {
     this.init();
-    const rows = this.db.prepare(`SELECT thread_id, COUNT(*) n, MIN(at) started, MAX(at) last, MAX(archived) archived, MAX(slug) slug,
+    const rows = this.db.prepare(`SELECT thread_id, COUNT(*) n, MIN(at) started, MAX(at) last, MAX(archived) archived, MAX(slug) slug, MIN(project_id) project_id,
       (SELECT q FROM wiki_queries x WHERE x.id = w.thread_id) first, (SELECT q FROM wiki_queries x WHERE x.thread_id = w.thread_id ORDER BY id DESC LIMIT 1) latest,
       (SELECT answer FROM wiki_queries x WHERE x.thread_id = w.thread_id ORDER BY id DESC LIMIT 1) answer
       FROM wiki_queries w GROUP BY thread_id ORDER BY last DESC LIMIT 1000`).all();
     const k = String(q || '').trim().toLowerCase();
-    return rows.filter((r) => (archived === null || !!r.archived === !!archived) && (!k || `${r.first} ${r.latest} ${r.answer}`.toLowerCase().includes(k)))
-      .map((r) => ({ id: r.thread_id, title: r.first || r.latest, latest: r.latest, turns: r.n, started: r.started, last: r.last, archived: !!r.archived, slug: r.slug || null, preview: clip(String(r.answer || '').replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (m, a, b) => b || a).replace(/[#>*]/g, ''), 80) }));
+    const pid = projectId == null || projectId === '' ? null : Number(projectId);
+    return rows.filter((r) => (archived === null || !!r.archived === !!archived) && (pid == null || (r.project_id || 1) === pid) && (!k || `${r.first} ${r.latest} ${r.answer}`.toLowerCase().includes(k)))
+      .map((r) => ({ id: r.thread_id, project_id: r.project_id || 1, title: r.first || r.latest, latest: r.latest, turns: r.n, started: r.started, last: r.last, archived: !!r.archived, slug: r.slug || null, preview: clip(String(r.answer || '').replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (m, a, b) => b || a).replace(/[#>*]/g, ''), 80) }));
   }
   thread(id) {
     this.init();
     const turns = this.db.prepare('SELECT * FROM wiki_queries WHERE thread_id = ? ORDER BY id').all(id).map((r) => ({ ...r, pages: J(r.pages, []) }));
     if (!turns.length) return null;
-    return { id, title: turns[0].q, archived: !!turns.some((t) => t.archived), slug: (turns.find((t) => t.slug) || {}).slug || null, turns };
+    return { id, project_id: turns[0].project_id || 1, title: turns[0].q, archived: !!turns.some((t) => t.archived), slug: (turns.find((t) => t.slug) || {}).slug || null, turns };
   }
   queries(limit = 200) { this.init(); return this.db.prepare('SELECT * FROM wiki_queries ORDER BY id DESC LIMIT ?').all(limit).map((r) => ({ ...r, pages: J(r.pages, []) })); }
 
