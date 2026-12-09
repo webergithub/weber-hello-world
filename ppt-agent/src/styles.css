@@ -1975,3 +1975,14 @@ tr.row-click { cursor: pointer; }
 .wp-pg.bad { color: var(--danger); }
 .wp-skill { font-size: 13px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .wk-card-h.link { cursor: pointer; }
+
+/* v3.25 分块加载与上次的数字 */
+.load-line { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg2); padding: 4px 2px; flex-wrap: wrap; }
+.load-line .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: busy-spin .8s linear infinite; display: inline-block; }
+.load-bar { width: 140px; height: 4px; border-radius: 2px; background: var(--bg4); overflow: hidden; display: inline-block; }
+.load-bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.stale-num { opacity: .55; }
+.stale-num::after { content: ' ·上次'; font-size: 10px; color: var(--fg3); }
+.st-v.stale-num::after { content: ''; }
+.stat-tile.stale { opacity: .7; }
+.pad-x { padding: 0 16px; }

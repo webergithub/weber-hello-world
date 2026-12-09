@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api, fmtSize, fmtTime, THEME_LABEL } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
@@ -6,6 +6,8 @@ import { RecycleButton } from './Recycle';
 import { CompareButton, COMPARE_MAX } from './CompareView';
 import { useSnapshot } from '../useSnapshot';
 import SnapBar from './SnapBar';
+import LoadLine from './LoadLine';
+import { recall, remember, useLoadProgress } from '../lastNums';
 
 // 内容相近的 PPT 分组：先比较（归一化后的）标题，再比较内容向量；支持按名称或大小排序
 // 会话内记住所选分组：从文件详情返回时回到原来的分组
@@ -15,8 +17,16 @@ export default function GroupsView({ taskId }) {
   const app = useApp();
   // v3.24：先显示上次保存的分组（快照），点“↻ 刷新”才取最新结果
   const gArgs = { sort: 'name', order: 'asc', taskId: taskId || null };
-  const snapG = useSnapshot('groups', gArgs, { fetcher: (mode) => api.groups({ ...gArgs, snap: mode }), deps: [taskId] });
-  const groups = snapG.data || [];
+  // v3.25：分组分块到达时逐步显示（第一块很快），先显示上次的分组数
+  const prog = useLoadProgress();
+  const partRef = useRef(null);
+  const snapG = useSnapshot('groups', gArgs, { fetcher: (mode) => { prog.start(); return api.groups({ ...gArgs, snap: mode }, { onPage: (rows, i) => { prog.update(i); if (!i.done && !snapRef.current) partRef.current && partRef.current(rows); } }).finally(() => prog.stop()); }, deps: [taskId] });
+  const snapRef = useRef(null); snapRef.current = snapG.data;
+  const [part, setPart] = useState(null);
+  partRef.current = setPart;
+  useEffect(() => { if (snapG.data) { setPart(null); remember(`groups.n.${taskId || 'all'}`, snapG.data.length); } }, [snapG.data]);
+  const lastN = recall(`groups.n.${taskId || 'all'}`, null);
+  const groups = snapG.data || part || [];
   const setGroups = snapG.setData;
   const [onlyTheme, setOnlyTheme] = useState(false);
   const [curId, setCurId] = useState(MEMO.cur);
@@ -58,7 +68,8 @@ export default function GroupsView({ taskId }) {
   return (
     <div className="view">
       <div className="view-head">
-        <div className="vh-title">🧩 相似 PPT 分组 <span className="muted small">{list.length} 组 · {list.reduce((a, g) => a + g.members.length, 0)} 个文件</span></div>
+        <div className="vh-title">🧩 相似 PPT 分组 {snapG.data || lastN == null ? <span className="muted small">{list.length} 组 · {list.reduce((a, g) => a + g.members.length, 0)} 个文件</span> : <span className="muted small stale-num">{lastN} 组</span>}</div>
+        <LoadLine p={prog} what="分组" />
         <div className="spacer" />
         <SnapBar info={snapG.info} busy={snapG.busy} onRefresh={snapG.refresh} />
         <button className="btn small" disabled={rescanning} onClick={rescan}>{rescanning ? '扫描中…' : '🔄 重新扫描'}</button>

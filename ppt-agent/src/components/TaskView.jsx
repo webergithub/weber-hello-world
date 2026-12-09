@@ -1,3 +1,5 @@
+import LoadLine from './LoadLine';
+import { useLoadProgress } from '../lastNums';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import EtaLine from './Eta';
 import Notice from './Notice';
@@ -31,11 +33,22 @@ export default function TaskView({ taskId, back, onBack }) {
   const curId = useRef(taskId);
   curId.current = taskId;
   // 只接收当前任务的数据（快速切换任务时，旧任务较慢返回的数据不会覆盖新任务）
-  const load = () => { const id = taskId; return api.taskDetail(id).then((d) => { if (curId.current === id) setData(d); }); };
+  // v3.25：文件清单分块到达时逐步显示（第一块很快），加载中显示进度
+  const prog = useLoadProgress();
+  const load = () => { const id = taskId; prog.start(); return api.taskDetail(id, { onPage: (d, i) => { if (curId.current !== id) return; prog.update(i); if (d) setData(d); } }).then((d) => { if (curId.current === id) setData(d); }).finally(() => { if (curId.current === id) prog.stop(); }); };
   useEffect(() => { setTabState(TAB_MEMO.get(taskId) || 'tree'); setFocusFile(null); }, [taskId]);
   useEffect(() => { load(); }, [taskId, app.taskTick]); // v3.23：切换任务只读取一次（以前两个 effect 各读一次）
   // 切换任务时，新任务的数据到达前不显示上一个任务的内容
-  if (!data || !data.task || data.task.id !== taskId) return <div className="empty-tip">加载中…</div>;
+  if (!data || !data.task || data.task.id !== taskId) {
+    // 新任务的数据到达前：先出框架（任务名称与状态来自侧栏的任务列表）
+    const t0 = app.allTasks.find((x) => x.id === taskId);
+    return (
+      <div className="view">
+        <div className="view-head"><div><div className="vh-title">📁 {t0 ? t0.name : `任务 #${taskId}`} {t0 && <span className={`status s-${t0.status}`}>{STATUS_LABEL[t0.status] || t0.status}</span>}</div>{t0 && <div className="muted small">{t0.dir}</div>}</div></div>
+        <div className="tab-body pad"><LoadLine p={prog} what="任务的文件清单" /></div>
+      </div>
+    );
+  }
   const { task, stats } = data;
   const files = dedupe(data.files);
   const live = app.liveTasks[taskId];
@@ -72,6 +85,7 @@ export default function TaskView({ taskId, back, onBack }) {
           onClick={async () => { await api.setTaskWatch(taskId, !task.watch); app.setConfig(await api.getConfig()); app.refreshTasks(); load(); app.toast(task.watch ? '已关闭该任务的定时监测' : '已开启定时监测：每天定时增量扫描该任务'); }}>📡 监测更新：{task.watch ? '开' : '关'}</button>}
         <button className="btn ghost" onClick={() => app.go({ type: 'monitor', tab: 'live', taskId })}>⚙️ 解析动态</button>
       </div>
+      {prog.loading && <div className="pad-x"><LoadLine p={prog} what="任务的文件清单" /></div>}
       {task.status === 'draft' && <Notice id={`draft-${task.id}`}>任务尚未开始：在“📂 目录”中勾选文件夹后“▶ 分析所选”，或点击右上角“开始解析”解析全部。</Notice>}
       {(stats.skipped || 0) + (stats.duplicate || 0) > 0 && task.status !== 'running' && (
         <Notice id={`dupes-${task.id}-${(stats.skipped || 0) + (stats.duplicate || 0)}`}>有 <b>{(stats.skipped || 0) + (stats.duplicate || 0)}</b> 个文件与解析历史记录信息完全一致（名称、修改时间、大小、作者），未重复解析。

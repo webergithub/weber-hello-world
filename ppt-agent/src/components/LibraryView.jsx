@@ -11,6 +11,8 @@ import { StatCards } from './DrillDialog';
 import TagList from './TagList';
 import { TagDialog } from './TagEditor';
 import { canUnify } from './FontUnifyView';
+import LoadLine from './LoadLine';
+import { recall, remember, useLoadProgress } from '../lastNums';
 
 const SIDE_W = 240;
 
@@ -22,11 +24,22 @@ export default function LibraryView({ mode, setMode, taskId, title = '📚 资�
   const app = useApp();
   const [files, setFiles] = useState([]);
   const [cats, setCats] = useState({ categories: [], tags: [] });
-  useEffect(() => { api.library({ taskId }).then(setFiles); api.categories({ taskId }).then(setCats); }, [app.taskTick, taskId]);
+  // v3.25：先显示上次的数量，文件清单分块逐步到达（第一块很快，之后每块 3000 行）
+  const numKey = `library.parsed.${taskId || 'all'}`;
+  const prog = useLoadProgress();
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    let off = false; setDone(false); prog.start();
+    api.library({ taskId }, { onPage: (rows, i) => { if (off) return; prog.update(i); setFiles(rows); if (i.done) { setDone(true); remember(numKey, rows.filter((f) => f.status === 'parsed').length); } } }).catch(() => { if (!off) { prog.stop(); setDone(true); } });
+    api.categories({ taskId }).then((c) => { if (!off) setCats(c); });
+    return () => { off = true; };
+  }, [app.taskTick, taskId]);
+  const lastN = recall(numKey, null);
   return (
     <div className="view">
       <div className="view-head">
-        <div className="vh-title">{title} <span className="muted small">{files.filter((f) => f.status === 'parsed').length} 个已解析文件</span></div>
+        <div className="vh-title">{title} <span className={`muted small${done ? '' : ' stale-num'}`}>{done || lastN == null ? files.filter((f) => f.status === 'parsed').length : lastN} 个已解析文件</span></div>
+        <LoadLine p={prog} what="文档清单" />
       </div>
       <div className="lib-tabs">{Object.entries(MODES).map(([k, v]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{v}</button>)}</div>
       <div className="tab-body lib-body">

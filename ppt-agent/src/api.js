@@ -15,25 +15,29 @@ export const busy = {
 // v3.23：大列表分页传输——主进程一次整理好、按页（3000 行）返回，渲染端逐页接收后合并，避免一次传几十 MB 时两边同时卡住
 // 键 = 界面调用的接口名，值 = (原参数) => [分页接口名, 分页参数]
 const PAGED = { library: (a) => ['libraryPage', a || {}], taskDetail: (id) => ['taskDetailPage', { id }], groups: (a) => ['groupsPage', { ...(a || {}), limit: 3000 }], wikiSources: () => ['wikiSourcesPage', {}], summaryList: () => ['summaryListPage', {}], analytics: (a) => ['analyticsPage', a || {}] };
-const pagedCall = async ([method, arg]) => {
+// v3.25 分块逐步加载：第一页只取 FIRST_PAGE 行（很快到达，界面先显示），之后每页 3000 行；
+// 调用方可传第二个参数 { onPage(部分结果, { loaded, total, ms, done }) }，每收到一页就拿到“目前为止”的结果，逐步显示
+const FIRST_PAGE = 500;
+const assemble = (out, head) => { if (!head) return out; if (head._null) return null; const { _rows, ...rest } = head; return { ...rest, [_rows]: out }; };
+const pagedCall = async ([method, arg], opts = {}) => {
   let token = null, offset = 0, out = [], head = null;
-  for (;;) {
-    const r = await api[method]({ ...arg, token, offset });
+  const t0 = Date.now();
+  for (let k = 0; ; k++) {
+    const r = await api[method]({ ...arg, token, offset, ...(k === 0 ? { limit: Math.min(FIRST_PAGE, arg.limit || FIRST_PAGE) } : {}) });
     if (!r) break;
     if (r.restart) out = [];
     if (r.head) head = r.head;
     out = out.length ? out.concat(r.rows) : r.rows;
-    if (r.next == null) break;
+    const done = r.next == null;
+    if (opts.onPage) { try { opts.onPage(assemble(out, head), { loaded: out.length, total: r.total ?? out.length, ms: Date.now() - t0, done }); } catch { /* 调用方出错不影响加载 */ } }
+    if (done) break;
     token = r.token; offset = r.next;
   }
-  if (!head) return out;
-  if (head._null) return null;
-  const { _rows, ...rest } = head;
-  return { ...rest, [_rows]: out };
+  return assemble(out, head);
 };
 
 export const api = new Proxy({}, {
-  get: (_t, method) => PAGED[method] ? (arg) => pagedCall(PAGED[method](arg)) : (...args) => {
+  get: (_t, method) => PAGED[method] ? (arg, opts) => pagedCall(PAGED[method](arg), opts) : (...args) => {
     if (!bridge) return Promise.reject(new Error('请在 PPT智能体 桌面程序中运行'));
     const track = !NO_BUSY.has(method);
     const id = ++callSeq;

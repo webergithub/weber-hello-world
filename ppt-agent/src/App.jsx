@@ -36,6 +36,7 @@ import { Tour, WelcomeDialog, HelpView } from './components/Guide';
 import PageHelp from './components/PageHelp';
 import ErrorBoundary from './components/ErrorBoundary';
 import { MENU_ITEMS, normalizeMenu } from './menuLayout';
+import { recall, remember } from './lastNums';
 
 const NOTICE_KEY = 'ppta.notices';
 const NOTICE_CATS = [[/任务|解析|扫描/, '解析任务'], [/搜索|检索/, '智能搜索'], [/导出/, '导出'], [/转换|黑底|白底/, '黑白底互转'], [/回收站|删除|还原/, '回收站'], [/设置|快捷键|主题|接口/, '设置']];
@@ -148,7 +149,10 @@ export default function App() {
     if (v && v.type === 'library') { setViewState({ type: 'alllib' }); return; }
     setViewState(v);
   };
-  const [allTasks, setTasks] = useState([]); // 含子任务
+  // v3.25：启动时先显示上次的任务列表（侧栏 1 秒内出数字），接口返回后替换
+  const [allTasks, setTasks] = useState(() => recall('sidebar.tasks', [])); // 含子任务
+  const tasksLoaded = useRef(false);
+  useEffect(() => { if (tasksLoaded.current) remember('sidebar.tasks', allTasks.filter((t) => !t.parent_id).slice(0, 200)); }, [allTasks]);
   // 侧栏、任务队列等只显示总任务（子任务在总任务的“子任务”页签中）
   const tasks = useMemo(() => allTasks.filter((t) => !t.parent_id), [allTasks]);
   // 默认高度 = 前 3 个任务（含展开在其下方的任务详情菜单）的高度
@@ -197,7 +201,7 @@ export default function App() {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 8000 : 5000);
     setNotices((n) => [{ id: `${Date.now()}-${Math.round(id * 1e6)}`, at: Date.now(), msg, kind, link, label: action && action.label, cat: (action && action.cat) || noticeCat(msg), read: false }, ...n].slice(0, 500));
   }, []);
-  const refreshTasks = useCallback(() => api.tasks().then(setTasks), []);
+  const refreshTasks = useCallback(() => api.tasks().then((t) => { tasksLoaded.current = true; setTasks(t); }), []);
   const tasksRef = useRef([]);
   useEffect(() => { tasksRef.current = allTasks; }, [allTasks]);
   useEffect(() => { if (tasks.length && !tasks.some((t) => t.id === curTask)) setCurTask(tasks[0].id); if (!tasks.length && curTask) setCurTask(null); }, [tasks]);
@@ -452,7 +456,8 @@ export default function App() {
     merge: { wip: true },
     plugins: { plugin: true }, // 插件位（v3.5）；v3.11 PPT_Agent：大模型解析入库
   };
-  const menu = useMemo(() => normalizeMenu(config && config.menu), [config && config.menu]);
+  const menu = useMemo(() => normalizeMenu(config ? config.menu : recall('config.menu')), [config && config.menu]);
+  useEffect(() => { if (config) remember('config.menu', config.menu || null); }, [config && config.menu]);
   const hiddenItems = new Set(menu.hidden);
   // 点击任务：选中并在任务下方展开“任务详情”菜单（任务概览 / 解析过程）；再次点击已选中的任务收起菜单
   const selectTask = (t) => {
