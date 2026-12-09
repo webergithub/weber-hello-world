@@ -74,7 +74,7 @@ const DEFAULT_CONFIG = {
   uiTheme: 'system', // dark | light | system
   closeAction: 'ask', // ask | quit | minimize：关闭窗口时的行为
   minorLangs: ['ja', 'ko', 'fr', 'de', 'es', 'ru'], // 讲解词“小语种”下拉中显示的语言
-  analyticsRefresh: 'open', // 总览分析统计刷新：open 每次打开 | daily 每天 | weekly 每周 | manual 仅手动
+  analyticsRefresh: 'manual', // 总览分析统计刷新（v3.24 默认仅手动：打开时先显示上次的统计）：open 每次打开 | daily 每天 | weekly 每周 | manual 仅手动
   welcome: 'first', // 启动简介：first 首次打开显示 | always 每次显示 | never 不再显示
   keymap: {}, // 浏览窗口快捷键：只保存与默认不同的动作 { 动作: [按键组合] }
   // 定时监测更新：每天 time 对开启监测的任务做增量扫描；catchUp：错过的（程序未运行）在下次启动时补扫
@@ -185,6 +185,8 @@ class AgentService extends EventEmitter {
       const c = JSON.parse(fs.readFileSync(this.configFile, 'utf8'));
       // 3.1 新增 PDF：旧配置升级时默认一并启用 PDF（之后用户可在设置中取消）
       if (Array.isArray(c.docTypes) && (c.docTypesRev || 1) < 2) { if (!c.docTypes.includes('pdf')) c.docTypes = [...c.docTypes, 'pdf']; c.docTypesRev = 2; }
+      // 3.24：统计先显示上次的快照、点“刷新”才重算——“每次打开”升级为“仅手动”一次
+      if (!c.snapRev) { if (!c.analyticsRefresh || c.analyticsRefresh === 'open') c.analyticsRefresh = 'manual'; c.snapRev = 1; }
       // 3.15：大模型不再默认 DeepSeek——旧版本写入的默认地址 / 模型，在没有保存过 API Key 时清空；已配置的沿用（按地址推断为 Messages 协议）
       const l = c.pptAgent && c.pptAgent.llm;
       if (l && !l.protocol) {
@@ -1462,8 +1464,8 @@ class AgentService extends EventEmitter {
   libraryPage(arg = {}) { return this.pagedOut(arg, () => this.library({ taskId: arg.taskId })); }
   wikiSourcesPage(arg = {}) { return this.pagedOut(arg, () => this.wiki.sourcesList()); }
   summaryListPage(arg = {}) { return this.pagedOut(arg, () => this.summary.list()); }
-  analyticsPage(arg = {}) { return this.pagedOut(arg, async () => { const { files, ...head } = await this.analytics(arg); return { rows: files || [], head: { ...head, _rows: 'files' } }; }); }
-  groupsPage(arg = {}) { return this.pagedOut(arg, async () => ({ rows: await this.groups(arg), weight: (g) => g.members.length + 1 })); }
+  analyticsPage(arg = {}) { return this.pagedOut(arg, async () => { const { files, ...head } = await this.analytics({ force: arg.force || arg.snap === 'refresh' }); return { rows: files || [], head: { ...head, _rows: 'files' } }; }); }
+  groupsPage(arg = {}) { return this.pagedOut(arg, async () => ({ rows: (await this.snap('groups', { sort: arg.sort, order: arg.order, taskId: arg.taskId || null }, arg.snap)).data, weight: (g) => g.members.length + 1 })); }
   taskDetailPage(arg = {}) { return this.pagedOut(arg, async () => { const d = await this.taskDetail(arg.id); if (!d) return { rows: [], head: { _null: true } }; const { files, ...head } = d; return { rows: files, head: { ...head, _rows: 'files' } }; }); }
 
   async library({ taskId } = {}) {
@@ -2310,13 +2312,80 @@ class AgentService extends EventEmitter {
     const period = { daily: 86400000, weekly: 7 * 86400000 }[mode];
     if (!this.analyticsCache) { try { this.analyticsCache = JSON.parse(await fs.promises.readFile(path.join(this.dataDir, 'analytics-cache.json'), 'utf8')); } catch { this.analyticsCache = null; } }
     const c = this.analyticsCache;
-    const fresh = c && c.v === 2 && (mode === 'manual' || (period && Date.now() - c.computedAt < period));
-    if (!force && mode !== 'open' && fresh) return { ...c, mode, nextAt: period ? c.computedAt + period : null, cached: true };
+    // v3.24：打开时一律先给上次保存的统计（快照，带 fresh = 数据是否有变化），只有点“刷新”（force）或定期刷新才重算
+    const has = c && c.v === 2;
+    const due = has && period && Date.now() - c.computedAt >= period;
+    if (!force && has && !(mode === 'open' && !c.openedOnce) && !due) return { ...c, mode, nextAt: period ? c.computedAt + period : null, cached: true, fresh: c.ver === this.dataVer() };
+    const ver = this.dataVer();
     if (!this.analyticsJob) this.analyticsJob = this.computeAnalytics().finally(() => { this.analyticsJob = null; });
     const data = await this.analyticsJob;
-    this.analyticsCache = { ...data, v: 2, computedAt: Date.now() };
-    if (mode !== 'open') fs.promises.writeFile(path.join(this.dataDir, 'analytics-cache.json'), JSON.stringify(this.analyticsCache)).catch((e) => this.log.warn('保存统计缓存失败', e));
-    return { ...this.analyticsCache, mode, nextAt: period ? this.analyticsCache.computedAt + period : null, cached: false };
+    this.analyticsCache = { ...data, v: 2, ver, computedAt: Date.now(), openedOnce: true };
+    fs.promises.writeFile(path.join(this.dataDir, 'analytics-cache.json'), JSON.stringify({ ...this.analyticsCache, openedOnce: false })).catch((e) => this.log.warn('保存统计缓存失败', e));
+    return { ...this.analyticsCache, mode, nextAt: period ? this.analyticsCache.computedAt + period : null, cached: false, fresh: true };
+  }
+
+  // ================= 统计快照（v3.24） =================
+  // 统计类页面打开时先显示上次保存的结果（快照），再用很便宜的数据版本号判断是否有变化（界面显示“有更新”），
+  // 用户点“↻ 刷新”才重新计算并保存。快照存 数据目录/cache/snapshots/<名称>-<参数摘要>.json。
+  /** 资料库数据版本：文件数 / 最大 id / 最近解析 / 回收数 + 标签修改，供判断快照是否过期（一次轻量查询） */
+  dataVer() {
+    const f = this.store.db.prepare("SELECT COUNT(*) n, MAX(id) i, MAX(parsed_at) m, SUM(status = 'recycled') r, SUM(status = 'parsed') p, SUM(status = 'duplicate') d FROM files").get();
+    let t = '';
+    try { const o = this.store.db.prepare('SELECT COUNT(*) n, MAX(id) i FROM tag_ops').get(); const d = this.store.db.prepare('SELECT COUNT(*) n, MAX(updated_at) u FROM tag_defs').get(); t = `${o.n}.${o.i}.${d.n}.${d.u}`; } catch { /* 标签表尚未创建 */ }
+    return [f.n, f.i, f.m, f.r, f.p, f.d, t].join('|');
+  }
+  wikiVer() {
+    const f = this.store.db.prepare("SELECT COUNT(*) n, MAX(parsed_at) m, MAX(id) i FROM files WHERE status = 'parsed'").get();
+    let w = { n: 0, m: 0 }; try { w = this.store.db.prepare('SELECT COUNT(*) n, MAX(at) m FROM wiki_sources').get(); } catch { /* ignore */ }
+    return [f.n, f.m, f.i, w.n, w.m, this.wiki.rulesKey()].join('|');
+  }
+  snapDefs() {
+    return {
+      groups: { ver: () => this.dataVer(), run: (a) => this.groups(a) }, // 分组在资料库变化后由 afterLibraryChange 重算（groupsCache），刷新时直接取
+      tagCatalog: { ver: () => this.dataVer(), run: () => this.utags.catalog() },
+      wikiExplore: { ver: () => this.wikiVer(), run: () => this.wiki.explore() },
+      searchSuggestions: { ver: () => this.dataVer(), run: (a) => this.searchSuggestions(a) },
+    };
+  }
+  snapFile(key) { return path.join(this.dataDir, 'cache', 'snapshots', `${key.split(':')[0]}-${crypto.createHash('sha1').update(key).digest('hex').slice(0, 12)}.json`); }
+  snapKey(name, args) { const a = { ...(args || {}) }; for (const k of ['token', 'offset', 'limit', 'snap']) delete a[k]; return `${name}:${JSON.stringify(Object.keys(a).sort().map((k) => [k, a[k]]))}`; }
+  async snapLoad(key) {
+    this.snapMem = this.snapMem || new Map();
+    if (this.snapMem.has(key)) return this.snapMem.get(key);
+    try { const s = JSON.parse(await fs.promises.readFile(this.snapFile(key), 'utf8')); if (s && s.key === key) { this.snapMem.set(key, s); return s; } } catch { /* 还没有快照 */ }
+    return null;
+  }
+  /**
+   * 取统计：mode = 'get' 有快照就直接返回（不论是否过期），没有才计算；'refresh' 重新计算并保存。
+   * 返回 { data, at, ms, fresh }；同一份统计的并发调用共用一次计算。
+   */
+  async snap(name, args = {}, mode = 'get') {
+    const def = this.snapDefs()[name];
+    if (!def) throw new Error(`未知的统计：${name}`);
+    const key = this.snapKey(name, args);
+    if (mode !== 'refresh') { const s = await this.snapLoad(key); if (s) return { data: s.data, at: s.at, ms: s.ms, fresh: s.ver === def.ver(), cached: true }; }
+    this.snapJobs = this.snapJobs || new Map();
+    if (!this.snapJobs.has(key)) {
+      this.snapJobs.set(key, (async () => {
+        const t0 = Date.now(); const ver = def.ver();
+        const data = await def.run(args, mode === 'refresh');
+        const s = { key, ver, at: Date.now(), ms: Date.now() - t0, data };
+        this.snapMem.set(key, s);
+        fs.promises.mkdir(path.dirname(this.snapFile(key)), { recursive: true }).then(() => fs.promises.writeFile(this.snapFile(key), JSON.stringify(s))).catch((e) => this.log.warn('保存统计快照失败', e));
+        if (mode === 'refresh') this.log.info(`[统计] 刷新 ${name}（${s.ms}ms）`);
+        return s;
+      })().finally(() => this.snapJobs.delete(key)));
+    }
+    const s = await this.snapJobs.get(key);
+    return { data: s.data, at: s.at, ms: s.ms, fresh: true, cached: false };
+  }
+  /** 只检查快照是否过期（不计算） */
+  async snapInfo(name, args = {}) {
+    if (name === 'analytics') { const c = this.analyticsCache; return c ? { at: c.computedAt, fresh: c.ver === this.dataVer(), has: true } : { has: false }; }
+    const def = this.snapDefs()[name];
+    if (!def) return { has: false };
+    const s = await this.snapLoad(this.snapKey(name, args));
+    return s ? { at: s.at, ms: s.ms, fresh: s.ver === def.ver(), has: true } : { has: false };
   }
 
   async computeAnalytics() {
@@ -2592,6 +2661,7 @@ class AgentService extends EventEmitter {
     this.releasedAt = Date.now();
     try { this.search.cache = null; } catch { /* ignore */ }
     this.groupsCache = null;
+    if (this.snapMem) this.snapMem.clear(); // 统计快照：需要时再从文件读
     if (this.mediaSrc) this.mediaSrc.clear();
     if (this.onReleaseMemory) { try { this.onReleaseMemory(); } catch { /* ignore */ } }
     forceGc();

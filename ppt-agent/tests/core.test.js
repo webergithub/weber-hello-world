@@ -2027,3 +2027,48 @@ test('应用回收站（v3.24）：任务、搜索历史、问答会话、技能
     assert.ok(events.length > 0, 'trash 事件');
   } finally { svc.close(); }
 });
+
+test('统计快照（v3.24）：先给上次保存的统计，数据变化时 fresh = false，刷新才重算；重启后从文件读取', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const D = path.join(tmp, 'snap-data');
+  fs.rmSync(D, { recursive: true, force: true });
+  const lib = path.join(tmp, 'snap-lib');
+  fs.rmSync(lib, { recursive: true, force: true });
+  fs.cpSync(P('机场运营'), lib, { recursive: true });
+  let svc = new AgentService(D);
+  try {
+    assert.strictEqual(svc.config.analyticsRefresh, 'manual', '默认仅手动刷新');
+    const id = svc.addTask(lib);
+    const done = new Promise((res) => svc.on('task', (t) => { if (t.id === id && ['done', 'failed'].includes(t.status)) res(t); }));
+    svc.startTask(id); await done;
+    assert.deepStrictEqual(await svc.snapInfo('tagCatalog', {}), { has: false });
+    const a = await svc.snap('tagCatalog', {});
+    assert.ok(a.data.length > 0 && a.fresh && !a.cached, '第一次没有快照时计算');
+    const b = await svc.snap('tagCatalog', {});
+    assert.ok(b.cached && b.fresh && b.at === a.at, '之后直接给快照');
+    // 数据变化：仍给旧快照，但标记有更新
+    const f = (await svc.library()).find((x) => x.status === 'parsed');
+    await svc.tagFiles([f.id], { add: ['快照测试标签'] });
+    const c = await svc.snap('tagCatalog', {});
+    assert.ok(c.cached && c.fresh === false && !c.data.some((t) => t.name === '快照测试标签'), '不主动重算，只标记有更新');
+    assert.strictEqual((await svc.snapInfo('tagCatalog', {})).fresh, false);
+    const r = await svc.snap('tagCatalog', {}, 'refresh');
+    assert.ok(r.fresh && r.data.some((t) => t.name === '快照测试标签'), '刷新后是最新统计');
+    // 分组与总览分析
+    const g = await svc.groupsPage({ sort: 'name', order: 'asc' });
+    assert.ok(g && Array.isArray(g.rows));
+    assert.ok((await svc.snapInfo('groups', { sort: 'name', order: 'asc', taskId: null })).has);
+    const an = await svc.analytics({});
+    assert.ok(an.fresh && !an.cached);
+    const an2 = await svc.analytics({});
+    assert.ok(an2.cached && an2.computedAt === an.computedAt, '总览分析：打开时给上次的统计');
+    await new Promise((res) => setTimeout(res, 300)); // 等快照写入文件
+  } finally { svc.close(); }
+  // 重启：从文件读取快照
+  svc = new AgentService(D);
+  try {
+    const s = await svc.snap('tagCatalog', {});
+    assert.ok(s.cached && s.fresh && s.data.some((t) => t.name === '快照测试标签'), '重启后先显示保存的快照');
+    assert.ok((await svc.analytics({})).cached, '总览分析的统计也在重启后直接显示');
+  } finally { svc.close(); }
+});

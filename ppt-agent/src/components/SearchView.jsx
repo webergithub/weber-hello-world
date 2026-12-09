@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, on, fmtSize, fmtTime, THEME_LABEL } from '../api';
 import SearchProgress from './SearchProgress';
 import { useApp } from '../ctx';
+import { useSnapshot } from '../useSnapshot';
+import SnapBar from './SnapBar';
 import { highlight } from '../md';
 import SlidePreview from './SlidePreview';
 import SlideViewer from './SlideViewer';
@@ -54,8 +56,9 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
   const setScopeIds = (ids) => { setScopeIdsRaw(ids); try { localStorage.setItem('ppta.searchScope', JSON.stringify(ids)); } catch { /* ignore */ } };
   const scopeKey = scopeIds.join(',');
   // 推荐词：根据已导入文档的标签生成（随检索范围、资料库变化刷新），不再使用固定的预置示例
-  const [suggest, setSuggest] = useState([]);
-  useEffect(() => { api.searchSuggestions({ taskIds: scopeIds, limit: 12 }).then(setSuggest).catch(() => setSuggest([])); }, [scopeKey, app.taskTick]);
+  // v3.24：先显示上次统计的推荐词（快照），资料库有变化时显示“有更新”，点 ↻ 重新统计
+  const sg = useSnapshot('searchSuggestions', { taskIds: scopeIds, limit: 12 }, { deps: [scopeKey] });
+  const suggest = sg.data || [];
   const tagQuery = (t) => String(t).replace(/\//g, ' ').trim();
   const placeholder = suggest.length ? `输入关键词或一句描述，例如：${suggest.slice(0, 2).map((x) => tagQuery(x.tag)).join(' / ')}` : '输入关键词或一句描述';
   useEffect(() => {
@@ -160,7 +163,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
           <div className="row center sl-actions">{scopeSeg}<button className="btn" disabled={!input.trim()} title="加入搜索队列，按顺序依次执行" onClick={enqueue}>＋ 加入队列</button>{tasksBtn}</div>
           {recent.length > 0 && <div className="chips sl-recent"><span className="muted small">最近搜索：</span>{recent.map((h) => <span key={h.id} className="chip link" title={`${fmtTime(h.at)} · 文件 ${h.files}`} onClick={() => viewHistory(h.id)}>🕘 {h.q}</span>)}</div>}
           {aiOn && <label className="chk"><input type="checkbox" checked={useLlm} onChange={(e) => setUseLlm(e.target.checked)} /> AI 扩展查询</label>}
-          {suggest.length > 0 && <div className="chips sl-chips">{suggest.map((x) => <span key={x.tag} className="chip link" title={`${x.files} 个文档带有该标签`} onClick={() => { const q = tagQuery(x.tag); setInput(q); run(q); }}>{x.tag}</span>)}</div>}
+          {suggest.length > 0 && <div className="chips sl-chips">{suggest.map((x) => <span key={x.tag} className="chip link" title={`${x.files} 个文档带有该标签`} onClick={() => { const q = tagQuery(x.tag); setInput(q); run(q); }}>{x.tag}</span>)}<SnapBar compact info={sg.info} busy={sg.busy} onRefresh={sg.refresh} /></div>}
           {stats && <div className="sl-stats"><span><b>{stats.files}</b> 个文档</span><span><b>{stats.slides}</b> 页 / 节</span><span>本地 RAG · 不上传数据</span></div>}
           <div className="sl-flow muted small">中英文解析（分词 + 双语词表互译{aiOn ? ' + AI 扩展' : ''}）→ 文件名命中 → 标签命中 → 内容（BM25 全文 + 向量语义召回）→ 按白底 / 黑底 / Word / PDF 分开推荐页面</div>
         </div>

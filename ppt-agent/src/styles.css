@@ -1869,3 +1869,8 @@ tr.row-click { cursor: pointer; }
 .qa-new-row { display: flex; gap: 6px; align-items: center; }
 .qa-new-row .qa-new { flex: 1; width: auto; }
 .qa-fold-new { color: var(--accent); font-weight: 700; }
+/* v3.24 统计快照 */
+.snap-bar { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.snap-bar.compact { gap: 4px; }
+.snap-new { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: var(--warn-soft, var(--bg3)); color: var(--warn); border: 1px solid var(--warn); }
+.skill-edit .row > .input.grow { flex: 1; min-width: 0; width: auto; }

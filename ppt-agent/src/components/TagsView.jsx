@@ -5,6 +5,8 @@ import DataTable from './DataTable';
 import { StatCards } from './DrillDialog';
 import { ColorPick, TAG_COLORS } from './TagEditor';
 import { refreshTags } from '../tagStore';
+import { useSnapshot } from '../useSnapshot';
+import SnapBar from './SnapBar';
 
 const SOURCE = { manual: '手动', auto: '自动', both: '自动 + 手动', none: '未使用' };
 const STATE = { normal: '正常', alias: '已合并', blocked: '已删除' };
@@ -48,14 +50,15 @@ export default function TagsView() {
   const [tab, setTabState] = useState(app.view && app.view.tab ? app.view.tab : MEMO.tab);
   const setTab = (t) => { MEMO.tab = t; setTabState(t); };
   useEffect(() => { if (app.view && app.view.tab) setTab(app.view.tab); }, [app.view]);
-  const [cat, setCat] = useState(null);
+  const snapT = useSnapshot('tagCatalog', {}); // v3.24：先显示上次的标签统计，点“刷新”或修改标签后重算
+  const cat = snapT.data;
   const [ops, setOps] = useState([]);
   const [state, setStateF] = useState(MEMO.state);
   const [sel, setSel] = useState(() => new Set());
   const [form, setForm] = useState(null);
   const [colorFor, setColorFor] = useState(null);
-  const load = () => { api.tagCatalog().then(setCat).catch((e) => app.toast(e.message, 'error')); api.tagOps().then(setOps).catch(() => {}); };
-  useEffect(() => { load(); const off = on('library', load); return off; }, []);
+  const load = () => { snapT.refresh().catch((e) => app.toast(e.message, 'error')); api.tagOps().then(setOps).catch(() => {}); };
+  useEffect(() => { api.tagOps().then(setOps).catch(() => {}); }, []);
   const rows = useMemo(() => (cat || []).filter((t) => (state === 'all' ? true : state === 'normal' ? t.state === 'normal' : t.state !== 'normal')), [cat, state]);
   const picked = rows.filter((t) => sel.has(t.name));
   const names = (cat || []).filter((t) => t.state === 'normal').map((t) => t.name);
@@ -105,6 +108,7 @@ export default function TagsView() {
     <div className="view">
       <div className="view-head">
         <div className="vh-title">🏷 标签管理</div>
+        <SnapBar info={snapT.info} busy={snapT.busy} onRefresh={load} />
         <div className="spacer" />
         <button className="btn primary" onClick={() => setForm({ title: '＋ 新建标签', init: {}, submit: (v) => { setForm(null); run(api.tagSaveDef(v.name, { color: v.color, note: v.note }).then(() => ({ title: `新建标签 ${v.name}` }))); } })}>＋ 新建标签</button>
       </div>

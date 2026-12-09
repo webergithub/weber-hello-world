@@ -4,6 +4,8 @@ import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import { RecycleButton } from './Recycle';
 import { CompareButton, COMPARE_MAX } from './CompareView';
+import { useSnapshot } from '../useSnapshot';
+import SnapBar from './SnapBar';
 
 // 内容相近的 PPT 分组：先比较（归一化后的）标题，再比较内容向量；支持按名称或大小排序
 // 会话内记住所选分组：从文件详情返回时回到原来的分组
@@ -11,17 +13,20 @@ const MEMO = { cur: null };
 
 export default function GroupsView({ taskId }) {
   const app = useApp();
-  const [groups, setGroups] = useState([]);
+  // v3.24：先显示上次保存的分组（快照），点“↻ 刷新”才取最新结果
+  const gArgs = { sort: 'name', order: 'asc', taskId: taskId || null };
+  const snapG = useSnapshot('groups', gArgs, { fetcher: (mode) => api.groups({ ...gArgs, snap: mode }), deps: [taskId] });
+  const groups = snapG.data || [];
+  const setGroups = snapG.setData;
   const [onlyTheme, setOnlyTheme] = useState(false);
   const [curId, setCurId] = useState(MEMO.cur);
-  useEffect(() => { api.groups({ sort: 'name', order: 'asc', taskId }).then(setGroups); }, [app.taskTick, taskId]);
   // 重新扫描（v3.11）：检查原文件是否还在并重新计算相似分组，提示与上次相比的变化
   const [rescanning, setRescanning] = useState(false);
   const rescan = async () => {
     setRescanning(true);
     try {
       const r = await api.rescanGroups();
-      setGroups(await api.groups({ sort: 'name', order: 'asc', taskId }));
+      await snapG.refresh();
       app.toast(`重新扫描完成：现在 ${r.after} 组相似 PPT（之前 ${r.before} 组；仍相似 ${r.unchanged}，成员变化 ${r.changed}，新出现 ${r.added}，不再相似 ${r.gone}）${r.missing.length ? `；${r.missing.length} 个文档的原文件已不存在，未参与分组` : ''}`, 'info', { cat: '相似分组' });
     } catch (e) { app.toast(e.message, 'error'); } finally { setRescanning(false); }
   };
@@ -55,6 +60,7 @@ export default function GroupsView({ taskId }) {
       <div className="view-head">
         <div className="vh-title">🧩 相似 PPT 分组 <span className="muted small">{list.length} 组 · {list.reduce((a, g) => a + g.members.length, 0)} 个文件</span></div>
         <div className="spacer" />
+        <SnapBar info={snapG.info} busy={snapG.busy} onRefresh={snapG.refresh} />
         <button className="btn small" disabled={rescanning} onClick={rescan}>{rescanning ? '扫描中…' : '🔄 重新扫描'}</button>
         {sel.size > 0 && <span className="badge">已选 {sel.size}</span>}
         {sel.size > 0 && <button className="btn small ghost" onClick={() => setSel(new Set())}>清空选择</button>}

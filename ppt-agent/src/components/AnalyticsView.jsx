@@ -33,7 +33,7 @@ export default function AnalyticsView() {
   useEffect(() => { MEMO = { tab, recent, recentBy, stale, drill }; }, [tab, recent, recentBy, stale, drill]);
   const [busy, setBusy] = useState(false);
   const load = (force = false) => { setBusy(true); return api.analytics({ force }).then(setData).finally(() => setBusy(false)); };
-  useEffect(() => { load(); }, [app.taskTick]);
+  useEffect(() => { load(); }, [app.taskTick]); // v3.24：打开时先给上次保存的统计（带 fresh），点“刷新”才重算
   useEffect(() => { setSel(new Set()); }, [tab, recent, stale, recentBy, drill]);
   if (!data) return <div className="empty-tip">正在统计…</div>;
   const { now, files } = data;
@@ -78,13 +78,14 @@ export default function AnalyticsView() {
     <div className="view">
       <div className="view-head">
         <div className="vh-title">📈 总览分析</div>
-        <span className="muted small">统计时间：{fmtTime(data.computedAt || now)}{data.cached ? '（缓存）' : ''}{data.nextAt ? ` · 下次刷新：${fmtTime(data.nextAt)}` : ''}</span>
+        <span className="muted small">统计于 {fmtTime(data.computedAt || now)}{data.nextAt ? ` · 下次刷新：${fmtTime(data.nextAt)}` : ''}</span>
+        {data.fresh === false && <span className="snap-new" title="数据有变化，点“刷新”重新统计">有更新</span>}
         <div className="spacer" />
         <span className="muted small">刷新频率</span>
         <select className="input" value={data.mode || 'open'} title="读写统计的刷新频率：每天 / 每周定期重新统计，或仅手动" onChange={async (e) => { const c = await api.setConfig({ analyticsRefresh: e.target.value }); app.setConfig(c); app.toast(`统计刷新频率：${REFRESH.find((x) => x[0] === e.target.value)[1]}`); load(e.target.value === 'open'); }}>
           {REFRESH.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        <button className="btn" disabled={busy} onClick={() => load(true)}>{busy ? '统计中…' : '↻ 立即刷新统计'}</button>
+        <button className={`btn${data.fresh === false ? ' primary' : ''}`} disabled={busy} onClick={() => load(true)}>{busy ? '统计中…' : '↻ 刷新'}</button>
       </div>
       <div className="tab-body pad analytics">
         <div className="stat-tiles">{tiles.map(([k, pred, show]) => {

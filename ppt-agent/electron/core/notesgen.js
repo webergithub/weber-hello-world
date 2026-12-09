@@ -153,7 +153,8 @@ class NotesGen {
     const s = this.svc.store.getSlide(slideId, false);
     if (!s) throw new Error('页面不存在');
     const f = this.svc.store.getFile(s.file_id);
-    const mdText = String(s.md || '').trim() || `# ${s.title || ''}\n${s.text || ''}`;
+    // 解析 Markdown 中的 HTML 标注（如 <sub>白底</sub>）去掉标签只留文字
+    const mdText = (String(s.md || '').trim() || `# ${s.title || ''}\n${s.text || ''}`).replace(/<\/?[a-z][^>]*>/gi, '');
     const total = this.svc.store.db.prepare('SELECT COUNT(*) n FROM slides WHERE file_id = ?').get(s.file_id).n;
     return { s, f, md: mdText.slice(0, 6000), notes: String(s.notes_orig || s.notes || '').slice(0, 1500), total };
   }

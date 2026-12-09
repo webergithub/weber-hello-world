@@ -4,6 +4,8 @@ import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import EtaLine from './Eta';
 import { StatCards } from './DrillDialog';
+import { useSnapshot } from '../useSnapshot';
+import SnapBar from './SnapBar';
 
 const TABS = [['ingest', '⚗ 炼丹'], ['explore', '🧭 探索'], ['browse', '📖 浏览'], ['records', '📚 炼化记录'], ['lint', '🩺 体检'], ['log', '📜 日志'], ['schema', '📐 规则']];
 const TYPE_LABEL = { source: '资料', concept: '概念', tag: '标签', topic: '分类', query: '问答', index: '总目录', log: '日志', schema: '规则' };
@@ -271,7 +273,7 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
   // 切换项目：当前会话不属于该项目时回到新的提问
   useEffect(() => { if (thread && (thread.project_id || 1) !== projectId) { setTid(null); setThread(null); } }, [projectId]);
   useEffect(() => { loadThread(tid); }, [tid]);
-  useEffect(() => { api.wikiExplore().then((d) => setSuggest((d && d.questions) || [])).catch(() => {}); }, []);
+  useEffect(() => { api.snap('wikiExplore', {}, 'get').then((r) => setSuggest((r.data && r.data.questions) || [])).catch(() => {}); }, []);
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; }, [thread, busy]);
   const ask = async (text, newThread = false) => {
     const q = String(text || '').trim();
@@ -401,9 +403,9 @@ function LogPanel({ onOpen }) {
 
 /** 探索（v3.14）：炼丹之后的入口——向 Wiki 提问、推荐问题、知识地图（概念及其相关概念）、分类、最近炼化的资料 */
 function ExplorePanel({ onOpen, onAsk, onIngest }) {
-  const [d, setD] = useState(null);
+  const sx = useSnapshot('wikiExplore', {}); // v3.24：先显示上次的探索统计
+  const d = sx.data;
   const [q, setQ] = useState('');
-  useEffect(() => { api.wikiExplore().then(setD).catch(() => setD({ concepts: [], topics: [], questions: [], recent: [], sources: 0 })); }, []);
   if (!d) return <div className="empty-tip">加载中…</div>;
   if (!d.sources) return <div className="empty-tip"><p>Wiki 还是空的。</p><button className="btn primary" onClick={onIngest}>⚗ 去炼丹</button></div>;
   return (
@@ -411,6 +413,7 @@ function ExplorePanel({ onOpen, onAsk, onIngest }) {
       <div className="wx-ask">
         <input className="input grow" value={q} placeholder="向 Wiki 提问" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && q.trim() && onAsk(q.trim())} />
         <button className="btn primary" disabled={!q.trim()} onClick={() => onAsk(q.trim())}>💬 提问</button>
+        <SnapBar info={sx.info} busy={sx.busy} onRefresh={sx.refresh} />
       </div>
       {d.questions.length > 0 && <div className="wx-qs">{d.questions.map((x) => <span key={x} className="chip drill" onClick={() => onAsk(x)}>💡 {x}</span>)}</div>}
       <div className="wx-grid">
