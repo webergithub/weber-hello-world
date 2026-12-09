@@ -182,14 +182,45 @@ export function PageProgress({ run, job }) {
   );
 }
 
-export function SkillCard() {
+let SKILLS_CACHE = null;
+const loadSkills = () => (SKILLS_CACHE = SKILLS_CACHE || api.workSkills().catch(() => { SKILLS_CACHE = null; return { skills: [] }; }));
+
+/** v3.26 整体方法选择：自动（PPT Master + 按主题选叙事方法）或指定一种方法 */
+export function MethodPicker({ value, onChange }) {
+  const [list, setList] = useState(null);
+  useEffect(() => { loadSkills().then((r) => setList((r.skills || []).filter((s) => s.kind === 'method'))); }, []);
+  const cur = (list || []).find((s) => s.name === value);
+  return (
+    <div className="wp-methods">
+      <div className="wp-method-grid">
+        <button className={`wp-method${!cur ? ' on' : ''}`} onClick={() => onChange('auto')} title="PPT Master 方法 + 按主题自动选择叙事方法">✨ 自动</button>
+        {(list || []).map((s) => (
+          <button key={s.name} className={`wp-method${value === s.name ? ' on' : ''}`} onClick={() => onChange(s.name)} title={s.description}>
+            {s.title}{!s.builtin && <span className="tag tiny ok">自定义</span>}
+          </button>
+        ))}
+      </div>
+      <div className="muted small wp-method-desc">{cur ? <>{cur.description}{cur.source && <span className="wp-src">来源：{cur.source}{cur.license ? ` · ${cur.license}` : ''}</span>}</> : 'PPT Master 方法 + 按主题自动选择叙事方法'}</div>
+    </div>
+  );
+}
+
+export function SkillCard({ methods = [] }) {
   const [list, setList] = useState(null);
   const [open, setOpen] = useState(false);
-  useEffect(() => { if (open && !list) api.workSkills().then(setList).catch(() => setList({ skills: [] })); }, [open]);
+  useEffect(() => { if (open && !list) loadSkills().then(setList); }, [open]);
+  const using = new Set(methods);
+  const groups = list ? [['整体方法', list.skills.filter((s) => s.kind === 'method')], ['页面写作', list.skills.filter((s) => s.kind !== 'method')]] : [];
   return (
     <div className="wk-card">
       <div className="wk-card-h link" onClick={() => setOpen(!open)}>🧩 写作技能 <span className="muted small">{open ? '▾' : '▸'}</span><div className="spacer" /><button className="btn tiny ghost" title="技能文件夹" onClick={(e) => { e.stopPropagation(); api.workSkillsDir(); }}>📂</button></div>
-      {open && list && list.skills.map((s) => <div key={s.name} className="wp-skill" title={s.description}><b>{s.title}</b> <code className="muted small">{s.name}</code>{!s.modelInvocable && <span className="tag tiny">自动</span>}{!s.builtin && <span className="tag tiny ok">自定义</span>}</div>)}
+      {methods.length > 0 && <div className="wp-using">{methods.map((n) => <span key={n} className="tag tiny on">{(list && (list.skills.find((s) => s.name === n) || {}).title) || n}</span>)}</div>}
+      {open && groups.map(([g, arr]) => arr.length > 0 && (
+        <div key={g} className="wp-skill-group">
+          <div className="muted small wp-skill-gh">{g}</div>
+          {arr.map((s) => <div key={s.name} className={`wp-skill${using.has(s.name) ? ' using' : ''}`} title={`${s.description}${s.source ? `\n来源：${s.source}${s.license ? `（${s.license}）` : ''}` : ''}`}><b>{s.title}</b> <code className="muted small">{s.name}</code>{using.has(s.name) && <span className="tag tiny on">使用中</span>}{s.kind !== 'method' && !s.modelInvocable && <span className="tag tiny">自动</span>}{!s.builtin && <span className="tag tiny ok">自定义</span>}</div>)}
+        </div>
+      ))}
     </div>
   );
 }

@@ -1654,7 +1654,7 @@ tr.row-warn td { background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .qa-group { font-size: 11px; color: var(--fg3); padding: 8px 8px 4px; }
 .qa-item { position: relative; padding: 7px 10px; border-radius: 8px; cursor: pointer; margin: 0 4px 2px; }
 .qa-item:hover { background: var(--bg3); }
-.qa-item.on { background: var(--accent-soft, var(--bg3)); box-shadow: inset 3px 0 0 var(--accent); }
+.qa-item.on { background: color-mix(in srgb, var(--accent) 12%, var(--bg2)); box-shadow: inset 3px 0 0 var(--accent); }
 .qa-item-t { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 44px; }
 .qa-item-m { margin-top: 2px; }
 .qa-item-ops { position: absolute; right: 6px; top: 6px; display: none; gap: 2px; }
@@ -1735,7 +1735,7 @@ tr.row-click { cursor: pointer; }
 .set-nav .sn-item .sn-ic { width: 24px; text-align: center; }
 .set-nav .sn-item .sn-tx { overflow: hidden; text-overflow: ellipsis; }
 .set-nav .sn-item:hover { background: var(--bg3); }
-.set-nav .sn-item.on { background: var(--accent-soft, var(--bg3)); border-left-color: var(--accent); font-weight: 600; }
+.set-nav .sn-item.on { background: color-mix(in srgb, var(--accent) 12%, var(--bg2)); border-left-color: var(--accent); font-weight: 600; }
 .settings-wrap > .settings { flex: 1; min-width: 0; }
 .settings .set-tail { height: 40vh; }
 .glossary-set .gl-cards .cards { margin-bottom: 8px; }
@@ -1756,7 +1756,7 @@ tr.row-click { cursor: pointer; }
 .wc-proj-list { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .wc-proj-item { position: relative; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
 .wc-proj-item:hover { background: var(--bg3); }
-.wc-proj-item.on { background: var(--accent-soft, var(--bg3)); box-shadow: inset 3px 0 0 rgb(var(--m-smart)); }
+.wc-proj-item.on { background: color-mix(in srgb, var(--accent) 12%, var(--bg2)); box-shadow: inset 3px 0 0 rgb(var(--m-smart)); }
 .wc-proj-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 40px; }
 .wc-proj-cnt { display: flex; gap: 10px; margin-top: 2px; }
 .wc-proj-cnt .b { color: var(--fg); font-weight: 600; }
@@ -1841,7 +1841,7 @@ tr.row-click { cursor: pointer; }
 .ng-hist { border-right: 1px solid var(--line); overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
 .ng-hist-row { padding: 6px 8px; border-radius: var(--radius); cursor: pointer; }
 .ng-hist-row:hover { background: var(--bg3); }
-.ng-hist-row.on { background: var(--accent-soft, var(--bg3)); box-shadow: inset 3px 0 0 var(--accent); }
+.ng-hist-row.on { background: color-mix(in srgb, var(--accent) 12%, var(--bg2)); box-shadow: inset 3px 0 0 var(--accent); }
 .ng-main { overflow: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; }
 .ng-empty { padding: 30px; text-align: center; }
 .ng-steps { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; }
@@ -1907,7 +1907,7 @@ tr.row-click { cursor: pointer; }
 .bk-side .seg { margin-bottom: 8px; align-self: flex-start; }
 .bk-g { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
 .bk-g:hover { background: var(--bg3); }
-.bk-g.on { background: var(--accent-soft, var(--bg3)); box-shadow: inset 3px 0 0 var(--accent); }
+.bk-g.on { background: color-mix(in srgb, var(--accent) 12%, var(--bg2)); box-shadow: inset 3px 0 0 var(--accent); }
 .bk-g .bk-gname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bk-g .icon-btn { visibility: hidden; }
 .bk-g:hover .icon-btn { visibility: visible; }
@@ -1986,3 +1986,17 @@ tr.row-click { cursor: pointer; }
 .st-v.stale-num::after { content: ''; }
 .stat-tile.stale { opacity: .7; }
 .pad-x { padding: 0 16px; }
+
+/* v3.26 整体方法（PPT Master 等） */
+.wp-methods { display: flex; flex-direction: column; gap: 6px; }
+.wp-method-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.wp-method { border: 1px solid var(--line); background: var(--bg2); color: var(--fg); border-radius: 999px; padding: 4px 12px; font-size: 12.5px; cursor: pointer; white-space: nowrap; display: inline-flex; gap: 4px; align-items: center; }
+.wp-method:hover { background: var(--bg3); }
+.wp-method.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg2)); color: var(--accent); font-weight: 600; }
+.wp-method-desc { line-height: 1.5; }
+.wp-src { display: block; opacity: .85; }
+.wp-using { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 2px; }
+.tag.on { background: color-mix(in srgb, var(--accent) 12%, var(--bg2)); color: var(--accent); border-color: var(--accent); }
+.wp-skill-group { margin-top: 6px; }
+.wp-skill-gh { margin: 2px 0; }
+.wp-skill.using b { color: var(--accent); }

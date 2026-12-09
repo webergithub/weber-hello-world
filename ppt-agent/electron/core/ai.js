@@ -131,14 +131,14 @@ const PROMPTS = {
   },
   // v3.25 工作模式分步生成：① 逐页拆解上传的 PPT（重心 / 要求 / 案例，分批发送）② 整理整体框架 → plan.md
   workDecompose: {
-    system: '你是资深 PPT 策划。用户上传了一份 PPT 作为参考，要围绕新的主题重新做一份 PPT，借鉴这份 PPT 的框架与写法。下面是参考 PPT 的若干页（标题、正文、讲解词、版式）。请逐页拆解，每一页给出：新 PPT 中这一页的标题建议（≤ 20 字，围绕新主题）；所属章节；版式类别（title 封面 / section 章节页 / content 标题和内容 / twoContent 两栏 / comparison 对比 / titleOnly 仅标题 / end 结束页）；重心（这一页要讲清楚的一件事，≤ 60 字，用新主题的语言）；撰写要求（2~5 条，具体可执行：要回答什么问题、需要哪些论据 / 数据 / 对比，要点几条，语气与对象）；案例（原页中出现的案例名称，以及在新 PPT 中的用法：沿用 / 换成与新主题相关的同类案例 / 删除；没有案例给空数组）。每一页都要输出，用原页码 no。只输出 JSON：{"pages":[{"no":1,"title":"","section":"","layout":"content","focus":"","asks":[""],"cases":[{"name":"","use":""}]}]}',
+    system: '你是资深 PPT 策划。用户上传了一份 PPT 作为参考，要围绕新的主题重新做一份 PPT，借鉴这份 PPT 的框架与写法。下面是参考 PPT 的若干页（标题、正文、讲解词、版式）。请逐页拆解，每一页给出：新 PPT 中这一页的标题建议（≤ 20 字，围绕新主题）；所属章节；版式类别（title 封面 / section 章节页 / content 标题和内容 / twoContent 两栏 / comparison 对比 / titleOnly 仅标题 / end 结束页）；重心（这一页要讲清楚的一件事，≤ 60 字，用新主题的语言）；撰写要求（2~5 条，具体可执行：要回答什么问题、需要哪些论据 / 数据 / 对比，要点几条，语气与对象）；案例（原页中出现的案例名称，以及在新 PPT 中的用法：沿用 / 换成与新主题相关的同类案例 / 删除；没有案例给空数组）；节奏 rhythm（结构页 = 封面 / 目录 / 章节 / 结尾，信息页 = 主体，留白页 = 一句话或一个数字的停顿）。如果给出了“整体方法”（如 PPT Master 方法、金字塔原理、路演融资），标题建议、重心与撰写要求都要按整体方法写（例如金字塔原理的标题写结论、简报写主题、封面要有钩子、结尾要有收束而不是只有“谢谢”）。每一页都要输出，用原页码 no。只输出 JSON：{"pages":[{"no":1,"title":"","section":"","layout":"content","rhythm":"信息页","focus":"","asks":[""],"cases":[{"name":"","use":""}]}]}',
     maxTokens: 6000,
-    user: (i) => `# 新 PPT 的主题\n${i.topic}\n\n# 用户要求\n${String(i.requirement || '').slice(0, 3000)}\n\n# 参考 PPT《${i.fileName}》第 ${i.from}~${i.to} 页（共 ${i.total} 页）\n${String(i.slides || '').slice(0, 30000)}`,
+    user: (i) => `# 新 PPT 的主题\n${i.topic}\n\n# 用户要求\n${String(i.requirement || '').slice(0, 3000)}${i.method ? `\n\n# 整体方法\n${String(i.method).slice(0, 8000)}` : ''}\n\n# 参考 PPT《${i.fileName}》第 ${i.from}~${i.to} 页（共 ${i.total} 页）\n${String(i.slides || '').slice(0, 30000)}`,
   },
   workFramework: {
-    system: '你是资深 PPT 策划。根据参考 PPT 的逐页拆解结果，整理新 PPT 的整体框架：给出新 PPT 的标题（≤ 30 字）、一段故事线（3~5 句话：先讲什么、再讲什么、最后落到什么结论或行动）、以及章节划分（每章的名称、起止页码、这一章要达成的目的）。章节必须覆盖全部页面、按页码顺序、不重叠。只输出 JSON：{"title":"","storyline":"","sections":[{"name":"","from":1,"to":3,"goal":""}]}',
-    maxTokens: 2500,
-    user: (i) => `# 新 PPT 的主题\n${i.topic}\n\n# 用户要求\n${String(i.requirement || '').slice(0, 3000)}\n\n# 逐页拆解（页码｜章节｜版式｜标题｜重心）\n${(i.pages || []).map((p) => `${p.no}｜${p.section || ''}｜${p.layout || ''}｜${p.title || ''}｜${p.focus || ''}`).join('\n').slice(0, 20000)}`,
+    system: '你是资深 PPT 策划。根据参考 PPT 的逐页拆解结果，按给出的整体方法（如 PPT Master 方法：先回答沟通契约六问、定阅读模式、整体只用一种叙事模式、检查页面节奏、封面要有钩子、结尾要有收束）整理新 PPT 的整体框架：标题（≤ 30 字）；一段故事线（3~5 句话：先讲什么、再讲什么、最后落到什么结论或行动）；章节划分（每章的名称、起止页码、这一章要达成的目的，必须覆盖全部页面、按页码顺序、不重叠）；沟通契约（受众 audience、目的 purpose、期望结果 outcome、核心信息 message、使用场合 context、会后用途 afterlife，资料与要求中看不出来的留空字符串，不要编造）；阅读模式 reading（演讲型 / 平衡型 / 阅读型）；需要调整的页面节奏 rhythm（结构页 / 信息页 / 留白页，只列要改的页）；封面钩子 coverHook（一句短语，来自资料中最有力的主张 / 数字 / 冲突）；结尾收束 closing（要带走的结论或行动号召）。如果给出了“可选的叙事方法”，从中选一个最合适的写进 method（只写名称）并用一句话说明理由 methodWhy。只输出 JSON：{"title":"","storyline":"","sections":[{"name":"","from":1,"to":3,"goal":""}],"contract":{"audience":"","purpose":"","outcome":"","message":"","context":"","afterlife":""},"reading":"平衡型","rhythm":[{"no":1,"rhythm":"结构页"}],"coverHook":"","closing":"","method":"","methodWhy":""}',
+    maxTokens: 3500,
+    user: (i) => `# 新 PPT 的主题\n${i.topic}\n\n# 用户要求\n${String(i.requirement || '').slice(0, 3000)}${i.method ? `\n\n# 整体方法\n${String(i.method).slice(0, 8000)}` : ''}${(i.modes || []).length ? `\n\n# 可选的叙事方法（选一个写进 method）\n${i.modes.map((m) => `- ${m.name}（${m.title}）：${m.description}${m.whenToUse ? `；适用：${m.whenToUse}` : ''}`).join('\n')}` : ''}\n\n# 逐页拆解（页码｜章节｜版式｜标题｜重心）\n${(i.pages || []).map((p) => `${p.no}｜${p.section || ''}｜${p.layout || ''}｜${p.title || ''}｜${p.focus || ''}`).join('\n').slice(0, 20000)}`,
   },
   wikiIngest: { system: '你是 LLM Wiki 的维护者，按下面的 Wiki 规则把一份原始资料提炼为资料页。只依据给定内容，不要编造。只输出 JSON：{"summary":"一句话概要（不超过 60 字）","points":["要点（3~10 条，每条不超过 40 字）"],"entities":["资料中的关键实体 / 概念名称（人名、系统、项目、产品、术语，最多 10 个）"]}', maxTokens: 1500, user: (input) => `# Wiki 规则\n${String(input.schema || '').slice(0, 4000)}\n\n# 原始资料\n${pagesText(input).slice(0, 40000)}` },
   wikiQuery: { system: '你是 LLM Wiki 的问答助手。只根据给定的 Wiki 页面回答问题，用中文 Markdown；引用页面时用 [[页面路径|标题]] 的格式写出来源；页面中没有的信息要明确说明“Wiki 中没有相关内容”，不要编造；不同页面说法冲突时并列列出。', maxTokens: 3000, user: (input) => `${(input.history || []).length ? `# 之前的问答（追问的上下文）\n${input.history.map((h) => `问：${h.q}\n答：${h.a}`).join('\n\n')}\n\n` : ''}# 问题\n${input.question}\n\n# Wiki 页面\n${(input.pages || []).map((p) => `## [[${p.slug}|${p.title}]]\n${p.content}`).join('\n\n').slice(0, 60000)}` },
@@ -174,7 +174,14 @@ function fakeRun(task, input) {
     return JSON.stringify({ sections, notes: sections.map((x) => x.text).join('\n'), sources: (input.sources || []).slice(0, 1).map((x) => x.slug) });
   }
   if (task === 'workDecompose') return JSON.stringify({ pages: input.hint || [] });
-  if (task === 'workFramework') return JSON.stringify({ title: `${String(input.topic || '').slice(0, 20)}（测试）`, storyline: '测试替身给出的故事线：先讲背景，再讲方案，最后讲价值。', sections: require('./workplan').frameworkOf(input.pages || []) });
+  if (task === 'workFramework') {
+    const pages = input.pages || [];
+    const modes = input.modes || [];
+    return JSON.stringify({ title: `${String(input.topic || '').slice(0, 20)}（测试）`, storyline: '测试替身给出的故事线：先讲背景，再讲方案，最后讲价值。', sections: require('./workplan').frameworkOf(pages),
+      contract: { audience: '测试受众', purpose: '', outcome: '听众同意试点', message: String(input.topic || '').slice(0, 40), context: '现场演讲', afterlife: '' }, reading: '平衡型',
+      rhythm: pages.length > 2 ? [{ no: pages[Math.floor(pages.length / 2)].no, rhythm: '留白页' }] : [], coverHook: '测试钩子：一个数字讲清价值', closing: '测试收束：请批准试点',
+      ...(modes.some((m) => m.name === 'storytelling-arc') && /故事/.test(input.topic || '') ? { method: 'storytelling-arc', methodWhy: '主题是故事' } : {}) });
+  }
   if (task === 'speakerNotes') return `这一页讲的是“${input.title || ''}”。`;
   if (task === 'translate') return `[${input.langName}] ${input.text}`;
   if (task === 'ragAnswer') return `根据资料：${(input.contexts || []).map((c, k) => `${c.title} [${k + 1}]`).join('；')}`;

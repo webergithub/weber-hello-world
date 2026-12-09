@@ -3,10 +3,10 @@ import { api, fmtTime, on } from '../api';
 import { useApp } from '../ctx';
 import { AskPanel, Md, useSideFold, FoldedSide } from './LlmWikiView';
 import { LibraryPicker } from './MergeView';
-import { Stepper, PipeActions, DocPanel, CheckPanel, PageProgress, SkillCard, useDrafts, useFeedWindow, STAGES } from './WorkPipeline';
+import { Stepper, PipeActions, DocPanel, CheckPanel, PageProgress, SkillCard, MethodPicker, useDrafts, useFeedWindow, STAGES } from './WorkPipeline';
 
 // 会话内记住模式、项目与选中的工作；项目栏折叠记在 localStorage
-const MEMO = { mode: 'ask', projectId: 1, runId: null, file: '', prompt: '', workMode: 'pipeline', allProjects: false, tab: {} };
+const MEMO = { mode: 'ask', projectId: 1, runId: null, file: '', prompt: '', workMode: 'pipeline', method: 'auto', allProjects: false, tab: {} };
 const readLS = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
 const writeLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
 const fileName = (p) => String(p || '').split(/[\\/]/).pop();
@@ -226,7 +226,9 @@ function NewWork({ st, busy, onStart }) {
   const ok = file && info && prompt.trim() && st && st.engine && st.engine.ok && !busy;
   const [wmode, setWmodeS] = useState(MEMO.workMode);
   const setWmode = (m) => { MEMO.workMode = m; setWmodeS(m); };
-  const go = async () => { setSending(true); await onStart({ template: file, prompt, mode: wmode }); setSending(false); };
+  const [method, setMethodS] = useState(MEMO.method);
+  const setMethod = (m) => { MEMO.method = m; setMethodS(m); };
+  const go = async () => { setSending(true); await onStart({ template: file, prompt, mode: wmode, method: wmode === 'pipeline' ? method : undefined }); setSending(false); };
   return (
     <div className="wk-new">
       <div className="wk-new-card">
@@ -255,6 +257,7 @@ function NewWork({ st, busy, onStart }) {
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && ok) go(); }} />
         <div className="wk-step"><span className="wk-no">3</span><b>方式</b></div>
         <div className="seg wk-wmode">{[['pipeline', '🧭 分步生成'], ['agent', '⚡ 一次生成']].map(([k, l]) => <button key={k} className={wmode === k ? 'on' : ''} onClick={() => setWmode(k)}>{l}</button>)}</div>
+        {wmode === 'pipeline' && <><div className="wk-step"><span className="wk-no">4</span><b>方法</b></div><MethodPicker value={method} onChange={setMethod} /></>}
         <EngineTags st={st} />
         <div className="wk-actions">
           {busy && <span className="muted small">另一项工作正在进行</span>}
@@ -397,7 +400,7 @@ function RunSide({ run, job }) {
   return (
     <aside className="wk-side">
       {run.mode === 'pipeline' && <PageProgress run={run} job={job} />}
-      {run.mode === 'pipeline' && <SkillCard />}
+      {run.mode === 'pipeline' && <SkillCard methods={run.methods || []} />}
       {run.mode !== 'pipeline' && <div className="wk-card">
         <div className="wk-card-h">📋 计划 {todos.length ? <span className="muted small">{done}/{todos.length}</span> : null}</div>
         {!todos.length && <div className="muted small">—</div>}

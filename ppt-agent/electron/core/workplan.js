@@ -3,6 +3,7 @@
 // 本文件只放纯函数：两种 Markdown 的格式、解析、离线拆解（大模型不可用 / 测试替身时用）、content → buildDeck 规格、生成后检查
 // （检查项参照 DeepSeek Harness office-pptx 技能的“Check and deliver”：重新打开生成的文件核对页数、内容、标题顺序与讲解词）。
 const { KIND_LABEL, LAYOUT_KINDS } = require('./pptbuild');
+const { methodHints } = require('./pptmethods');
 
 const one = (s, n = 200) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const KINDS = Object.keys(KIND_LABEL);
@@ -58,6 +59,13 @@ function blocks(lines, re) {
   }
   return { pre, list: out };
 }
+// v3.26 PPT Master：沟通契约六问、阅读模式、页面节奏
+const CONTRACT = [['audience', '受众'], ['purpose', '目的'], ['outcome', '期望结果'], ['message', '核心信息'], ['context', '使用场合'], ['afterlife', '会后用途']];
+const READING = ['演讲型', '平衡型', '阅读型'];
+const RHYTHM = ['结构页', '信息页', '留白页'];
+const normReading = (v) => { const s = String(v || '').trim(); if (!s) return ''; if (/演讲|presentation/i.test(s)) return '演讲型'; if (/阅读|text|read/i.test(s)) return '阅读型'; if (/平衡|balanced/i.test(s)) return '平衡型'; return s; };
+const normRhythm = (v) => { const s = String(v || '').trim(); if (!s) return ''; if (/结构|anchor/i.test(s)) return '结构页'; if (/留白|停顿|breath/i.test(s)) return '留白页'; if (/信息|dense|正文/i.test(s)) return '信息页'; return s; };
+const rhythmOf = (layout) => (['title', 'section', 'end'].includes(layout) ? '结构页' : '信息页');
 const PAGE_RE = /^###?\s*第\s*(\d+)\s*页\s*(?:[｜|:：]\s*(.*))?$/;
 
 // ---------- plan.md ----------
@@ -70,6 +78,12 @@ function planToMd(p) {
   L.push(`- 主题：${one(p.topic, 400)}`);
   L.push(`- 要求：${String(p.requirement || '').trim().replace(/\s*\n\s*/g, '；')}`);
   if (p.source) L.push(`- 来源：${p.source}`);
+  if ((p.methods || []).length) L.push(`- 方法：${p.methods.map((n) => (p.methodTitles && p.methodTitles[n] ? `${n}（${p.methodTitles[n]}）` : n)).join(' + ')}`);
+  if (p.reading) L.push(`- 阅读模式：${p.reading}`);
+  if (p.contract) {
+    L.push('', '## 〇、沟通契约', '');
+    for (const [k, label] of CONTRACT) L.push(`- ${label}：${one(p.contract[k] || '', 300)}`);
+  }
   L.push('', '## 一、PPT 框架', '');
   if (p.storyline) L.push(String(p.storyline).trim(), '');
   (p.sections || []).forEach((s, i) => L.push(`${i + 1}. ${s.name}${s.from ? `（第 ${s.from}${s.to && s.to !== s.from ? `–${s.to}` : ''} 页）` : ''}${s.goal ? `：${s.goal}` : ''}`));
@@ -78,6 +92,7 @@ function planToMd(p) {
     L.push(`### 第 ${pg.no} 页｜${pg.title || ''}`);
     if (pg.section) L.push(`- 章节：${pg.section}`);
     if (pg.layout) L.push(`- 版式：${layoutText(pg.layout)}`);
+    if (pg.rhythm) L.push(`- 节奏：${pg.rhythm}`);
     if (pg.ref) L.push(`- 参考：原第 ${pg.ref} 页`);
     L.push(`- 重心：${one(pg.focus, 400)}`);
     L.push('- 要求：');
@@ -93,14 +108,25 @@ function planToMd(p) {
 function parsePlanMd(md) {
   const lines = String(md || '').replace(/^﻿/, '').replace(/\r\n/g, '\n').split('\n');
   const warnings = [];
-  const p = { title: '', topic: '', requirement: '', source: '', storyline: '', sections: [], pages: [] };
+  const p = { title: '', topic: '', requirement: '', source: '', methods: [], reading: '', contract: null, storyline: '', sections: [], pages: [] };
   const { pre, list } = blocks(lines, /^##\s+(?!#)(.*)$/);
   for (const l of pre) {
     const t = l.match(/^#\s+(?:工作计划[：:]\s*)?(.*)$/); if (t && !p.title) { p.title = t[1].trim(); continue; }
-    const kv = l.match(/^\s*[-*]\s*(主题|要求|来源)\s*[：:]\s*(.*)$/);
-    if (kv) p[{ 主题: 'topic', 要求: 'requirement', 来源: 'source' }[kv[1]]] = kv[2].trim();
+    const kv = l.match(/^\s*[-*]\s*(主题|要求|来源|方法|阅读模式)\s*[：:]\s*(.*)$/);
+    if (!kv) continue;
+    if (kv[1] === '方法') {
+      p.methodTitles = {};
+      for (const x of kv[2].split(/\s*[+＋]\s*|\s*[,，、]\s*/)) { const m = x.trim().match(/^([^（(]+?)\s*(?:[（(](.*)[)）])?$/); if (!m) continue; p.methods.push(m[1].trim()); if (m[2]) p.methodTitles[m[1].trim()] = m[2].trim(); }
+    }
+    else if (kv[1] === '阅读模式') p.reading = normReading(kv[2]);
+    else p[{ 主题: 'topic', 要求: 'requirement', 来源: 'source' }[kv[1]]] = kv[2].trim();
   }
   const sec = (re) => list.find((b) => re.test(b.m[1]));
+  const ct = sec(/沟通契约/);
+  if (ct) {
+    p.contract = {};
+    for (const l of ct.lines) { const m = l.match(/^\s*[-*]\s*([^：:]+?)\s*[：:]\s*(.*)$/); const k = m && CONTRACT.find(([, lb]) => lb === m[1].trim()); if (k) p.contract[k[0]] = m[2].trim(); }
+  }
   const fw = sec(/框架/);
   if (fw) {
     const story = [];
@@ -115,17 +141,18 @@ function parsePlanMd(md) {
   const pb = blocks(pagesSec.lines, PAGE_RE);
   const seen = new Set();
   for (const b of pb.list) {
-    const pg = { no: +b.m[1], title: (b.m[2] || '').trim(), section: '', layout: '', ref: null, focus: '', asks: [], cases: [] };
+    const pg = { no: +b.m[1], title: (b.m[2] || '').trim(), section: '', layout: '', rhythm: '', ref: null, focus: '', asks: [], cases: [] };
     if (seen.has(pg.no)) warnings.push(`第 ${pg.no} 页出现了两次，按出现顺序都保留`);
     seen.add(pg.no);
     let inAsk = false;
     for (const l of b.lines) {
-      const kv = l.match(/^[-*]\s*(章节|版式|参考|重心|要求|标题)\s*[：:]\s*(.*)$/);
+      const kv = l.match(/^[-*]\s*(章节|版式|节奏|参考|重心|要求|标题)\s*[：:]\s*(.*)$/);
       if (kv) {
         inAsk = kv[1] === '要求';
         const v = kv[2].trim();
         if (kv[1] === '章节') pg.section = v;
         else if (kv[1] === '版式') pg.layout = normLayout(v);
+        else if (kv[1] === '节奏') pg.rhythm = normRhythm(v);
         else if (kv[1] === '参考') { const n = v.match(/\d+/); pg.ref = n ? +n[0] : null; }
         else if (kv[1] === '重心') pg.focus = v;
         else if (kv[1] === '标题') pg.title = v;
@@ -259,7 +286,7 @@ function heuristicPages(info, topic, slides = info.slides) {
     } else if (kind === 'title') asks.push('标题点明主题，副标题写清对象与场合');
     else if (kind === 'section') asks.push('章节名简短，概括本章要讲的内容');
     const cases = kind === 'title' || kind === 'end' || kind === 'section' ? [] : lines.filter((l) => CASE_RE.test(l)).slice(0, 2).map((l) => ({ name: one(l, 40), use: '换成与主题相关的同类案例（从 Wiki / 资料库中找）' }));
-    return { no: s.no, title: kind === 'title' ? one(topic, 30) : s.title || `第 ${s.no} 页`, section: '', layout: kind, ref: s.no, focus, asks, cases };
+    return { no: s.no, title: kind === 'title' ? one(topic, 30) : s.title || `第 ${s.no} 页`, section: '', layout: kind, rhythm: rhythmOf(kind), ref: s.no, focus, asks, cases };
   });
 }
 const GENERIC = [['title', '封面', '开篇'], ['content', '目录', '开篇'], ['content', '背景与挑战', '为什么'], ['content', '目标与思路', '为什么'], ['content', '方案概述', '怎么做'], ['twoContent', '关键能力', '怎么做'], ['content', '典型案例', '效果'], ['content', '价值与收益', '效果'], ['content', '下一步计划', '下一步'], ['end', '谢谢', '结尾']];
@@ -273,16 +300,25 @@ function frameworkOf(pages) {
   return sections;
 }
 /** 离线拆解：按原 PPT 逐页给出框架、重心与要求、案例；空模板时给一个通用框架 */
-function heuristicDecompose(info, { topic, requirement }) {
+function heuristicDecompose(info, { topic, requirement, methods = [], methodTitles = null }) {
   let pages;
   if ((info.slides || []).length >= 2) {
     pages = heuristicPages(info, topic);
     let cur = '开篇';
     for (const pg of pages) { if (pg.layout === 'section') cur = pg.title; else if (pg.layout === 'end') cur = '结尾'; else if (pg.layout !== 'title' && cur === '开篇') cur = '正文'; pg.section = cur; }
   } else {
-    pages = GENERIC.map(([layout, title, section], i) => ({ no: i + 1, title: i === 0 ? one(topic, 30) : title, section, layout, ref: null, focus: title, asks: layout === 'content' || layout === 'twoContent' ? [`围绕“${one(topic, 40)}”写“${title}”，3~5 条要点，每条有依据`] : [], cases: title === '典型案例' ? [{ name: '与主题相关的客户案例', use: '从 Wiki / 资料库中找 1~2 个' }] : [] }));
+    pages = GENERIC.map(([layout, title, section], i) => ({ no: i + 1, title: i === 0 ? one(topic, 30) : title, section, layout, rhythm: rhythmOf(layout), ref: null, focus: title, asks: layout === 'content' || layout === 'twoContent' ? [`围绕“${one(topic, 40)}”写“${title}”，3~5 条要点，每条有依据`] : [], cases: title === '典型案例' ? [{ name: '与主题相关的客户案例', use: '从 Wiki / 资料库中找 1~2 个' }] : [] }));
   }
-  return { title: one(topic, 40), topic, requirement, storyline: `借鉴《${info.name}》的框架，围绕“${one(topic, 60)}”重新组织内容。`, sections: frameworkOf(pages), pages };
+  // v3.26 按整体方法补上方法要求：封面钩子、结尾收束、正文页的写法
+  const h = methodHints(methods);
+  for (const pg of pages) {
+    const add = (a) => { if (a && !pg.asks.includes(a)) pg.asks.push(a); };
+    if (pg.layout === 'title') add(h.coverAsk);
+    else if (pg.layout === 'end') add(h.endAsk);
+    else if (pg.layout !== 'section') add(h.ask);
+  }
+  const contract = methods.length ? { audience: '', purpose: h.purpose, outcome: '', message: one(topic, 120), context: '', afterlife: '' } : null;
+  return { title: one(topic, 40), topic, requirement, methods, methodTitles, reading: h.reading, contract, storyline: `借鉴《${info.name}》的框架，围绕“${one(topic, 60)}”重新组织内容。`, sections: frameworkOf(pages), pages };
 }
 
 // ---------- content → buildDeck 规格 ----------
@@ -321,7 +357,7 @@ function contentToSpec(c, info) {
 
 // ---------- 生成后检查（DSH office-pptx：Check and deliver） ----------
 const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
-function checkDeck(outline, c) {
+function checkDeck(outline, c, opts = {}) {
   const items = [];
   const add = (level, no, text) => items.push({ level, no, text });
   const pages = c.pages || [];
@@ -348,10 +384,48 @@ function checkDeck(outline, c) {
     if (!['title', 'end', 'section'].includes(kind) && !(pg.sources || []).length) add('info', no, '没有写依据（来源）');
   });
   for (const [, nos] of dup) if (nos.length > 1) add('warn', nos[0], `标题重复：第 ${nos.join('、')} 页`);
+  methodChecks(pages, opts, add);
   return { ok: !items.some((x) => x.level === 'error'), errors: items.filter((x) => x.level === 'error').length, warns: items.filter((x) => x.level === 'warn').length, items, titles };
 }
+// v3.26 按整体方法检查（PPT Master：封面钩子、结尾收束、事实溯源、页面节奏；金字塔 / 咨询 / 断言—证据：标题写结论）
+const TOPIC_TITLE = /^(.{0,6})(介绍|概述|概况|简介|背景|现状|情况|方案|总结|小结|分析|规划|计划|目录|议程|问题|挑战|思路|架构|能力|优势|价值|案例|展望)$/;
+const NUM_RE = /\d+(?:\.\d+)?\s*(?:%|％|倍|亿|万|千|百万|元|美元|人|家|个|项|台|小时|分钟|天)/;
+const VERBISH = /[是有将把让使达提降增减超低高快慢少多升跌占由从被实现完成成为需要应该可以]|\d/;
+function methodChecks(pages, opts, add) {
+  const ms = (opts.methods || []).map(String);
+  if (!ms.length) return;
+  const base = ms.includes('ppt-master');
+  const assertive = ms.some((n) => ['pyramid-principle', 'consulting-action-title', 'assertion-evidence'].includes(n));
+  const tag = (n) => (opts.methodTitles && opts.methodTitles[n]) || n;
+  const body = (pg) => !['title', 'section', 'end', 'titleOnly', 'blank'].includes(pg.layout || 'content');
+  if (base && pages.length) {
+    const first = pages[0];
+    if (!first.subtitle && String(first.title || '').length <= 6) add('info', first.no, `封面没有钩子：标题很短且没有副标题，可用一句最有力的主张 / 数字作标题、完整名称放副标题（${tag('ppt-master')}）`);
+    const last = pages[pages.length - 1];
+    if (pages.length > 1 && END_RE.test(String(last.title || '').trim()) && !last.subtitle && !(last.bullets || []).length) add('info', last.no, `结尾只有致谢：建议写要带走的结论或行动号召（${tag('ppt-master')}）`);
+    for (const pg of pages) {
+      const txt = [(pg.bullets || []).concat(pg.cases || []).map((x) => x.text).join(' '), pg.table ? JSON.stringify(pg.table) : ''].join(' ');
+      if (NUM_RE.test(txt) && !(pg.sources || []).length && !/示意|预测|目标|假设|待补充/.test(txt)) add('warn', pg.no, `有数字但没有写依据：外部数字要写出处，示意数字要标“示意”（${tag('ppt-master')}）`);
+    }
+    let run = [];
+    const flush = () => { if (run.length >= 6) add('info', run[0], `第 ${run[0]}–${run[run.length - 1]} 页连续 ${run.length} 页信息密集，可考虑插入章节页 / 留白页或合并（${tag('ppt-master')}：页面节奏）`); run = []; };
+    for (const pg of pages) { if (body(pg) && ((pg.bullets || []).filter((x) => x.level === 0).length >= 5 || pg.table)) run.push(pg.no); else flush(); }
+    flush();
+  }
+  if (assertive) {
+    const which = ms.find((n) => ['pyramid-principle', 'consulting-action-title', 'assertion-evidence'].includes(n));
+    for (const pg of pages) {
+      const t = String(pg.title || '').trim();
+      if (body(pg) && t && (TOPIC_TITLE.test(t) || (t.length <= 8 && !VERBISH.test(t)))) add('info', pg.no, `标题“${one(t, 20)}”是话题而不是结论，建议改为一句判断（${tag(which)}）`);
+    }
+  }
+  if (ms.includes('keynote-showcase') || ms.includes('pitch-deck')) {
+    const which = ms.includes('keynote-showcase') ? 'keynote-showcase' : 'pitch-deck';
+    for (const pg of pages) { const tops = (pg.bullets || []).filter((x) => x.level === 0).length; if (body(pg) && tops > 4) add('info', pg.no, `要点 ${tops} 条：演讲型每页只突出一个观点，细节放讲解词（${tag(which)}）`); }
+  }
+}
 function checkMd(r, file) {
-  const L = [`# 生成检查：${file}`, '', `- 页数：${r.titles.length}`, `- 错误 ${r.errors} 条，提醒 ${r.warns} 条`, '', '## 标题顺序', '', ...r.titles.map((t, i) => `${i + 1}. ${t || '（无标题）'}`), ''];
+  const L = [`# 生成检查：${file}`, '', `- 页数：${r.titles.length}`, `- 错误 ${r.errors} 条，提醒 ${r.warns} 条`, '', '## 标题串读（只读标题能否讲清整个故事）', '', ...r.titles.map((t, i) => `${i + 1}. ${t || '（无标题）'}`), ''];
   if (r.items.length) { L.push('## 检查项', ''); for (const x of r.items) L.push(`- [${{ error: '错误', warn: '提醒', info: '信息' }[x.level]}]${x.no ? ` 第 ${x.no} 页` : ''}：${x.text}`); L.push(''); }
   return L.join('\n');
 }
@@ -366,4 +440,4 @@ function pageFromTool(a, planPage) {
   return { no: planPage.no, title: one(a.title || planPage.title, 60), subtitle: one(a.subtitle || '', 200), layout: normLayout(a.layout || planPage.layout || 'content'), section: one(a.section || planPage.section || '', 40), bullets: items(a.bullets), cases: items(a.cases), table: t, notes: String(a.notes || '').trim().slice(0, 3000), sources: (Array.isArray(a.sources) ? a.sources : a.sources ? [a.sources] : []).map((x) => one(x, 200)).filter(Boolean).slice(0, 12) };
 }
 
-module.exports = { normLayout, layoutText, parseList, listMd, tableMd, parseTable, planToMd, parsePlanMd, pageToMd, contentToMd, parseContentMd, replacePageBlock, heuristicDecompose, heuristicPages, frameworkOf, slideBrief, contentToSpec, checkDeck, checkMd, pageFromTool, twoColumnLayout };
+module.exports = { CONTRACT, READING, RHYTHM, normReading, normRhythm, rhythmOf, normLayout, layoutText, parseList, listMd, tableMd, parseTable, planToMd, parsePlanMd, pageToMd, contentToMd, parseContentMd, replacePageBlock, heuristicDecompose, heuristicPages, frameworkOf, slideBrief, contentToSpec, checkDeck, checkMd, pageFromTool, twoColumnLayout };

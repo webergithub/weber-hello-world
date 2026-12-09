@@ -33,6 +33,16 @@ const BUILTIN = [{
 `,
 }];
 
+// v3.26 业界流行的方法（PPT Master、金字塔原理、咨询报告、故事线、断言—证据、教学、简报、路演、发布展示）也作为内置 PPT Skill
+{
+  const sk = require('./skillstore');
+  for (const b of require('./pptmethods').BUILTIN_METHOD_SKILLS) {
+    const p = sk.parseSkillMd(b.text);
+    const title = (p.metadata && p.metadata.title) || p.fm.name;
+    BUILTIN.push({ id: `builtin-${p.fm.name}`, builtin: true, name: `${title}（内置）`, description: p.fm.description, body: `${p.body}\n\n## 用于挑选页面时\n- 按上面的方法确定章节顺序与每页要讲的结论，再为每页挑选最合适的原始页面；找不到合适页面的，在 purpose 中写明缺什么内容，slide 留空。\n- 不要选“PowerPoint 演示文稿”“单击此处添加标题”等空白模板页；同一内容有白底 / 黑底两个版本时只选一个。\n`, source: p.metadata && p.metadata.source, license: p.metadata && p.metadata.license });
+  }
+}
+
 const SKILL_TEMPLATE = `---
 name: 我的 PPT Skill
 description: 一句话说明这个 Skill 适合生成什么样的 PPT

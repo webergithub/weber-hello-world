@@ -1934,6 +1934,81 @@ test('LLMWiki 工作模式分步生成（v3.25）：拆解 → plan.md（可改�
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
 });
 
+test('PPT 整体方法技能（v3.26）：PPT Master 等内置方法 → plan.md（方法 / 阅读模式 / 沟通契约 / 节奏）→ 逐页撰写带方法 → 按方法检查；智能生成也可选', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const wp = require('../electron/core/workplan');
+  const pm = require('../electron/core/pptmethods');
+  assert.deepStrictEqual(pm.resolveMethods('auto', '向投资人融资路演'), ['ppt-master', 'pitch-deck']);
+  assert.deepStrictEqual(pm.resolveMethods('briefing-report', ''), ['ppt-master', 'briefing-report']);
+  assert.deepStrictEqual(pm.resolveMethods('ppt-master', ''), ['ppt-master']);
+  assert.deepStrictEqual(pm.resolveMethods('nope', '新员工培训'), ['ppt-master', 'instructional-teaching'], '不存在的方法按主题自动选');
+  // 按方法检查
+  const pages = [
+    { no: 1, title: '封面', subtitle: '', layout: 'title', bullets: [], cases: [], table: null, notes: '', sources: [] },
+    { no: 2, title: '方案概述', subtitle: '', layout: 'content', bullets: [{ text: '效率提升 30%', level: 0 }], cases: [], table: null, notes: 'n', sources: [] },
+    { no: 3, title: '谢谢', subtitle: '', layout: 'end', bullets: [], cases: [], table: null, notes: '', sources: [] },
+  ];
+  const ol = pages.map((p) => ({ no: p.no, title: p.title, text: p.bullets.map((x) => x.text).join('\n'), notes: p.notes }));
+  const plain = wp.checkDeck(ol, { pages });
+  const chk = wp.checkDeck(ol, { pages }, { methods: ['ppt-master', 'pyramid-principle'], methodTitles: { 'pyramid-principle': '金字塔原理' } });
+  assert.ok(chk.items.length > plain.items.length);
+  assert.ok(chk.items.some((x) => x.no === 1 && /封面没有钩子/.test(x.text)));
+  assert.ok(chk.items.some((x) => x.no === 2 && x.level === 'warn' && /有数字但没有写依据/.test(x.text)));
+  assert.ok(chk.items.some((x) => x.no === 2 && /话题而不是结论/.test(x.text) && /金字塔原理/.test(x.text)));
+  assert.ok(chk.items.some((x) => x.no === 3 && /结尾只有致谢/.test(x.text)));
+  const tpl = path.join(tmp, 'tpl-v326.pptx');
+  fs.copyFileSync(P('机场运营', '航班过站保障Turnaround_白底.pptx'), tpl);
+  const svc = new AgentService(path.join(tmp, 'data-v326'));
+  svc.setConfig({ thumbnails: 'off' });
+  process.env.PPTA_FAKE_LLM = '1';
+  const next = () => new Promise((res) => { const f = (e) => { if (e.ev.type === 'finish') { svc.off('work', f); res(e); } }; svc.on('work', f); });
+  try {
+    const sl = svc.work.skillList().skills;
+    const ms = sl.filter((x) => x.kind === 'method');
+    assert.strictEqual(ms.length, 9, ms.map((x) => x.name).join());
+    const master = ms.find((x) => x.name === 'ppt-master');
+    assert.ok(master && master.license === 'MIT' && /hugohe3\/ppt-master/.test(master.source) && master.modelInvocable === false);
+    assert.ok(!svc.work.workSkills().modelCatalog().some((x) => x.name === 'ppt-master'), '方法不进逐页的技能目录');
+    assert.ok(sl.some((x) => x.name === 'roadmap-timeline' && x.kind === 'page'));
+    // 指定方法：汇报简报
+    let fin = next();
+    const seen = [];
+    const orig = svc.ai.agentStep.bind(svc.ai);
+    svc.ai.agentStep = (o) => { seen.push(JSON.stringify(o.messages)); return orig(o); };
+    const { runId } = await svc.workStart({ prompt: '智慧机场季度进展\n面向机场高层', template: tpl, method: 'briefing-report' });
+    let e = await fin;
+    assert.strictEqual(e.run.stage, 'plan');
+    let d = svc.work.doc(runId, 'plan');
+    assert.ok(/- 方法：ppt-master（PPT Master 方法） \+ briefing-report（汇报简报（进展 \/ 参考资料））/.test(d.text), d.text.slice(0, 400));
+    assert.ok(/- 阅读模式：平衡型/.test(d.text) && /## 〇、沟通契约/.test(d.text) && /- 受众：测试受众/.test(d.text));
+    const pl = wp.parsePlanMd(d.text).plan;
+    assert.deepStrictEqual(pl.methods, ['ppt-master', 'briefing-report']);
+    assert.ok(pl.pages.every((p) => p.rhythm));
+    assert.ok(pl.pages.some((p) => p.rhythm === '留白页'), '大模型调整的节奏');
+    assert.ok(pl.pages[0].asks.some((a) => /封面钩子/.test(a)) && pl.pages[pl.pages.length - 1].asks.some((a) => /结尾收束/.test(a)));
+    assert.deepStrictEqual(svc.workRun(runId).methods, ['ppt-master', 'briefing-report']);
+    assert.ok(e.run.feed.some((x) => x.type === 'stage' && /整体方法：PPT Master 方法 \+ 汇报简报/.test(x.text)));
+    // 手工把方法改成金字塔原理，重新拆解后保留
+    svc.work.docSave(runId, 'plan', d.text.replace(/- 方法：.*/, '- 方法：ppt-master + pyramid-principle'));
+    fin = next(); await svc.work.pipeAnalyze(runId); await fin;
+    assert.deepStrictEqual(wp.parsePlanMd(svc.work.doc(runId, 'plan').text).plan.methods, ['ppt-master', 'pyramid-principle']);
+    // 逐页撰写：整体方法直接放进 <skill_content>
+    fin = next(); await svc.work.pipeWrite(runId, { pages: [2] }); e = await fin;
+    assert.strictEqual(e.ev.status, 'review');
+    assert.ok(seen.some((t) => t.includes('<skill_content name=\\"ppt-master\\">') && t.includes('<skill_content name=\\"pyramid-principle\\">') && t.includes('节奏：')), '撰写时带上整体方法');
+    svc.ai.agentStep = orig;
+    // 自动：大模型（测试替身）从可选方法中选了故事线
+    fin = next();
+    const r2 = await svc.workStart({ prompt: '客户故事：某机场的转型之路', template: tpl });
+    await fin;
+    assert.deepStrictEqual(svc.workRun(r2.runId).methods, ['ppt-master', 'storytelling-arc']);
+    // 智能生成的 PPT Skill 也内置这些方法
+    const ds = svc.deck.skills();
+    assert.ok(ds.some((x) => x.id === 'builtin-ppt-master' && x.builtin) && ds.some((x) => x.id === 'builtin-pitch-deck'));
+    assert.throws(() => svc.deck.deleteSkill('builtin-ppt-master'), /内置/);
+  } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
+});
+
 test('讲解词生成（v3.24）：初稿与关键词（skill 工具选择讲解技能）→ 检索 LLMWiki → 按技能整合；技能管理；整份文件批量生成与中止', async () => {
   const { AgentService } = require('../electron/core/service');
   const sk = require('../electron/core/skillstore');

@@ -66,7 +66,7 @@ class WorkAgent {
       usage TEXT, model TEXT, dir TEXT, created INTEGER, updated INTEGER)`);
     // v3.25 分步生成：mode = pipeline（拆解 → plan.md → 逐页撰写 → content.md → 生成 PPT）| agent（v3.22 的一次性生成）；stage = 当前步骤；checks = 最近一次生成检查
     const cols = new Set(this.db.prepare('PRAGMA table_info(work_runs)').all().map((c) => c.name));
-    for (const [c, t] of [['mode', "TEXT DEFAULT 'agent'"], ['stage', 'TEXT'], ['checks', 'TEXT']]) if (!cols.has(c)) this.db.exec(`ALTER TABLE work_runs ADD COLUMN ${c} ${t}`);
+    for (const [c, t] of [['mode', "TEXT DEFAULT 'agent'"], ['stage', 'TEXT'], ['checks', 'TEXT'], ['method', 'TEXT']]) if (!cols.has(c)) this.db.exec(`ALTER TABLE work_runs ADD COLUMN ${c} ${t}`);
     // 上次异常退出时还在运行的记录
     this.db.prepare("UPDATE work_runs SET status = 'stopped', reason = 'interrupted' WHERE status = 'running'").run();
     this.inited = true;
@@ -78,14 +78,14 @@ class WorkAgent {
     if (!r) return null;
     const v = { id: r.id, project_id: r.project_id || 1, title: r.title, prompt: r.prompt, template: r.template, template_name: r.template_name, status: r.status, reason: r.reason, error: r.error,
       answer: r.answer || '', outputs: J(r.outputs, []), todos: J(r.todos, []), steps: r.steps || 0, ms: r.ms || 0, usage: J(r.usage, null), model: r.model || '', dir: r.dir, created: r.created, updated: r.updated,
-      turns: J(r.turns, []), running: !!(this.job && this.job.runId === r.id), mode: r.mode || 'agent', stage: r.stage || null, checks: J(r.checks, null) };
+      turns: J(r.turns, []), running: !!(this.job && this.job.runId === r.id), mode: r.mode || 'agent', stage: r.stage || null, checks: J(r.checks, null), method: r.method || null };
     if (full) v.feed = J(r.feed, []);
     return v;
   }
   runs({ projectId = null, q = '' } = {}) {
     this.init();
     // v3.25：显示全部历史（不再截取最近 1000 条；行内不带 feed / messages）
-    const rows = this.db.prepare('SELECT id, project_id, title, prompt, template, template_name, status, reason, error, answer, outputs, todos, steps, ms, usage, model, dir, created, updated, turns, mode, stage FROM work_runs ORDER BY updated DESC').all();
+    const rows = this.db.prepare('SELECT id, project_id, title, prompt, template, template_name, status, reason, error, answer, outputs, todos, steps, ms, usage, model, dir, created, updated, turns, mode, stage, method FROM work_runs ORDER BY updated DESC').all();
     const k = String(q || '').trim().toLowerCase();
     const pid = projectId == null || projectId === '' ? null : Number(projectId);
     return rows.filter((r) => (pid == null || (r.project_id || 1) === pid) && (!k || `${r.title} ${r.prompt} ${r.answer}`.toLowerCase().includes(k))).map((r) => {
@@ -93,7 +93,12 @@ class WorkAgent {
       return { ...v, answer: one(v.answer, 120), outputCount: v.outputs.length, lastOutput: v.outputs.length ? v.outputs[v.outputs.length - 1].path : null };
     });
   }
-  run(id) { return this.view(this.row(id), true); }
+  run(id) {
+    const v = this.view(this.row(id), true);
+    // v3.26 分步生成：当前 plan.md 中写的整体方法（界面“写作技能”卡片标出使用中的方法）
+    if (v && v.mode === 'pipeline') { try { const pl = require('./workplan').parsePlanMd(this.readDoc(this.row(id), 'plan')).plan; v.methods = pl.methods || []; v.methodTitles = pl.methodTitles || {}; } catch { v.methods = []; } }
+    return v;
+  }
   deleteRuns(ids = []) {
     this.init();
     let n = 0;
@@ -152,7 +157,8 @@ class WorkAgent {
       const pid = this.svc.wiki.projectIdOf(opts.projectId);
       const title = one(prompt.split(/\r?\n/)[0], 40);
       const mode = opts.mode === 'agent' ? 'agent' : 'pipeline';
-      const info = this.db.prepare("INSERT INTO work_runs(project_id, title, prompt, template, template_name, status, todos, feed, messages, turns, outputs, mode, stage, created, updated) VALUES (?, ?, ?, ?, ?, 'running', '[]', '[]', '[]', '[]', '[]', ?, ?, ?, ?)").run(pid, title, prompt, template, path.basename(template), mode, mode === 'pipeline' ? 'analyze' : null, now, now);
+      const method = mode === 'pipeline' ? String(opts.method || 'auto').slice(0, 200) : null; // v3.26 整体方法：auto | 方法名（可用 + 连接多个）
+      const info = this.db.prepare("INSERT INTO work_runs(project_id, title, prompt, template, template_name, status, todos, feed, messages, turns, outputs, mode, stage, method, created, updated) VALUES (?, ?, ?, ?, ?, 'running', '[]', '[]', '[]', '[]', '[]', ?, ?, ?, ?, ?)").run(pid, title, prompt, template, path.basename(template), mode, mode === 'pipeline' ? 'analyze' : null, method, now, now);
       const id = Number(info.lastInsertRowid);
       const dir = path.join(this.root, `${id}_${safeName(title)}`);
       fs.mkdirSync(dir, { recursive: true });
