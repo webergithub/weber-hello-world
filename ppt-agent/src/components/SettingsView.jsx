@@ -9,6 +9,7 @@ import OfficeProcs from './OfficeProcs';
 import PerfSettings from './PerfSettings';
 import PptAgentSettings from './PptAgentSettings';
 import GlossarySettings from './GlossarySettings';
+import WorkSettings from './WorkSettings';
 import { LANG_NAMES } from './Panels';
 
 // 设置（v3.21）：左侧固定的导航卡片列出全部条目（图标列 + 文字列对齐），右侧一页滚动；当前条目随滚动高亮，点击平滑滚动
@@ -16,7 +17,7 @@ export const SET_SECS = [
   ['types', '📄', '解析文档类型', '常规'], ['startup', '🚀', '启动与后台处理', '常规'], ['watch', '⏰', '定时监测更新', '常规'], ['perf', '⚡', '资源与优先级', '常规'], ['procs', '🧹', '后台 Office 进程', '常规'],
   ['thumbs', '🖼', '页面截图', '常规'], ['maint', '🛠', '相似分组与维护', '常规'], ['langs', '🌐', '讲解词小语种', '常规'],
   ['theme', '🎨', '界面主题', '界面'], ['keys', '⌨️', '快捷键与滚轮', '界面'], ['close', '🚪', '关闭窗口时', '界面'], ['notices', '🔔', '已关闭的提示栏', '界面'],
-  ['mail', '✉', '反馈邮件', '反馈'], ['agent', '🤖', 'PPT_Agent', '大模型'], ['plugin', '📜', 'AI 调用脚本', '大模型'], ['glossary', '📖', '词条', '词条'],
+  ['mail', '✉', '反馈邮件', '反馈'], ['agent', '🤖', 'PPT_Agent', '大模型'], ['plugin', '📜', 'AI 调用脚本', '大模型'], ['wikiwork', '🧰', 'LLMWiki 工作模式', '大模型'], ['glossary', '📖', '词条', '词条'],
   ['datadir', '💾', '数据保存目录', '数据'], ['data', '🗄', '数据', '数据'],
 ];
 // 旧的 focus 名称 → 条目
@@ -43,6 +44,7 @@ export default function SettingsView({ focus }) {
   const bodyRef = useRef(null);
   const [cur, setCur] = useState(() => FOCUS_SEC[focus] || focus || LAST.sec || 'types');
   const lock = useRef(null);
+  const userMoved = useRef(false); // 用户自己滚动 / 点击后不再自动对齐
   const secs = SET_SECS.filter(([k]) => k !== 'procs' || (eng && eng.procsCheck));
   const goSec = (k, smooth = true) => {
     const box = bodyRef.current; const el = box && box.querySelector(`[data-sec="${k}"]`);
@@ -52,7 +54,17 @@ export default function SettingsView({ focus }) {
     lock.current = { top, until: Date.now() + 2500 }; // 平滑滚动到位（或滚不到那么远）之前不跟随滚动改高亮
     box.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
   };
-  useEffect(() => { if (!cfg) return; const k = FOCUS_SEC[focus] || focus; if (k && SET_SECS.some(([x]) => x === k)) goSec(k, false); else if (bodyRef.current && LAST.top) bodyRef.current.scrollTop = LAST.top; }, [!!cfg, focus]);
+  useEffect(() => {
+    if (!cfg) return undefined;
+    const k = FOCUS_SEC[focus] || focus;
+    if (!(k && SET_SECS.some(([x]) => x === k))) { if (bodyRef.current && LAST.top) bodyRef.current.scrollTop = LAST.top; return undefined; }
+    goSec(k, false);
+    // 上方的设置块异步加载后会变高（v3.22）：用户没有滚动时重新对齐到目标条目
+    const realign = () => { const box = bodyRef.current; const el = box && box.querySelector(`[data-sec="${k}"]`); if (!el || userMoved.current) return; const top = Math.max(0, Math.min(topOf(box, el) - 8, box.scrollHeight - box.clientHeight)); if (Math.abs(top - box.scrollTop) > 4) { lock.current = { top, until: Date.now() + 2500 }; box.scrollTop = top; setCur(k); LAST.sec = k; } };
+    userMoved.current = false;
+    const ts = [250, 700, 1500].map((ms) => setTimeout(realign, ms));
+    return () => ts.forEach(clearTimeout);
+  }, [!!cfg, focus]);
   const onScroll = () => {
     const box = bodyRef.current; if (!box) return;
     LAST.top = box.scrollTop;
@@ -87,7 +99,7 @@ export default function SettingsView({ focus }) {
           <button className={`sn-item ${cur === k ? 'on' : ''}`} data-nav={k} onClick={() => goSec(k)}><span className="sn-ic">{icon}</span><span className="sn-tx">{label}</span></button>
         </React.Fragment>)}
       </nav>
-      <div className="tab-body scroll pad settings" ref={bodyRef} onScroll={onScroll} onWheel={() => { if (lock.current && lock.current.reached) lock.current = null; }}>
+      <div className="tab-body scroll pad settings" ref={bodyRef} onScroll={onScroll} onWheel={() => { userMoved.current = true; if (lock.current && lock.current.reached) lock.current = null; }} onMouseDown={() => { userMoved.current = true; }} onKeyDown={() => { userMoved.current = true; }}>
         <section {...sec('types')}>
           <h3>解析文档类型（多选）</h3>
           <p className="muted">选择要扫描、解析和检索的文档类型。修改后对之后开始的解析任务生效；已解析的文档仍可检索。</p>
@@ -201,6 +213,10 @@ export default function SettingsView({ focus }) {
         <section {...sec('plugin')}>
           <h3>AI 调用脚本（不联网时可用自己的脚本代替内网大模型）</h3>
           <PluginSettings />
+        </section>
+        <section {...sec('wikiwork')}>
+          <h3>🧰 LLMWiki 工作模式</h3>
+          <WorkSettings />
         </section>
         <section {...sec('glossary')}>
           <h3>📖 词条</h3>

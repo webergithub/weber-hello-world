@@ -5,7 +5,7 @@ import DataTable from './DataTable';
 import EtaLine from './Eta';
 import { StatCards } from './DrillDialog';
 
-const TABS = [['ingest', '⚗ 炼丹'], ['explore', '🧭 探索'], ['browse', '📖 浏览'], ['ask', '💬 问答'], ['records', '📚 炼化记录'], ['lint', '🩺 体检'], ['log', '📜 日志'], ['schema', '📐 规则']];
+const TABS = [['ingest', '⚗ 炼丹'], ['explore', '🧭 探索'], ['browse', '📖 浏览'], ['records', '📚 炼化记录'], ['lint', '🩺 体检'], ['log', '📜 日志'], ['schema', '📐 规则']];
 const TYPE_LABEL = { source: '资料', concept: '概念', tag: '标签', topic: '分类', query: '问答', index: '总目录', log: '日志', schema: '规则' };
 const LINT_LABEL = { removed: '已移出资料库', stale: '资料已更新', missing: '未炼化', broken: '断开的链接', orphan: '孤立页面', weak: '单一来源概念' };
 const FIXABLE = { stale: '重新炼化', missing: '炼化', removed: '删除资料页', broken: '重建页面', orphan: '重建页面' };
@@ -14,7 +14,7 @@ const OP_LABEL = { ingest: '炼丹', query: '问答', lint: '体检', fix: '修�
 const MEMO = { tab: 'ingest', slug: 'index', hist: [], typeFilter: '', ask: null, lint: null, q: '' };
 
 /** 极简 Markdown 渲染：标题、列表、引用、段落、`代码`、**加粗**、[[页面|标题]] 链接（点击在 Wiki 内跳转） */
-function Md({ text, onLink }) {
+export function Md({ text, onLink }) {
   const body = String(text || '');
   const fm = body.match(/^---\n([\s\S]*?)\n---\n/);
   const rest = fm ? body.slice(fm[0].length) : body;
@@ -78,8 +78,10 @@ export default function LlmWikiView() {
   const sent = app.view && app.view.type === 'llmwiki' ? app.view.slug : null;
   useEffect(() => { if (sent) open(sent); }, [sent]);
   const sentTab = app.view && app.view.type === 'llmwiki' ? app.view.tab : null;
-  useEffect(() => { if (sentTab) setTab(sentTab); }, [sentTab, app.view]);
-  const askNow = (q) => { MEMO.q = q; MEMO.autoAsk = q; setTab('ask'); };
+  useEffect(() => { if (sentTab) setTab(sentTab === 'ask' ? 'ingest' : sentTab); }, [sentTab, app.view]);
+  useEffect(() => { if (!TABS.some(([k]) => k === tab)) setTab('ingest'); }, []);
+  // v3.22：问答移到“LLMWiki 问答与工作”
+  const askNow = (q) => app.go({ type: 'wikichat', mode: 'ask', ask: q, askAt: Date.now() });
   if (!st) return <div className="view"><div className="empty-tip">加载中…</div></div>;
   const job = st.job;
   return (
@@ -96,7 +98,6 @@ export default function LlmWikiView() {
         {tab === 'ingest' && <IngestPanel st={st} onBrowse={browseType} onOpen={open} refresh={refresh} />}
         {tab === 'browse' && <BrowsePanel pages={pages || []} slug={slug} onOpen={open} typeFilter={typeFilter} setTypeFilter={(t) => { MEMO.typeFilter = t; setTypeFilterState(t); }} onBack={() => { const h = MEMO.hist; if (h.length) { const s = h[h.length - 1]; MEMO.hist = h.slice(0, -1); open(s, false); } }} canBack={MEMO.hist.length > 0} />}
         {tab === 'explore' && <ExplorePanel onOpen={open} onAsk={askNow} onIngest={() => setTab('ingest')} />}
-        {tab === 'ask' && <AskPanel onOpen={open} />}
         {tab === 'lint' && <LintPanel onOpen={open} busy={!!job} />}
         {tab === 'records' && <RecordsPanel onOpen={open} />}
         {tab === 'log' && <LogPanel onOpen={open} />}
@@ -226,7 +227,7 @@ const dayLabel = (t) => { const d = new Date(t), n = new Date(); const k = (x) =
  * 问答（v3.16 重新设计）：左侧“历史 / 归档”会话列表（搜索、按日期分组、归档 / 删除），右侧对话区（问题气泡、答案卡片、
  * 引用页面、追问），底部输入框（Enter 发送、Shift + Enter 换行）；归档 = 把整个会话写成 Wiki 问答页。
  */
-function AskPanel({ onOpen }) {
+export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null, onChanged = () => {} }) {
   const app = useApp();
   const [threads, setThreads] = useState([]);
   const [filter, setFilterS] = useState(ASK_MEMO.filter);
@@ -238,9 +239,11 @@ function AskPanel({ onOpen }) {
   const [suggest, setSuggest] = useState([]);
   const bodyRef = React.useRef(null);
   const setTid = (x) => { ASK_MEMO.threadId = x; setTidS(x); };
-  const loadThreads = () => api.wikiThreads({ archived: filter === 'archived' ? true : null, q: kw }).then(setThreads).catch(() => {});
+  const loadThreads = () => api.wikiThreads({ archived: filter === 'archived' ? true : null, q: kw, projectId }).then(setThreads).catch(() => {});
   const loadThread = (id) => (id ? api.wikiThread(id).then((t) => { setThread(t); if (!t) setTid(null); }) : Promise.resolve(setThread(null)));
-  useEffect(() => { loadThreads(); }, [filter, kw]);
+  useEffect(() => { loadThreads(); }, [filter, kw, projectId]);
+  // 切换项目：当前会话不属于该项目时回到新的提问
+  useEffect(() => { if (thread && (thread.project_id || 1) !== projectId) { setTid(null); setThread(null); } }, [projectId]);
   useEffect(() => { loadThread(tid); }, [tid]);
   useEffect(() => { api.wikiExplore().then((d) => setSuggest((d && d.questions) || [])).catch(() => {}); }, []);
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; }, [thread, busy]);
@@ -249,15 +252,17 @@ function AskPanel({ onOpen }) {
     if (!q || busy) return;
     setBusy(q); setInput('');
     try {
-      const r = await api.wikiQuery(q, { threadId: newThread ? null : tid });
-      setTid(r.thread_id); await loadThread(r.thread_id); loadThreads();
+      const r = await api.wikiQuery(q, { threadId: newThread ? null : tid, projectId });
+      setTid(r.thread_id); await loadThread(r.thread_id); loadThreads(); onChanged();
     } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki' }); setInput(q); } finally { setBusy(''); }
   };
-  useEffect(() => { if (MEMO.autoAsk) { const x = MEMO.autoAsk; MEMO.autoAsk = null; ask(x, true); } }, []);
+  useEffect(() => { if (autoAsk) ask(autoAsk, true); }, [autoAsk]);
   const archive = async (id, on) => {
     try { const t = await api.wikiArchive(id, on); app.toast(on ? '已归档到 Wiki（问答页）' : '已取消归档', 'info', { cat: 'LLMWiki' }); if (tid === id) setThread(t); loadThreads(); } catch (e) { app.toast(e.message, 'error'); }
   };
-  const remove = async (id) => { if (!confirm('删除这个会话？已归档的会同时删除对应的 Wiki 问答页。')) return; await api.wikiDeleteThreads([id]); if (tid === id) { setTid(null); setThread(null); } loadThreads(); };
+  const remove = async (id) => { if (!confirm('删除这个会话？已归档的会同时删除对应的 Wiki 问答页。')) return; await api.wikiDeleteThreads([id]); if (tid === id) { setTid(null); setThread(null); } loadThreads(); onChanged(); };
+  const [moving, setMoving] = useState(null);
+  const move = async (id, pid) => { setMoving(null); try { await api.wikiMoveToProject({ threads: [id], projectId: pid }); app.toast(`已移到项目“${(projects.find((p) => p.id === pid) || {}).name || ''}”`, 'info', { cat: 'LLMWiki' }); if (tid === id) { setTid(null); setThread(null); } loadThreads(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
   const copy = (text) => { try { navigator.clipboard.writeText(text); app.toast('已复制', 'info', { cat: 'LLMWiki' }); } catch { /* ignore */ } };
   const groups = [];
   for (const t of threads) { const g = dayLabel(t.last); if (!groups.length || groups[groups.length - 1][0] !== g) groups.push([g, []]); groups[groups.length - 1][1].push(t); }
@@ -278,8 +283,10 @@ function AskPanel({ onOpen }) {
                   <div className="qa-item-m muted small">{t.turns > 1 ? `${t.turns} 轮 · ` : ''}{fmtTime(t.last)}</div>
                   <div className="qa-item-ops">
                     <button className="icon-btn" title={t.archived ? '取消归档' : '归档到 Wiki'} onClick={(e) => { e.stopPropagation(); archive(t.id, !t.archived); }}>{t.archived ? '↩' : '📦'}</button>
+                    {projects.length > 1 && <button className="icon-btn" title="移到其他项目" onClick={(e) => { e.stopPropagation(); setMoving(moving === t.id ? null : t.id); }}>🗂</button>}
                     <button className="icon-btn" title="删除" onClick={(e) => { e.stopPropagation(); remove(t.id); }}>🗑</button>
                   </div>
+                  {moving === t.id && <div className="qa-move" onClick={(e) => e.stopPropagation()}>{projects.filter((p) => p.id !== projectId).map((p) => <button key={p.id} className="btn tiny" onClick={() => move(t.id, p.id)}>🗂 {p.name}</button>)}</div>}
                 </div>
               ))}
             </div>

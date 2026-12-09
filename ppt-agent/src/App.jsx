@@ -17,6 +17,7 @@ import GenerateView from './components/GenerateView';
 import MergeView from './components/MergeView';
 import FontUnifyView from './components/FontUnifyView';
 import LlmWikiView from './components/LlmWikiView';
+import WikiChatView from './components/WikiChatView';
 import TagsView from './components/TagsView';
 import PluginView from './components/PluginView';
 import BusyHint from './components/BusyHint';
@@ -401,6 +402,7 @@ export default function App() {
     { key: 'generate', icon: '✨', label: '智能生成' },
     { key: 'merge', icon: '🧬', label: '智能合成', wip: true },
     { key: 'llmwiki', icon: '⚗', label: 'LLMWiki 炼丹' },
+    { key: 'wikichat', icon: '💬', label: 'LLMWiki 问答与工作' }, // v3.22：问答从炼丹中独立出来 + 工作模式（Agent 按模板生成 PPT）
     { key: 'plugins', icon: '🤖', label: 'PPT_Agent', plugin: true }, // 插件位（v3.5）；v3.11 PPT_Agent：大模型解析入库
   ];
   // 点击任务：选中并在任务下方展开“任务详情”菜单（任务概览 / 解析过程）；再次点击已选中的任务收起菜单
@@ -535,6 +537,7 @@ export default function App() {
           {view.type === 'merge' && <MergeView />}
           {view.type === 'fontunify' && <FontUnifyView />}
           {view.type === 'llmwiki' && <LlmWikiView />}
+          {view.type === 'wikichat' && <WikiChatView />}
           {view.type === 'tags' && <TagsView key={view.tab || 'tags'} />}
           {view.type === 'plugins' && <PluginView />}
           {view.type === 'settings' && <SettingsView focus={view.focus} />}

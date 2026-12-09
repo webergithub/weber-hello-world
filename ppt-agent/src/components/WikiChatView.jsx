@@ -1,0 +1,375 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { api, fmtTime, on } from '../api';
+import { useApp } from '../ctx';
+import { AskPanel, Md } from './LlmWikiView';
+import { LibraryPicker } from './MergeView';
+
+// 会话内记住模式、项目与选中的工作；项目栏折叠记在 localStorage
+const MEMO = { mode: 'ask', projectId: 1, runId: null, file: '', prompt: '' };
+const readLS = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
+const writeLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
+const fileName = (p) => String(p || '').split(/[\\/]/).pop();
+const STATUS = { running: ['运行中', 'run'], done: ['完成', 'ok'], stopped: ['已中止', 'warn'], failed: ['失败', 'danger'] };
+const dayLabel = (t) => { const d = new Date(t), n = new Date(); const k = (x) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`; if (k(d) === k(n)) return '今天'; const y = new Date(n); y.setDate(n.getDate() - 1); if (k(d) === k(y)) return '昨天'; return d.getFullYear() === n.getFullYear() ? `${d.getMonth() + 1} 月 ${d.getDate()} 日` : `${d.getFullYear()} 年 ${d.getMonth() + 1} 月`; };
+const secs = (ms) => (ms >= 60000 ? `${Math.floor(ms / 60000)} 分 ${Math.round((ms % 60000) / 1000)} 秒` : `${(ms / 1000).toFixed(1)} 秒`);
+
+/**
+ * 智能模块 → LLMWiki 问答与工作（v3.22）：左侧项目（默认 default），上方切换“问答 / 工作”。
+ * 问答 = 原 LLMWiki 问答（会话按项目归类）；工作 = DeepSeek Harness Agent 按上传的 PPT / 模板 + Wiki / 资料库（可选联网）生成新 PPT。
+ */
+export default function WikiChatView() {
+  const app = useApp();
+  const [mode, setModeS] = useState(MEMO.mode);
+  const setMode = (m) => { MEMO.mode = m; setModeS(m); };
+  const [projects, setProjects] = useState([]);
+  const [pid, setPidS] = useState(MEMO.projectId);
+  const setPid = (x) => { MEMO.projectId = x; setPidS(x); };
+  const [collapsed, setCollapsed] = useState(() => readLS('ppta.wc.projCollapsed', false));
+  const loadProjects = () => api.wikiProjects().then((ps) => { setProjects(ps); if (!ps.some((p) => p.id === MEMO.projectId)) setPid(1); }).catch(() => {});
+  useEffect(() => { loadProjects(); }, []);
+  // 从探索页“去问”跳转：view.ask；从通知跳到某次工作：view.runId
+  const v = app.view && app.view.type === 'wikichat' ? app.view : {};
+  const [autoAsk, setAutoAsk] = useState(null);
+  useEffect(() => { if (v.mode) setMode(v.mode); if (v.ask) setAutoAsk(v.ask); if (v.runId) { MEMO.runId = v.runId; setMode('work'); } if (v.projectId) setPid(v.projectId); }, [v.askAt, v.runId, v.mode]);
+  const cur = projects.find((p) => p.id === pid) || { id: 1, name: 'default' };
+  return (
+    <div className="view">
+      <div className="view-head">
+        <div className="vh-title">💬 LLMWiki 问答与工作</div>
+        <div className="seg wc-mode">{[['ask', '💬 问答'], ['work', '🛠 工作']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
+        <span className="tag wc-cur" title="当前项目">🗂 {cur.name}</span>
+        <div className="spacer" />
+        <button className="btn ghost" onClick={() => app.go({ type: 'llmwiki' })}>⚗ LLMWiki 炼丹</button>
+      </div>
+      <div className="tab-body pad flex-col wc-body">
+        <div className={`wc ${collapsed ? 'wc-collapsed' : ''}`}>
+          <ProjectRail projects={projects} pid={pid} setPid={setPid} reload={loadProjects} collapsed={collapsed} setCollapsed={(c) => { setCollapsed(c); writeLS('ppta.wc.projCollapsed', c); }} mode={mode} />
+          <div className="wc-main">
+            {mode === 'ask' && <AskPanel key="ask" projectId={pid} projects={projects} autoAsk={autoAsk} onChanged={loadProjects} onOpen={(slug) => app.go({ type: 'llmwiki', slug })} />}
+            {mode === 'work' && <WorkPanel key="work" projectId={pid} projects={projects} onChanged={loadProjects} />}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 项目栏：新建 / 改名 / 删除（default 不可删除，删除的项目内容移回 default），数字 = 问答会话 / 工作记录 */
+function ProjectRail({ projects, pid, setPid, reload, collapsed, setCollapsed, mode }) {
+  const app = useApp();
+  const [edit, setEdit] = useState(null); // { id?, name }
+  const save = async () => {
+    try { const r = await api.wikiProjectSave({ id: edit.id, name: edit.name }); setEdit(null); await reload(); if (!edit.id) setPid(r.id); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki' }); }
+  };
+  const remove = async (p) => {
+    if (!confirm(`删除项目“${p.name}”？其中的 ${p.threads} 个问答会话与 ${p.runs} 条工作记录会移到 default 项目，不会删除。`)) return;
+    try { await api.wikiProjectDelete(p.id); if (pid === p.id) setPid(1); reload(); app.toast(`已删除项目“${p.name}”`, 'info', { cat: 'LLMWiki' }); } catch (e) { app.toast(e.message, 'error'); }
+  };
+  if (collapsed) {
+    return (
+      <aside className="wc-proj wc-proj-mini">
+        <button className="icon-btn" title="展开项目栏" onClick={() => setCollapsed(false)}>»</button>
+        {projects.map((p) => <button key={p.id} className={`wc-proj-dot ${p.id === pid ? 'on' : ''}`} title={p.name} onClick={() => setPid(p.id)}>{p.name.slice(0, 1).toUpperCase()}</button>)}
+      </aside>
+    );
+  }
+  return (
+    <aside className="wc-proj">
+      <div className="wc-proj-head"><b>🗂 项目</b><div className="spacer" /><button className="icon-btn" title="新建项目" onClick={() => setEdit({ name: '' })}>＋</button><button className="icon-btn" title="收起项目栏" onClick={() => setCollapsed(true)}>«</button></div>
+      {edit && !edit.id && <ProjectInput value={edit.name} onChange={(name) => setEdit({ ...edit, name })} onOk={save} onCancel={() => setEdit(null)} />}
+      <div className="wc-proj-list">
+        {projects.map((p) => edit && edit.id === p.id ? <ProjectInput key={p.id} value={edit.name} onChange={(name) => setEdit({ ...edit, name })} onOk={save} onCancel={() => setEdit(null)} /> : (
+          <div key={p.id} className={`wc-proj-item ${p.id === pid ? 'on' : ''}`} onClick={() => setPid(p.id)} title={p.name}>
+            <div className="wc-proj-name">{p.isDefault ? '📁' : '🗂'} {p.name}</div>
+            <div className="wc-proj-cnt muted small"><span className={mode === 'ask' ? 'b' : ''}>💬 {p.threads}</span><span className={mode === 'work' ? 'b' : ''}>🛠 {p.runs}</span></div>
+            {!p.isDefault && <div className="wc-proj-ops"><button className="icon-btn" title="改名" onClick={(e) => { e.stopPropagation(); setEdit({ id: p.id, name: p.name }); }}>✏</button><button className="icon-btn" title="删除项目" onClick={(e) => { e.stopPropagation(); remove(p); }}>🗑</button></div>}
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+}
+function ProjectInput({ value, onChange, onOk, onCancel }) {
+  return (
+    <div className="wc-proj-edit">
+      <input className="input" autoFocus value={value} placeholder="项目名称" maxLength={60} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) onOk(); if (e.key === 'Escape') onCancel(); }} />
+      <button className="icon-btn" title="保存" disabled={!value.trim()} onClick={onOk}>✓</button><button className="icon-btn" title="取消" onClick={onCancel}>✕</button>
+    </div>
+  );
+}
+
+/** 工作模式：左侧工作记录，右侧新建表单 / 过程（Agent 交互记录 + 计划 + 生成结果）与追问 */
+function WorkPanel({ projectId, projects, onChanged }) {
+  const app = useApp();
+  const [runs, setRuns] = useState([]);
+  const [kw, setKw] = useState('');
+  const [runId, setRunIdS] = useState(MEMO.runId);
+  const setRunId = (x) => { MEMO.runId = x; setRunIdS(x); };
+  const [run, setRun] = useState(null);
+  const [st, setSt] = useState(null);
+  const [delta, setDelta] = useState('');
+  const [moving, setMoving] = useState(null);
+  const runRef = useRef(null); runRef.current = runId;
+  const loadRuns = () => api.workRuns({ projectId, q: kw }).then(setRuns).catch(() => {});
+  const loadRun = (id) => (id ? api.workRun(id).then((r) => { setRun(r); if (!r) setRunId(null); }) : Promise.resolve(setRun(null)));
+  useEffect(() => { loadRuns(); }, [projectId, kw]);
+  useEffect(() => { setDelta(''); loadRun(runId); }, [runId]);
+  useEffect(() => { if (run && (run.project_id || 1) !== projectId) setRunId(null); }, [projectId]);
+  useEffect(() => {
+    api.workState().then(setSt).catch(() => {});
+    return on('work', (e) => {
+      setSt(e.state);
+      const ev = e.ev || {};
+      if (ev.type === 'start') { loadRuns(); onChanged(); }
+      if (e.runId !== runRef.current) { if (ev.type === 'finish') loadRuns(); return; }
+      if (ev.type === 'delta') setDelta((d) => d + ev.text);
+      else if (ev.type === 'feed') { if (ev.item.type === 'assistant') setDelta(''); setRun((r) => (r ? { ...r, feed: [...(r.feed || []), ev.item] } : r)); }
+      else if (ev.type === 'tool-end') setRun((r) => (r ? { ...r, feed: (r.feed || []).map((x) => (x.type === 'tool' && x.id === ev.id ? { ...x, ...ev.item } : x)) } : r));
+      else if (ev.type === 'todos') setRun((r) => (r ? { ...r, todos: ev.todos } : r));
+      else if (ev.type === 'output') setRun((r) => (r ? { ...r, outputs: [...(r.outputs || []), ev.output] } : r));
+      else if (ev.type === 'finish') {
+        setDelta('');
+        if (e.run) setRun(e.run); else loadRun(e.runId);
+        loadRuns(); onChanged();
+        const ok = ev.status === 'done';
+        app.toast(ok ? `工作完成${e.run && e.run.outputs.length ? `：${fileName(e.run.outputs[e.run.outputs.length - 1].path)}` : ''}` : ev.reason === 'cancelled' ? '工作已中止' : `工作失败：${ev.error || ev.reason}`, ok ? 'info' : ev.reason === 'cancelled' ? 'warn' : 'error', { cat: 'LLMWiki 工作', label: '查看', link: { type: 'view', view: { type: 'wikichat', mode: 'work', runId: e.runId } } });
+      }
+    });
+  }, []);
+  const job = st && st.job;
+  const busy = !!job;
+  const remove = async (id) => { if (!confirm('删除这条工作记录？生成的 PPT 文件保留在数据目录中。')) return; try { await api.workDeleteRuns([id]); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
+  const move = async (id, p) => { setMoving(null); try { await api.wikiMoveToProject({ runs: [id], projectId: p }); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
+  const start = async (o) => {
+    try { const r = await api.workStart({ ...o, projectId }); setRunId(r.runId); MEMO.prompt = ''; await loadRun(r.runId); loadRuns(); return true; } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); return false; }
+  };
+  const groups = [];
+  for (const r of runs) { const g = dayLabel(r.updated); if (!groups.length || groups[groups.length - 1][0] !== g) groups.push([g, []]); groups[groups.length - 1][1].push(r); }
+  return (
+    <div className="qa wk">
+      <aside className="qa-side">
+        <button className="btn primary qa-new" onClick={() => setRunId(null)}>＋ 新的工作</button>
+        <input className="input" placeholder="🔎 搜索工作记录" value={kw} onChange={(e) => setKw(e.target.value)} />
+        <div className="qa-list">
+          {!runs.length && <div className="muted small qa-empty">还没有工作记录</div>}
+          {groups.map(([g, list]) => (
+            <div key={g}>
+              <div className="qa-group">{g}</div>
+              {list.map((r) => {
+                const [sl, sk] = STATUS[r.running ? 'running' : r.status] || [r.status, ''];
+                return (
+                  <div key={r.id} className={`qa-item ${r.id === runId ? 'on' : ''}`} onClick={() => setRunId(r.id)}>
+                    <div className="qa-item-t">{r.title}</div>
+                    <div className="qa-item-m muted small"><span className={`tag tiny ${sk}`}>{sl}</span>{r.outputCount ? ` 📄 ${r.outputCount}` : ''} · {fmtTime(r.updated)}</div>
+                    <div className="qa-item-ops">
+                      {projects.length > 1 && <button className="icon-btn" title="移到其他项目" onClick={(e) => { e.stopPropagation(); setMoving(moving === r.id ? null : r.id); }}>🗂</button>}
+                      <button className="icon-btn" title="删除" disabled={r.running} onClick={(e) => { e.stopPropagation(); remove(r.id); }}>🗑</button>
+                    </div>
+                    {moving === r.id && <div className="qa-move" onClick={(e) => e.stopPropagation()}>{projects.filter((p) => p.id !== projectId).map((p) => <button key={p.id} className="btn tiny" onClick={() => move(r.id, p.id)}>🗂 {p.name}</button>)}</div>}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </aside>
+      <section className="qa-main">
+        {!run ? <NewWork st={st} busy={busy} onStart={start} /> : <RunView run={run} job={job && job.runId === run.id ? job : null} otherBusy={busy && (!job || job.runId !== run.id)} delta={delta} onFollow={(prompt) => start({ runId: run.id, prompt })} />}
+      </section>
+    </div>
+  );
+}
+
+function EngineTags({ st }) {
+  const app = useApp();
+  if (!st) return null;
+  const e = st.engine || {};
+  const c = st.config || {};
+  return (
+    <div className="wk-tags">
+      <span className={`tag ${e.ok ? 'ok' : 'warn'} link`} title={e.ok ? '' : e.reason} onClick={() => app.go({ type: 'settings', focus: 'agent' })}>🤖 {e.ok ? e.model : '未配置大模型'}</span>
+      <span className={`tag ${c.allowWeb ? 'ok' : ''} link`} onClick={() => app.go({ type: 'settings', focus: 'wikiwork' })}>🌐 联网搜集：{c.allowWeb ? (c.searchUrl ? '开' : '开（无搜索地址）') : '关'}</span>
+      <span className="tag link" onClick={() => app.go({ type: 'settings', focus: 'wikiwork' })}>🔁 最多 {c.maxSteps || 24} 步</span>
+    </div>
+  );
+}
+
+/** 新的工作：上传 PPT 文档 / 模板（本机文件或资料库）+ 要求 */
+function NewWork({ st, busy, onStart }) {
+  const app = useApp();
+  const [file, setFileS] = useState(MEMO.file);
+  const setFile = (f) => { MEMO.file = f; setFileS(f); };
+  const [info, setInfo] = useState(null);
+  const [err, setErr] = useState('');
+  const [prompt, setPromptS] = useState(MEMO.prompt);
+  const setPrompt = (t) => { MEMO.prompt = t; setPromptS(t); };
+  const [pick, setPick] = useState(false);
+  const [sending, setSending] = useState(false);
+  useEffect(() => {
+    setInfo(null); setErr('');
+    if (!file) return;
+    if (!/\.(pptx|potx|pptm)$/i.test(file)) { setErr('只支持 .pptx / .potx / .pptm'); return; }
+    api.workTemplateInfo(file).then(setInfo).catch((e) => setErr(e.message));
+  }, [file]);
+  const choose = async () => { const ps = await api.selectFiles('选择 PPT 文档或模板'); if (ps && ps[0]) setFile(ps[0]); };
+  const ok = file && info && prompt.trim() && st && st.engine && st.engine.ok && !busy;
+  const go = async () => { setSending(true); await onStart({ template: file, prompt }); setSending(false); };
+  return (
+    <div className="wk-new">
+      <div className="wk-new-card">
+        <div className="wk-new-t">🛠 按模板生成新 PPT</div>
+        <div className="wk-step"><span className="wk-no">1</span><b>PPT 文档或模板</b></div>
+        {!file ? (
+          <div className="wk-drop">
+            <button className="btn" onClick={choose}>📁 选择文件…</button>
+            <button className="btn ghost" onClick={() => setPick(true)}>🗂 从资料库选择</button>
+          </div>
+        ) : (
+          <div className="wk-file">
+            <span className="wk-file-icon">📊</span>
+            <div className="wk-file-main">
+              <b title={file}>{fileName(file)}</b>
+              <div className="muted small">{err ? <span className="danger">{err}</span> : info ? `${info.layouts.length} 个版式 · 原有 ${info.slideCount} 页 · ${(info.size.cx / 914400 * 2.54).toFixed(1)}×${(info.size.cy / 914400 * 2.54).toFixed(1)} cm` : '正在分析…'}</div>
+              {info && <div className="wk-layouts">{info.layouts.slice(0, 14).map((l) => <span key={l.no} className="tag tiny" title={l.placeholders.map((p) => p.type).join('、')}>{l.no}. {l.name || l.type}</span>)}</div>}
+            </div>
+            <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(file)}>📂</button>
+            <button className="btn tiny" onClick={() => api.openPath(file)}>打开</button>
+            <button className="icon-btn" title="换一个文件" onClick={() => setFile('')}>✕</button>
+          </div>
+        )}
+        <div className="wk-step"><span className="wk-no">2</span><b>要求</b></div>
+        <textarea className="input wk-prompt" rows={5} value={prompt} placeholder="例如：为某机场做一份 12 页左右的智慧机场建设方案汇报，重点讲 A-CDM 与行李系统" onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && ok) go(); }} />
+        <EngineTags st={st} />
+        <div className="wk-actions">
+          {busy && <span className="muted small">另一项工作正在进行</span>}
+          <div className="spacer" />
+          <button className="btn primary" disabled={!ok || sending} onClick={go}>▶ 开始工作</button>
+        </div>
+      </div>
+      {pick && <LibraryPicker id="workPicker" single title="🗂 从资料库选择 PPT 文档或模板" okLabel="使用这个文件" filter={(f) => /\.(pptx|potx|pptm)$/i.test(f.path)} onClose={() => setPick(false)} onPick={(fs) => { setPick(false); const f = fs && fs[0]; if (f) setFile(f.path || f); }} />}
+    </div>
+  );
+}
+
+/** 一次工作：进度、交互记录（工具调用默认折叠）、计划、生成结果、追问 */
+function RunView({ run, job, otherBusy, delta, onFollow }) {
+  const app = useApp();
+  const [input, setInput] = useState('');
+  const [now, setNow] = useState(Date.now());
+  const bodyRef = useRef(null);
+  const stick = useRef(true);
+  useEffect(() => { if (!job) return undefined; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [!!job]);
+  useEffect(() => { const b = bodyRef.current; if (b && stick.current) b.scrollTop = b.scrollHeight; }, [run.feed && run.feed.length, delta]);
+  const [sl, sk] = STATUS[job ? 'running' : run.status] || [run.status, ''];
+  const send = async () => { const t = input.trim(); if (!t) return; setInput(''); stick.current = true; const ok = await onFollow(t); if (ok === false) setInput(t); };
+  const feed = run.feed || [];
+  return (
+    <div className="wk-run">
+      <div className="qa-head">
+        <b className="qa-title" title={run.prompt}>{run.title}</b>
+        <span className={`tag ${sk}`}>{sl}</span>
+        {run.model && <span className="tag">{run.model}</span>}
+        <span className="muted small">{run.steps} 步 · {secs(run.ms + (job ? now - job.started : 0))}{run.usage ? ` · ${Math.round((run.usage.inputTokens + run.usage.outputTokens) / 100) / 10}k tokens` : ''}</span>
+        <div className="spacer" />
+        {run.dir && <button className="btn small ghost" title="在资源管理器中显示工作文件夹" onClick={() => api.workOpenDir(run.id)}>📂 工作文件夹</button>}
+      </div>
+      {job && (
+        <div className="wk-prog">
+          <div className="wk-prog-bar"><i style={{ width: `${Math.min(100, (job.step / (job.maxSteps || 24)) * 100)}%` }} /></div>
+          <span className="wk-prog-l"><span className="spin" /> {job.label}</span>
+          <span className="muted small">第 {job.step} / {job.maxSteps} 步 · {secs(now - job.started)}</span>
+          <div className="spacer" />
+          <button className="btn small danger" disabled={job.cancelling} onClick={() => api.workCancel()}>{job.cancelling ? '正在中止…' : '⏹ 中止'}</button>
+        </div>
+      )}
+      <div className="wk-grid">
+        <div className="wk-feed" ref={bodyRef} onScroll={(e) => { const b = e.currentTarget; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40; }}>
+          {feed.map((it) => <FeedItem key={it.seq} it={it} />)}
+          {job && delta && <div className="wk-say live"><span className="qa-avatar">🛠</span><div className="wk-say-body"><Md text={delta} onLink={(s) => app.go({ type: 'llmwiki', slug: s })} /></div></div>}
+          {job && !delta && <div className="qa-thinking"><span className="qa-avatar">🛠</span> {job.label}…</div>}
+        </div>
+        <RunSide run={run} />
+      </div>
+      <div className="qa-input">
+        <textarea className="input" rows={2} value={input} disabled={!!job} placeholder={job ? '工作进行中…' : '继续追问或修改（Enter 发送，Shift + Enter 换行）'} onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!job && !otherBusy) send(); } }} />
+        <button className="btn primary" disabled={!input.trim() || !!job || otherBusy} onClick={send}>追问</button>
+      </div>
+    </div>
+  );
+}
+
+const TOOL_ICON = { todo_write: '📋', template_info: '📐', read_slides: '📖', wiki_search: '⚗', wiki_read: '📄', library_search: '🔎', web_search: '🌐', web_fetch: '🌐', create_deck: '📊', read_output: '🔍' };
+function FeedItem({ it }) {
+  const app = useApp();
+  const [open, setOpen] = useState(false);
+  if (it.type === 'user') return <div className="qa-q"><div className="qa-bubble">{it.text}</div></div>;
+  if (it.type === 'assistant') {
+    if (!it.text || !it.text.trim()) return null;
+    return <div className="wk-say"><span className="qa-avatar">🛠</span><div className="wk-say-body"><Md text={it.text} onLink={(s) => app.go({ type: 'llmwiki', slug: s })} /><div className="muted small">第 {it.step} 步{it.ms ? ` · ${secs(it.ms)}` : ''}</div></div></div>;
+  }
+  if (it.type === 'tool') {
+    const st = it.running ? '⏳' : it.ok ? '✅' : '⚠';
+    let summary = '';
+    try { const a = JSON.parse(it.args || '{}'); summary = a.query || a.slug || a.url || a.title || (a.todos ? `${a.todos.length} 项` : '') || ''; } catch { /* 参数被截断 */ }
+    return (
+      <div className={`wk-tool ${it.ok === false ? 'bad' : ''} ${open ? 'open' : ''}`}>
+        <div className="wk-tool-h" onClick={() => setOpen(!open)}>
+          <span>{st}</span><span>{TOOL_ICON[it.name] || '🔧'}</span><b>{it.label}</b>{summary && <span className="wk-tool-s">{String(summary).slice(0, 80)}</span>}
+          <div className="spacer" />{it.ms != null && !it.running && <span className="muted small">{secs(it.ms)}</span>}<span className="muted small">{open ? '▾' : '▸'}</span>
+        </div>
+        {open && (
+          <div className="wk-tool-b">
+            <div className="muted small">参数 <code>{it.name}</code></div><pre>{fmtArgs(it.args)}</pre>
+            {!it.running && <><div className="muted small">结果</div><pre>{it.content}</pre></>}
+          </div>
+        )}
+      </div>
+    );
+  }
+  if (it.type === 'finish') {
+    const ok = it.reason === 'completed' || it.reason === 'stopped';
+    return <div className={`wk-finish ${ok ? 'ok' : it.reason === 'cancelled' ? 'warn' : 'bad'}`}>{ok ? '✔ 完成' : it.reason === 'cancelled' ? '⏹ 已中止' : it.reason === 'max-steps' ? '⏱ 达到最多步数' : '✖ 失败'}{it.error ? `：${it.error}` : ''}<span className="muted small"> · {it.steps} 步 · {secs(it.ms)}</span></div>;
+  }
+  return null;
+}
+const fmtArgs = (s) => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch { return s; } };
+
+function RunSide({ run }) {
+  const [outline, setOutline] = useState(null);
+  const todos = run.todos || [];
+  const outs = [...(run.outputs || [])].reverse();
+  const done = todos.filter((t) => t.status === 'completed').length;
+  return (
+    <aside className="wk-side">
+      <div className="wk-card">
+        <div className="wk-card-h">📋 计划 {todos.length ? <span className="muted small">{done}/{todos.length}</span> : null}</div>
+        {!todos.length && <div className="muted small">—</div>}
+        {todos.map((t) => <div key={t.content} className={`wk-todo ${t.status}`}><span>{t.status === 'completed' ? '☑' : t.status === 'in_progress' ? '▶' : '☐'}</span><span>{t.content}</span></div>)}
+      </div>
+      <div className="wk-card">
+        <div className="wk-card-h">📊 生成结果 {outs.length ? <span className="muted small">{outs.length} 版</span> : null}</div>
+        {!outs.length && <div className="muted small">—</div>}
+        {outs.map((o) => (
+          <div key={o.path} className="wk-out">
+            <div className="wk-out-t" title={o.path}><b>{fileName(o.path)}</b></div>
+            <div className="muted small">第 {o.version} 版 · {o.slides} 页 · {fmtTime(o.at)}{o.warnings && o.warnings.length ? ` · ⚠ ${o.warnings.length}` : ''}</div>
+            <div className="wk-out-ops">
+              <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(o.path)}>📂</button>
+              <button className="btn tiny" onClick={() => api.openPath(o.path)}>打开</button>
+              <button className="btn tiny ghost" onClick={async () => { if (outline && outline.path === o.path) { setOutline(null); return; } try { setOutline({ path: o.path, rows: await api.workOutline(o.path) }); } catch (e) { setOutline({ path: o.path, rows: [], error: e.message }); } }}>{outline && outline.path === o.path ? '收起大纲' : '大纲'}</button>
+            </div>
+            {o.warnings && o.warnings.length > 0 && <details className="wk-warn"><summary className="muted small">提示 {o.warnings.length} 条</summary>{o.warnings.map((w) => <div key={w} className="small">{w}</div>)}</details>}
+            {outline && outline.path === o.path && <ol className="wk-outline">{outline.error ? <li className="danger">{outline.error}</li> : outline.rows.map((s) => <li key={s.no} title={s.text}><b>{s.title || '（无标题）'}</b>{s.text ? <span className="muted small"> {s.text.split('\n').slice(0, 2).join(' / ')}</span> : null}</li>)}</ol>}
+          </div>
+        ))}
+      </div>
+      <div className="wk-card">
+        <div className="wk-card-h">📎 上传的文件</div>
+        <div className="wk-out-t" title={run.template}>{run.template_name}</div>
+        <div className="wk-out-ops"><button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(run.template)}>📂</button><button className="btn tiny" onClick={() => api.openPath(run.template)}>打开</button></div>
+      </div>
+    </aside>
+  );
+}

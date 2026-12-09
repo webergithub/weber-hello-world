@@ -504,6 +504,7 @@ app.whenReady().then(async () => {
     wikiSchema: () => service.wikiSchema(),
     wikiSaveSchema: (t) => service.wikiSaveSchema(t),
     wikiOpenDir: () => shell.openPath(service.wiki.dir),
+    workOpenDir: (id) => { const r = service.workRun(id); if (r && r.dir) shell.openPath(path.join(service.dataDir, r.dir)); },
     selectFiles: async (title, kind) => {
       // kind = 'docs'：PPT / Word / PDF 都可选（智能合成）；默认只选 PPT
       const filters = kind === 'docs' ? [{ name: 'PPT / Word / PDF', extensions: ['pptx', 'pptm', 'ppsx', 'potx', 'ppt', 'docx', 'docm', 'doc', 'pdf'] }] : [{ name: 'PowerPoint', extensions: ['pptx', 'pptm', 'ppsx', 'potx', 'ppt'] }];

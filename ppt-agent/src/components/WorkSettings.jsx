@@ -1,0 +1,33 @@
+import React, { useEffect, useState } from 'react';
+import { api } from '../api';
+import { useApp } from '../ctx';
+
+/** 设置 → LLMWiki 工作模式（v3.22）：联网搜集（默认关闭，打开需确认）、搜索地址、最多步数 */
+export default function WorkSettings() {
+  const app = useApp();
+  const [c, setC] = useState(null);
+  const [url, setUrl] = useState('');
+  const [steps, setSteps] = useState(24);
+  useEffect(() => { api.workState().then((s) => { setC(s.config); setUrl(s.config.searchUrl || ''); setSteps(s.config.maxSteps || 24); }).catch(() => {}); }, []);
+  if (!c) return <div className="muted small">加载中…</div>;
+  const save = async (patch, msg = '已保存') => { try { const r = await api.workSetConfig(patch); setC(r); setUrl(r.searchUrl || ''); setSteps(r.maxSteps); app.toast(msg, 'info', { cat: '设置' }); } catch (e) { app.toast(e.message, 'error'); } };
+  const toggleWeb = async (on) => {
+    if (on && !confirm('允许工作模式联网搜集？\n\n打开后，LLMWiki 工作模式的 Agent 可以访问互联网公开网页（读取网页、用下面的搜索地址搜索），访问的网址会记在工作记录与运行日志中。')) return;
+    save({ allowWeb: on }, on ? '已允许工作模式联网搜集' : '已关闭工作模式联网搜集');
+  };
+  return (
+    <div className="ws-grid">
+      <label className="chk"><input type="checkbox" checked={!!c.allowWeb} onChange={(e) => toggleWeb(e.target.checked)} /> 允许工作模式联网搜集</label>
+      <div className="row ws-row">
+        <span className="ws-l">搜索地址</span>
+        <input className="input" value={url} disabled={!c.allowWeb} placeholder="https://搜索服务/search?q={q}&format=json" onChange={(e) => setUrl(e.target.value)} />
+        <button className="btn" disabled={!c.allowWeb || url === (c.searchUrl || '')} onClick={() => save({ searchUrl: url })}>保存</button>
+      </div>
+      <div className="row ws-row">
+        <span className="ws-l">最多步数</span>
+        <input className="input ws-num" type="number" min={4} max={60} value={steps} onChange={(e) => setSteps(e.target.value)} />
+        <button className="btn" disabled={Number(steps) === c.maxSteps} onClick={() => save({ maxSteps: Number(steps) })}>保存</button>
+      </div>
+    </div>
+  );
+}
