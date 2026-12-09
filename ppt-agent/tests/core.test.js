@@ -1463,7 +1463,7 @@ test('AI 智能生成（v3.18）：PPT Skill 管理与导入；大模型 + Wiki 
     await done;
     // Skill：内置自动装载；新建 / 复制 / 设为当前 / 导入 .md 与 .skill / 删除；内置不能改
     let sk = svc.deckSkills();
-    assert.ok(sk.length === 1 && sk[0].builtin && sk[0].active);
+    assert.ok(sk[0].id === 'builtin-report' && sk[0].builtin && sk[0].active && sk.every((x) => x.builtin), '内置：报告 + v3.26 的整体方法');
     assert.throws(() => svc.deckSaveSkill({ id: 'builtin-report', name: 'x', body: 'y' }), /内置/);
     const mine = svc.deckSaveSkill({ text: svc.deckSkillTemplate().replace('我的 PPT Skill', '培训课件') });
     assert.strictEqual(mine.name, '培训课件');
