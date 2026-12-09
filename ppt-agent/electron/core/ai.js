@@ -13,7 +13,7 @@ const path = require('path');
 const runner = require('./plugins/scriptRunner');
 const { PptAgentLlm } = require('./ppt_agent/llm');
 
-const TASKS = { summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', convertRules: '转换规则', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲' };
+const TASKS = { summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', convertRules: '转换规则', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合' };
 const isFake = () => process.env.PPTA_FAKE_LLM === '1';
 
 // v3.20：引擎选择、按任务调用、require / 测试替身都在通用模块 agent-model 的 TaskGateway 中；这里只补充 PPT智能体 自己的
@@ -114,6 +114,21 @@ const PROMPTS = {
   // v3.18 智能生成：理解需求 → 规划大纲并从候选页面中选页（候选页编号 [S数字]）
   deckKeywords: { system: '你是 PPT 资料检索助手。把用户对新 PPT 的需求整理为检索用的 JSON：{"topic":"主题（10 字以内）","keywords":["中英文检索关键词，8~16 个，含同义词与英文术语"]}。只输出 JSON。', maxTokens: 800, user: (i) => `需求：${i.description}\n\n参考的 PPT 结构（Skill）：\n${String(i.skill || '').slice(0, 1500)}` },
   deckPlan: { system: '你是资深 PPT 策划。按给定的 PPT Skill（结构与规则），根据用户需求与 Wiki 资料，规划一份新 PPT 的大纲，并为每一页从“候选页面”中选出最合适的一页（用它的编号，例如 S123），可再给出最多 3 个备选。只能使用候选页面中的编号，不要编造；每页只用一次；没有合适页面时 slide 留空并在 purpose 中说明缺什么。只输出 JSON：{"title":"PPT 标题","summary":"一句话说明这份 PPT","sections":[{"name":"章节名","pages":[{"title":"本页标题","purpose":"本页要讲什么 / 为什么选这页","slide":"S123","alternatives":["S45"]}]}]}', maxTokens: 6000, user: (i) => `# 需求\n${i.description}\n${i.pages ? `\n目标页数：约 ${i.pages} 页\n` : ''}${i.theme === 'light' ? '\n底色：优先白底页面\n' : i.theme === 'dark' ? '\n底色：优先黑底页面\n' : ''}\n# PPT Skill\n${String(i.skill || '').slice(0, 6000)}\n\n# Wiki 资料（概要与要点）\n${String(i.knowledge || '（无）').slice(0, 12000)}\n\n# 候选页面（编号｜来源｜标题｜底色｜内容摘要）\n${String(i.candidates || '').slice(0, 40000)}` },
+  // v3.24 讲解词生成：① 初稿 + 检索关键词（+ 选择讲解技能；大模型接口走 skill 工具，这里是脚本引擎的回退）② 按技能整合页面内容、初稿与 LLMWiki 资料
+  notesDraft: {
+    system: '你是资深售前讲解教练。阅读一页幻灯片的 Markdown 内容：先写一段讲解初稿（100~250 字，口语化，只依据页面内容，不要编造）；再提炼用于检索企业知识库的关键词 5~10 个（产品 / 方案名、客户或行业、业务问题、技术术语、指标，中英文都可以，不要“概述”“介绍”这类空词）；如果给出了“可用的讲解技能”，再从中选出最适合这一页的一个，用它的准确名字。只输出 JSON：{"draft":"初稿","keywords":["关键词"],"skill":"技能名"}',
+    maxTokens: 1500,
+    user: (i) => `${i.catalog ? `${i.catalog}\n\n` : ''}${i.skillContent ? `${i.skillContent}\n\n` : ''}文件：${i.fileName}（第 ${i.idx} / ${i.total} 页）\n标题：${i.title || ''}\n\n# 页面内容（Markdown）\n${String(i.md || '').slice(0, 6000)}\n${i.notes ? `\n# 原讲解词（可参考）\n${String(i.notes).slice(0, 1500)}\n` : ''}${i.extra ? `\n# 补充要求\n${i.extra}\n` : ''}`,
+  },
+  notesCompose: {
+    system: '你是资深售前讲解教练。按对话中 <skill_content> 给出的讲解技能（其中编号的步骤与要求），把幻灯片内容、讲解初稿和知识库（LLMWiki）资料二次加工、整合成一段可以直接照着讲的讲解词。要求：严格按技能步骤的顺序组织，每个步骤一段；以页面内容为主，知识库资料只用来补充背景、产品与方案细节、案例与效果数据；不要编造页面和资料中都没有的数字、客户名或产品名；某个步骤在页面与资料中都没有内容时，用一两句话自然带过，不要硬凑；口语化，像在台上讲，不要出现“步骤”“技能”“初稿”“资料显示”等字眼；总字数控制在要求的范围内。只输出 JSON：{"sections":[{"step":"步骤标题","text":"这一段讲解词"}],"notes":"完整讲解词（各段按顺序连成，段与段之间换行）","sources":["实际用到的知识库资料页路径"]}',
+    maxTokens: 3000,
+    user: (i) => {
+      const sk = i.skill || {};
+      const src = (i.sources || []).map((x) => `- [[${x.slug}|${x.title}]] ${x.summary || ''}${(x.points || []).length ? `\n  要点：${x.points.join('；')}` : ''}`).join('\n');
+      return `${i.skillContent || ''}\n\n# 本次要求\n步骤：${(sk.steps || []).join(' → ') || '（按技能正文）'}\n字数：${sk.minLen || 150}~${sk.maxLen || 300} 字${sk.tone ? `\n语气：${sk.tone}` : ''}${i.extra ? `\n补充要求：${i.extra}` : ''}\n\n# 页面（${i.fileName} 第 ${i.idx} / ${i.total} 页）\n标题：${i.title || ''}\n${String(i.md || '').slice(0, 6000)}\n\n# 讲解初稿\n${i.draft || '（无）'}\n\n# 关键词\n${(i.keywords || []).join('、') || '（无）'}\n\n# 知识库资料（LLMWiki）\n${src || '（没有找到相关资料）'}`;
+    },
+  },
   wikiIngest: { system: '你是 LLM Wiki 的维护者，按下面的 Wiki 规则把一份原始资料提炼为资料页。只依据给定内容，不要编造。只输出 JSON：{"summary":"一句话概要（不超过 60 字）","points":["要点（3~10 条，每条不超过 40 字）"],"entities":["资料中的关键实体 / 概念名称（人名、系统、项目、产品、术语，最多 10 个）"]}', maxTokens: 1500, user: (input) => `# Wiki 规则\n${String(input.schema || '').slice(0, 4000)}\n\n# 原始资料\n${pagesText(input).slice(0, 40000)}` },
   wikiQuery: { system: '你是 LLM Wiki 的问答助手。只根据给定的 Wiki 页面回答问题，用中文 Markdown；引用页面时用 [[页面路径|标题]] 的格式写出来源；页面中没有的信息要明确说明“Wiki 中没有相关内容”，不要编造；不同页面说法冲突时并列列出。', maxTokens: 3000, user: (input) => `${(input.history || []).length ? `# 之前的问答（追问的上下文）\n${input.history.map((h) => `问：${h.q}\n答：${h.a}`).join('\n\n')}\n\n` : ''}# 问题\n${input.question}\n\n# Wiki 页面\n${(input.pages || []).map((p) => `## [[${p.slug}|${p.title}]]\n${p.content}`).join('\n\n').slice(0, 60000)}` },
 };
@@ -122,6 +137,12 @@ const parseJson = am.parseJson;
 
 function pagesText(input) {
   return `文件：${(input.file && input.file.name) || ''}\n\n${(input.pages || []).map((p) => `## 第 ${p.idx} 页 ${p.title || ''}\n${p.text || ''}${p.notes ? `\n讲解词：${p.notes}` : ''}`).join('\n\n')}`;
+}
+
+/** 讲解词初稿的测试替身（脚本引擎回退与 skill 工具循环共用）：技能按页面内容猜 */
+function fakeNotesDraft(input) {
+  const words = `${input.title || ''} ${String(input.md || '').replace(/[#*`>|-]/g, ' ')}`.split(/[\s，,、。；;：:（）()]+/).filter((x) => x.length >= 2 && x.length <= 12);
+  return { draft: `这一页讲的是“${input.title || ''}”。`, keywords: [...new Set(words)].slice(0, 6), skill: input.skillName || (/方案|案例|客户/.test(input.md || '') ? 'case-narration' : 'general-narration') };
 }
 
 /** 测试替身：按任务给出固定格式的结果 */
@@ -135,6 +156,12 @@ function fakeRun(task, input) {
     const pick = ids.slice(0, Math.max(3, Math.min(Number(input.pages) || 6, ids.length))).map((x) => x.slice(1, -1));
     return JSON.stringify({ title: `${String(input.description || '').slice(0, 12)}（测试）`, summary: '本地测试替身生成的大纲', sections: [{ name: '开篇', pages: pick.slice(0, 1).map((s) => ({ title: '封面', purpose: '点题', slide: s })) }, { name: '主体', pages: pick.slice(1).map((s, k) => ({ title: `要点 ${k + 1}`, purpose: '展开说明', slide: s, alternatives: ids.slice(-2).map((x) => x.slice(1, -1)) })) }, { name: '缺页示例', pages: [{ title: '不存在的页', purpose: '资料库中没有', slide: '' }] }] });
   }
+  if (task === 'notesDraft') return JSON.stringify(fakeNotesDraft(input));
+  if (task === 'notesCompose') {
+    const steps = (input.skill && input.skill.steps && input.skill.steps.length) ? input.skill.steps : ['讲解'];
+    const sections = steps.map((x, k) => ({ step: x, text: `${x}：${k === 0 ? `关于“${input.title || ''}”，` : ''}${(input.sources || [])[k] ? `参考${input.sources[k].title}。` : '结合页面内容讲解。'}` }));
+    return JSON.stringify({ sections, notes: sections.map((x) => x.text).join('\n'), sources: (input.sources || []).slice(0, 1).map((x) => x.slug) });
+  }
   if (task === 'speakerNotes') return `这一页讲的是“${input.title || ''}”。`;
   if (task === 'translate') return `[${input.langName}] ${input.text}`;
   if (task === 'ragAnswer') return `根据资料：${(input.contexts || []).map((c, k) => `${c.title} [${k + 1}]`).join('；')}`;
@@ -144,4 +171,4 @@ function fakeRun(task, input) {
   return `# ${(input.file && input.file.name) || ''} · 总结\n\n## 一句话概要\n共 ${pages.length} 页。\n\n## 核心要点\n${pages.slice(0, 8).map((p) => `- ${p.title}`).join('\n')}\n`;
 }
 
-module.exports = { AiGateway, TASKS, parseJson, PROMPTS };
+module.exports = { AiGateway, TASKS, parseJson, PROMPTS, fakeNotesDraft };

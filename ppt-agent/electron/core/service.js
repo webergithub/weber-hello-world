@@ -99,6 +99,8 @@ const DEFAULT_CONFIG = {
   startup: { autoProcess: false },
   // v3.22 LLMWiki 工作模式：allowWeb = 允许 Agent 联网搜集公开信息（默认关闭，打开需确认）；searchUrl = 搜索接口（{q} 为关键词，可返回 JSON 或 HTML）
   wikiWork: { allowWeb: false, searchUrl: '', maxSteps: 24 },
+  // 讲解词生成（v3.24）：自定义讲解套路、默认套路（auto = 由大模型按页面内容选择）、是否检索 LLMWiki 与条数
+  notesGen: { defaultSkill: 'auto', useWiki: true, wikiTop: 6 },
   // 词条（v3.21）：内置中英领域词表的修改 / 停用与自定义词条（id ≥ 10000），见 glossary.configure
   glossary: { disabled: [], edits: {}, custom: [] },
   pptAgent: { allowNetwork: false, auto: false, pollSec: 30, scopes: [], prompt: '', llm: { provider: '', protocol: '', baseURL: '', model: '', reasoningEffort: 'off', maxTokens: 4096, timeoutSec: 300 } }, // v3.15：不默认任何服务商
@@ -139,6 +141,7 @@ class AgentService extends EventEmitter {
     this.wiki = new (require('./llmwiki').LlmWiki)(this); // LLMWiki 炼丹（v3.13）
     this.utags = new (require('./usertags').UserTags)(this); // 手动标签与标签管理（v3.14）
     this.deck = new (require('./deckagent').DeckAgent)(this); // AI 智能生成 PPT（v3.18）
+    this.notesGen = new (require('./notesgen').NotesGen)(this); // 讲解词生成：初稿 + 关键词（skill 工具选择讲解技能）→ LLMWiki → 按技能整合（v3.24）
     this.work = new (require('./workagent').WorkAgent)(this); // LLMWiki 工作模式（v3.22，DeepSeek Harness Agent 框架）
     this.utags.init();
     try { glossary.configure(this.config.glossary); } catch (e) { this.log.warn('词条设置读取失败，使用内置词表', e); }
@@ -2064,19 +2067,32 @@ class AgentService extends EventEmitter {
     } catch (e) { this.log.warn('更新 Markdown 文件失败', e); }
   }
 
-  /** Agent 生成讲解词（建设中）：只调用“设置 → Agent 接口”中配置的大模型，未配置时提示去设置 */
-  async generateNotes(id) {
-    const s = this.store.getSlide(id, false);
-    if (!s) throw new Error('页面不存在');
-    const file = this.store.getFile(s.file_id);
-    // v3.16：复用 PPT_Agent 的大模型（设置 → PPT_Agent）
-    const r = await this.ai.require('speakerNotes', { fileName: file.name, title: s.title, text: s.text, notes: s.notes });
-    const text = r.text;
-    const source = r.model;
-    this.store.setSlideUser(id, { notes_ai: text });
-    logger.child('agent').info(`生成讲解词：${file.name} 第 ${s.idx} 页（${source}，${text.length} 字）`);
-    return { text, source };
+  /** 生成讲解词（v3.24）：页面 Markdown → 初稿与关键词 → 检索 LLMWiki → 按讲解技能整合，结果写入“生成讲解词”（notes_ai），不改原 PPT */
+  async generateNotes(id, opts = {}) {
+    const e = this.ai.engine();
+    if (!e.ok) throw new Error(`生成讲解词需要大模型：${e.reason}`);
+    const progressId = opts.progressId;
+    const r = await this.notesGen.generate(id, { ...opts, onStep: progressId ? (x) => this.emit('notesGen', { progressId, slideId: id, step: x }) : null });
+    return { text: r.text, source: r.model, record: r };
   }
+  notesGenState() { return this.notesGen.state(); }
+  notesGenSetConfig(p) { return this.notesGen.setConfig(p || {}); }
+  notesSkillGet(name) { return this.notesGen.skillGet(name); }
+  notesSkillTemplate(cat) { return this.notesGen.skillTemplate(cat); }
+  notesSkillSave(a) { return this.notesGen.skillSave(a || {}); }
+  notesSkillCopy(name, cat) { return this.notesGen.skillCopy(name, cat); }
+  notesSkillDelete(name) { return this.notesGen.skillDelete(name); }
+  notesSkillImport(file, cat) { return this.notesGen.skillImport(file, cat); }
+  notesSkillDir() { fs.mkdirSync(this.notesGen.skills.root, { recursive: true }); return this.notesGen.skills.root; }
+  notesGenHistory(slideId) { return this.notesGen.history(slideId); }
+  notesGenFile(fileId, opts) {
+    const e = this.ai.engine();
+    if (!e.ok) throw new Error(`生成讲解词需要大模型：${e.reason}`);
+    const p = this.notesGen.generateFile(fileId, opts || {}); // 重复启动 / 没有页面等在这里同步抛出
+    p.catch((err) => this.log.warn(`[讲解词] 整份生成出错：${err.message}`)); // 进度与结果经 notesGen 事件推送
+    return this.notesGen.jobState();
+  }
+  notesGenCancel() { return this.notesGen.cancel(); }
 
   // ================= 讲解词多语言（翻译 + 写回 PPT 备注 / 应用知识库） =================
   /** 讲解词的三个版本：orig 原讲解词、ai 生成讲解词、final 修正讲解词（当前采用的版本） */

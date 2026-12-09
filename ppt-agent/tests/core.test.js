@@ -1817,3 +1817,106 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
     assert.strictEqual(svc.workRun(r3.runId).outputs[0].slides, 5);
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); srvO.close(); }
 });
+
+test('讲解词生成（v3.24）：初稿与关键词（skill 工具选择讲解技能）→ 检索 LLMWiki → 按技能整合；技能管理；整份文件批量生成与中止', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const sk = require('../electron/core/skillstore');
+  // SKILL.md 解析与 DSH 约定：名字 kebab-case、description 必填、开关只认 true/false 等
+  assert.ok(sk.toSkill(sk.parseSkillMd('---\nname: Bad Name\ndescription: x\n---\nbody')).error);
+  assert.ok(sk.toSkill(sk.parseSkillMd('---\nname: ok-name\n---\nbody')).error, '缺少 description');
+  assert.ok(sk.toSkill(sk.parseSkillMd('---\nname: ok-name\ndescription: d\ndisable-model-invocation: maybe\n---\nb')).error, '开关取值无效时跳过');
+  const p0 = sk.toSkill(sk.parseSkillMd('---\nname: ok-name\ndescription: "a: b"\ndisable-model-invocation: yes\nmetadata:\n  title: 标题\n  minLen: 100\n---\n## 1. 一\n## 2. 二'));
+  assert.ok(!p0.error && p0.modelInvocable === false && p0.userInvocable === true && p0.description === 'a: b' && p0.metadata.title === '标题');
+  assert.deepStrictEqual(sk.toSkill(sk.parseSkillMd(sk.skillMd(p0))).metadata, p0.metadata, 'skillMd 往返');
+  assert.ok(sk.renderCatalog([p0]).includes('<available_skills>') && sk.renderCatalog([p0]).includes('- `ok-name`: a: b'));
+  assert.ok(/<skill_content name="ok-name">[\s\S]*<skill_instructions>/.test(sk.renderSkillContent(p0)));
+  const D = path.join(tmp, 'notesgen-data');
+  fs.rmSync(D, { recursive: true, force: true });
+  const lib = path.join(tmp, 'notesgen-lib');
+  fs.rmSync(lib, { recursive: true, force: true });
+  fs.cpSync(P('机场运营'), lib, { recursive: true });
+  const svc = new AgentService(D);
+  try {
+    const id = svc.addTask(lib);
+    const done = new Promise((res) => svc.on('task', (t) => { if (t.id === id && ['done', 'failed'].includes(t.status)) res(t); }));
+    svc.startTask(id); await done;
+    process.env.PPTA_FAKE_LLM = '1';
+    await svc.wiki.ingest({});
+    // 技能：内置不可改 / 删除，可复制；自定义按分类保存在本地、校验、改名、设为默认
+    const st0 = svc.notesGenState();
+    const cs = st0.skills.find((s) => s.name === 'case-narration');
+    assert.ok(cs && cs.builtin && cs.category === '售前讲解' && cs.steps.join('>') === '客户痛点>我们的方案>效果与价值', '预置“方案 / 案例讲解”：痛点 → 方案 → 效果');
+    assert.strictEqual(st0.defaultSkill, 'auto');
+    const csText = svc.notesSkillGet('case-narration').text;
+    assert.throws(() => svc.notesSkillSave({ text: csText, category: 'x', orig: 'case-narration' }), /内置技能不能修改/);
+    assert.throws(() => svc.notesSkillSave({ text: csText, category: 'x' }), /内置技能的名字/);
+    assert.throws(() => svc.notesSkillDelete('case-narration'), /内置技能不能删除/);
+    const cp = svc.notesSkillCopy('case-narration');
+    assert.ok(!cp.builtin && cp.name === 'case-narration-copy' && cp.category === '我的技能' && cp.steps.length === 3);
+    assert.ok(fs.existsSync(path.join(D, 'notes-skills', '我的技能', 'case-narration-copy', 'SKILL.md')), '保存为本地 SKILL.md');
+    const tpl = svc.notesSkillTemplate('机场');
+    assert.ok(tpl.text.includes('name: my-narration'));
+    const myText = sk.skillMd({ name: 'airport-case', description: '机场客户的方案讲解', whenToUse: '机场', metadata: { title: '机场方案', minLen: 100, maxLen: 300, tone: '正式' }, body: '# 机场方案\n\n## 1. 机场的痛点\n运营\n\n## 2. 我们的产品组合\n\n## 3. 上线后的效果\n' });
+    assert.throws(() => svc.notesSkillSave({ text: myText.replace('description: 机场客户的方案讲解\n', ''), category: '机场' }), /description/);
+    svc.notesGenSetConfig({ defaultSkill: 'case-narration-copy' });
+    const my = svc.notesSkillSave({ text: myText, category: '机场', orig: 'case-narration-copy' });
+    assert.deepStrictEqual(my.steps, ['机场的痛点', '我们的产品组合', '上线后的效果']);
+    assert.ok(!fs.existsSync(path.join(D, 'notes-skills', '我的技能')), '改名 / 换分类后删除旧文件夹（空分类一并删除）');
+    assert.strictEqual(svc.notesGenState().defaultSkill, 'airport-case', '默认技能随改名');
+    assert.deepStrictEqual(svc.notesGenState().categories, ['机场']);
+    assert.strictEqual(svc.notesGenSetConfig({ defaultSkill: 'nope' }).defaultSkill, 'auto', '不存在的技能回到自动');
+    // 导入：同名自动加后缀
+    const impF = path.join(tmp, 'imp-SKILL.md'); fs.writeFileSync(impF, myText);
+    const imp = await svc.notesSkillImport(impF, '导入');
+    assert.ok(imp.name === 'airport-case-2' && imp.category === '导入');
+    svc.notesSkillDelete(imp.name);
+    // 无效的本地技能被跳过并列出
+    fs.mkdirSync(path.join(D, 'notes-skills', '坏的', 'bad'), { recursive: true });
+    fs.writeFileSync(path.join(D, 'notes-skills', '坏的', 'bad', 'SKILL.md'), '---\nname: Bad\n---\nx');
+    assert.ok(svc.notesGenState().bad.some((b) => b.category === '坏的'));
+    fs.rmSync(path.join(D, 'notes-skills', '坏的'), { recursive: true });
+  // 生成一页：三步过程、关键词、Wiki 资料、按套路的段落，写入“生成讲解词”，不改修正讲解词
+    const f = (await svc.library()).find((x) => x.status === 'parsed' && x.kind === 'ppt' && x.slide_count >= 3);
+    const sl = svc.store.slidesOf(f.id)[1];
+    const notesBefore = svc.store.getSlide(sl.id, false).notes;
+    const steps = [];
+    svc.on('notesGen', (e) => { if (e.progressId === 'p1') steps.push(e.step.k); });
+    const g = await svc.generateNotes(sl.id, { skill: my.name, extra: '面向机场 CIO', progressId: 'p1' });
+    assert.deepStrictEqual(steps, ['draft', 'draft-done', 'wiki', 'wiki-done', 'compose', 'done'], '指定技能时直接放入 <skill_content>，不经 skill 工具');
+    const rec = g.record;
+    assert.ok(rec.keywords.length > 0 && rec.draft.length > 0, '初稿与关键词');
+    assert.ok(rec.sources.length > 0 && rec.sources.every((x) => x.slug && x.title), '用关键词检索到 LLMWiki 资料');
+    assert.ok(rec.sources[0].used, '记录大模型实际引用的资料');
+    assert.deepStrictEqual(rec.sections.map((x) => x.step), ['机场的痛点', '我们的产品组合', '上线后的效果'], '按技能步骤分段');
+    assert.ok(rec.skill === 'airport-case' && rec.skillTitle === '机场方案' && rec.pick === 'user');
+    assert.strictEqual(rec.extra, '面向机场 CIO');
+    const after = svc.store.getSlide(sl.id, false);
+    assert.strictEqual(after.notes_ai, g.text);
+    assert.strictEqual(after.notes, notesBefore, '不改修正讲解词');
+    // 自动：大模型经 skill 工具加载技能（DSH 方式）、不用 Wiki
+    const st2 = [];
+    svc.on('notesGen', (e) => { if (e.progressId === 'p2') st2.push(e.step.k); });
+    const g2 = await svc.generateNotes(sl.id, { skill: 'auto', useWiki: false, progressId: 'p2' });
+    assert.ok(['case-narration', 'general-narration'].includes(g2.record.skill) && g2.record.pick === 'tool', '自动选择技能（skill 工具）');
+    assert.ok(st2.includes('skill'), '报告大模型加载了哪个技能');
+    assert.strictEqual(g2.record.sources.length, 0);
+    assert.deepStrictEqual(svc.notesGenHistory(sl.id).map((x) => x.id), [g2.record.id, rec.id], '生成记录（最新在前）');
+    // 整份文件：逐页生成，可跳过已有、可中止
+    const fin = new Promise((res) => { const h = (e) => { if (e.finished) { svc.off('notesGen', h); res(e); } }; svc.on('notesGen', h); });
+    assert.throws(() => svc.notesGenFile(f.id, { skill: 'nope' }), /不存在/);
+    const js = svc.notesGenFile(f.id, { skill: 'general-narration', skipExisting: true });
+    assert.ok(js && js.total === f.slide_count - 1, '跳过已有生成讲解词的页面');
+    assert.throws(() => svc.notesGenFile(f.id, {}), /正在为/);
+    const e = await fin;
+    assert.strictEqual(e.finished.done, f.slide_count - 1);
+    assert.ok(svc.store.slidesOf(f.id).every((x) => x.notes_ai), '整份文件都有生成讲解词');
+    const fin2 = new Promise((res) => { const h = (ev) => { if (ev.finished) { svc.off('notesGen', h); res(ev); } }; svc.on('notesGen', h); });
+    svc.notesGenFile(f.id, {});
+    svc.notesGenCancel();
+    const e2 = await fin2;
+    assert.ok(e2.finished.cancelled && e2.finished.done < f.slide_count, '中止');
+    // 删除自定义技能：默认技能回到自动
+    svc.notesGenSetConfig({ defaultSkill: my.name });
+    assert.strictEqual(svc.notesSkillDelete(my.name).defaultSkill, 'auto');
+  } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
+});
