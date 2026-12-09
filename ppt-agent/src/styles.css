@@ -1826,3 +1826,46 @@ tr.row-click { cursor: pointer; }
 .ws-row .ws-num { max-width: 90px; }
 .ws-l { width: 72px; color: var(--fg2); }
 .wk-tool-h > b, .wk-tool-h > span:not(.wk-tool-s) { white-space: nowrap; flex: none; }
+
+/* v3.24 讲解词生成 */
+.modal.notes-gen { width: min(1080px, 96vw); height: 84vh; display: flex; flex-direction: column; }
+.ng-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.ng-form > label:not(.chk) { color: var(--fg2); }
+.ng-form select.input { max-width: 300px; }
+.ng-form input.input { width: 240px; }
+.ng-form .chk, .skill-edit .chk.wide { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; width: auto; }
+.ng-job { display: flex; align-items: center; gap: 10px; padding: 8px 14px; flex-wrap: wrap; }
+.ng-job .progress { flex: 1; min-width: 160px; height: 6px; background: var(--bg3); border-radius: 3px; overflow: hidden; }
+.ng-job .progress > div { height: 100%; background: var(--accent); transition: width .3s; }
+.ng-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px 1fr; }
+.ng-hist { border-right: 1px solid var(--line); overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.ng-hist-row { padding: 6px 8px; border-radius: var(--radius); cursor: pointer; }
+.ng-hist-row:hover { background: var(--bg3); }
+.ng-hist-row.on { background: var(--accent-soft, var(--bg3)); box-shadow: inset 3px 0 0 var(--accent); }
+.ng-main { overflow: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; }
+.ng-empty { padding: 30px; text-align: center; }
+.ng-steps { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; }
+.ng-step { display: flex; gap: 6px; }
+.ng-step.err { color: var(--danger); }
+.ng-step-i { width: 18px; flex: none; text-align: center; }
+.ng-rec { display: flex; flex-direction: column; gap: 10px; }
+.ng-rec-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ng-sections { display: flex; flex-direction: column; gap: 8px; }
+.ng-sec { border-left: 3px solid var(--accent); padding: 2px 0 2px 10px; }
+.ng-sec-step { font-weight: 600; font-size: 12.5px; color: var(--fg2); margin-bottom: 2px; }
+.ng-sec-text { line-height: 1.75; white-space: pre-wrap; }
+.ng-kw { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ng-kw .chip { background: var(--bg3); border-radius: 10px; padding: 1px 8px; font-size: 12px; }
+.ng-src { display: flex; flex-direction: column; gap: 4px; }
+.ng-src-row { display: flex; gap: 8px; align-items: baseline; }
+.ng-src-row .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ng-src-row.used .link { font-weight: 600; }
+.ng-draft-text { margin-top: 4px; padding: 6px 10px; background: var(--bg2); border-radius: var(--radius); white-space: pre-wrap; line-height: 1.7; }
+.skill-edit .row > label:not(.chk) { width: auto; min-width: 32px; }
+.ng-settings { display: flex; flex-direction: column; gap: 10px; } .ng-settings .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* v3.24 问答 / 工作左栏可折叠 */
+.qa.side-off { grid-template-columns: 44px 1fr; }
+.qa-side.folded { align-items: center; padding: 8px 4px; gap: 6px; }
+.qa-new-row { display: flex; gap: 6px; align-items: center; }
+.qa-new-row .qa-new { flex: 1; width: auto; }
+.qa-fold-new { color: var(--accent); font-weight: 700; }

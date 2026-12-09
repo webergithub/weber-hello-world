@@ -229,6 +229,24 @@ function SourceFileBar({ text }) {
 }
 
 const ASK_MEMO = { threadId: null, filter: 'all', q: '' };
+
+/** 左侧“新的提问 / 历史 / 归档”栏可折叠（v3.24），按 key 记住 */
+export function useSideFold(key) {
+  const k = `ppta.qaFold.${key}`;
+  const [off, setOff] = useState(() => { try { return localStorage.getItem(k) === '1'; } catch { return false; } });
+  const set = (v) => { setOff(v); try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* ignore */ } };
+  return [off, set];
+}
+/** 折叠后的窄条：展开、新建，以及可直接切到的筛选 */
+export function FoldedSide({ onExpand, onNew, newLabel, items = [] }) {
+  return (
+    <aside className="qa-side folded">
+      <button className="icon-btn" title="展开" onClick={onExpand}>»</button>
+      <button className="icon-btn qa-fold-new" title={newLabel} onClick={onNew}>＋</button>
+      {items.map(([icon, label, fn]) => <button key={label} className="icon-btn" title={label} onClick={() => { fn(); onExpand(); }}>{icon}</button>)}
+    </aside>
+  );
+}
 const dayLabel = (t) => { const d = new Date(t), n = new Date(); const k = (x) => x.toDateString(); if (k(d) === k(n)) return '今天'; const y = new Date(n); y.setDate(n.getDate() - 1); if (k(d) === k(y)) return '昨天'; if (n - d < 7 * 864e5) return '最近 7 天'; return '更早'; };
 /**
  * 问答（v3.16 重新设计）：左侧“历史 / 归档”会话列表（搜索、按日期分组、归档 / 删除），右侧对话区（问题气泡、答案卡片、
@@ -238,6 +256,7 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
   const app = useApp();
   const [threads, setThreads] = useState([]);
   const [filter, setFilterS] = useState(ASK_MEMO.filter);
+  const [fold, setFold] = useSideFold('ask');
   const [kw, setKw] = useState(ASK_MEMO.q);
   const [tid, setTidS] = useState(ASK_MEMO.threadId);
   const [thread, setThread] = useState(null);
@@ -274,9 +293,10 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
   const groups = [];
   for (const t of threads) { const g = dayLabel(t.last); if (!groups.length || groups[groups.length - 1][0] !== g) groups.push([g, []]); groups[groups.length - 1][1].push(t); }
   return (
-    <div className="qa">
+    <div className={`qa${fold ? ' side-off' : ''}`}>
+      {fold ? <FoldedSide newLabel="新的提问" onExpand={() => setFold(false)} onNew={() => { setTid(null); setThread(null); }} items={[['🕘', '历史', () => { ASK_MEMO.filter = 'all'; setFilterS('all'); }], ['📦', '归档', () => { ASK_MEMO.filter = 'archived'; setFilterS('archived'); }]]} /> : (
       <aside className="qa-side">
-        <button className="btn primary qa-new" onClick={() => { setTid(null); setThread(null); }}>＋ 新的提问</button>
+        <div className="qa-new-row"><button className="btn primary qa-new" onClick={() => { setTid(null); setThread(null); }}>＋ 新的提问</button><button className="icon-btn" title="收起" onClick={() => setFold(true)}>«</button></div>
         <input className="input" placeholder="🔎 搜索历史问答" value={kw} onChange={(e) => { ASK_MEMO.q = e.target.value; setKw(e.target.value); }} />
         <div className="seg qa-filter">{[['all', '🕘 历史'], ['archived', '📦 归档']].map(([k, l]) => <button key={k} className={filter === k ? 'on' : ''} onClick={() => { ASK_MEMO.filter = k; setFilterS(k); }}>{l}</button>)}</div>
         <div className="qa-list">
@@ -299,7 +319,7 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
             </div>
           ))}
         </div>
-      </aside>
+      </aside>)}
       <section className="qa-main">
         {thread && (
           <div className="qa-head">

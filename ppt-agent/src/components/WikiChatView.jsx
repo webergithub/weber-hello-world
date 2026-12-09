@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, fmtTime, on } from '../api';
 import { useApp } from '../ctx';
-import { AskPanel, Md } from './LlmWikiView';
+import { AskPanel, Md, useSideFold, FoldedSide } from './LlmWikiView';
 import { LibraryPicker } from './MergeView';
 
 // 会话内记住模式、项目与选中的工作；项目栏折叠记在 localStorage
@@ -103,6 +103,7 @@ function WorkPanel({ projectId, projects, onChanged }) {
   const app = useApp();
   const [runs, setRuns] = useState([]);
   const [kw, setKw] = useState('');
+  const [fold, setFold] = useSideFold('work');
   const [runId, setRunIdS] = useState(MEMO.runId);
   const setRunId = (x) => { MEMO.runId = x; setRunIdS(x); };
   const [run, setRun] = useState(null);
@@ -146,9 +147,10 @@ function WorkPanel({ projectId, projects, onChanged }) {
   const groups = [];
   for (const r of runs) { const g = dayLabel(r.updated); if (!groups.length || groups[groups.length - 1][0] !== g) groups.push([g, []]); groups[groups.length - 1][1].push(r); }
   return (
-    <div className="qa wk">
+    <div className={`qa wk${fold ? ' side-off' : ''}`}>
+      {fold ? <FoldedSide newLabel="新的工作" onExpand={() => setFold(false)} onNew={() => setRunId(null)} items={[['🕘', '工作记录', () => {}]]} /> : (
       <aside className="qa-side">
-        <button className="btn primary qa-new" onClick={() => setRunId(null)}>＋ 新的工作</button>
+        <div className="qa-new-row"><button className="btn primary qa-new" onClick={() => setRunId(null)}>＋ 新的工作</button><button className="icon-btn" title="收起" onClick={() => setFold(true)}>«</button></div>
         <input className="input" placeholder="🔎 搜索工作记录" value={kw} onChange={(e) => setKw(e.target.value)} />
         <div className="qa-list">
           {!runs.length && <div className="muted small qa-empty">还没有工作记录</div>}
@@ -172,7 +174,7 @@ function WorkPanel({ projectId, projects, onChanged }) {
             </div>
           ))}
         </div>
-      </aside>
+      </aside>)}
       <section className="qa-main">
         {!run ? <NewWork st={st} busy={busy} onStart={start} /> : <RunView run={run} job={job && job.runId === run.id ? job : null} otherBusy={busy && (!job || job.runId !== run.id)} delta={delta} onFollow={(prompt) => start({ runId: run.id, prompt })} />}
       </section>

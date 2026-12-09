@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useApp } from '../ctx';
 import { renderMarkdown, highlight } from '../md';
+import { NotesGenDialog } from './NotesGen';
 
 const esc = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -111,7 +112,7 @@ export function PanelLayout({ panels, layout, setLayout, hideSub }) {
 // ================= 可编辑的讲解词 / Markdown 模块 =================
 const slideListeners = new Set();
 export function onSlideUpdated(fn) { slideListeners.add(fn); return () => slideListeners.delete(fn); }
-function emitSlide(s) { for (const fn of slideListeners) fn(s); }
+export function emitSlide(s) { for (const fn of slideListeners) fn(s); }
 
 export const LANG_NAMES = { zh: '中文', en: 'English', ja: '日本語', ko: '한국어', fr: 'Français', de: 'Deutsch', es: 'Español', ru: 'Русский', pt: 'Português', it: 'Italiano', ar: 'العربية', th: 'ไทย', vi: 'Tiếng Việt', id: 'Bahasa Indonesia', ms: 'Bahasa Melayu', tr: 'Türkçe', nl: 'Nederlands', pl: 'Polski', hi: 'हिन्दी' };
 const MINOR_DEFAULT = ['ja', 'ko', 'fr', 'de', 'es', 'ru'];
@@ -157,7 +158,7 @@ export function NotesBody({ slide, terms = [], unit = '页', tab, setTab }) {
     try { const s = await api.updateSlideText(slide.id, { notes: text }); emitSlide(s); setEdit(false); setTab('final'); app.toast(msg); } catch (e) { app.toast('保存失败：' + e.message, 'error'); }
   };
   const showing = lang === 'src' ? base : tr && tr.text ? tr.text : '';
-  const empty = { orig: word ? '（原文档没有批注）' : '（原 PPT 没有讲解词）', ai: '尚未生成。“🤖 生成讲解词”使用 PPT_Agent 的大模型（设置 → PPT_Agent），配置 API Key。', final: '（无）' }[tabKey];
+  const empty = { orig: word ? '（原文档没有批注）' : '（原 PPT 没有讲解词）', ai: '（尚未生成）', final: '（无）' }[tabKey];
   const tabs = [['orig', word ? '原批注' : '原讲解词'], ['ai', `生成讲解词${slide.notes_ai ? '' : '（空）'}`], ['final', `修正讲解词${slide.edited && final !== slide.notes_orig ? ' ✎' : ''}`]];
   return (
     <div className="edit-pane">
@@ -194,23 +195,13 @@ export function NotesBody({ slide, terms = [], unit = '页', tab, setTab }) {
   );
 }
 
-/** Markdown 模块：预览 / 源码 / 编辑，附“🤖 生成讲解词”按钮（v3.16 使用 PPT_Agent 的大模型） */
+/** Markdown 模块：预览 / 源码 / 编辑，附“🤖 生成讲解词”（v3.24 打开生成对话框：讲解技能 → LLMWiki → 整合） */
 export function MdBody({ slide, terms = [], onGenerated }) {
   const app = useApp();
   const [mode, setMode] = useState('render');
   const [val, setVal] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [gen, setGen] = useState(false);
   useEffect(() => { if (mode === 'edit') setMode('render'); }, [slide.id]);
-  const gen = async () => {
-    setBusy(true);
-    try {
-      const r = await api.generateNotes(slide.id);
-      const s = await api.slideDetail(slide.id);
-      emitSlide(s);
-      if (onGenerated) onGenerated();
-      app.toast(`已生成讲解词（${r.source}）`, 'info', { cat: 'PPT_Agent' });
-    } catch (e) { app.toast('生成失败：' + e.message, 'error', { cat: 'PPT_Agent', label: '去设置', link: { type: 'view', view: { type: 'settings', focus: 'agent' } } }); } finally { setBusy(false); }
-  };
   return (
     <div className="edit-pane">
       <div className="pane-tabs">
@@ -227,13 +218,14 @@ export function MdBody({ slide, terms = [], onGenerated }) {
           <>
             {slide.md !== slide.md_orig && <button className="btn tiny" onClick={async () => { const s = await api.updateSlideText(slide.id, { md: null }); emitSlide(s); }}>恢复原文</button>}
             <button className="btn tiny" onClick={() => navigator.clipboard.writeText(slide.md || '')}>复制</button>
-            <button className="btn tiny gen-btn" disabled={busy || !(app.config && app.config.ai && app.config.ai.ok)} onClick={gen} title={app.config && app.config.ai && app.config.ai.ok ? app.config.ai.model : '需要在“设置 → PPT_Agent”中配置大模型'}>{busy ? '生成中…' : '🤖 生成讲解词'}</button>
+            <button className="btn tiny gen-btn" onClick={() => setGen(true)}>🤖 生成讲解词</button>
           </>
         )}
       </div>
       {mode === 'edit' ? <textarea className="pane-edit mono" value={val} onChange={(e) => setVal(e.target.value)} autoFocus />
         : mode === 'raw' ? <pre className="pane-body md-raw">{slide.md}</pre>
           : <div className="pane-body md" dangerouslySetInnerHTML={{ __html: renderMarkdown(slide.md, terms) }} />}
+      {gen && <NotesGenDialog slide={slide} onGenerated={onGenerated} onClose={() => setGen(false)} />}
     </div>
   );
 }

@@ -125,8 +125,9 @@ class NotesGen {
     while (names.has(n)) n = `my-narration-${k++}`;
     return { category, text: md(n, '一句话说明这个讲解技能做什么', '适用的页面类型或场景', { title: '我的讲解技能', minLen: 150, maxLen: 300, tone: '口语化' }, '# 我的讲解技能\n\n## 1. 第一步\n说明这一步讲什么。\n\n## 2. 第二步\n说明这一步讲什么。\n\n## 要求\n- 以页面内容为主，不要编造。') };
   }
-  skillSave({ text, category, orig = null }) {
-    const s = this.skills.save({ text, category, orig });
+  /** 保存：text = 完整 SKILL.md（源码编辑），或 fields = { name, description, whenToUse, metadata, body, modelInvocable, userInvocable }（表单编辑） */
+  skillSave({ text, fields, category, orig = null }) {
+    const s = this.skills.save({ text: text != null ? text : sk.skillMd(fields || {}), category, orig });
     const c = this.cfg();
     if (orig && orig !== s.name && c.defaultSkill === orig) this.svc.setConfig({ notesGen: { ...c, defaultSkill: s.name } });
     this.svc.log.info(`[讲解词] 保存技能 ${s.category}/${s.name}「${view(s).title}」（${stepsOf(s.body).join(' → ') || '无编号步骤'}）`);
@@ -274,7 +275,7 @@ class NotesGen {
   history(slideId, limit = 10) { return this.db().prepare('SELECT id FROM notes_gen WHERE slide_id = ? ORDER BY id DESC LIMIT ?').all(slideId, limit).map((r) => this.record(r.id)); }
 
   // ---------- 整份文件批量生成（逐页依次进行，可中止） ----------
-  jobState() { const j = this.job; return j ? { fileId: j.fileId, fileName: j.fileName, done: j.done, total: j.total, failed: j.failed, current: j.current, started: j.started, cancelling: !!j.cancel, eta: j.done ? Math.round(((Date.now() - j.started) / j.done) * (j.total - j.done)) : null } : null; }
+  jobState() { const j = this.job; return j ? { fileId: j.fileId, fileName: j.fileName, done: j.done, total: j.total, failed: j.failed, current: j.current, started: j.started, cancelling: !!j.cancel, eta: { elapsed: Date.now() - j.started, remainingMs: j.done ? Math.round(((Date.now() - j.started) / j.done) * (j.total - j.done)) : null } } : null; }
   emit(extra = {}) { this.svc.emit('notesGen', { job: this.jobState(), ...extra }); }
   /** 同步检查并登记任务（重复启动、没有页面等错误直接抛出），返回整份生成的 Promise */
   generateFile(fileId, { skill = null, useWiki = null, extra = '', skipExisting = false, ids = null } = {}) {

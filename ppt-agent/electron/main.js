@@ -531,7 +531,7 @@ app.whenReady().then(async () => {
     notesSkillSave: (a) => service.notesSkillSave(a),
     notesSkillCopy: (n, c) => service.notesSkillCopy(n, c),
     notesSkillDelete: (n) => service.notesSkillDelete(n),
-    notesSkillImport: (f, c) => service.notesSkillImport(f, c),
+    notesSkillImport: async (c) => { const r = await dialog.showOpenDialog(win, { title: '导入讲解技能', properties: ['openFile'], filters: [{ name: '讲解技能', extensions: ['md', 'skill', 'zip'] }] }); return r.canceled || !r.filePaths[0] ? null : service.notesSkillImport(r.filePaths[0], c); },
     notesSkillDir: () => service.notesSkillDir(),
     notesGenHistory: (id) => service.notesGenHistory(id),
     notesGenFile: (id, opts) => service.notesGenFile(id, opts),
