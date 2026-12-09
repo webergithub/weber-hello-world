@@ -1670,6 +1670,54 @@ class AgentService extends EventEmitter {
     return { ...r, skippedWord: wordCount };
   }
 
+  // ===== 导出 Markdown（v3.26）=====
+  /** 文件及其页面（轻量：只带序号 / 标题），重复文件取原件的页面 */
+  mdExportFiles(fileIds = []) {
+    const out = [];
+    const q = this.store.db.prepare('SELECT id, idx, title, hidden, theme, (md_user IS NOT NULL OR notes_user IS NOT NULL) AS edited FROM slides WHERE file_id = ? ORDER BY idx');
+    for (const id of [...new Set((fileIds || []).map(Number))].slice(0, 5000)) {
+      const f = this.store.getFile(id);
+      if (!f) continue;
+      const t = f.status === 'duplicate' && f.dup_of ? this.store.getFile(f.dup_of) || f : f;
+      out.push({ id: f.id, src: t.id, name: f.name, title: f.title || '', path: f.path, kind: f.kind || 'ppt', status: f.status,
+        slides: q.all(t.id).map((r) => ({ id: r.id, idx: r.idx, title: r.title || '', hidden: !!r.hidden, theme: r.theme, edited: !!r.edited })) });
+    }
+    return out;
+  }
+
+  /** 页面 id → 按文件分组（保持首次出现的文件顺序） */
+  mdExportResolve(slideIds = []) {
+    const map = new Map();
+    const ids = [...new Set((slideIds || []).map(Number))];
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      for (const r of this.store.db.prepare(`SELECT id, file_id FROM slides WHERE id IN (${chunk.map(() => '?').join(',')})`).all(...chunk)) {
+        if (!map.has(r.file_id)) map.set(r.file_id, []);
+        map.get(r.file_id).push(r.id);
+      }
+    }
+    return [...map].map(([fileId, ids2]) => ({ fileId, slideIds: ids2 }));
+  }
+
+  /** items: [{ fileId, slideIds | null（整份） }]，opts: { mode: one|file|page, out, notes, source, title } */
+  async mdExport(items = [], opts = {}) {
+    const log = logger.child('export');
+    const t0 = Date.now();
+    const groups = [];
+    for (const it of items || []) {
+      const f = this.store.getFile(Number(it.fileId));
+      if (!f) continue;
+      const t = f.status === 'duplicate' && f.dup_of ? this.store.getFile(f.dup_of) || f : f;
+      let slides = Array.isArray(it.slideIds) ? this.store.getSlides(it.slideIds.map(Number)).filter((s) => s.file_id === t.id) : this.store.slidesOf(t.id);
+      slides = slides.sort((a, b) => a.idx - b.idx).map((s) => ({ id: s.id, idx: s.idx, title: s.title, md: s.md }));
+      if (slides.length) groups.push({ file: { id: f.id, name: f.name, title: f.title, path: f.path, kind: t.kind || f.kind || 'ppt' }, slides });
+    }
+    const { exportMd } = require('./mdexport');
+    const r = await exportMd(groups, { ...opts, onProgress: (done, total) => this.emit('mdExport', { done, total }) });
+    log.info(`导出 Markdown（${{ one: '合并为一份', file: '每个文件一份', page: '每页一份' }[r.mode]}）：${groups.length} 个文件 ${r.pages} 页 → ${r.path}，用时 ${Date.now() - t0}ms`);
+    return { ...r, files: r.files.length, fileCount: groups.length };
+  }
+
   /**
    * 黑白底互转：items = [{slideId, dir: 'auto'|'toLight'|'toDark'}]，导出合并后改写配色，并生成转换后预览
    */

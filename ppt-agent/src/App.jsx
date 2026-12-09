@@ -17,6 +17,7 @@ import ConvertView from './components/ConvertView';
 import GenerateView from './components/GenerateView';
 import MergeView from './components/MergeView';
 import FontUnifyView from './components/FontUnifyView';
+import MdExportView from './components/MdExportView';
 import LlmWikiView from './components/LlmWikiView';
 import WikiChatView from './components/WikiChatView';
 import TagsView from './components/TagsView';
@@ -615,6 +616,7 @@ const MainArea = React.memo(function MainArea({ view, curId, curName, setViewSta
           {view.type === 'alllib' && <LibraryView key="alllib" title="🗂 所有资料库" mode={allLibMode} setMode={setAllLibMode} />}
           {view.type === 'monitor' && <TaskMonitor tab={view.tab || 'queue'} taskId={view.taskId} setTab={(tab, taskId) => setViewState({ type: 'monitor', tab, taskId: taskId || view.taskId })} />}
           {view.type === 'basket' && <BasketView />}
+          {view.type === 'mdexport' && <MdExportView />}
           {view.type === 'convert' && <ConvertView />}
           {view.type === 'analytics' && <AnalyticsView />}
           {view.type === 'recycle' && <RecycleView />}

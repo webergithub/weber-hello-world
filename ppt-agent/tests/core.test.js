@@ -2009,6 +2009,61 @@ test('PPT 整体方法技能（v3.26）：PPT Master 等内置方法 → plan.md
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
 });
 
+test('导出 Markdown（v3.26）：所选文件 / 页面合并为一份、每个文件一份、每页一份；讲解词与来源可选；不改原文件', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const mx = require('../electron/core/mdexport');
+  assert.strictEqual(mx.safeName('a/b:c*?.md'), 'a_b_c__.md');
+  assert.strictEqual(mx.stripNotes('## 第 1 页：x\n正文\n\n### 🗣 备注（讲解词）\n讲解'), '## 第 1 页：x\n正文\n');
+  const svc = new AgentService(path.join(tmp, 'data-mdx'));
+  svc.setConfig({ thumbnails: 'off' });
+  const lib = path.join(tmp, 'lib-mdx');
+  fs.cpSync(P('机场运营'), lib, { recursive: true });
+  const id = svc.addTask(lib);
+  const done = new Promise((res) => svc.on('task', (t) => { if (t.id === id && ['done', 'failed'].includes(t.status)) res(t); }));
+  svc.startTask(id);
+  await done;
+  try {
+    const parsed = svc.store.listFiles({ status: 'parsed' }).filter((f) => (f.kind || 'ppt') === 'ppt').slice(0, 2);
+    assert.strictEqual(parsed.length, 2);
+    const before = parsed.map((f) => fs.readFileSync(f.path));
+    const [a, b] = svc.mdExportFiles(parsed.map((f) => f.id));
+    assert.ok(a.slides.length >= 2 && a.slides.every((s) => s.id && s.idx) && !('md' in a.slides[0]), '轻量：只带序号 / 标题');
+    // 页面 id → 按文件分组
+    const g = svc.mdExportResolve([b.slides[0].id, a.slides[1].id, a.slides[0].id]);
+    assert.deepStrictEqual(g.map((x) => x.fileId), [b.id, a.id]);
+    // 用户编辑过的 Markdown 优先
+    svc.store.db.prepare('UPDATE slides SET md_user = ? WHERE id = ?').run('## 第 1 页：改过的标题\n改过的正文\n\n### 🗣 备注（讲解词）\n讲解内容XYZ\n', a.slides[0].id);
+    const items = [{ fileId: a.id, slideIds: [a.slides[1].id, a.slides[0].id] }, { fileId: b.id, slideIds: null }];
+    const out = path.join(tmp, 'mdx-out');
+    // 合并为一份
+    const r1 = await svc.mdExport(items, { mode: 'one', out: path.join(out, '合并'), title: '测试导出' });
+    assert.ok(/合并\.md$/.test(r1.path) && r1.pages === 2 + b.slides.length && r1.fileCount === 2);
+    const t1 = fs.readFileSync(r1.path, 'utf8');
+    assert.ok(t1.startsWith('# 测试导出') && /## 目录/.test(t1) && t1.includes('改过的正文') && t1.includes('讲解内容XYZ') && t1.includes(`<!-- 来源：${a.path} 第 1 页 -->`));
+    assert.ok(t1.indexOf('改过的正文') < t1.indexOf(`第 2 页 -->`), '同一文件内按页序');
+    // 不带讲解词、不带来源
+    const r2 = await svc.mdExport(items, { mode: 'one', out: path.join(out, '无讲解.md'), notes: false, source: false });
+    const t2 = fs.readFileSync(r2.path, 'utf8');
+    assert.ok(!t2.includes('讲解内容XYZ') && !/备注（讲解词）/.test(t2) && !t2.includes('来源：'));
+    // 每个文件一份
+    const r3 = await svc.mdExport(items, { mode: 'file', out, title: '按文件' });
+    assert.strictEqual(r3.files, 2);
+    const ls3 = fs.readdirSync(r3.path).sort();
+    assert.ok(ls3.includes('目录.md') && ls3.filter((x) => /^0[12]_/.test(x)).length === 2, ls3.join());
+    assert.ok(fs.readFileSync(path.join(r3.path, '目录.md'), 'utf8').includes('](01_'));
+    // 每页一份
+    const r4 = await svc.mdExport(items, { mode: 'page', out, title: '按页' });
+    assert.strictEqual(r4.files, r4.pages);
+    const ls4 = fs.readdirSync(r4.path).filter((x) => x !== '目录.md');
+    assert.strictEqual(ls4.length, r4.pages);
+    assert.ok(ls4.some((x) => /^01_.*_第1页_改过的标题\.md$/.test(x) || /^01_.*_第1页/.test(x)), ls4.join());
+    const r5 = await svc.mdExport(items, { mode: 'page', out, title: '按页' });
+    assert.notStrictEqual(r5.path, r4.path, '同名文件夹不覆盖');
+    await assert.rejects(() => svc.mdExport([], { mode: 'one', out: path.join(out, 'x.md') }), /没有可导出的页面/);
+    parsed.forEach((f, i) => assert.ok(fs.readFileSync(f.path).equals(before[i]), '原文件不变'));
+  } finally { svc.close(); }
+});
+
 test('讲解词生成（v3.24）：初稿与关键词（skill 工具选择讲解技能）→ 检索 LLMWiki → 按技能整合；技能管理；整份文件批量生成与中止', async () => {
   const { AgentService } = require('../electron/core/service');
   const sk = require('../electron/core/skillstore');
