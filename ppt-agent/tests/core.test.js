@@ -2064,6 +2064,78 @@ test('导出 Markdown（v3.26）：所选文件 / 页面合并为一份、每个
   } finally { svc.close(); }
 });
 
+test('工作模式上传与原始内容（v3.27）：上传的 PPT 保存到会话、按所选页面生成 original.md（可编辑）、拆解与撰写以它为准', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const wp = require('../electron/core/workplan');
+  const o = wp.parseOriginalMd('# 原始内容：x\n\n## 第 3 页：背景\n<sub>白底</sub>\n\n- 要点一\n- 要点二\n\n### 🗣 备注（讲解词）\n讲解\n\n## 第 5 页：方案\n正文');
+  assert.deepStrictEqual(o.pages.map((p) => [p.no, p.title]), [[3, '背景'], [5, '方案']]);
+  assert.ok(o.pages[0].body.includes('要点二') && !o.pages[0].body.includes('<sub>') && o.pages[0].notes === '讲解');
+  assert.strictEqual(wp.mdPlain('- a\n  - **b**\n#### c'), 'a\nb\nc');
+  const tmpl = path.join(tmp, 'v327-src');
+  fs.mkdirSync(tmpl, { recursive: true });
+  const tpl = path.join(tmpl, '参考.pptx');
+  fs.copyFileSync(P('机场运营', 'A-CDM机场协同决策介绍.pptx'), tpl);
+  const before = fs.readFileSync(tpl);
+  const svc = new AgentService(path.join(tmp, 'data-v327'));
+  svc.setConfig({ thumbnails: 'off' });
+  process.env.PPTA_FAKE_LLM = '1';
+  const next = () => new Promise((res) => { const f = (e) => { if (e.ev.type === 'finish') { svc.off('work', f); res(e); } }; svc.on('work', f); });
+  try {
+    // 新建前查看文件的页面
+    const pre = await svc.work.uploadSlides({ file: tpl });
+    assert.ok(pre.total >= 3 && pre.slides[0].no === 1 && pre.picked === null, JSON.stringify(pre).slice(0, 200));
+    const one2 = await svc.work.uploadSlide({ file: tpl, no: 2 });
+    assert.ok(one2.layout && /## 第 2 页/.test(one2.md));
+    // 只用第 1、3 页
+    let fin = next();
+    const { runId } = await svc.workStart({ prompt: '智慧机场协同\n面向高层', template: tpl, pages: [1, 3] });
+    let e = await fin;
+    assert.strictEqual(e.run.stage, 'plan');
+    const run = svc.workRun(runId);
+    assert.ok(run.upload && /上传/.test(run.upload));
+    const copy = path.join(svc.dataDir, run.upload);
+    assert.ok(fs.existsSync(copy) && fs.readFileSync(copy).equals(before), '会话中保存了上传文件的副本');
+    let od = svc.work.doc(runId, 'original');
+    assert.deepStrictEqual(od.pages.map((p) => p.no), [1, 3]);
+    let pl = wp.parsePlanMd(svc.work.doc(runId, 'plan').text).plan;
+    assert.deepStrictEqual(pl.pages.map((p) => [p.no, p.ref]), [[1, 1], [2, 3]], '按 original.md 拆解：重新编号、参考原页码');
+    assert.ok(e.run.feed.some((x) => /按 original\.md 拆解：2 页/.test(x.text || '')));
+    // 原文件移走后仍可用会话中的副本
+    fs.renameSync(tpl, tpl + '.bak');
+    const sl = await svc.work.uploadSlides({ runId });
+    assert.deepStrictEqual(sl.picked, [1, 3]);
+    assert.ok(sl.inSession && sl.path === copy);
+    // 编辑 original.md：改第 3 页标题 → 重新拆解后计划随之变化
+    svc.work.docSave(runId, 'original', od.text.replace(/## 第 3 页：.*/, '## 第 3 页：手工改过的标题'));
+    fin = next(); await svc.work.pipeAnalyze(runId); await fin;
+    pl = wp.parsePlanMd(svc.work.doc(runId, 'plan').text).plan;
+    assert.ok(pl.pages.some((p) => p.ref === 3 && /手工改过的标题/.test(p.title + p.focus + p.asks.join())), JSON.stringify(pl.pages[1]));
+    assert.throws(() => svc.work.docSave(runId, 'original', '没有页面'), /没有找到/);
+    // 换成全部页面（旧的进历史版本）
+    od = await svc.work.makeOriginal(runId, []);
+    assert.strictEqual(od.pages.length, sl.total);
+    assert.ok(od.versions.length >= 2);
+    // 逐页撰写带上原始内容
+    fin = next();
+    await svc.work.pipeAnalyze(runId); await fin;
+    const seen = [];
+    const orig = svc.ai.agentStep.bind(svc.ai);
+    svc.ai.agentStep = (x) => { seen.push(JSON.stringify(x.messages)); return orig(x); };
+    fin = next(); await svc.work.pipeWrite(runId, { pages: [2] }); await fin;
+    svc.ai.agentStep = orig;
+    assert.ok(seen.some((t) => t.includes('参考页的原始内容（original.md')), '撰写时带上 original.md 中该页的文字');
+    // 生成 PPT 用会话中的副本
+    fin = next(); await svc.work.pipeWrite(runId, {}); await fin;
+    fin = next(); await svc.work.pipeBuild(runId); e = await fin;
+    assert.strictEqual(e.run.stage, 'done');
+    // 图片按 key 从副本读取
+    const key = svc.work.mediaKeyOf(copy);
+    assert.strictEqual(svc.mediaSource(key), copy);
+    fs.renameSync(tpl + '.bak', tpl);
+    assert.ok(fs.readFileSync(tpl).equals(before), '原文件不改');
+  } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
+});
+
 test('讲解词生成（v3.24）：初稿与关键词（skill 工具选择讲解技能）→ 检索 LLMWiki → 按技能整合；技能管理；整份文件批量生成与中止', async () => {
   const { AgentService } = require('../electron/core/service');
   const sk = require('../electron/core/skillstore');

@@ -20,7 +20,10 @@ const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } 
 const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const one = (s, n) => clip(String(s ?? '').replace(/\s+/g, ' ').trim(), n);
 const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || '新PPT';
-const DOC = { plan: 'plan.md', content: 'content.md' };
+const DOC = { original: 'original.md', plan: 'plan.md', content: 'content.md' };
+const crypto = require('crypto');
+const { slideToMd } = require('./markdown');
+const UPLOAD_DIR = '上传';
 const STAGE_LABEL = { analyze: '拆解', plan: '计划', write: '撰写', content: '内容', build: '生成', done: '完成' };
 const CHUNK = 10;
 const stamp = () => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
@@ -76,6 +79,94 @@ const methods = {
     fs.writeFileSync(tmp, text, 'utf8');
     fs.renameSync(tmp, f);
   },
+  /** 三种文档统一解析：{ pages, warnings } */
+  parseDoc(kind, text) {
+    if (kind === 'original') return wp.parseOriginalMd(text);
+    if (kind === 'plan') { const x = wp.parsePlanMd(text); return { pages: x.plan.pages, warnings: x.warnings }; }
+    const x = wp.parseContentMd(text); return { pages: x.content.pages, warnings: x.warnings };
+  },
+
+  // ---------- v3.27 上传的 PPT 保存到会话（工作文件夹“上传/”）+ 选页生成 original.md ----------
+  /** 工作实际使用的 PPT：会话中保存的副本（没有时用原路径，旧记录） */
+  tplPath(r) {
+    if (r && r.upload) { const p = path.join(this.svc.dataDir, r.upload); if (fs.existsSync(p)) return p; }
+    return r ? r.template : '';
+  },
+  /** 把上传的文件复制进工作文件夹（只读原文件；同名不同内容时加序号）；已复制过且来源相同则直接返回 */
+  ensureUpload(r) {
+    if (!r) return '';
+    const cur = r.upload ? path.join(this.svc.dataDir, r.upload) : null;
+    if (cur && fs.existsSync(cur) && r.upload_src === r.template) return cur;
+    if (!r.template || !fs.existsSync(r.template)) return cur && fs.existsSync(cur) ? cur : '';
+    const dir = path.join(this.runDir(r), UPLOAD_DIR);
+    fs.mkdirSync(dir, { recursive: true });
+    let out = path.join(dir, path.basename(r.template));
+    if (path.resolve(out) !== path.resolve(r.template)) {
+      for (let i = 2; fs.existsSync(out); i++) {
+        try { const a = fs.statSync(out), b = fs.statSync(r.template); if (a.size === b.size && Math.abs(a.mtimeMs - b.mtimeMs) < 2000) break; } catch { /* 比较失败就另存 */ }
+        const ext = path.extname(r.template);
+        out = path.join(dir, `${path.basename(r.template, ext)}(${i})${ext}`);
+      }
+      if (!fs.existsSync(out)) { fs.copyFileSync(r.template, out); try { const st = fs.statSync(r.template); fs.utimesSync(out, st.atime, st.mtime); } catch { /* 忽略 */ } }
+    }
+    const rel = path.relative(this.svc.dataDir, out);
+    this.save(r.id, { upload: rel, upload_src: r.template });
+    r.upload = rel; r.upload_src = r.template;
+    if (this.svc.mediaSrc) this.svc.mediaSrc.delete(this.mediaKeyOf(out));
+    this.svc.log.info(`[工作] #${r.id} 上传的文件已保存到会话：${rel}`);
+    return out;
+  },
+  mediaKeyOf(file) { return 'wk' + crypto.createHash('sha1').update(path.resolve(file)).digest('hex').slice(0, 14); },
+  /** 解析上传的 PPT（逐页文字 + 版式，用于查看与生成 original.md）；按 路径 + 修改时间 缓存最近 4 份 */
+  async parseUpload(file) {
+    if (!file || !fs.existsSync(file)) throw new Error(`找不到文件：${file}`);
+    if (!/\.(pptx|potx|pptm)$/i.test(file)) throw new Error('只支持 .pptx / .potx / .pptm');
+    const st = fs.statSync(file);
+    const k = `${path.resolve(file)}|${st.mtimeMs}|${st.size}`;
+    if (!this.upCache) this.upCache = new Map();
+    if (this.upCache.has(k)) return this.upCache.get(k);
+    const key = this.mediaKeyOf(file);
+    if (!this.mediaKeys) this.mediaKeys = new Map();
+    this.mediaKeys.set(key, file);
+    const p = require('./pptx').parsePptx(file, { mediaDir: this.svc.mediaDir || true, mediaKey: key, log: this.svc.log }).then((x) => ({ file, name: path.basename(file), slides: x.slides.map((sl) => ({ ...sl, md: slideToMd(sl, 'ppt') })) }));
+    this.upCache.set(k, p);
+    p.catch(() => this.upCache.delete(k));
+    while (this.upCache.size > 4) this.upCache.delete(this.upCache.keys().next().value);
+    return p;
+  },
+  /** 页面列表：{ runId } 用会话中的副本，{ path } 用新建工作时选的文件 */
+  async uploadSlides({ runId, file } = {}) {
+    let r = null;
+    if (runId) { r = this.row(runId); if (!r) throw new Error('工作记录不存在'); file = this.ensureUpload(r) || this.tplPath(r); }
+    const x = await this.parseUpload(file);
+    let picked = null;
+    if (r) { const o = wp.parseOriginalMd(this.readDoc(r, 'original')); if (o.pages.length) picked = o.pages.map((p) => p.no); }
+    return { name: x.name, path: x.file, total: x.slides.length, picked, inSession: !!(r && r.upload),
+      slides: x.slides.map((sl) => ({ no: sl.index, title: sl.title || '', text: one(sl.text, 160), chars: String(sl.text || '').length, notes: !!String(sl.notes || '').trim(), hidden: !!sl.hidden, theme: sl.theme, section: sl.section || '' })) };
+  },
+  /** 一页的详情（查看用）：版式（含图片）+ Markdown */
+  async uploadSlide({ runId, file, no } = {}) {
+    if (runId) { const r = this.row(runId); if (!r) throw new Error('工作记录不存在'); file = this.tplPath(r); }
+    const x = await this.parseUpload(file);
+    const sl = x.slides.find((s) => s.index === Number(no));
+    if (!sl) throw new Error(`没有第 ${no} 页`);
+    return { no: sl.index, title: sl.title, layout: sl.layout, theme: sl.theme, bg: sl.bg, hidden: !!sl.hidden, md: sl.md, notes: sl.notes || '', total: x.slides.length };
+  },
+  /** 用所选页面生成 original.md（旧的先存进历史版本）；nos 为空 = 全部页面 */
+  async makeOriginal(runId, nos) {
+    const r = this.row(runId);
+    if (!r) throw new Error('工作记录不存在');
+    if (this.job && this.job.runId === r.id) throw new Error('正在处理这项工作，请等它结束或先中止');
+    const file = this.ensureUpload(r) || this.tplPath(r);
+    const x = await this.parseUpload(file);
+    const want = Array.isArray(nos) && nos.length ? new Set(nos.map(Number)) : null;
+    const pages = x.slides.filter((sl) => !want || want.has(sl.index)).map((sl) => ({ no: sl.index, md: sl.md }));
+    if (!pages.length) throw new Error('请至少选择一页');
+    const text = wp.originalToMd({ name: x.name, source: r.upload || x.file, total: x.slides.length, pages });
+    this.writeDoc(r, 'original', text, { backup: true });
+    this.note(r.id, { type: 'doc', kind: 'original', text: `用上传 PPT 的 ${pages.length} 页（${pages.length === x.slides.length ? '全部' : pages.map((p) => p.no).join('、')}）生成 original.md` });
+    return this.doc(runId, 'original');
+  },
   workSkills() {
     if (!this.skillStore) this.skillStore = new sk.SkillStore({ root: path.join(this.svc.dataDir, 'work-skills'), builtin: BUILTIN_WORK_SKILLS, log: this.svc.log });
     return this.skillStore;
@@ -102,12 +193,12 @@ const methods = {
     if (!r) throw new Error('工作记录不存在');
     const f = this.docFile(r, kind);
     const text = this.readDoc(r, kind);
-    const parsed = kind === 'plan' ? wp.parsePlanMd(text) : wp.parseContentMd(text);
+    const parsed = this.parseDoc(kind, text);
     const hd = path.join(path.dirname(f), '历史版本');
     let versions = [];
     try { versions = fs.readdirSync(hd).filter((n) => n.startsWith(`${kind}_`)).sort().reverse().map((n) => ({ name: n, path: path.join(hd, n) })); } catch { /* 没有历史版本 */ }
     let mtime = null; try { mtime = fs.statSync(f).mtimeMs; } catch { /* 还没有 */ }
-    const pages = (kind === 'plan' ? parsed.plan.pages : parsed.content.pages).map((p) => ({ no: p.no, title: p.title, layout: p.layout, section: p.section }));
+    const pages = parsed.pages.map((p) => ({ no: p.no, title: p.title, layout: p.layout, section: p.section }));
     return { kind, text, path: f, exists: !!text, mtime, warnings: text ? parsed.warnings : [], pages, versions };
   },
   docSave(runId, kind, text) {
@@ -115,11 +206,11 @@ const methods = {
     if (!r) throw new Error('工作记录不存在');
     if (this.job && this.job.runId === r.id) throw new Error('正在处理这项工作，请等它结束或先中止');
     text = String(text ?? '');
-    const parsed = kind === 'plan' ? wp.parsePlanMd(text) : wp.parseContentMd(text);
-    if (!(kind === 'plan' ? parsed.plan.pages : parsed.content.pages).length) throw new Error(parsed.warnings[0] || '没有找到任何页面');
+    const parsed = this.parseDoc(kind, text);
+    if (!parsed.pages.length) throw new Error(parsed.warnings[0] || '没有找到任何页面');
     if (text === this.readDoc(r, kind)) return this.doc(runId, kind);
     this.writeDoc(r, kind, text, { backup: true });
-    this.note(r.id, { type: 'doc', kind, text: `手工修改并保存了 ${DOC[kind]}（${(kind === 'plan' ? parsed.plan.pages : parsed.content.pages).length} 页）` });
+    this.note(r.id, { type: 'doc', kind, text: `手工修改并保存了 ${DOC[kind]}（${parsed.pages.length} 页）` });
     this.svc.log.info(`[工作] #${r.id} 保存 ${DOC[kind]}`);
     return this.doc(runId, kind);
   },
@@ -187,10 +278,18 @@ const methods = {
   async pipeAnalyze(runId) {
     const r = this.row(runId);
     if (!r) throw new Error('工作记录不存在');
-    if (!fs.existsSync(r.template)) throw new Error(`找不到上传的文件：${r.template}`);
+    const tplFile = this.ensureUpload(r) || this.tplPath(r);
+    if (!tplFile || !fs.existsSync(tplFile)) throw new Error(`找不到上传的文件：${r.template}`);
+    if (!this.readDoc(r, 'original').trim()) { try { await this.makeOriginal(runId, null); } catch (e) { this.svc.log.warn(`[工作] #${r.id} 生成 original.md 失败：${e.message}`); } }
     return this.runJob(runId, 'analyze', `拆解上传的 PPT《${r.template_name}》：框架、每页重心与要求、案例`, async (ctx, job) => {
       const ai = this.svc.ai;
-      const info = await pb.analyzeTemplate(r.template, { maxSlides: 300 });
+      let info = await pb.analyzeTemplate(tplFile, { maxSlides: 300 });
+      // v3.27 original.md（所选页面、可能改过的文字）为拆解的依据
+      const orig = wp.parseOriginalMd(this.readDoc(r, 'original'));
+      if (orig.pages.length) {
+        info = wp.applyOriginal(info, orig);
+        ctx.push({ type: 'stage', stage: 'analyze', text: `按 original.md 拆解：${orig.pages.length} 页（原第 ${orig.pages.map((p) => p.no).join('、')} 页）` });
+      }
       const topic = String(r.prompt || '').split(/\r?\n/).find((x) => x.trim()) || r.title;
       const requirement = this.requirementOf(r.id);
       ctx.push({ type: 'stage', stage: 'analyze', text: `读取《${info.name}》：${info.slideCount} 页、${info.layouts.length} 个版式` });
@@ -230,7 +329,7 @@ const methods = {
             const g = (got || []).find((x) => Number(x.no) === h.no) || {};
             const arr = (v) => (Array.isArray(v) ? v : v ? [v] : []);
             return {
-              no: h.no, title: one(g.title || h.title, 60), section: one(g.section || h.section, 40), layout: wp.normLayout(g.layout || h.layout), rhythm: wp.normRhythm(g.rhythm) || h.rhythm, ref: h.no, focus: one(g.focus || h.focus, 300),
+              no: h.no, title: one(g.title || h.title, 60), section: one(g.section || h.section, 40), layout: wp.normLayout(g.layout || h.layout), rhythm: wp.normRhythm(g.rhythm) || h.rhythm, ref: h.ref || h.no, focus: one(g.focus || h.focus, 300),
               asks: arr(g.asks).map((x) => one(x, 300)).filter(Boolean).slice(0, 8).concat(arr(g.asks).length ? [] : h.asks),
               cases: got ? arr(g.cases).map((c) => (typeof c === 'string' ? { name: one(c, 80), use: '' } : { name: one(c.name, 80), use: one(c.use, 120) })).filter((c) => c.name) : h.cases,
             };
@@ -302,7 +401,8 @@ const methods = {
       if (opts.redo && !only) { this.backupDoc(r, 'content'); text = ''; }
       if (!text.trim()) text = `# ${plan.title || r.title}\n`;
       else if (plan.title) text = text.replace(/^#\s+.*$/m, `# ${plan.title}`);
-      const tpl = (() => { let p = null; return () => (p = p || pb.analyzeTemplate(r.template, { maxSlides: 300 })); })();
+      const tpl = (() => { let p = null; return () => (p = p || pb.analyzeTemplate(this.tplPath(r), { maxSlides: 300 })); })();
+      const orig = new Map(wp.parseOriginalMd(this.readDoc(r, 'original')).pages.map((p) => [p.no, p]));
       let model = ''; let ok = 0; const failed = [];
       for (let i = 0; i < targets.length; i++) {
         if (job.cancel) break;
@@ -311,7 +411,7 @@ const methods = {
         const t1 = Date.now();
         ctx.push({ type: 'page-start', no: pg.no, title: pg.title });
         try {
-          const res = await this.writePage(r, plan, pg, { ctx, job, tpl, extra });
+          const res = await this.writePage(r, plan, pg, { ctx, job, tpl, extra, orig: pg.ref ? orig.get(pg.ref) : null });
           if (res.model) model = res.model;
           text = wp.replacePageBlock(text, res.page);
           this.writeDoc(r, 'content', text);
@@ -334,7 +434,7 @@ const methods = {
   },
 
   /** 写一页：skill 目录 + 查资料工具 + write_page（最后交稿） */
-  async writePage(r, plan, pg, { ctx, job, tpl, extra }) {
+  async writePage(r, plan, pg, { ctx, job, tpl, extra, orig = null }) {
     const c = this.cfg();
     const store = this.workSkills();
     const catalog = store.modelCatalog();
@@ -374,6 +474,7 @@ const methods = {
       '- 撰写要求：', ...(pg.asks.length ? pg.asks.map((a, i) => `  ${i + 1}. ${a}`) : ['  （按重心写）']),
       `- 案例：${pg.cases.length ? pg.cases.map((x) => `${x.name}${x.use ? `（${x.use}）` : ''}`).join('；') : '无'}`,
       pg.ref ? `- 参考：上传 PPT 的第 ${pg.ref} 页（可用 read_slides from=${pg.ref} to=${pg.ref} 阅读）` : '',
+      orig && (orig.body || orig.notes) ? `\n# 参考页的原始内容（original.md，用户可能修改过，以此为准）\n${clip(orig.body, 2500)}${orig.notes ? `\n讲解词：${clip(orig.notes, 800)}` : ''}` : '',
       extra ? `\n# 补充要求\n${extra}` : '',
     ].filter((x) => x !== '').join('\n');
     const fake = this.fakeWriteStep.bind(this, { pg });
@@ -413,16 +514,17 @@ const methods = {
     if (text != null) this.docSave(runId, 'content', text);
     const { content, warnings } = wp.parseContentMd(this.readDoc(r, 'content'));
     if (!content.pages.length) throw new Error(warnings[0] || 'content.md 中没有页面');
-    if (!fs.existsSync(r.template)) throw new Error(`找不到上传的文件：${r.template}`);
+    const tplFile = this.tplPath(r);
+    if (!fs.existsSync(tplFile)) throw new Error(`找不到上传的文件：${r.template}`);
     return this.runJob(runId, 'build', `按 content.md 生成 PPT（${content.pages.length} 页）并检查`, async (ctx, job) => {
       const outputs = J(this.row(runId).outputs, []);
-      const info = await pb.analyzeTemplate(r.template, { maxSlides: 1 });
+      const info = await pb.analyzeTemplate(tplFile, { maxSlides: 1 });
       const spec = wp.contentToSpec(content, info);
       const ver = outputs.length + 1;
       const dir = this.runDir(r);
       const out = pb.uniquePath(path.join(dir, `${safeName(content.title || r.title)}${ver > 1 ? `_v${ver}` : ''}.pptx`));
       this.progress(job, 0, 2, '生成 PPT');
-      const b = await pb.buildDeck(r.template, spec, out, { log: this.svc.log });
+      const b = await pb.buildDeck(tplFile, spec, out, { log: this.svc.log });
       ctx.push({ type: 'stage', stage: 'build', text: `已生成第 ${ver} 版：${path.basename(out)}（${b.slides} 页；版式 ${b.layoutsUsed.map((x) => `${x.name}×${x.n}`).join('、')}）`, detail: b.warnings.length ? b.warnings.join('\n') : '' });
       if (job.cancel) throw new Error('已中止');
       this.progress(job, 1, 2, '检查生成结果');

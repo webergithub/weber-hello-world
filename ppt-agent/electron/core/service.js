@@ -687,6 +687,8 @@ class AgentService extends EventEmitter {
   mediaSource(key) {
     if (!this.mediaSrc) this.mediaSrc = new Map();
     if (this.mediaSrc.has(key)) return this.mediaSrc.get(key);
+    // v3.27 工作模式上传的 PPT（会话副本 / 新建时选的文件）：key 由 work.mediaKeyOf 生成
+    if (/^wk[0-9a-f]+$/.test(key) && this.work && this.work.mediaKeys && this.work.mediaKeys.has(key)) return this.work.mediaKeys.get(key);
     let src = null;
     try {
       const row = this.store.db.prepare('SELECT path, meta FROM files WHERE meta LIKE ? LIMIT 1').get(`%"mediaKey":"${String(key).replace(/[^0-9a-z]/gi, '')}"%`);

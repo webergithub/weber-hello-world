@@ -3,7 +3,7 @@ import { api, fmtTime, on } from '../api';
 import { useApp } from '../ctx';
 import { AskPanel, Md, useSideFold, FoldedSide } from './LlmWikiView';
 import { LibraryPicker } from './MergeView';
-import { Stepper, PipeActions, DocPanel, CheckPanel, PageProgress, SkillCard, MethodPicker, useDrafts, useFeedWindow, STAGES } from './WorkPipeline';
+import { Stepper, PipeActions, DocPanel, CheckPanel, PageProgress, SkillCard, MethodPicker, OriginalPanel, UploadPagesDialog, useDrafts, useFeedWindow, STAGES } from './WorkPipeline';
 
 // 会话内记住模式、项目与选中的工作；项目栏折叠记在 localStorage
 const MEMO = { mode: 'ask', projectId: 1, runId: null, file: '', prompt: '', workMode: 'pipeline', method: 'auto', allProjects: false, tab: {} };
@@ -216,8 +216,12 @@ function NewWork({ st, busy, onStart }) {
   const setPrompt = (t) => { MEMO.prompt = t; setPromptS(t); };
   const [pick, setPick] = useState(false);
   const [sending, setSending] = useState(false);
+  const [pages, setPagesS] = useState(() => (MEMO.pagesFor === MEMO.file ? MEMO.pages : null));
+  const setPages = (v) => { MEMO.pages = v; MEMO.pagesFor = MEMO.file; setPagesS(v); };
+  const [pagePick, setPagePick] = useState(false);
   useEffect(() => {
     setInfo(null); setErr('');
+    if (MEMO.pagesFor !== file) setPages(null);
     if (!file) return;
     if (!/\.(pptx|potx|pptm)$/i.test(file)) { setErr('只支持 .pptx / .potx / .pptm'); return; }
     api.workTemplateInfo(file).then(setInfo).catch((e) => setErr(e.message));
@@ -228,7 +232,7 @@ function NewWork({ st, busy, onStart }) {
   const setWmode = (m) => { MEMO.workMode = m; setWmodeS(m); };
   const [method, setMethodS] = useState(MEMO.method);
   const setMethod = (m) => { MEMO.method = m; setMethodS(m); };
-  const go = async () => { setSending(true); await onStart({ template: file, prompt, mode: wmode, method: wmode === 'pipeline' ? method : undefined }); setSending(false); };
+  const go = async () => { setSending(true); await onStart({ template: file, prompt, mode: wmode, method: wmode === 'pipeline' ? method : undefined, pages: wmode === 'pipeline' && pages ? pages : undefined }); setSending(false); };
   return (
     <div className="wk-new">
       <div className="wk-new-card">
@@ -246,6 +250,7 @@ function NewWork({ st, busy, onStart }) {
               <b title={file}>{fileName(file)}</b>
               <div className="muted small">{err ? <span className="danger">{err}</span> : info ? `${info.layouts.length} 个版式 · 原有 ${info.slideCount} 页 · ${(info.size.cx / 914400 * 2.54).toFixed(1)}×${(info.size.cy / 914400 * 2.54).toFixed(1)} cm` : '正在分析…'}</div>
               {info && <div className="wk-layouts">{info.layouts.slice(0, 14).map((l) => <span key={l.no} className="tag tiny" title={l.placeholders.map((p) => p.type).join('、')}>{l.no}. {l.name || l.type}</span>)}</div>}
+              {info && info.slideCount > 0 && wmode === 'pipeline' && <div className="wk-pages"><span className="muted small">参考页面：</span><b className="small">{pages ? `${pages.length} / ${info.slideCount} 页（${pages.length > 12 ? `${pages.slice(0, 12).join('、')}…` : pages.join('、')}）` : `全部 ${info.slideCount} 页`}</b><button className="btn tiny" onClick={() => setPagePick(true)}>📑 选择页面…</button>{pages && <button className="btn tiny ghost" onClick={() => setPages(null)}>全部</button>}</div>}
             </div>
             <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(file)}>📂</button>
             <button className="btn tiny" onClick={() => api.openPath(file)}>打开</button>
@@ -265,6 +270,7 @@ function NewWork({ st, busy, onStart }) {
           <button className="btn primary" disabled={!ok || sending} onClick={go}>{wmode === 'pipeline' ? '▶ 拆解并生成计划' : '▶ 开始工作'}</button>
         </div>
       </div>
+      {pagePick && <UploadPagesDialog file={file} value={pages} onClose={() => setPagePick(false)} onOk={(nos, total) => { setPagePick(false); setPages(total && nos.length === total ? null : nos); }} />}
       {pick && <LibraryPicker id="workPicker" single title="🗂 从资料库选择 PPT 文档或模板" okLabel="使用这个文件" filter={(f) => /\.(pptx|potx|pptm)$/i.test(f.path)} onClose={() => setPick(false)} onPick={(fs) => { setPick(false); const f = fs && fs[0]; if (f) setFile(f.path || f); }} />}
     </div>
   );
@@ -323,8 +329,8 @@ function RunView({ run, job, otherBusy, delta, onFollow }) {
       )}
       {pipe && (
         <div className="tabs wp-tabs">
-          {[['feed', '🧾 过程'], ['plan', '📝 plan.md'], ['content', '📄 content.md'], ['check', '🔍 检查']].map(([k, l]) => (
-            <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}{(k === 'plan' || k === 'content') && drafts[k] != null ? ' •' : ''}{k === 'check' && run.checks ? <span className={`tag tiny ${run.checks.errors ? 'danger' : run.checks.warns ? 'warn' : 'ok'}`}>{run.checks.errors + run.checks.warns}</span> : null}</button>
+          {[['feed', '🧾 过程'], ['original', '📑 original.md'], ['plan', '📝 plan.md'], ['content', '📄 content.md'], ['check', '🔍 检查']].map(([k, l]) => (
+            <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}{(k === 'plan' || k === 'content' || k === 'original') && drafts[k] != null ? ' •' : ''}{k === 'check' && run.checks ? <span className={`tag tiny ${run.checks.errors ? 'danger' : run.checks.warns ? 'warn' : 'ok'}`}>{run.checks.errors + run.checks.warns}</span> : null}</button>
           ))}
         </div>
       )}
@@ -339,7 +345,8 @@ function RunView({ run, job, otherBusy, delta, onFollow }) {
         )}
         {pipe && (tab === 'plan' || tab === 'content') && <DocPanel key={tab} run={run} kind={tab} job={job} otherBusy={otherBusy} rev={rev} drafts={drafts} setDraft={setDraft} />}
         {pipe && tab === 'check' && <CheckPanel run={run} />}
-        <RunSide run={run} job={job} />
+        {pipe && tab === 'original' && <OriginalPanel run={run} job={job} otherBusy={otherBusy} rev={rev} drafts={drafts} setDraft={setDraft} />}
+        <RunSide run={run} job={job} onTab={pipe ? setTab : null} />
       </div>
       <div className="qa-input">
         <textarea className="input" rows={2} value={input} disabled={!!job} placeholder={job ? '工作进行中…' : pipe ? '补充要求（Enter 发送，Shift + Enter 换行）' : '继续追问或修改（Enter 发送，Shift + Enter 换行）'} onChange={(e) => setInput(e.target.value)}
@@ -392,7 +399,7 @@ function FeedItem({ it }) {
 }
 const fmtArgs = (s) => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch { return s; } };
 
-function RunSide({ run, job }) {
+function RunSide({ run, job, onTab }) {
   const [outline, setOutline] = useState(null);
   const todos = run.todos || [];
   const outs = [...(run.outputs || [])].reverse();
@@ -425,8 +432,8 @@ function RunSide({ run, job }) {
       </div>
       <div className="wk-card">
         <div className="wk-card-h">📎 上传的文件</div>
-        <div className="wk-out-t" title={run.template}>{run.template_name}</div>
-        <div className="wk-out-ops"><button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(run.template)}>📂</button><button className="btn tiny" onClick={() => api.openPath(run.template)}>打开</button></div>
+        <div className="wk-out-t" title={run.upload ? `已存入会话：${run.upload}\n原文件：${run.template}` : run.template}>{run.template_name}{run.upload && <span className="tag tiny ok">已存入会话</span>}</div>
+        <div className="wk-out-ops"><button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => (run.upload ? api.workUploadSlides({ runId: run.id }).then((d) => api.showItem(d.path)) : api.showItem(run.template))}>📂</button><button className="btn tiny" onClick={() => (run.upload ? api.workUploadSlides({ runId: run.id }).then((d) => api.openPath(d.path)) : api.openPath(run.template))}>打开</button>{onTab && <button className="btn tiny ghost" onClick={() => onTab('original')}>📑 选页</button>}</div>
       </div>
     </aside>
   );

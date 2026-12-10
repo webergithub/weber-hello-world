@@ -66,7 +66,7 @@ class WorkAgent {
       usage TEXT, model TEXT, dir TEXT, created INTEGER, updated INTEGER)`);
     // v3.25 分步生成：mode = pipeline（拆解 → plan.md → 逐页撰写 → content.md → 生成 PPT）| agent（v3.22 的一次性生成）；stage = 当前步骤；checks = 最近一次生成检查
     const cols = new Set(this.db.prepare('PRAGMA table_info(work_runs)').all().map((c) => c.name));
-    for (const [c, t] of [['mode', "TEXT DEFAULT 'agent'"], ['stage', 'TEXT'], ['checks', 'TEXT'], ['method', 'TEXT']]) if (!cols.has(c)) this.db.exec(`ALTER TABLE work_runs ADD COLUMN ${c} ${t}`);
+    for (const [c, t] of [['mode', "TEXT DEFAULT 'agent'"], ['stage', 'TEXT'], ['checks', 'TEXT'], ['method', 'TEXT'], ['upload', 'TEXT'], ['upload_src', 'TEXT']]) if (!cols.has(c)) this.db.exec(`ALTER TABLE work_runs ADD COLUMN ${c} ${t}`);
     // 上次异常退出时还在运行的记录
     this.db.prepare("UPDATE work_runs SET status = 'stopped', reason = 'interrupted' WHERE status = 'running'").run();
     this.inited = true;
@@ -78,7 +78,7 @@ class WorkAgent {
     if (!r) return null;
     const v = { id: r.id, project_id: r.project_id || 1, title: r.title, prompt: r.prompt, template: r.template, template_name: r.template_name, status: r.status, reason: r.reason, error: r.error,
       answer: r.answer || '', outputs: J(r.outputs, []), todos: J(r.todos, []), steps: r.steps || 0, ms: r.ms || 0, usage: J(r.usage, null), model: r.model || '', dir: r.dir, created: r.created, updated: r.updated,
-      turns: J(r.turns, []), running: !!(this.job && this.job.runId === r.id), mode: r.mode || 'agent', stage: r.stage || null, checks: J(r.checks, null), method: r.method || null };
+      turns: J(r.turns, []), running: !!(this.job && this.job.runId === r.id), mode: r.mode || 'agent', stage: r.stage || null, checks: J(r.checks, null), method: r.method || null, upload: r.upload || null };
     if (full) v.feed = J(r.feed, []);
     return v;
   }
@@ -151,7 +151,7 @@ class WorkAgent {
     const template = String(opts.template || (r && r.template) || '').trim();
     if (!template) throw new Error('请先上传一份 PPT 文档或模板');
     if (!/\.(pptx|potx|pptm)$/i.test(template)) throw new Error('只支持 .pptx / .potx / .pptm（旧版 .ppt 请先另存为 .pptx）');
-    if (!fs.existsSync(template)) throw new Error(`找不到文件：${template}`);
+    if (!fs.existsSync(template) && !(r && !opts.template && fs.existsSync(this.tplPath(r)))) throw new Error(`找不到文件：${template}`);
     const now = Date.now();
     if (!r) {
       const pid = this.svc.wiki.projectIdOf(opts.projectId);
@@ -165,9 +165,14 @@ class WorkAgent {
       this.save(id, { dir: path.relative(this.svc.dataDir, dir) });
       r = this.row(id);
       this.svc.wiki.touchProject(pid);
-      if (mode === 'pipeline') return this.pipeStart(id, prompt);
+      // v3.27 上传的 PPT 保存到会话（工作文件夹“上传/”），之后都用这份副本；分步生成时按所选页面生成 original.md
+      try { this.ensureUpload(r); } catch (e) { this.svc.log.warn(`[工作] #${id} 保存上传的文件失败：${e.message}`); }
+      if (mode === 'pipeline') {
+        try { await this.makeOriginal(id, Array.isArray(opts.pages) ? opts.pages : null); } catch (e) { this.svc.log.warn(`[工作] #${id} 生成 original.md 失败：${e.message}`); }
+        return this.pipeStart(id, prompt);
+      }
     } else {
-      if (template !== r.template) this.save(r.id, { template, template_name: path.basename(template) });
+      if (template !== r.template) { this.save(r.id, { template, template_name: path.basename(template) }); try { this.ensureUpload(this.row(r.id)); } catch { /* 用原路径 */ } }
       this.save(r.id, { status: 'running', reason: null, error: null });
       r = this.row(r.id);
     }
@@ -193,7 +198,7 @@ class WorkAgent {
     let todos = J(r0.todos, []);
     const outputs = J(r0.outputs, []);
     let tplInfo = null;
-    const template = r0.template;
+    const template = this.tplPath(r0);
     const runDir = path.join(this.svc.dataDir, r0.dir || path.join('work', String(runId)));
     fs.mkdirSync(runDir, { recursive: true });
     const tpl = async () => { if (!tplInfo) tplInfo = await pb.analyzeTemplate(template, { maxSlides: 120 }); return tplInfo; };

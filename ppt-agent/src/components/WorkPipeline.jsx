@@ -3,6 +3,8 @@ import { api, fmtTime } from '../api';
 import { useApp } from '../ctx';
 import { Md } from './LlmWikiView';
 import DataTable from './DataTable';
+import SlidePreview from './SlidePreview';
+import { useKeymap, comboOf, isTyping, keysLabel } from '../keymap';
 
 // v3.25 工作模式分步生成：步骤条、plan.md / content.md 编辑（编辑 / 预览 / 保存 / 历史版本 / 单页重写）、生成检查
 export const STAGES = [['analyze', '拆解'], ['plan', '计划'], ['write', '撰写'], ['content', '内容'], ['done', '生成']];
@@ -67,7 +69,7 @@ export function DocPanel({ run, kind, job, otherBusy, rev, drafts, setDraft }) {
   const app = useApp();
   const [doc, setDoc] = useState(null);
   const [err, setErr] = useState('');
-  const [mode, setMode] = useState(() => (kind === 'plan' ? 'edit' : 'preview'));
+  const [mode, setMode] = useState(() => (kind === 'content' ? 'preview' : 'edit'));
   const [redoNo, setRedoNo] = useState('');
   const [extra, setExtra] = useState('');
   const draft = drafts[kind];
@@ -115,7 +117,7 @@ export function DocPanel({ run, kind, job, otherBusy, rev, drafts, setDraft }) {
           <button className="btn small" disabled={!redoNo || locked || otherBusy} onClick={rewrite}>↻ 重写此页</button>
         </div>
       )}
-      {!doc.exists && draft == null ? <div className="muted small pad">{kind === 'plan' ? '拆解完成后生成 plan.md' : '确认计划、开始撰写后生成 content.md'}</div>
+      {!doc.exists && draft == null ? <div className="muted small pad">{kind === 'plan' ? '拆解完成后生成 plan.md' : kind === 'original' ? '在左侧选择页面后生成 original.md' : '确认计划、开始撰写后生成 content.md'}</div>
         : mode === 'edit'
           ? <textarea className="input wp-editor" spellCheck={false} value={text} readOnly={locked} onChange={(e) => setDraft(kind, e.target.value === doc.text ? null : e.target.value)}
             onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); if (draft != null && !locked) save(); } }} />
@@ -127,7 +129,7 @@ export function DocPanel({ run, kind, job, otherBusy, rev, drafts, setDraft }) {
 export function useDrafts(runId) {
   const [, force] = useState(0);
   const get = (k) => DRAFTS.get(`${runId}:${k}`) ?? null;
-  const drafts = { plan: get('plan'), content: get('content') };
+  const drafts = { original: get('original'), plan: get('plan'), content: get('content') };
   const setDraft = (k, v) => { if (v == null) DRAFTS.delete(`${runId}:${k}`); else DRAFTS.set(`${runId}:${k}`, v); force((x) => x + 1); };
   const saveDraft = async (k) => { const v = get(k); if (v == null) return; await api.workDocSave(runId, k, v); setDraft(k, null); };
   return { drafts, setDraft, saveDraft };
@@ -232,4 +234,141 @@ export function useFeedWindow(feed, step = 300) {
   useEffect(() => { if (feed.length < ref.current) setShow(step); ref.current = feed.length; }, [feed.length]);
   const hidden = Math.max(0, feed.length - show);
   return { items: hidden ? feed.slice(hidden) : feed, hidden, more: () => setShow((s) => s + step), all: () => setShow(feed.length) };
+}
+
+// ---------- v3.27 上传的 PPT：页面列表（查看、多选）→ original.md ----------
+const flagsOf = (s) => [s.hidden ? '隐藏页' : '', s.theme === 'dark' ? '黑底' : '', s.notes ? '有讲解词' : '', !s.chars ? '无文字' : ''].filter(Boolean);
+/** src = { runId } | { file }；value = Set(页码)；onInfo(列表数据) */
+export function UploadPages({ src, value, onChange, onInfo, actions = null }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState('');
+  const [viewNo, setViewNo] = useState(null);
+  const key = src.runId ? `r${src.runId}` : `f${src.file}`;
+  useEffect(() => {
+    let off = false;
+    setData(null); setErr('');
+    api.workUploadSlides(src).then((d) => { if (off) return; setData(d); if (onInfo) onInfo(d); }).catch((e) => { if (!off) setErr(e.message); });
+    return () => { off = true; };
+  }, [key, src.rev]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (err) return <div className="danger small pad">{err}</div>;
+  if (!data) return <div className="muted small pad">正在读取页面…</div>;
+  const cols = [
+    { key: 'no', label: '页', type: 'number', className: 'nowrap', render: (s) => `第 ${s.no} 页` },
+    { key: 'title', label: '标题', render: (s) => s.title || <span className="muted">（无标题）</span> },
+    { key: 'text', label: '文字', className: 'muted small', render: (s) => <span title={s.text}>{s.text}</span> },
+    { key: 'chars', label: '字数', type: 'number', hidden: true },
+    { key: 'flags', label: '标记', sort: (s) => flagsOf(s).join(), filterList: flagsOf, render: (s) => flagsOf(s).map((f) => <span key={f} className="tag tiny">{f}</span>) },
+    { key: 'view', label: '', nosort: true, nofilter: true, className: 'nowrap', render: (s) => <button className="btn tiny ghost" title="查看" onClick={(e) => { e.stopPropagation(); setViewNo(s.no); }}>👁</button> },
+  ];
+  return (
+    <>
+      <DataTable id="wpUpload" sessionKey={`wpUpload-${key}`} columns={cols} rows={data.slides} rowKey={(s) => s.no} selectable selected={value} onSelect={(n) => onChange(new Set(n))}
+        onRowClick={(s) => setViewNo(s.no)} rowClass={(s) => (s.no === viewNo ? 'row-cur' : '')} empty="没有页面" actions={actions} />
+      {viewNo != null && <UploadSlideViewer src={src} no={viewNo} total={data.total} title={data.name} picked={value.has(viewNo)}
+        onToggle={() => { const n = new Set(value); if (n.has(viewNo)) n.delete(viewNo); else n.add(viewNo); onChange(n); }}
+        onNav={(no) => setViewNo(Math.min(data.total, Math.max(1, no)))} onClose={() => setViewNo(null)} />}
+    </>
+  );
+}
+
+/** 查看上传 PPT 的一页：左侧版面（内置渲染，含图片），右侧文字（Markdown）；翻页 / 选中 / 关闭用快捷键设置中的按键 */
+function UploadSlideViewer({ src, no, total, title, picked, onToggle, onNav, onClose }) {
+  const keys = useKeymap();
+  const [d, setD] = useState(null);
+  useEffect(() => { let off = false; setD(null); api.workUploadSlide({ ...src, no }).then((x) => { if (!off) setD(x); }).catch((e) => { if (!off) setD({ error: e.message }); }); return () => { off = true; }; }, [no]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ref = useRef({});
+  ref.current = { no, onNav, onToggle, onClose };
+  useEffect(() => {
+    const k = (e) => {
+      if (isTyping(e.target)) return;
+      const a = keys.lut.get(comboOf(e));
+      const c = ref.current;
+      if (a === 'next') c.onNav(c.no + 1); else if (a === 'prev') c.onNav(c.no - 1); else if (a === 'first') c.onNav(1); else if (a === 'last') c.onNav(total);
+      else if (a === 'basket') c.onToggle(); else if (a === 'close') c.onClose(); else return;
+      e.preventDefault(); e.stopPropagation();
+    };
+    window.addEventListener('keydown', k, true);
+    return () => window.removeEventListener('keydown', k, true);
+  }, [keys, total]);
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="modal wp-viewer" data-noopen onClick={(e) => e.stopPropagation()}>
+        <div className="detail-head">
+          <div className="dh-title">第 {no} / {total} 页{d && d.title ? `：${d.title}` : ''}</div>
+          <span className="muted small" title={title}>{title}</span>
+          <div className="spacer" />
+          <label className="chk" title={keysLabel(keys.map, 'basket')}><input type="checkbox" checked={picked} onChange={onToggle} /> 选中此页</label>
+          <button className="btn small" disabled={no <= 1} title={keysLabel(keys.map, 'prev')} onClick={() => onNav(no - 1)}>‹ 上一页</button>
+          <button className="btn small" disabled={no >= total} title={keysLabel(keys.map, 'next')} onClick={() => onNav(no + 1)}>下一页 ›</button>
+          <button className="icon-btn" title={keysLabel(keys.map, 'close')} onClick={onClose}>✕</button>
+        </div>
+        <div className="wp-viewer-body">
+          {!d ? <div className="muted small pad">正在读取…</div> : d.error ? <div className="danger small pad">{d.error}</div> : (
+            <>
+              <div className="wp-viewer-slide">{d.layout ? <SlidePreview full slide={{ id: `upload-${no}`, layout: d.layout, theme: d.theme, title: d.title }} /> : <div className="muted small pad">这一页无法显示版面</div>}</div>
+              <div className="wp-viewer-md"><Md text={(d.md || '').split('\n').filter((l) => !/^\s*<sub>.*<\/sub>\s*$/.test(l)).join('\n')} /></div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 原始内容页签：左侧上传 PPT 的页面（多选、查看）→ 生成 original.md；右侧编辑 original.md */
+export function OriginalPanel({ run, job, otherBusy, rev, drafts, setDraft }) {
+  const app = useApp();
+  const [sel, setSel] = useState(() => new Set());
+  const [info, setInfo] = useState(null);
+  const [myRev, setMyRev] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const locked = !!job || otherBusy || busy;
+  const make = async (all) => {
+    const nos = all ? [] : [...sel].sort((a, b) => a - b);
+    if (!all && !nos.length) return;
+    if (drafts.original != null && !confirm('original.md 有未保存的修改，重新生成会放弃这些修改。继续？')) return;
+    if (drafts.original == null && !confirm(`用${all ? '全部' : `所选 ${nos.length} 个`}页面重新生成 original.md？当前的 original.md 先存进“历史版本”。`)) return;
+    setBusy(true);
+    try { await api.workOriginal(run.id, nos); setDraft('original', null); setMyRev((x) => x + 1); app.toast(`已生成 original.md（${all ? `全部 ${info ? info.total : ''} 页` : `${nos.length} 页`}）`, 'info', { cat: 'LLMWiki 工作' }); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); }
+    finally { setBusy(false); }
+  };
+  const reanalyze = async () => {
+    if (!confirm('按 original.md 重新拆解？当前的 plan.md 先存进“历史版本”。')) return;
+    try { if (drafts.original != null) { await api.workDocSave(run.id, 'original', drafts.original); setDraft('original', null); } await api.workAnalyze(run.id); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); }
+  };
+  return (
+    <div className="wp-orig">
+      <div className="wp-orig-pages">
+        <div className="wp-orig-head">
+          <b title={info ? info.path : ''}>📎 {info ? info.name : run.template_name}</b>
+          {info && <span className="muted small">{info.total} 页{info.inSession ? ' · 已存入会话' : ''}</span>}
+          <div className="spacer" />
+          {info && <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(info.path)}>📂</button>}
+          {info && <button className="btn tiny" onClick={() => api.openPath(info.path)}>打开</button>}
+        </div>
+        <UploadPages src={{ runId: run.id, rev: myRev }} value={sel} onChange={setSel} onInfo={(d) => { setInfo(d); setSel(new Set(d.picked || d.slides.map((x) => x.no))); }}
+          actions={<>
+            <button className="btn small primary" disabled={locked || !sel.size} onClick={() => make(false)}>📑 用所选 {sel.size} 页生成 original.md</button>
+            <button className="btn small ghost" disabled={locked} onClick={() => make(true)}>全部页面</button>
+          </>} />
+        <div className="wp-orig-foot"><div className="spacer" /><button className="btn small" disabled={locked} onClick={reanalyze}>↻ 按 original.md 重新拆解</button></div>
+      </div>
+      <DocPanel key={`original-${myRev}`} run={run} kind="original" job={job} otherBusy={otherBusy} rev={rev + myRev} drafts={drafts} setDraft={setDraft} />
+    </div>
+  );
+}
+
+/** 新建工作时选择页面（对话框） */
+export function UploadPagesDialog({ file, value, onClose, onOk }) {
+  const [sel, setSel] = useState(() => new Set(value || []));
+  const [info, setInfo] = useState(null);
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="modal drill-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="detail-head"><div className="dh-title">📑 选择页面：{fileName(file)}</div>{info && <span className="muted small">共 {info.total} 页</span>}<div className="spacer" /><button className="icon-btn" onClick={onClose}>✕</button></div>
+        <div className="drill-body"><UploadPages src={{ file }} value={sel} onChange={setSel} onInfo={(d) => { setInfo(d); if (!value) setSel(new Set(d.slides.map((x) => x.no))); }} /></div>
+        <div className="detail-head"><span className="muted small">已选 {sel.size}{info ? ` / ${info.total}` : ''} 页</span><div className="spacer" /><button className="btn" onClick={onClose}>取消</button><button className="btn primary" disabled={!sel.size} onClick={() => onOk([...sel].sort((a, b) => a - b), info ? info.total : null)}>确定</button></div>
+      </div>
+    </div>
+  );
 }

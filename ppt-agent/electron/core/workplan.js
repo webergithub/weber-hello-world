@@ -268,7 +268,7 @@ function slideKind(info, s, i, n) {
 function slideBrief(info, s) {
   const body = s.shapes.filter((x) => x.text && x.text !== s.title).map((x) => x.text).join('\n');
   const lay = s.layout ? info.layouts[s.layout - 1] : null;
-  return `## 原第 ${s.no} 页｜${s.title || '（无标题）'}\n版式：${lay ? `${lay.name || lay.type}${lay.kind ? `（${lay.kind}）` : ''}` : '-'}${s.tables ? `；表格 ${s.tables}` : ''}${s.charts ? `；图表 ${s.charts}` : ''}${s.pics ? `；图片 ${s.pics}` : ''}\n${one(body, 1200)}${s.notes ? `\n讲解词：${one(s.notes, 500)}` : ''}`;
+  return `## ${s.ref && s.ref !== s.no ? `第 ${s.no} 页（原 PPT 第 ${s.ref} 页）` : `原第 ${s.no} 页`}｜${s.title || '（无标题）'}\n版式：${lay ? `${lay.name || lay.type}${lay.kind ? `（${lay.kind}）` : ''}` : '-'}${s.tables ? `；表格 ${s.tables}` : ''}${s.charts ? `；图表 ${s.charts}` : ''}${s.pics ? `；图片 ${s.pics}` : ''}\n${one(body, 1200)}${s.notes ? `\n讲解词：${one(s.notes, 500)}` : ''}`;
 }
 function heuristicPages(info, topic, slides = info.slides) {
   const n = info.slides.length;
@@ -286,7 +286,7 @@ function heuristicPages(info, topic, slides = info.slides) {
     } else if (kind === 'title') asks.push('标题点明主题，副标题写清对象与场合');
     else if (kind === 'section') asks.push('章节名简短，概括本章要讲的内容');
     const cases = kind === 'title' || kind === 'end' || kind === 'section' ? [] : lines.filter((l) => CASE_RE.test(l)).slice(0, 2).map((l) => ({ name: one(l, 40), use: '换成与主题相关的同类案例（从 Wiki / 资料库中找）' }));
-    return { no: s.no, title: kind === 'title' ? one(topic, 30) : s.title || `第 ${s.no} 页`, section: '', layout: kind, rhythm: rhythmOf(kind), ref: s.no, focus, asks, cases };
+    return { no: s.no, title: kind === 'title' ? one(topic, 30) : s.title || `第 ${s.no} 页`, section: '', layout: kind, rhythm: rhythmOf(kind), ref: s.ref || s.no, focus, asks, cases };
   });
 }
 const GENERIC = [['title', '封面', '开篇'], ['content', '目录', '开篇'], ['content', '背景与挑战', '为什么'], ['content', '目标与思路', '为什么'], ['content', '方案概述', '怎么做'], ['twoContent', '关键能力', '怎么做'], ['content', '典型案例', '效果'], ['content', '价值与收益', '效果'], ['content', '下一步计划', '下一步'], ['end', '谢谢', '结尾']];
@@ -440,4 +440,52 @@ function pageFromTool(a, planPage) {
   return { no: planPage.no, title: one(a.title || planPage.title, 60), subtitle: one(a.subtitle || '', 200), layout: normLayout(a.layout || planPage.layout || 'content'), section: one(a.section || planPage.section || '', 40), bullets: items(a.bullets), cases: items(a.cases), table: t, notes: String(a.notes || '').trim().slice(0, 3000), sources: (Array.isArray(a.sources) ? a.sources : a.sources ? [a.sources] : []).map((x) => one(x, 200)).filter(Boolean).slice(0, 12) };
 }
 
-module.exports = { CONTRACT, READING, RHYTHM, normReading, normRhythm, rhythmOf, normLayout, layoutText, parseList, listMd, tableMd, parseTable, planToMd, parsePlanMd, pageToMd, contentToMd, parseContentMd, replacePageBlock, heuristicDecompose, heuristicPages, frameworkOf, slideBrief, contentToSpec, checkDeck, checkMd, pageFromTool, twoColumnLayout };
+// ---------- v3.27 original.md：上传 PPT 中所选页面的文字（可编辑），拆解与撰写以它为准 ----------
+const ORIG_HEAD_RE = /^##\s*第\s*(\d+)\s*[页节](?:[：:]\s*(.*))?\s*$/;
+const ORIG_NOTES_RE = /^###\s*(?:🗣\s*)?备注（讲解词）\s*$/;
+/** pages = [{ no, md }]（md 为 markdown.slideToMd 的结果） */
+function originalToMd({ name, source, total, pages }) {
+  const L = [`# 原始内容：${name}`, '', `- 来源：${source}`, `- 选择的页：${pages.map((p) => p.no).join('、') || '（无）'}（共 ${total} 页，选了 ${pages.length} 页）`, '- 说明：拆解与撰写以本文件为准，可直接修改文字、删除不需要的页；每页以“## 第 N 页：标题”开头（N 为原 PPT 页码）。', ''];
+  for (const p of pages) L.push(String(p.md || `## 第 ${p.no} 页\n`).trim(), '');
+  return L.join('\n');
+}
+function parseOriginalMd(text) {
+  const pages = [];
+  const warnings = [];
+  let cur = null, inNotes = false;
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const m = ORIG_HEAD_RE.exec(raw.trim());
+    if (m) { cur = { no: Number(m[1]), title: (m[2] || '').trim(), body: [], notes: [] }; pages.push(cur); inNotes = false; continue; }
+    if (!cur) continue;
+    if (ORIG_NOTES_RE.test(raw.trim())) { inNotes = true; continue; }
+    if (/^<sub>.*<\/sub>$/.test(raw.trim())) continue;
+    (inNotes ? cur.notes : cur.body).push(raw);
+  }
+  const seen = new Set();
+  for (const p of pages) {
+    p.body = p.body.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    p.notes = p.notes.join('\n').trim().replace(/^_（无备注）_$/, '');
+    if (seen.has(p.no)) warnings.push(`第 ${p.no} 页出现了不止一次`);
+    seen.add(p.no);
+  }
+  if (!pages.length) warnings.push('original.md 中没有找到“## 第 N 页：标题”形式的页面');
+  return { pages, warnings };
+}
+/** Markdown 正文 → 纯文字行（去掉列表符号、标题符号、表格分隔） */
+function mdPlain(body) {
+  return String(body || '').split('\n').map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/^#{1,6}\s+/, '').replace(/\*\*/g, '').trim())
+    .filter((l) => l && !/^\|?\s*-{3,}/.test(l)).map((l) => (l.startsWith('|') ? l.replace(/^\||\|$/g, '').split('|').map((x) => x.trim()).join(' / ') : l)).join('\n');
+}
+/** 用 original.md 替换模板分析结果中的页面：按 original.md 的顺序重新编号（ref = 原页码），文字取 original.md */
+function applyOriginal(info, orig) {
+  const byNo = new Map((info.slides || []).map((s) => [s.no, s]));
+  const slides = orig.pages.map((o, i) => {
+    const s = byNo.get(o.no) || { layout: null, shapes: [], notes: '', pics: 0, charts: 0, tables: 0 };
+    const title = o.title || s.title || '';
+    const body = mdPlain(o.body);
+    return { ...s, no: i + 1, ref: o.no, title, shapes: [{ id: 't', ph: 'title', text: title }, ...(body ? [{ id: 'b', ph: null, text: body }] : [])], notes: o.notes };
+  });
+  return { ...info, slides };
+}
+
+module.exports = { CONTRACT, READING, RHYTHM, normReading, normRhythm, rhythmOf, normLayout, layoutText, parseList, listMd, tableMd, parseTable, planToMd, parsePlanMd, pageToMd, contentToMd, parseContentMd, replacePageBlock, heuristicDecompose, heuristicPages, frameworkOf, slideBrief, contentToSpec, originalToMd, parseOriginalMd, applyOriginal, mdPlain, checkDeck, checkMd, pageFromTool, twoColumnLayout };

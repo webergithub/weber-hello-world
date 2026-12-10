@@ -2010,3 +2010,23 @@ tr.row-click { cursor: pointer; }
 .mdx-results { border-top: 1px solid var(--line); padding: 6px 16px 8px; display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow: auto; }
 .mdx-res { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .mdx-res > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
+
+/* v3.27 工作模式：上传 PPT 的页面与 original.md */
+.wp-orig { flex: 1; min-height: 0; min-width: 0; overflow: hidden; display: grid; grid-template-columns: minmax(0, 42%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 10px; }
+.wk-run .wk-grid { container-type: inline-size; container-name: wkgrid; }
+@container wkgrid (max-width: 1000px) {
+  .wp-orig { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(280px, 55%) minmax(0, 1fr); }
+}
+.wp-orig-pages { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 8px 10px; }
+.wp-orig-head, .wp-orig-foot { display: flex; align-items: center; gap: 8px; padding: 2px 0 6px; white-space: nowrap; }
+.wp-orig-head b { overflow: hidden; text-overflow: ellipsis; }
+.wp-orig-foot { padding: 6px 0 0; }
+.wp-orig .wp-doc { min-width: 0; }
+.wk-pages { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.modal.wp-viewer { width: min(1280px, 94vw); height: min(820px, 90vh); display: flex; flex-direction: column; }
+.wp-viewer-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; padding: 12px; }
+.wp-viewer-slide { min-width: 0; display: flex; align-items: flex-start; justify-content: center; }
+.wp-viewer-slide .slide-box { width: 100% !important; }
+.wp-viewer-md { min-width: 0; overflow: auto; background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
+.wp-orig { padding: 8px 0 8px 10px; }
+.wp-orig > .wp-doc { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); }
