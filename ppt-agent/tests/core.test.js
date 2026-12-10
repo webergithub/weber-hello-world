@@ -2136,7 +2136,7 @@ test('工作模式上传与原始内容（v3.27）：上传的 PPT 保存到会�
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
 });
 
-test('全景图（v3.29）：主题词 → 检索资料 → 按维度整理（每条有来源、没有资料的维度留白）；离线 / 大模型；中英文切换；增量更新与重建；导出；回收站', async () => {
+test('全景图（v3.29 / v3.30 业务与技术架构）：主题词 → 检索资料 → 按维度整理（每条有来源、没有资料的维度留白）；离线 / 大模型；中英文切换；增量更新与重建；导出；回收站', async () => {
   const { AgentService } = require('../electron/core/service');
   const { parsePptx } = require('../electron/core/pptx');
   const D = path.join(tmp, 'pano-data');
@@ -2155,6 +2155,12 @@ test('全景图（v3.29）：主题词 → 检索资料 → 按维度整理（�
       const refs = new Set(p.sources.map((s) => s.ref));
       for (const d of p.dims) for (const it of d.items) assert.ok(it.refs.length && it.refs.every((r) => refs.has(r)), `条目必须有来源：${JSON.stringify(it)}`);
       assert.ok(p.sources.every((s) => s.slideId && s.fileName && s.idx), '来源指向资料库中的页面');
+      // v3.30 业务 / 技术架构：5 层业务、6 层技术；组件与解读都有有效来源
+      assert.ok(p.arch && p.arch.biz.layers.length === 5 && p.arch.tech.layers.length === 6, '有业务 / 技术架构');
+      for (const k of ['biz', 'tech']) {
+        for (const l of p.arch[k].layers) for (const it of l.items) assert.ok(it.name && it.refs.length && it.refs.every((r) => refs.has(r)), `组件必须有来源：${JSON.stringify(it)}`);
+        for (const n of p.arch[k].notes) assert.ok(n.refs.length && n.refs.every((r) => refs.has(r)), '解读必须有来源');
+      }
     };
     // 1. 离线（大模型不可用）：按维度关键词归类，页标题即条目
     delete process.env.PPTA_FAKE_LLM;
@@ -2175,6 +2181,14 @@ test('全景图（v3.29）：主题词 → 检索资料 → 按维度整理（�
     assert.ok(!p.dims.some((d) => d.items.some((it) => /没有依据/.test(it.text.zh))), '没有依据的条目应被丢弃');
     assert.ok(svc.pano.feed.some((x) => /没有注明有效的来源编号/.test(x.text)));
     assert.strictEqual(p.dims.slice(6).filter((d) => !d.items.length).length, 4);
+    // 架构（测试替身）：业务前 3 层、技术前 4 层有组件，其余层留白；没有依据的解读被丢弃
+    assert.ok(p.arch.biz.layers.slice(0, 3).every((l) => l.items.length) && p.arch.biz.layers.slice(3).every((l) => !l.items.length), JSON.stringify(p.stats.biz));
+    assert.ok(p.arch.tech.layers.slice(0, 4).every((l) => l.items.length) && p.arch.tech.layers.slice(4).every((l) => !l.items.length));
+    assert.ok(p.arch.biz.notes.length === 2 && !p.arch.tech.notes.some((n) => /没有依据/.test(n.text.zh)));
+    assert.ok(p.arch.biz.layers[0].items[0].desc.zh.startsWith('测试说明'));
+    assert.ok(p.stats.hasArch && p.stats.biz.blanks === 2 && p.stats.tech.blanks === 2);
+    assert.ok(svc.pano.feed.some((x) => /业务 \/ 技术架构整理完成/.test(x.text)) && svc.pano.feed.some((x) => /架构中有 \d+ 个/.test(x.text)));
+    assert.ok(fs.readFileSync(path.join(p.dir, '全景图.md'), 'utf8').includes('## 业务架构'));
     assert.ok(p.title.en, '主题的英文名来自理解主题');
     assert.deepStrictEqual(p.langs, ['zh']);
     // 中英文切换：只翻译缺译文的节点；框架维度名称内置双语
@@ -2182,6 +2196,8 @@ test('全景图（v3.29）：主题词 → 检索资料 → 按维度整理（�
     assert.ok(pe.langs.includes('en') && pe.langs.includes('zh'));
     assert.ok(pe.dims[0].name.en === 'Definition & Scope' && pe.dims[0].items.every((it) => /^\[English\]/.test(it.text.en)));
     assert.ok(fs.existsSync(path.join(pe.dir, 'panorama.en.md')));
+    assert.ok(pe.arch.biz.layers[0].name.en === 'Stakeholders & Customers' && pe.arch.tech.layers[0].items.every((it) => /^\[English\]/.test(it.name.en) && /^\[English\]/.test(it.desc.en)));
+    assert.ok(pe.arch.biz.notes.every((n) => /^\[English\]/.test(n.text.en)));
     const tr0 = svc.pano.feed.length;
     await svc.pano.translate(p.id, 'en');
     assert.strictEqual(svc.pano.feed.length, tr0, '已翻译过的不再调用大模型');
@@ -2200,15 +2216,22 @@ test('全景图（v3.29）：主题词 → 检索资料 → 按维度整理（�
       assert.ok(fs.statSync(r.path).size > 200, f);
     }
     assert.ok(/<html/.test(fs.readFileSync(path.join(out, 'p.html'), 'utf8')) && /Definition &amp; Scope/.test(fs.readFileSync(path.join(out, 'p.html'), 'utf8')));
+    assert.ok(/Business Architecture/.test(fs.readFileSync(path.join(out, 'p.html'), 'utf8')) && /Technical Architecture/.test(fs.readFileSync(path.join(out, 'p.md'), 'utf8')));
+    const zmd = svc.pano.export(p.id, { format: 'md', lang: 'zh', out: path.join(out, 'z.md') });
+    assert.ok(/## 技术架构[\s\S]*### 架构解读/.test(fs.readFileSync(zmd.path, 'utf8')) && /待补充（留白）/.test(fs.readFileSync(zmd.path, 'utf8')));
+    const zdoc = svc.pano.export(p.id, { format: 'docx', lang: 'zh', out: path.join(out, 'z.docx') });
+    assert.ok(fs.statSync(zdoc.path).size > 1000);
     const pp = await parsePptx(path.join(out, 'p.pptx'), { mediaDir: path.join(tmp, 'pano-media') });
     const nonblank = rb.dims.length;
-    assert.ok(pp.slides.length >= 1 + nonblank + 1, `pptx 页数 ${pp.slides.length}`);
+    assert.ok(pp.slides.length >= 1 + 2 + nonblank + 1, `pptx 页数 ${pp.slides.length}`);
+    assert.ok(pp.slides.some((s) => /Business Architecture/.test(JSON.stringify(s))) && pp.slides.some((s) => /Architecture notes/.test(JSON.stringify(s))), 'pptx 有业务 / 技术架构页');
     assert.ok(pp.slides.some((s) => /Definition & Scope/.test(JSON.stringify(s))), 'pptx 有维度名');
     // 增量补充：模拟上次只用了前 3 页资料，其余为新资料 → 只整理新的，新条目标为未读（红色角标），可逐条 / 全部标为已读
     const old = svc.pano.load(p.id);
     const keep = new Set(old.sources.slice(0, 3).map((x) => x.ref));
     old.sources = old.sources.filter((x) => keep.has(x.ref));
     for (const d of old.dims) d.items = d.items.filter((it) => it.refs.some((r) => keep.has(r))).map((it) => ({ ...it, refs: it.refs.filter((r) => keep.has(r)) }));
+    for (const k of ['biz', 'tech']) { for (const l of old.arch[k].layers) l.items = l.items.filter((it) => it.refs.some((r) => keep.has(r))); old.arch[k].notes = old.arch[k].notes.filter((n) => n.refs.some((r) => keep.has(r))); }
     svc.pano.save(old);
     const itemsBefore = svc.pano.get(p.id).stats.items;
     const inc = await svc.pano.build({ id: p.id, mode: 'update' });
@@ -2217,6 +2240,13 @@ test('全景图（v3.29）：主题词 → 检索资料 → 按维度整理（�
     assert.ok(inc.sources.some((x) => x.unread) && inc.sources.filter((x) => keep.has(x.ref)).every((x) => !x.unread), '只有新资料标为未读');
     assert.strictEqual(inc.runs[inc.runs.length - 1].newItems, inc.stats.unread);
     assert.strictEqual(svc.pano.list().find((r) => r.id === p.id).unread, inc.stats.unread);
+    assert.ok(inc.stats.unreadBiz > 0 && inc.stats.unreadTech > 0 && inc.stats.unread === inc.stats.unreadMap + inc.stats.unreadBiz + inc.stats.unreadTech, '架构的新组件也是未读');
+    assert.ok(inc.sources.every((x) => inc.dims.some((d) => d.items.some((it) => it.refs.includes(x.ref))) || ['biz', 'tech'].some((k) => inc.arch[k].layers.some((l) => l.items.some((it) => it.refs.includes(x.ref))) || inc.arch[k].notes.some((n) => n.refs.includes(x.ref)))), '来源都被引用');
+    const bl = inc.arch.biz.layers.findIndex((l) => l.items.some((it) => it.unread));
+    const bj = inc.arch.biz.layers[bl].items.findIndex((it) => it.unread);
+    const r0 = svc.pano.markRead(p.id, [`b${bl}i${bj}`]);
+    assert.strictEqual(r0.stats.unreadBiz, inc.stats.unreadBiz - 1);
+    inc.stats.unread = r0.stats.unread;
     const di = inc.dims.findIndex((d) => d.items.some((it) => it.unread));
     const dj = inc.dims[di].items.findIndex((it) => it.unread);
     const r1 = svc.pano.markRead(p.id, [`d${di}i${dj}`]);
@@ -2226,6 +2256,12 @@ test('全景图（v3.29）：主题词 → 检索资料 → 按维度整理（�
     assert.ok(r2.stats.unread === 0 && !r2.sources.some((x) => x.unread) && svc.pano.list().find((r) => r.id === p.id).unread === 0);
     const rb2 = await svc.pano.build({ id: p.id, mode: 'rebuild', lang: 'zh' });
     assert.strictEqual(rb2.stats.unread, 0, '全部重建不标未读');
+    // 旧的全景图（v3.29 生成，没有架构）：“生成架构图”用已有的来源补出业务 / 技术架构
+    const o29 = svc.pano.load(p.id); delete o29.arch; svc.pano.save(o29);
+    assert.ok(!svc.pano.get(p.id).stats.hasArch);
+    const ga = await svc.pano.build({ id: p.id, mode: 'arch' });
+    check(ga);
+    assert.ok(ga.stats.hasArch && ga.stats.biz.items > 0 && ga.runs[ga.runs.length - 1].mode === 'arch' && ga.stats.items === rb2.stats.items);
     // 列表与回收站
     assert.strictEqual(svc.pano.list().length, 2);
     const n0 = svc.trash.count();

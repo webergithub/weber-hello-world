@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { ticker } = require('./yieldy');
 const writer = require('./panowriter');
+const archm = require('./panoarch'); // v3.30 业务 / 技术架构
 
 const FRAMEWORK = [
   { key: 'scope', zh: '定义与范围', en: 'Definition & Scope', re: /定义|概述|概念|简介|什么是|范围|总体|overview|introduc|definition|what is|scope/i },
@@ -88,6 +89,7 @@ class Panorama {
   nodes(p) {
     const out = [{ id: 'title', v: p.title }, { id: 'summary', v: p.summary }];
     (p.dims || []).forEach((d, i) => { out.push({ id: `d${i}`, v: d.name }); (d.items || []).forEach((it, j) => out.push({ id: `d${i}i${j}`, v: it.text })); });
+    out.push(...archm.nodes(p.arch));
     return out;
   }
   save(p, { touch = true } = {}) {
@@ -144,6 +146,7 @@ class Panorama {
    */
   async build(opts = {}) {
     this.init();
+    if (opts.mode === 'arch' && opts.id) return this.buildArch(opts.id, opts.lang);
     if (this.job) throw new Error('正在生成全景图，请等当前任务结束或中止');
     const old = opts.id ? this.load(opts.id) : null;
     const mode = old ? (opts.mode === 'rebuild' ? 'rebuild' : 'update') : 'new';
@@ -209,9 +212,9 @@ class Panorama {
       const refSet = new Set(sources.map((s) => s.ref));
       const prevDims = old && mode === 'update' ? old.dims : null;
       let built = null;
+      const list = this.sourceList(fresh);
       if (eng.ok) {
         const b0 = Date.now();
-        const list = fresh.map((s) => `[${s.ref}] 《${clip(s.fileName, 30)}》第${s.idx}页｜${s.title || '（无标题）'}｜${clip(s.text, 220)}${s.notes ? `｜讲解词：${clip(s.notes, 120)}` : ''}`).join('\n');
         const existing = prevDims ? prevDims.map((d) => `## ${writer.tx(d.name, lang)}\n${(d.items || []).map((it) => `- ${writer.tx(it.text, lang)}`).join('\n') || '（空）'}`).join('\n') : '';
         const br = await ai.run('panoBuild', { topic, lang: LANG_NAME[lang], framework: FRAMEWORK.map((f) => f[lang]), existing, sources: list }, { timeoutMs: 300000, signal });
         if (stopped()) return this.stopped();
@@ -220,6 +223,11 @@ class Panorama {
         else this.step('warn', 'reply', `大模型没有给出要求的 JSON（${br.error || '格式不对'}），改用离线规则整理`, { detail: br.ok ? br.text.slice(0, 3000) : '' });
       }
       const dims = this.merge(prevDims, built ? this.fromAi(built, refSet, lang) : this.offline(fresh, lang), lang, runAt);
+      // 业务 / 技术架构（v3.30）：同一批资料，同样“只写有来源的组件、没有资料的层留白”
+      this.job.label = eng.ok ? '整理业务 / 技术架构' : '离线整理架构';
+      const archNew = await this.archStep(eng, { topic, lang, list, fresh, refSet, existing: old && mode === 'update' ? old.arch : null, signal });
+      if (stopped()) return this.stopped();
+      const arch = archm.merge(old && mode === 'update' && old.arch ? old.arch : null, archNew, lang, runAt);
       const st0 = { items: dims.reduce((n, d) => n + d.items.length, 0), blanks: dims.filter((d) => !d.items.length).length };
       const p = old && mode === 'update' ? { ...old } : { topic, lang, created: Date.now(), runs: [], id: old ? old.id : null, dir: old ? old.dir : null };
       if (old && mode === 'rebuild') { p.created = old.created; p.runs = old.runs || []; }
@@ -227,13 +235,14 @@ class Panorama {
       p.scope = { taskIds };
       p.keywords = keywords;
       p.dims = dims;
-      p.sources = this.usedSources(sources, dims);
+      p.arch = arch;
+      p.sources = this.usedSources(sources, dims, arch);
       const titleText = built && built.title ? clip(built.title, 60) : (names[lang] || topic);
       const sumText = built && built.summary ? clip(built.summary, 300) : this.offlineSummary(topic, p, lang);
       if (!old || mode === 'rebuild' || !p.title) { p.title = { [lang]: titleText }; if (names[other(lang)] && mode !== 'update') p.title[other(lang)] = names[other(lang)]; }
       p.summary = { [lang]: sumText };
       p.engine = built ? eng.model : '离线整理';
-      const newItems = mode === 'update' ? dims.reduce((n, d) => n + d.items.filter((it) => it.unread === runAt).length, 0) : 0;
+      const newItems = mode === 'update' ? dims.reduce((n, d) => n + d.items.filter((it) => it.unread === runAt).length, 0) + archm.countUnread(arch.biz, runAt) + archm.countUnread(arch.tech, runAt) : 0;
       p.runs = [...(p.runs || []), { at: Date.now(), mode, added: fresh.length, items: st0.items, newItems, engine: p.engine, ms: Date.now() - t0 }].slice(-50);
       if (old) this.backup(old);
       this.save(p);
@@ -315,9 +324,61 @@ class Panorama {
     }
     return out;
   }
+  /** 给大模型的资料片段：[S编号] 《文件》第 N 页｜标题｜正文｜讲解词 */
+  sourceList(list) {
+    return list.map((s) => `[${s.ref}] 《${clip(s.fileName, 30)}》第${s.idx}页｜${s.title || '（无标题）'}｜${clip(s.text, 220)}${s.notes ? `｜讲解词：${clip(s.notes, 120)}` : ''}`).join('\n');
+  }
+  /** 业务 / 技术架构（v3.30）：大模型 panoArch（组件与解读都要有来源编号），不可用或格式不对时离线按层关键词归类 */
+  async archStep(eng, { topic, lang, list, fresh, refSet, existing, signal }) {
+    if (eng.ok) {
+      const t0 = Date.now();
+      const r = await this.svc.ai.run('panoArch', { topic, lang: LANG_NAME[lang], biz: archm.BIZ.map((f) => f[lang]), tech: archm.TECH.map((f) => f[lang]), existing: existing ? archm.toText(existing, lang) : '', sources: list }, { timeoutMs: 300000, signal });
+      if (this.job && this.job.cancel) return archm.emptyArch();
+      const j = r.ok ? require('./ai').parseJson(r.text) : null;
+      if (j && (j.biz || j.tech)) {
+        const { arch, dropped } = archm.fromAi(j, refSet, lang);
+        const cnt = (k) => arch[k].layers.reduce((n, l) => n + l.items.length, 0);
+        this.step('info', 'arch', `业务 / 技术架构整理完成（${((Date.now() - t0) / 1000).toFixed(1)} 秒）：业务组件 ${cnt('biz')} 个、技术组件 ${cnt('tech')} 个，解读 ${arch.biz.notes.length + arch.tech.notes.length} 条`, { detail: r.text.slice(0, 6000) });
+        if (dropped) this.step('warn', 'verify', `架构中有 ${dropped} 个组件 / 解读没有注明有效的来源编号，已丢弃`);
+        return arch;
+      }
+      this.step('warn', 'arch', `大模型没有给出要求的架构 JSON（${r.error || '格式不对'}），改用离线规则整理架构`, { detail: r.ok ? r.text.slice(0, 3000) : '' });
+    }
+    const arch = archm.offline(fresh);
+    this.step('info', 'arch', `离线整理架构：业务组件 ${arch.biz.layers.reduce((n, l) => n + l.items.length, 0)} 个、技术组件 ${arch.tech.layers.reduce((n, l) => n + l.items.length, 0)} 个（按层的关键词归类页面标题）`);
+    return arch;
+  }
+  /** 为已有的全景图（v3.29 生成的，没有架构）用已有的来源补出业务 / 技术架构 */
+  async buildArch(id, langOpt) {
+    if (this.job) throw new Error('正在生成全景图，请等当前任务结束或中止');
+    const old = this.load(id);
+    const lang = langOpt === 'en' || langOpt === 'zh' ? langOpt : old.lang;
+    const t0 = Date.now();
+    this.feed = [];
+    this.job = { id: old.id, topic: old.topic, label: '整理业务 / 技术架构', started: t0, abort: new AbortController() };
+    const eng = this.svc.ai.engine();
+    try {
+      this.step('info', 'start', `生成业务 / 技术架构：「${old.topic}」，用已有的 ${(old.sources || []).length} 页资料`);
+      if (!(old.sources || []).length) throw new Error('这个全景图没有来源资料，请先“⟳ 全部重建”');
+      const refSet = new Set(old.sources.map((s) => s.ref));
+      const archNew = await this.archStep(eng, { topic: old.topic, lang, list: this.sourceList(old.sources), fresh: old.sources, refSet, existing: null, signal: this.job.abort.signal });
+      if (this.job.cancel) return this.stopped();
+      const p = { ...old, arch: archm.merge(null, archNew, lang) };
+      const n = archm.KIND_KEYS.reduce((a, k) => a + p.arch[k].layers.reduce((x, l) => x + l.items.length, 0), 0);
+      p.runs = [...(p.runs || []), { at: Date.now(), mode: 'arch', added: 0, items: n, engine: eng.ok ? eng.model : '离线整理', ms: Date.now() - t0 }].slice(-50);
+      this.backup(old);
+      this.save(p);
+      this.step('info', 'done', `业务 / 技术架构已生成：${n} 个组件，用时 ${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
+      return this.get(id);
+    } catch (e) {
+      if (this.job && this.job.cancel) return this.stopped();
+      this.step('error', 'error', `生成架构失败：${e.message}`);
+      throw e;
+    } finally { this.job = null; this.emit(); }
+  }
   /** 只保留被引用的来源（编号不变） */
-  usedSources(sources, dims) {
-    const used = new Set(dims.flatMap((d) => d.items.flatMap((it) => it.refs)));
+  usedSources(sources, dims, arch = null) {
+    const used = new Set([...dims.flatMap((d) => d.items.flatMap((it) => it.refs)), ...archm.refsOf(arch)]);
     return sources.filter((s) => used.has(s.ref));
   }
   offlineSummary(topic, p, lang) {
@@ -334,6 +395,7 @@ class Panorama {
     const p = this.load(id);
     // 框架维度名称内置双语，不需要翻译
     for (const d of p.dims || []) { const f = FRAMEWORK.find((x) => x.key === d.key); if (f) d.name = { zh: f.zh, en: f.en }; }
+    archm.fixNames(p.arch);
     if (!p.title[lang] && p.topic && (lang === 'zh') === hasCjk(p.topic)) p.title[lang] = p.topic;
     const todo = this.nodes(p).filter((n) => n.v && !String(n.v[lang] || '').trim() && String(n.v[other(lang)] || '').trim());
     if (!todo.length) { this.save(p); return this.get(id); }
@@ -369,6 +431,7 @@ class Panorama {
     let n = 0;
     (p.dims || []).forEach((d, i) => (d.items || []).forEach((it, j) => { if (it.unread && (!want || want.has(`d${i}i${j}`))) { delete it.unread; n++; } }));
     for (const s of p.sources || []) if (s.unread && (!want || want.has(s.ref))) { delete s.unread; n++; }
+    n += archm.markRead(p.arch, want);
     if (n) this.save(p, { touch: false });
     return this.get(id);
   }

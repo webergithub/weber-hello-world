@@ -13,7 +13,7 @@ const path = require('path');
 const runner = require('./plugins/scriptRunner');
 const { PptAgentLlm } = require('./ppt_agent/llm');
 
-const TASKS = { summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', convertRules: '转换规则', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合', workDecompose: '工作模式·拆解上传的 PPT', workFramework: '工作模式·整理 PPT 框架', panoKeywords: '全景图·理解主题', panoBuild: '全景图·整理', panoTranslate: '全景图·翻译' };
+const TASKS = { summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', convertRules: '转换规则', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合', workDecompose: '工作模式·拆解上传的 PPT', workFramework: '工作模式·整理 PPT 框架', panoKeywords: '全景图·理解主题', panoBuild: '全景图·整理', panoTranslate: '全景图·翻译', panoArch: '全景图·业务与技术架构' };
 const isFake = () => process.env.PPTA_FAKE_LLM === '1';
 
 // v3.20：引擎选择、按任务调用、require / 测试替身都在通用模块 agent-model 的 TaskGateway 中；这里只补充 PPT智能体 自己的
@@ -147,6 +147,12 @@ const PROMPTS = {
     maxTokens: 6000,
     user: (i) => `# 主题\n${i.topic}\n\n# 输出语言\n${i.lang}\n\n# 框架维度（按顺序）\n${(i.framework || []).map((x, k) => `${k + 1}. ${x}`).join('\n')}${i.existing ? `\n\n# 已有的全景图（只补充新条目）\n${String(i.existing).slice(0, 8000)}` : ''}\n\n# 资料片段\n${String(i.sources || '').slice(0, 40000)}`,
   },
+  // v3.30 业务 / 技术架构：同一批带编号的资料，按固定的层整理组件与解读（每个组件 / 每条解读都要有来源编号，没有资料的层留空）
+  panoArch: {
+    system: '你是企业架构师。根据给定的资料片段（每段以 [S数字] 编号）为一个主题整理“业务架构”和“技术架构”。两种架构都使用给定的层（名称与顺序不变）。规则：只写资料片段中能确认的组件，每个组件都必须在 refs 中给出依据的编号（如 ["S3","S7"]）；不要编造，不要凭常识补充；资料中没有内容的层 items 留空数组（界面会显示“待补充（留白）”）；组件名称是架构图上的一个方块（名词短语：角色、渠道、业务能力、流程、对象 / 指标、系统、平台、数据、基础设施、标准），不超过 16 字；desc 用一句话说明它在资料中的作用，不超过 50 字；同一层内不重复，每层最多 8 个；notes 是 2~6 条架构解读（层与层之间的关系、关键依赖、资料中提到的痛点或演进方向），每条不超过 80 字，同样必须带 refs。如果给出了“已有的架构”，只输出新资料带来的新组件和新解读。按要求的语言输出。只输出 JSON：{"biz":{"layers":[{"name":"层名","items":[{"name":"","desc":"","refs":["S1"]}]}],"notes":[{"text":"","refs":["S1"]}]},"tech":{"layers":[…],"notes":[…]}}',
+    maxTokens: 7000,
+    user: (i) => `# 主题\n${i.topic}\n\n# 输出语言\n${i.lang}\n\n# 业务架构的层（按顺序）\n${(i.biz || []).map((x, k) => `${k + 1}. ${x}`).join('\n')}\n\n# 技术架构的层（按顺序）\n${(i.tech || []).map((x, k) => `${k + 1}. ${x}`).join('\n')}${i.existing ? `\n\n# 已有的架构（只补充新组件）\n${String(i.existing).slice(0, 6000)}` : ''}\n\n# 资料片段\n${String(i.sources || '').slice(0, 40000)}`,
+  },
   panoTranslate: { system: '你是专业翻译。把 JSON 中每一项的文字翻译成目标语言：全景图上的短语要简洁、专业术语准确，产品名 / 公司名 / 缩写保持原样，不要增删内容，不要解释。只输出 JSON：{"t":{"编号":"译文"}}', maxTokens: 6000, user: (i) => `目标语言：${i.to}\n主题：${i.topic || ''}\n\n${JSON.stringify(Object.fromEntries((i.items || []).map((x) => [x.id, x.text])))}` },
   wikiIngest: { system: '你是 LLM Wiki 的维护者，按下面的 Wiki 规则把一份原始资料提炼为资料页。只依据给定内容，不要编造。只输出 JSON：{"summary":"一句话概要（不超过 60 字）","points":["要点（3~10 条，每条不超过 40 字）"],"entities":["资料中的关键实体 / 概念名称（人名、系统、项目、产品、术语，最多 10 个）"]}', maxTokens: 1500, user: (input) => `# Wiki 规则\n${String(input.schema || '').slice(0, 4000)}\n\n# 原始资料\n${pagesText(input).slice(0, 40000)}` },
   wikiQuery: { system: '你是 LLM Wiki 的问答助手。只根据给定的 Wiki 页面回答问题，用中文 Markdown；引用页面时用 [[页面路径|标题]] 的格式写出来源；页面中没有的信息要明确说明“Wiki 中没有相关内容”，不要编造；不同页面说法冲突时并列列出。', maxTokens: 3000, user: (input) => `${(input.history || []).length ? `# 之前的问答（追问的上下文）\n${input.history.map((h) => `问：${h.q}\n答：${h.a}`).join('\n\n')}\n\n` : ''}# 问题\n${input.question}\n\n# Wiki 页面\n${(input.pages || []).map((p) => `## [[${p.slug}|${p.title}]]\n${p.content}`).join('\n\n').slice(0, 60000)}` },
@@ -199,6 +205,18 @@ function fakeRun(task, input) {
     refs.forEach((line, k) => { const m = /^\[(S\d+)\][^｜]*｜([^｜]*)/.exec(line); if (m && dims.length) dims[k % Math.min(6, dims.length)].items.push({ text: m[2].trim() || m[1], refs: [m[1]] }); });
     if (dims[0]) dims[0].items.push({ text: '没有依据的条目', refs: ['S99999'] });
     return JSON.stringify({ title: `${input.topic}全景图（测试）`, summary: `测试替身：${refs.length} 段资料`, dims });
+  }
+  if (task === 'panoArch') {
+    // 测试替身：资料轮流放进业务架构前 3 层、技术架构前 4 层（其余层留空），各 2 条解读，另加一条没有有效编号的解读（应被丢弃）
+    const refs = (String(input.sources || '').match(/^\[S\d+\][^\n]*/gm) || []).map((line) => /^\[(S\d+)\][^｜]*｜([^｜]*)/.exec(line)).filter(Boolean);
+    const mk = (names, use) => {
+      const layers = (names || []).map((name) => ({ name, items: [] }));
+      refs.forEach((m, k) => { if (layers.length) layers[k % Math.min(use, layers.length)].items.push({ name: (m[2].trim() || m[1]).slice(0, 16), desc: `测试说明 ${m[1]}`, refs: [m[1]] }); });
+      const notes = refs.slice(0, 2).map((m) => ({ text: `测试解读：${m[2].trim().slice(0, 20)} 支撑上层`, refs: [m[1]] }));
+      notes.push({ text: '没有依据的解读', refs: ['S99999'] });
+      return { layers, notes };
+    };
+    return JSON.stringify({ biz: mk(input.biz, 3), tech: mk(input.tech, 4) });
   }
   if (task === 'panoTranslate') return JSON.stringify({ t: Object.fromEntries((input.items || []).map((x) => [x.id, `[${input.to}] ${x.text}`])) });
   if (task === 'speakerNotes') return `这一页讲的是“${input.title || ''}”。`;
