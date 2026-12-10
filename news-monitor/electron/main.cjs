@@ -246,7 +246,7 @@ async function updateTray() {
   if (!tray) return;
   let unread = 0; try { unread = (await api('GET', '/api/state')).unread; } catch { /* service restarting */ }
   tray.setToolTip(`${APP_NAME}${unread ? ` · ${unread} 条未读通知` : ''}`);
-  const login = app.getLoginItemSettings().openAtLogin; const close = prefs().closeAction || 'ask';
+  const login = app.getLoginItemSettings(loginItem(true)).openAtLogin; const close = prefs().closeAction || 'ask';
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示主窗口', click: showWindow },
     { label: unread ? `通知（${unread} 条未读）` : '通知', click: () => { showWindow(); win.webContents.executeJavaScript("window.dispatchEvent(new CustomEvent('nm-open-target', { detail: { view: 'notifications' } }))").catch(() => {}); } },
@@ -256,7 +256,7 @@ async function updateTray() {
     { label: '打开日志文件位置', click: () => shell.showItemInFolder(LOG) },
     { label: '打开设置文件位置', click: () => shell.showItemInFolder(gs.location().file) },
     { type: 'separator' },
-    { label: '开机自动启动（在托盘中运行）', type: 'checkbox', checked: login, click: (m) => { app.setLoginItemSettings({ openAtLogin: m.checked, args: ['--hidden'] }); updateTray(); } },
+    { label: '开机自动启动（在托盘中运行）', type: 'checkbox', checked: login, click: (m) => { app.setLoginItemSettings(loginItem(m.checked)); updateTray(); } },
     { label: '关闭窗口时', submenu: [
       { label: '每次询问', type: 'radio', checked: close === 'ask', click: () => { setPref('closeAction', undefined); updateTray(); } },
       { label: '最小化到托盘', type: 'radio', checked: close === 'tray', click: () => { setPref('closeAction', 'tray'); updateTray(); } },
@@ -275,12 +275,14 @@ function createTray() {
 
 function quit() { quitting = true; stopServer(); app.quit(); }
 /** restart once so the service opens the newly chosen data folder */
+// single-file green exe: the login item must start the exe itself (it sets up the green environment), not the unpacked copy
+function loginItem(on) { const exe = process.env.NM_SINGLE_EXE; return exe ? { openAtLogin: on, path: exe, args: ['--hidden'] } : { openAtLogin: on, args: ['--hidden'] }; }
 function relaunch(why = '重新启动以使用新的数据目录') { mainLog('info', why); quitting = true; stopServer(); app.relaunch({ args: process.argv.slice(1).filter((a) => a !== '--hidden') }); app.exit(0); }
 dd.registerIpc({ relaunch });
 
-ipcMain.handle('desktop:info', () => ({ portable: PORTABLE, appDir: EXE_DIR, userDir: USER_DIR, migratedFrom, settingsFile: gs.location().file, dataDir: dataDir(), version: app.getVersion(), closeAction: prefs().closeAction || 'ask', openAtLogin: app.getLoginItemSettings().openAtLogin }));
+ipcMain.handle('desktop:info', () => ({ portable: PORTABLE, appDir: EXE_DIR, userDir: USER_DIR, migratedFrom, settingsFile: gs.location().file, dataDir: dataDir(), version: app.getVersion(), closeAction: prefs().closeAction || 'ask', openAtLogin: app.getLoginItemSettings(loginItem(true)).openAtLogin }));
 ipcMain.handle('desktop:set-close-action', (_e, v) => { setPref('closeAction', v === 'ask' ? undefined : v); updateTray(); });
-ipcMain.handle('desktop:set-open-at-login', (_e, v) => { app.setLoginItemSettings({ openAtLogin: !!v, args: ['--hidden'] }); updateTray(); });
+ipcMain.handle('desktop:set-open-at-login', (_e, v) => { app.setLoginItemSettings(loginItem(!!v)); updateTray(); });
 ipcMain.handle('desktop:open-data-dir', () => shell.openPath(dataDir()));
 ipcMain.handle('desktop:reveal-log', () => shell.showItemInFolder(LOG));
 

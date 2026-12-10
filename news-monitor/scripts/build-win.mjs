@@ -3,7 +3,12 @@
 // 2) green (portable) version: win-unpacked + the NewsMonitor.portable marker, zipped (default)
 //    - NewsMonitor-Portable-<v>-x64.zip            one archive
 //    - …-part1.zip / …-part2.zip                     the same split in two (< 100 MB each, for git hosting)
-// 3) installer (only with --installer): makensis compiles build/installer.nsi
+// 3) single-file green exe: NewsMonitor-Portable-<v>-x64.exe — double-click runs the app (build/single-exe.nsi;
+//    unpacks once to %LOCALAPPDATA%\NewsMonitor\app-<build>, data beside the exe in NewsMonitor-data)
+//    --preset <file>: also NewsMonitor-Portable-<v>-x64-private.exe with that preset (model key) embedded —
+//    for a privately delivered copy only; never commit or publish it
+// 4) installer (only with --installer): makensis compiles build/installer.nsi
+// --skip-pack: reuse release/electron/win-unpacked (no vite / electron-builder run, no zip)
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,12 +19,16 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const run = (cmd, env = {}) => { console.log('$', cmd); execSync(cmd, { cwd: root, stdio: 'inherit', env: { ...process.env, ...env } }); };
 
-run('npx vite build');
-run('npx electron-builder --win --x64 --dir');
+const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : null; };
+const skipPack = process.argv.includes('--skip-pack');
+if (!skipPack) { run('npx vite build'); run('npx electron-builder --win --x64 --dir'); }
 const src = path.join(root, 'release', 'electron', 'win-unpacked');
+const rel0 = path.join(root, 'release', 'electron');
+const base = `NewsMonitor-Portable-${pkg.version}-x64`;
 
 // ---------------------------------------------------------------- green (portable) version
-const rel = path.join(root, 'release', 'electron');
+const rel = rel0;
+if (!skipPack) {
 const stage = path.join(rel, 'portable'); const top = path.join(stage, 'NewsMonitor');
 fs.rmSync(stage, { recursive: true, force: true }); fs.mkdirSync(stage, { recursive: true });
 fs.cpSync(src, top, { recursive: true });
@@ -57,7 +66,6 @@ const zipDir = (zipFile, cwd, entries) => {
   if (process.platform === 'win32') run(`powershell -NoProfile -Command "Compress-Archive -Path ${entries.map((e) => `'${path.join(cwd, e)}'`).join(',')} -DestinationPath '${zipFile}' -CompressionLevel Optimal"`);
   else execSync(`zip -q -r -9 "${zipFile}" ${entries.map((e) => `"${e}"`).join(' ')}`, { cwd, stdio: 'inherit' });
 };
-const base = `NewsMonitor-Portable-${pkg.version}-x64`;
 const full = path.join(rel, `${base}.zip`);
 console.log('$ zip (green version)');
 zipDir(full, stage, ['NewsMonitor']);
@@ -66,8 +74,7 @@ const p1 = path.join(rel, `${base}-part1.zip`); const p2 = path.join(rel, `${bas
 const others = fs.readdirSync(top).filter((n) => n !== 'NewsMonitor.exe').map((n) => path.join('NewsMonitor', n));
 zipDir(p1, stage, others); zipDir(p2, stage, [path.join('NewsMonitor', 'NewsMonitor.exe')]);
 for (const f of [full, p1, p2]) console.log(`→ ${f} (${(fs.statSync(f).size / 1048576).toFixed(1)} MB)`);
-if (!process.argv.includes('--installer')) process.exit(0);
-
+}
 
 const cache = process.env.ELECTRON_BUILDER_CACHE || path.join(os.homedir(), process.platform === 'darwin' ? 'Library/Caches' : '.cache', 'electron-builder');
 const find = (dir, name, depth = 4) => { if (depth < 0 || !fs.existsSync(dir)) return null; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isFile() && e.name === name && p.includes(process.platform === 'darwin' ? '/mac/' : '/linux/')) return p; if (e.isDirectory()) { const r = find(p, name, depth - 1); if (r) return r; } } return null; };
@@ -82,6 +89,19 @@ if (!makensis) throw new Error('makensis not found');
 const nativeWin = process.platform === 'win32';
 if (!nativeWin) fs.chmodSync(makensis, 0o755);
 const nsisEnv = nativeWin ? {} : { NSISDIR: path.dirname(path.dirname(makensis)), LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8' }; // non-ASCII file names need a UTF-8 locale
+
+// ---------------------------------------------------------------- single-file green exe
+const buildId = `${pkg.version}-${Date.now().toString(36)}`;
+const singleExe = (out, preset) => {
+  run(`"${makensis}" -V2 -INPUTCHARSET UTF8 -DVERSION=${pkg.version} -DBUILDID=${buildId}${preset ? '-p' : ''} -DSRC="${src}" -DOUTFILE="${out}" -DICON="${path.join(root, 'build', 'icon.ico')}"${preset ? ` -DPRESET="${path.resolve(preset)}"` : ''} build/single-exe.nsi`, nsisEnv);
+  console.log(`→ ${out} (${(fs.statSync(out).size / 1048576).toFixed(1)} MB)`);
+};
+if (!process.argv.includes('--no-exe')) {
+  singleExe(path.join(rel0, `${base}.exe`));
+  const preset = arg('--preset');
+  if (preset) singleExe(path.join(rel0, `${base}-private.exe`), preset);
+}
+if (!process.argv.includes('--installer')) process.exit(0);
 
 const dirSize = (d) => fs.readdirSync(d, { withFileTypes: true }).reduce((a, e) => a + (e.isDirectory() ? dirSize(path.join(d, e.name)) : fs.statSync(path.join(d, e.name)).size), 0);
 const sizeKb = Math.round(dirSize(src) / 1024);
