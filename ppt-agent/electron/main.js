@@ -40,6 +40,7 @@ if (gotLock) {
         if (service.queue && service.queue.length) c.排队任务 = service.queue.join('，');
         const wj = service.wiki && service.wiki.job; if (wj) c.LLMWiki炼丹 = `${wj.label || '进行中'} ${wj.done || 0}/${wj.total || 0}`;
         const w = service.work && service.work.job; if (w) c.工作模式 = `#${w.runId} ${w.label || '进行中'}`;
+        const pj = service.pano && service.pano.job; if (pj) c.全景图 = `${pj.topic || ''} ${pj.label || ''}`;
         const ng = service.notesGen && service.notesGen.job; if (ng) c.讲解词生成 = `${ng.done || 0}/${ng.total || 0}`;
         if (service.summary && service.summary.state) { const ss = service.summary.state(); if (ss && ss.running) c.PPT_Agent总结 = `${ss.current ? ss.current.name || '' : ''}`; }
         c.检索缓存 = service.search && service.search.cache ? '已加载' : '无';
@@ -432,6 +433,7 @@ app.whenReady().then(async () => {
   service.on('wikiLint', (w) => send('wikiLint', w));
   service.on('deck', (d) => send('deck', d));
   service.on('mdExport', (d) => send('mdExport', d));
+  service.on('pano', (d) => send('pano', d));
   service.on('work', (d) => send('work', d));
   service.on('notesGen', (d) => send('notesGen', d));
   service.on('trash', (d) => send('trash', d));
@@ -720,6 +722,15 @@ app.whenReady().then(async () => {
     searchHistoryClear: () => service.searchHistoryClear(),
     answer: (q, ids) => service.ragAnswer(q, ids),
     exportSlides: (ids, out, opts) => service.exportSlides(ids, out, opts),
+    // 全景图（v3.29）
+    panoList: () => service.pano.list(),
+    panoGet: (id) => service.pano.get(id),
+    panoState: () => service.pano.state(),
+    panoBuild: (opts) => service.pano.build(opts || {}),
+    panoCancel: () => service.pano.cancel(),
+    panoTranslate: (id, lang) => service.pano.translate(id, lang),
+    panoExport: (id, opts) => service.pano.export(id, opts || {}),
+    panoDelete: (ids) => service.pano.remove(ids || []),
     mdExportFiles: (ids) => service.mdExportFiles(ids),
     mdExportResolve: (ids) => service.mdExportResolve(ids),
     mdExport: (items, opts) => service.mdExport(items, opts),

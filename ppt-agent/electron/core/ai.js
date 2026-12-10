@@ -13,7 +13,7 @@ const path = require('path');
 const runner = require('./plugins/scriptRunner');
 const { PptAgentLlm } = require('./ppt_agent/llm');
 
-const TASKS = { summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', convertRules: '转换规则', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合', workDecompose: '工作模式·拆解上传的 PPT', workFramework: '工作模式·整理 PPT 框架' };
+const TASKS = { summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', convertRules: '转换规则', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合', workDecompose: '工作模式·拆解上传的 PPT', workFramework: '工作模式·整理 PPT 框架', panoKeywords: '全景图·理解主题', panoBuild: '全景图·整理', panoTranslate: '全景图·翻译' };
 const isFake = () => process.env.PPTA_FAKE_LLM === '1';
 
 // v3.20：引擎选择、按任务调用、require / 测试替身都在通用模块 agent-model 的 TaskGateway 中；这里只补充 PPT智能体 自己的
@@ -140,6 +140,14 @@ const PROMPTS = {
     maxTokens: 3500,
     user: (i) => `# 新 PPT 的主题\n${i.topic}\n\n# 用户要求\n${String(i.requirement || '').slice(0, 3000)}${i.method ? `\n\n# 整体方法\n${String(i.method).slice(0, 8000)}` : ''}${(i.modes || []).length ? `\n\n# 可选的叙事方法（选一个写进 method）\n${i.modes.map((m) => `- ${m.name}（${m.title}）：${m.description}${m.whenToUse ? `；适用：${m.whenToUse}` : ''}`).join('\n')}` : ''}\n\n# 逐页拆解（页码｜章节｜版式｜标题｜重心）\n${(i.pages || []).map((p) => `${p.no}｜${p.section || ''}｜${p.layout || ''}｜${p.title || ''}｜${p.focus || ''}`).join('\n').slice(0, 20000)}`,
   },
+  // v3.29 全景图：① 主题的中英文名与检索关键词 ② 只依据带编号的资料整理成按维度的全景图（每条注明来源，没有资料的维度留空）③ 翻译（只译缺的节点）
+  panoKeywords: { system: '你是资料检索助手。用户给出一个主题词（中文或英文），给出它的中文名、英文名，以及用于检索企业资料库的中英文关键词与同义词（8~16 个：子领域、关键技术、产品类别、常见缩写）。只输出 JSON：{"zh":"中文名","en":"English name","keywords":["关键词"]}', maxTokens: 800, user: (i) => `主题：${i.topic}` },
+  panoBuild: {
+    system: '你是行业研究分析师。根据给定的资料片段（每段以 [S数字] 编号）为一个主题整理“全景图”。全景图由维度组成：使用给定的框架维度（名称与顺序不变），资料中有明显的其他重要维度时可再加最多 2 个。规则：只写资料片段中能确认的内容，每一条都必须在 refs 中给出依据的编号（如 ["S3","S7"]）；不要编造，不要凭常识补充；资料中没有内容的维度 items 留空数组（界面会显示“待补充（留白）”）；每条是全景图上的一个方块：名词短语或短句（技术、产品 / 系统、厂商 / 机构、场景、案例、标准、指标），不超过 30 字；同一维度内不重复，每个维度最多 10 条。如果给出了“已有的全景图”，只输出新资料带来的新条目（不要重复已有条目）。按要求的语言输出。只输出 JSON：{"title":"全景图标题","summary":"一两句话概括（只依据资料）","dims":[{"name":"维度名","items":[{"text":"","refs":["S1"]}]}]}',
+    maxTokens: 6000,
+    user: (i) => `# 主题\n${i.topic}\n\n# 输出语言\n${i.lang}\n\n# 框架维度（按顺序）\n${(i.framework || []).map((x, k) => `${k + 1}. ${x}`).join('\n')}${i.existing ? `\n\n# 已有的全景图（只补充新条目）\n${String(i.existing).slice(0, 8000)}` : ''}\n\n# 资料片段\n${String(i.sources || '').slice(0, 40000)}`,
+  },
+  panoTranslate: { system: '你是专业翻译。把 JSON 中每一项的文字翻译成目标语言：全景图上的短语要简洁、专业术语准确，产品名 / 公司名 / 缩写保持原样，不要增删内容，不要解释。只输出 JSON：{"t":{"编号":"译文"}}', maxTokens: 6000, user: (i) => `目标语言：${i.to}\n主题：${i.topic || ''}\n\n${JSON.stringify(Object.fromEntries((i.items || []).map((x) => [x.id, x.text])))}` },
   wikiIngest: { system: '你是 LLM Wiki 的维护者，按下面的 Wiki 规则把一份原始资料提炼为资料页。只依据给定内容，不要编造。只输出 JSON：{"summary":"一句话概要（不超过 60 字）","points":["要点（3~10 条，每条不超过 40 字）"],"entities":["资料中的关键实体 / 概念名称（人名、系统、项目、产品、术语，最多 10 个）"]}', maxTokens: 1500, user: (input) => `# Wiki 规则\n${String(input.schema || '').slice(0, 4000)}\n\n# 原始资料\n${pagesText(input).slice(0, 40000)}` },
   wikiQuery: { system: '你是 LLM Wiki 的问答助手。只根据给定的 Wiki 页面回答问题，用中文 Markdown；引用页面时用 [[页面路径|标题]] 的格式写出来源；页面中没有的信息要明确说明“Wiki 中没有相关内容”，不要编造；不同页面说法冲突时并列列出。', maxTokens: 3000, user: (input) => `${(input.history || []).length ? `# 之前的问答（追问的上下文）\n${input.history.map((h) => `问：${h.q}\n答：${h.a}`).join('\n\n')}\n\n` : ''}# 问题\n${input.question}\n\n# Wiki 页面\n${(input.pages || []).map((p) => `## [[${p.slug}|${p.title}]]\n${p.content}`).join('\n\n').slice(0, 60000)}` },
 };
@@ -182,6 +190,17 @@ function fakeRun(task, input) {
       rhythm: pages.length > 2 ? [{ no: pages[Math.floor(pages.length / 2)].no, rhythm: '留白页' }] : [], coverHook: '测试钩子：一个数字讲清价值', closing: '测试收束：请批准试点',
       ...(modes.some((m) => m.name === 'storytelling-arc') && /故事/.test(input.topic || '') ? { method: 'storytelling-arc', methodWhy: '主题是故事' } : {}) });
   }
+  if (task === 'panoKeywords') { const t = String(input.topic || ''); const zh = /[\u4e00-\u9fff]/.test(t); return JSON.stringify({ zh: zh ? t : `${t}（中文）`, en: zh ? `${t} (EN)` : t, keywords: t.split(/[\s，,、]+/).filter(Boolean) }); }
+  if (task === 'panoBuild') {
+    // 测试替身：资料依次放进前 6 个维度（后面的维度留空），另加一条没有有效编号的条目（应被丢弃）
+    const refs = String(input.sources || '').match(/^\[S\d+\][^\n]*/gm) || [];
+    const fw = input.framework || [];
+    const dims = fw.map((name) => ({ name, items: [] }));
+    refs.forEach((line, k) => { const m = /^\[(S\d+)\][^｜]*｜([^｜]*)/.exec(line); if (m && dims.length) dims[k % Math.min(6, dims.length)].items.push({ text: m[2].trim() || m[1], refs: [m[1]] }); });
+    if (dims[0]) dims[0].items.push({ text: '没有依据的条目', refs: ['S99999'] });
+    return JSON.stringify({ title: `${input.topic}全景图（测试）`, summary: `测试替身：${refs.length} 段资料`, dims });
+  }
+  if (task === 'panoTranslate') return JSON.stringify({ t: Object.fromEntries((input.items || []).map((x) => [x.id, `[${input.to}] ${x.text}`])) });
   if (task === 'speakerNotes') return `这一页讲的是“${input.title || ''}”。`;
   if (task === 'translate') return `[${input.langName}] ${input.text}`;
   if (task === 'ragAnswer') return `根据资料：${(input.contexts || []).map((c, k) => `${c.title} [${k + 1}]`).join('；')}`;

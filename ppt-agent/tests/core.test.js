@@ -2136,6 +2136,90 @@ test('工作模式上传与原始内容（v3.27）：上传的 PPT 保存到会�
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
 });
 
+test('全景图（v3.29）：主题词 → 检索资料 → 按维度整理（每条有来源、没有资料的维度留白）；离线 / 大模型；中英文切换；增量更新与重建；导出；回收站', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const { parsePptx } = require('../electron/core/pptx');
+  const D = path.join(tmp, 'pano-data');
+  fs.rmSync(D, { recursive: true, force: true });
+  const lib = path.join(tmp, 'pano-lib');
+  fs.rmSync(lib, { recursive: true, force: true });
+  fs.cpSync(P('机场运营'), lib, { recursive: true });
+  const svc = new AgentService(D);
+  const fake = process.env.PPTA_FAKE_LLM;
+  try {
+    svc.setConfig({ thumbnails: 'off' });
+    const id = svc.addTask(lib);
+    const done = new Promise((res) => svc.on('task', (t) => { if (t.id === id && ['done', 'failed'].includes(t.status)) res(t); }));
+    svc.startTask(id); await done;
+    const check = (p) => {
+      const refs = new Set(p.sources.map((s) => s.ref));
+      for (const d of p.dims) for (const it of d.items) assert.ok(it.refs.length && it.refs.every((r) => refs.has(r)), `条目必须有来源：${JSON.stringify(it)}`);
+      assert.ok(p.sources.every((s) => s.slideId && s.fileName && s.idx), '来源指向资料库中的页面');
+    };
+    // 1. 离线（大模型不可用）：按维度关键词归类，页标题即条目
+    delete process.env.PPTA_FAKE_LLM;
+    let p = await svc.pano.build({ topic: '航班过站 保障', lang: 'zh' });
+    assert.strictEqual(p.engine, '离线整理');
+    assert.strictEqual(p.dims.length, 10);
+    assert.ok(p.stats.items > 0 && p.stats.blanks > 0 && p.stats.blanks < 10, JSON.stringify(p.stats));
+    check(p);
+    assert.ok(fs.existsSync(path.join(p.dir, 'panorama.json')) && fs.existsSync(path.join(p.dir, '全景图.md')));
+    assert.ok(fs.readFileSync(path.join(p.dir, '全景图.md'), 'utf8').includes('待补充（留白）'));
+    await assert.rejects(() => svc.pano.translate(p.id, 'en'), /需要大模型/);
+    const offId = p.id;
+    // 2. 大模型（测试替身）：没有有效来源编号的条目被丢弃；后 4 个维度留白
+    process.env.PPTA_FAKE_LLM = '1';
+    p = await svc.pano.build({ topic: '机场协同决策', lang: 'zh' });
+    assert.ok(/测试/.test(p.title.zh) && p.engine !== '离线整理');
+    check(p);
+    assert.ok(!p.dims.some((d) => d.items.some((it) => /没有依据/.test(it.text.zh))), '没有依据的条目应被丢弃');
+    assert.ok(svc.pano.feed.some((x) => /没有注明有效的来源编号/.test(x.text)));
+    assert.strictEqual(p.dims.slice(6).filter((d) => !d.items.length).length, 4);
+    assert.ok(p.title.en, '主题的英文名来自理解主题');
+    assert.deepStrictEqual(p.langs, ['zh']);
+    // 中英文切换：只翻译缺译文的节点；框架维度名称内置双语
+    let pe = await svc.pano.translate(p.id, 'en');
+    assert.ok(pe.langs.includes('en') && pe.langs.includes('zh'));
+    assert.ok(pe.dims[0].name.en === 'Definition & Scope' && pe.dims[0].items.every((it) => /^\[English\]/.test(it.text.en)));
+    assert.ok(fs.existsSync(path.join(pe.dir, 'panorama.en.md')));
+    const tr0 = svc.pano.feed.length;
+    await svc.pano.translate(p.id, 'en');
+    assert.strictEqual(svc.pano.feed.length, tr0, '已翻译过的不再调用大模型');
+    // 增量更新：没有新资料时保持不变；全部重建备份旧版本
+    const up = await svc.pano.build({ id: p.id, mode: 'update' });
+    assert.ok(svc.pano.feed.some((x) => /没有新的资料/.test(x.text)) && up.stats.items === pe.stats.items);
+    const rb = await svc.pano.build({ id: p.id, mode: 'rebuild', lang: 'zh' });
+    assert.strictEqual(rb.id, p.id);
+    assert.ok(fs.readdirSync(path.join(rb.dir, '历史版本')).length >= 1);
+    assert.ok(rb.runs.length >= 2);
+    // 导出
+    const out = path.join(tmp, 'pano-out');
+    fs.mkdirSync(out, { recursive: true });
+    for (const f of ['md', 'html', 'pptx', 'docx']) {
+      const r = svc.pano.export(p.id, { format: f, lang: 'en', out: path.join(out, `p.${f}`) });
+      assert.ok(fs.statSync(r.path).size > 200, f);
+    }
+    assert.ok(/<html/.test(fs.readFileSync(path.join(out, 'p.html'), 'utf8')) && /Definition &amp; Scope/.test(fs.readFileSync(path.join(out, 'p.html'), 'utf8')));
+    const pp = await parsePptx(path.join(out, 'p.pptx'), { mediaDir: path.join(tmp, 'pano-media') });
+    const nonblank = rb.dims.length;
+    assert.ok(pp.slides.length >= 1 + nonblank + 1, `pptx 页数 ${pp.slides.length}`);
+    assert.ok(pp.slides.some((s) => /Definition & Scope/.test(JSON.stringify(s))), 'pptx 有维度名');
+    // 列表与回收站
+    assert.strictEqual(svc.pano.list().length, 2);
+    const n0 = svc.trash.count();
+    svc.pano.remove([offId]);
+    assert.strictEqual(svc.pano.list().length, 1);
+    assert.strictEqual(svc.trash.count(), n0 + 1);
+    const item = svc.trash.list().find((x) => x.kind === 'panorama');
+    await svc.trash.restore([item.id]);
+    assert.strictEqual(svc.pano.list().length, 2);
+    assert.ok(svc.pano.get(offId).dims.length === 10, '还原后可读取');
+  } finally {
+    if (fake === undefined) delete process.env.PPTA_FAKE_LLM; else process.env.PPTA_FAKE_LLM = fake;
+    svc.close && svc.close();
+  }
+});
+
 test('讲解词生成（v3.24）：初稿与关键词（skill 工具选择讲解技能）→ 检索 LLMWiki → 按技能整合；技能管理；整份文件批量生成与中止', async () => {
   const { AgentService } = require('../electron/core/service');
   const sk = require('../electron/core/skillstore');

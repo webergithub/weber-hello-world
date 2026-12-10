@@ -143,6 +143,7 @@ class AgentService extends EventEmitter {
     this.deck = new (require('./deckagent').DeckAgent)(this); // AI 智能生成 PPT（v3.18）
     this.notesGen = new (require('./notesgen').NotesGen)(this); // 讲解词生成：初稿 + 关键词（skill 工具选择讲解技能）→ LLMWiki → 按技能整合（v3.24）
     this.work = new (require('./workagent').WorkAgent)(this); // LLMWiki 工作模式（v3.22，DeepSeek Harness Agent 框架）
+    this.pano = new (require('./panorama').Panorama)(this); // 全景图（v3.29）
     this.utags.init();
     this.trash = new (require('./trash').Trash)({ db: this.store.db, root: path.join(dataDir, 'recycle-bin'), log: this.log }); // 应用回收站（v3.24）
     this.trash.onChange = () => this.emit('trash', { count: this.trash.count() });
@@ -596,6 +597,7 @@ class AgentService extends EventEmitter {
       },
     });
     T.register('workRun', { label: '工作记录' });
+    T.register('panorama', { label: '全景图', check: () => this.pano.init() });
     T.register('convertHistory', { label: '黑白底转换记录' });
     T.register('glossary', {
       label: '自定义词条',

@@ -1,0 +1,364 @@
+'use strict';
+// 全景图（v3.29，智能模块）：输入一个主题词 → 从资料库（解析出的页面）与 LLMWiki 资料中检索 → 按固定框架（维度）整理成全景图。
+// UI 规范“知识构建类 AI 输出”：只写资料中能确认的事实，每一条都注明来源（S 编号 = 资料库中的某一页）；资料中没有的维度留白
+// （“待补充（留白）”），不靠常识补；支持增量更新（只加入上次之后的新资料）与全部重建；结果存成 数据目录/panorama/<编号>_<主题>/
+// 下的 panorama.json + Markdown，可导出 PowerPoint / Word / Markdown / HTML。
+// 大模型只经 service.ai（任务 panoKeywords / panoBuild / panoTranslate）；不可用时用离线规则按维度关键词归类（页标题即条目）。
+// 中英文：每个文字节点是 { zh, en }；生成时用当前语言，切换语言时只把缺译文的节点交给大模型翻译（panoTranslate），结果一并保存。
+const fs = require('fs');
+const path = require('path');
+const { ticker } = require('./yieldy');
+const writer = require('./panowriter');
+
+const FRAMEWORK = [
+  { key: 'scope', zh: '定义与范围', en: 'Definition & Scope', re: /定义|概述|概念|简介|什么是|范围|总体|overview|introduc|definition|what is|scope/i },
+  { key: 'drivers', zh: '驱动因素与痛点', en: 'Drivers & Pain Points', re: /痛点|挑战|问题|驱动|背景|现状|需求|瓶颈|pain|challenge|problem|driver|background|issue/i },
+  { key: 'tech', zh: '关键技术', en: 'Key Technologies', re: /技术|架构|平台|算法|模型|数据|传感|网络|technolog|architect|platform|algorithm|model|data|sensor|network/i },
+  { key: 'solutions', zh: '解决方案与产品', en: 'Solutions & Products', re: /方案|产品|系统|功能|模块|服务|solution|product|system|feature|module|service/i },
+  { key: 'scenarios', zh: '应用场景', en: 'Use Cases', re: /场景|应用|用例|流程|业务|scenario|use case|application|process|workflow/i },
+  { key: 'cases', zh: '典型案例', en: 'Reference Cases', re: /案例|客户|项目|实践|落地|试点|case|customer|project|deployment|reference|pilot/i },
+  { key: 'players', zh: '主要参与者', en: 'Key Players', re: /厂商|伙伴|供应商|生态|合作|竞争|参与方|机构|vendor|partner|supplier|ecosystem|competit|player|stakeholder/i },
+  { key: 'standards', zh: '标准与政策', en: 'Standards & Policy', re: /标准|政策|规范|法规|合规|认证|指南|standard|policy|regulat|complian|certif|guideline/i },
+  { key: 'value', zh: '价值与效益', en: 'Value & Benefits', re: /价值|效益|收益|提升|降低|节省|效率|成本|ROI|benefit|value|saving|efficien|improve|cost/i },
+  { key: 'trends', zh: '趋势与展望', en: 'Trends & Outlook', re: /趋势|未来|展望|演进|路线|规划|下一步|trend|future|outlook|roadmap|evolution|next/i },
+];
+const LANG_NAME = { zh: '简体中文', en: 'English' };
+const MAX_SOURCES = 80;
+const MAX_ITEMS = 12;
+const clip = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const norm = (s) => String(s || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+const other = (lang) => (lang === 'en' ? 'zh' : 'en');
+const hasCjk = (s) => /[一-鿿]/.test(String(s || ''));
+const safeName = (s, max = 40) => String(s || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, max) || '全景图';
+
+class Panorama {
+  constructor(svc) {
+    this.svc = svc;
+    this.job = null;
+    this.feed = [];
+    this.ready = false;
+  }
+  get db() { return this.svc.store.db; }
+  root() { return path.join(this.svc.dataDir, 'panorama'); }
+  init() {
+    if (this.ready) return;
+    this.db.exec(`CREATE TABLE IF NOT EXISTS panoramas (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL, dir TEXT, lang TEXT, langs TEXT, dims INTEGER DEFAULT 0, items INTEGER DEFAULT 0,
+      blanks INTEGER DEFAULT 0, sources INTEGER DEFAULT 0, files INTEGER DEFAULT 0, engine TEXT, created_at INTEGER, updated_at INTEGER)`);
+    this.ready = true;
+  }
+
+  // ---------- 过程 ----------
+  step(level, kind, text, extra = {}) {
+    const e = { at: Date.now(), level, kind, text, ...extra };
+    this.feed.push(e);
+    if (this.feed.length > 300) this.feed.splice(0, this.feed.length - 300);
+    const log = this.svc.log;
+    if (log) (level === 'error' ? log.error : level === 'warn' ? log.warn : log.info).call(log, `[全景图] ${text}`);
+    this.emit();
+    return e;
+  }
+  emit() { this.svc.emit('pano', this.state()); }
+  state() { return { running: !!this.job, label: this.job ? this.job.label : '', id: this.job ? this.job.id : null, topic: this.job ? this.job.topic : '', started: this.job ? this.job.started : null, feed: this.feed.slice(-120) }; }
+  cancel() { if (this.job) { this.job.cancel = true; try { this.job.abort.abort(); } catch { /* ignore */ } this.step('warn', 'cancel', '已中止'); } return true; }
+
+  // ---------- 存储 ----------
+  dirOf(row) { return row && row.dir ? path.join(this.svc.dataDir, row.dir) : null; }
+  list() {
+    this.init();
+    return this.db.prepare('SELECT * FROM panoramas ORDER BY updated_at DESC').all().map((r) => ({ ...r, langs: String(r.langs || '').split(',').filter(Boolean), path: this.dirOf(r) }));
+  }
+  row(id) { this.init(); return this.db.prepare('SELECT * FROM panoramas WHERE id = ?').get(Number(id)); }
+  load(id) {
+    const r = this.row(id);
+    if (!r) throw new Error('全景图不存在（可能已移到回收站）');
+    const f = path.join(this.dirOf(r), 'panorama.json');
+    let p;
+    try { p = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { throw new Error(`读取全景图失败：${e.message}`); }
+    return { ...p, id: r.id, dir: this.dirOf(r) };
+  }
+  get(id) { const p = this.load(id); return { ...p, stats: writer.stats(p), langs: this.langsOf(p) }; }
+  /** 哪些语言是完整的（每个文字节点都有该语言） */
+  langsOf(p) {
+    const nodes = this.nodes(p);
+    return ['zh', 'en'].filter((l) => nodes.every((n) => !n.v || !String(n.v[other(l)] || '').trim() || String(n.v[l] || '').trim()));
+  }
+  nodes(p) {
+    const out = [{ id: 'title', v: p.title }, { id: 'summary', v: p.summary }];
+    (p.dims || []).forEach((d, i) => { out.push({ id: `d${i}`, v: d.name }); (d.items || []).forEach((it, j) => out.push({ id: `d${i}i${j}`, v: it.text })); });
+    return out;
+  }
+  save(p) {
+    this.init();
+    const st = writer.stats(p);
+    const now = Date.now();
+    p.updated = now;
+    let r = p.id ? this.row(p.id) : null;
+    if (!r) {
+      const ins = this.db.prepare('INSERT INTO panoramas(topic, lang, created_at, updated_at) VALUES (?, ?, ?, ?)').run(p.topic, p.lang, now, now);
+      p.id = Number(ins.lastInsertRowid);
+      const rel = path.join('panorama', `${p.id}_${safeName(p.topic)}`);
+      this.db.prepare('UPDATE panoramas SET dir = ? WHERE id = ?').run(rel, p.id);
+      r = this.row(p.id);
+    }
+    const dir = this.dirOf(r);
+    fs.mkdirSync(dir, { recursive: true });
+    const { dir: _d, stats: _s, langs: _l, ...data } = p;
+    writer.writeText(path.join(dir, 'panorama.json'), JSON.stringify({ format: 'ppta-panorama', version: 1, ...data }, null, 2));
+    const langs = this.langsOf(p);
+    writer.writeText(path.join(dir, '全景图.md'), writer.toMd(p, langs.includes('zh') ? 'zh' : p.lang));
+    if (langs.includes('en')) writer.writeText(path.join(dir, 'panorama.en.md'), writer.toMd(p, 'en'));
+    this.db.prepare('UPDATE panoramas SET topic = ?, lang = ?, langs = ?, dims = ?, items = ?, blanks = ?, sources = ?, files = ?, engine = ?, updated_at = ? WHERE id = ?')
+      .run(p.topic, p.lang, langs.join(','), st.dims, st.items, st.blanks, st.sources, st.files, p.engine || '', now, p.id);
+    return p;
+  }
+  backup(p) {
+    try {
+      const dir = path.join(p.dir || this.dirOf(this.row(p.id)), '历史版本');
+      fs.mkdirSync(dir, { recursive: true });
+      const z = (n) => String(n).padStart(2, '0'); const d = new Date();
+      fs.copyFileSync(path.join(p.dir || this.dirOf(this.row(p.id)), 'panorama.json'), path.join(dir, `panorama_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.json`));
+    } catch { /* 第一次没有旧版本 */ }
+  }
+  /** 删除 → 应用回收站（表行 + 文件夹） */
+  remove(ids = []) {
+    this.init();
+    let n = 0;
+    for (const id of ids.map(Number)) {
+      const r = this.row(id); if (!r) continue;
+      const dir = this.dirOf(r);
+      this.svc.trash.put({ kind: 'panorama', title: `全景图：${r.topic}`, detail: '全景图文件夹（JSON、Markdown、历史版本）一并移到回收站', rows: [this.svc.trash.snap('panoramas', 'id = ?', [id])], files: dir && fs.existsSync(dir) ? [dir] : [] });
+      this.db.prepare('DELETE FROM panoramas WHERE id = ?').run(id);
+      n++;
+    }
+    if (n) this.svc.log.info(`[全景图] ${n} 个全景图移到回收站`);
+    return { removed: n };
+  }
+
+  // ---------- 生成 ----------
+  /**
+   * opts = { topic, lang, taskIds }（新建）| { id, mode: 'update' | 'rebuild', lang }
+   * 返回完整的全景图
+   */
+  async build(opts = {}) {
+    this.init();
+    if (this.job) throw new Error('正在生成全景图，请等当前任务结束或中止');
+    const old = opts.id ? this.load(opts.id) : null;
+    const mode = old ? (opts.mode === 'rebuild' ? 'rebuild' : 'update') : 'new';
+    const topic = clip(old ? old.topic : opts.topic, 60);
+    if (!topic) throw new Error('请输入一个主题词');
+    const lang = opts.lang === 'en' || opts.lang === 'zh' ? opts.lang : old ? old.lang : hasCjk(topic) ? 'zh' : 'en';
+    const taskIds = old ? ((old.scope || {}).taskIds || []) : (opts.taskIds || []).map(Number);
+    const t0 = Date.now();
+    this.feed = [];
+    this.job = { id: old ? old.id : null, topic, label: '理解主题', started: t0, abort: new AbortController() };
+    const signal = this.job.abort.signal;
+    const stopped = () => this.job && this.job.cancel;
+    const ai = this.svc.ai;
+    const eng = ai.engine();
+    try {
+      this.step('info', 'start', `${mode === 'new' ? '开始生成' : mode === 'update' ? '增量更新' : '全部重建'}全景图：「${topic}」，语言：${LANG_NAME[lang]}，${eng.ok ? `大模型：${eng.model}` : '离线整理（大模型不可用：按维度关键词归类）'}`);
+      // 1. 主题的中英文名与检索关键词
+      let keywords = [];
+      const names = { zh: hasCjk(topic) ? topic : '', en: hasCjk(topic) ? '' : topic };
+      if (eng.ok) {
+        const kr = await ai.run('panoKeywords', { topic }, { timeoutMs: 60000, signal });
+        if (stopped()) return this.stopped();
+        const kj = kr.ok ? require('./ai').parseJson(kr.text) : null;
+        if (kj) { keywords = (Array.isArray(kj.keywords) ? kj.keywords : []).map((x) => clip(x, 30)).filter(Boolean).slice(0, 16); if (kj.zh) names.zh = names.zh || clip(kj.zh, 40); if (kj.en) names.en = names.en || clip(kj.en, 60); }
+        this.step(kj ? 'info' : 'warn', 'keywords', kj ? `主题：${names.zh || '-'} / ${names.en || '-'}；检索关键词：${keywords.join('、') || '（无）'}` : `大模型没有给出关键词（${kr.error || '格式不对'}），直接用主题词检索`, { detail: kr.ok ? kr.text.slice(0, 1500) : '' });
+      }
+      const query = [...new Set([topic, names.zh, names.en, ...keywords].filter(Boolean))].join(' ');
+      // 2. 检索资料：LLMWiki 资料 + 资料库页面
+      this.job.label = '检索资料';
+      let wikiSrc = [];
+      try { wikiSrc = await this.svc.wiki.retrieve(query, 12); } catch (e) { this.step('warn', 'wiki', `查 LLMWiki 失败：${e.message}`); }
+      if (stopped()) return this.stopped();
+      const r = await this.svc.searchQuery(query, { slideLimit: 400, record: false, taskIds });
+      if (stopped()) return this.stopped();
+      const score = new Map();
+      for (const arr of Object.values(r.slides || {})) for (const x of arr || []) score.set(x.id, Math.max(score.get(x.id) || 0, x.score || 0.5));
+      const wikiOf = new Map(wikiSrc.map((w) => [w.file_id, w]));
+      const tk = ticker();
+      for (const w of wikiSrc) {
+        const p = tk(); if (p) await p;
+        for (const s of this.db.prepare('SELECT id FROM slides WHERE file_id = ? ORDER BY idx LIMIT 12').all(w.file_id)) if (!score.has(s.id)) score.set(s.id, 0.3);
+      }
+      const known = new Set(old && mode === 'update' ? (old.sources || []).map((s) => s.slideId) : []);
+      const ids = [...score.keys()].filter((id) => !known.has(id)).sort((a, b) => score.get(b) - score.get(a)).slice(0, 600);
+      const files = new Map();
+      const fileOf = (id) => { if (!files.has(id)) files.set(id, this.svc.store.getFile(id) || {}); return files.get(id); };
+      const flt = this.svc.wiki.filterFor ? this.svc.wiki.filterFor() : null;
+      const slides = this.svc.store.getSlides(ids, true)
+        .filter((s) => fileOf(s.file_id).status !== 'recycled' && fileOf(s.file_id).id && String(`${s.title || ''}${s.text || ''}`).trim().length >= 6 && !(flt && flt.isNoise(s.title) && String(s.text || '').trim().length < 20))
+        .sort((a, b) => (score.get(b.id) || 0) - (score.get(a.id) || 0))
+        .slice(0, mode === 'update' ? 60 : MAX_SOURCES);
+      const base = old && mode === 'update' ? (old.sources || []) : [];
+      let next = base.reduce((m, s) => Math.max(m, Number(String(s.ref).slice(1)) || 0), 0);
+      const fresh = slides.map((s) => { const f = fileOf(s.file_id); const w = wikiOf.get(s.file_id); return { ref: `S${++next}`, slideId: s.id, fileId: s.file_id, fileName: f.name, filePath: f.path, kind: f.kind || 'ppt', idx: s.idx, title: clip(s.title, 80), text: clip(s.text, 400), notes: clip(s.notes, 200), wiki: w ? w.slug : '' }; });
+      this.step('info', 'search', `检索资料（${((Date.now() - t0) / 1000).toFixed(1)} 秒）：LLMWiki ${wikiSrc.length} 份资料，资料库命中 ${score.size} 页${mode === 'update' ? `，其中新资料 ${fresh.length} 页` : `，选出 ${fresh.length} 页`}（来自 ${new Set(fresh.map((s) => s.fileId)).size} 份文件）`, { detail: fresh.slice(0, 40).map((s) => `${s.ref} 《${s.fileName}》第${s.idx}页 ${s.title}`).join('\n') });
+      if (mode === 'update' && !fresh.length) { this.step('info', 'done', '没有新的资料，全景图保持不变'); return this.get(old.id); }
+      if (!fresh.length && !base.length) throw new Error('资料库中没有找到与这个主题相关的资料：换个主题词，或先解析 / 炼化更多资料');
+      if (stopped()) return this.stopped();
+      // 3. 整理成全景图
+      this.job.label = eng.ok ? '大模型整理' : '离线整理';
+      const sources = [...base, ...fresh];
+      const refSet = new Set(sources.map((s) => s.ref));
+      const prevDims = old && mode === 'update' ? old.dims : null;
+      let built = null;
+      if (eng.ok) {
+        const b0 = Date.now();
+        const list = fresh.map((s) => `[${s.ref}] 《${clip(s.fileName, 30)}》第${s.idx}页｜${s.title || '（无标题）'}｜${clip(s.text, 220)}${s.notes ? `｜讲解词：${clip(s.notes, 120)}` : ''}`).join('\n');
+        const existing = prevDims ? prevDims.map((d) => `## ${writer.tx(d.name, lang)}\n${(d.items || []).map((it) => `- ${writer.tx(it.text, lang)}`).join('\n') || '（空）'}`).join('\n') : '';
+        const br = await ai.run('panoBuild', { topic, lang: LANG_NAME[lang], framework: FRAMEWORK.map((f) => f[lang]), existing, sources: list }, { timeoutMs: 300000, signal });
+        if (stopped()) return this.stopped();
+        const bj = br.ok ? require('./ai').parseJson(br.text) : null;
+        if (bj && Array.isArray(bj.dims)) { built = bj; this.step('info', 'reply', `大模型整理完成（${((Date.now() - b0) / 1000).toFixed(1)} 秒${br.usage ? `，输入 ${br.usage.inputTokens || 0} / 输出 ${br.usage.outputTokens || 0} tokens` : ''}）`, { detail: br.text.slice(0, 6000) }); }
+        else this.step('warn', 'reply', `大模型没有给出要求的 JSON（${br.error || '格式不对'}），改用离线规则整理`, { detail: br.ok ? br.text.slice(0, 3000) : '' });
+      }
+      const dims = this.merge(prevDims, built ? this.fromAi(built, refSet, lang) : this.offline(fresh, lang), lang);
+      const st0 = { items: dims.reduce((n, d) => n + d.items.length, 0), blanks: dims.filter((d) => !d.items.length).length };
+      const p = old && mode === 'update' ? { ...old } : { topic, lang, created: Date.now(), runs: [], id: old ? old.id : null, dir: old ? old.dir : null };
+      if (old && mode === 'rebuild') { p.created = old.created; p.runs = old.runs || []; }
+      p.lang = lang;
+      p.scope = { taskIds };
+      p.keywords = keywords;
+      p.dims = dims;
+      p.sources = this.usedSources(sources, dims);
+      const titleText = built && built.title ? clip(built.title, 60) : (names[lang] || topic);
+      const sumText = built && built.summary ? clip(built.summary, 300) : this.offlineSummary(topic, p, lang);
+      if (!old || mode === 'rebuild' || !p.title) { p.title = { [lang]: titleText }; if (names[other(lang)] && mode !== 'update') p.title[other(lang)] = names[other(lang)]; }
+      p.summary = { [lang]: sumText };
+      p.engine = built ? eng.model : '离线整理';
+      p.runs = [...(p.runs || []), { at: Date.now(), mode, added: fresh.length, items: st0.items, engine: p.engine, ms: Date.now() - t0 }].slice(-50);
+      if (old) this.backup(old);
+      this.save(p);
+      this.job.id = p.id;
+      this.step('info', 'done', `全景图已${mode === 'new' ? '生成' : mode === 'update' ? '更新' : '重建'}：${dims.length} 个维度、${st0.items} 条（${st0.blanks} 个维度待补充），引用 ${p.sources.length} 页资料，用时 ${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
+      return this.get(p.id);
+    } catch (e) {
+      if (stopped()) return this.stopped();
+      this.step('error', 'error', `生成失败：${e.message}`);
+      throw e;
+    } finally {
+      this.job = null;
+      this.emit();
+    }
+  }
+  stopped() { this.step('warn', 'cancel', '全景图生成已中止，未保存'); return null; }
+
+  /** 大模型结果 → 维度（按框架对齐；条目必须引用已知的来源编号，没有依据的条目丢弃） */
+  fromAi(bj, refSet, lang) {
+    const out = FRAMEWORK.map((f) => ({ key: f.key, name: { zh: f.zh, en: f.en }, items: [] }));
+    const byName = new Map(FRAMEWORK.map((f, i) => [norm(f[lang]), i]));
+    let dropped = 0, extra = 0;
+    (bj.dims || []).forEach((d, k) => {
+      let i = byName.get(norm(d.name));
+      if (i == null) { const j = FRAMEWORK.findIndex((f) => norm(d.name).includes(norm(f[lang])) || norm(f[lang]).includes(norm(d.name))); if (j >= 0) i = j; }
+      if (i == null && k < FRAMEWORK.length && norm(d.name) === '') i = k;
+      let target;
+      if (i != null) target = out[i];
+      else { if (extra >= 2 || !clip(d.name, 20)) return; extra++; target = { key: `x${extra}`, name: { [lang]: clip(d.name, 20) }, items: [] }; out.push(target); }
+      for (const it of Array.isArray(d.items) ? d.items : []) {
+        const text = clip(typeof it === 'string' ? it : it && it.text, 80);
+        const refs = [...new Set((it && Array.isArray(it.refs) ? it.refs : []).map((r) => `S${String(r).replace(/^\[?S/i, '').replace(/\]$/, '')}`).filter((r) => refSet.has(r)))];
+        if (!text || !refs.length) { dropped++; continue; }
+        target.items.push({ text: { [lang]: text }, refs: refs.slice(0, 6) });
+      }
+    });
+    if (dropped) this.step('warn', 'verify', `有 ${dropped} 条没有注明有效的来源编号，已按“只写有依据的内容”丢弃`);
+    return out;
+  }
+  /** 离线：按维度关键词把页面归类，页标题即条目 */
+  offline(fresh, lang) {
+    const out = FRAMEWORK.map((f) => ({ key: f.key, name: { zh: f.zh, en: f.en }, items: [] }));
+    for (const s of fresh) {
+      const head = `${s.title} ${clip(s.text, 120)}`;
+      const i = FRAMEWORK.findIndex((f) => f.re.test(s.title || '')) >= 0 ? FRAMEWORK.findIndex((f) => f.re.test(s.title || '')) : FRAMEWORK.findIndex((f) => f.re.test(head));
+      if (i < 0) continue;
+      const text = clip(s.title || String(s.text || '').split(/\n/)[0], 60);
+      if (!text) continue;
+      out[i].items.push({ text: { [hasCjk(text) ? 'zh' : 'en']: text }, refs: [s.ref] });
+    }
+    // 离线时条目就是原文标题：原文是什么语言就放在什么语言里，另一种语言留给“翻译”
+    for (const d of out) d.items = this.dedupe(d.items, lang).slice(0, MAX_ITEMS);
+    return out;
+  }
+  dedupe(items, lang) {
+    const seen = new Map(); const out = [];
+    for (const it of items) {
+      const k = norm(writer.tx(it.text, lang));
+      if (!k) continue;
+      if (seen.has(k)) { const o = seen.get(k); o.refs = [...new Set([...o.refs, ...it.refs])].slice(0, 6); continue; }
+      seen.set(k, it); out.push(it);
+    }
+    return out;
+  }
+  /** 增量更新：新条目加到原有维度后面（同名去重，来源合并）；全部重建 / 新建直接用新的 */
+  merge(prev, dims, lang) {
+    if (!prev) return dims.map((d) => ({ ...d, items: this.dedupe(d.items, lang).slice(0, MAX_ITEMS) }));
+    const out = prev.map((d) => ({ ...d, items: [...(d.items || [])] }));
+    for (const d of dims) {
+      let t = out.find((x) => x.key === d.key) || out.find((x) => norm(writer.tx(x.name, lang)) === norm(writer.tx(d.name, lang)));
+      if (!t) { if (!d.items.length) continue; t = { ...d, items: [] }; out.push(t); }
+      t.items = this.dedupe([...t.items, ...d.items], lang).slice(0, MAX_ITEMS + 8);
+    }
+    return out;
+  }
+  /** 只保留被引用的来源（编号不变） */
+  usedSources(sources, dims) {
+    const used = new Set(dims.flatMap((d) => d.items.flatMap((it) => it.refs)));
+    return sources.filter((s) => used.has(s.ref));
+  }
+  offlineSummary(topic, p, lang) {
+    const st = writer.stats(p);
+    return lang === 'en'
+      ? `Compiled from ${st.sources} pages in ${st.files} files of the library: ${st.items} items across ${st.dims - st.blanks} dimensions; ${st.blanks} dimensions have no material yet.`
+      : `根据资料库中 ${st.files} 份文件的 ${st.sources} 页资料整理：${st.dims - st.blanks} 个维度共 ${st.items} 条，${st.blanks} 个维度暂无资料（留白）。`;
+  }
+
+  // ---------- 中英文切换 ----------
+  /** 把缺少 lang 译文的节点交给大模型翻译（分批），保存后返回全景图 */
+  async translate(id, lang) {
+    if (lang !== 'zh' && lang !== 'en') throw new Error('只支持中文 / English');
+    const p = this.load(id);
+    // 框架维度名称内置双语，不需要翻译
+    for (const d of p.dims || []) { const f = FRAMEWORK.find((x) => x.key === d.key); if (f) d.name = { zh: f.zh, en: f.en }; }
+    if (!p.title[lang] && p.topic && (lang === 'zh') === hasCjk(p.topic)) p.title[lang] = p.topic;
+    const todo = this.nodes(p).filter((n) => n.v && !String(n.v[lang] || '').trim() && String(n.v[other(lang)] || '').trim());
+    if (!todo.length) { this.save(p); return this.get(id); }
+    if (this.job) throw new Error('正在生成全景图，请稍后再切换语言');
+    this.job = { id: p.id, topic: p.topic, label: `翻译为 ${LANG_NAME[lang]}`, started: Date.now(), abort: new AbortController() };
+    this.feed = [];
+    try {
+      this.step('info', 'translate', `翻译为 ${LANG_NAME[lang]}：${todo.length} 处文字`);
+      const map = new Map(todo.map((n) => [n.id, n]));
+      for (let i = 0; i < todo.length; i += 80) {
+        const part = todo.slice(i, i + 80);
+        const r = await this.svc.ai.require('panoTranslate', { to: LANG_NAME[lang], topic: p.topic, items: part.map((n) => ({ id: n.id, text: n.v[other(lang)] })) }, { timeoutMs: 180000, signal: this.job.abort.signal });
+        if (this.job.cancel) return this.stopped();
+        const j = require('./ai').parseJson(typeof r === 'string' ? r : r && r.text);
+        const t = j && (j.t || j.items || j);
+        if (!t || typeof t !== 'object') throw new Error('大模型返回的译文不是要求的 JSON 格式');
+        let n = 0;
+        for (const [k, v] of Object.entries(t)) { const node = map.get(k); if (node && String(v || '').trim()) { node.v[lang] = clip(v, node.id === 'summary' ? 400 : 120); n++; } }
+        this.step(n < part.length ? 'warn' : 'info', 'translate', `已翻译 ${Math.min(i + part.length, todo.length)} / ${todo.length}${n < part.length ? `（${part.length - n} 处没有译文，显示原文）` : ''}`);
+      }
+      this.save(p);
+      return this.get(id);
+    } catch (e) {
+      this.step('error', 'translate', `翻译失败：${e.message}`);
+      throw e;
+    } finally { this.job = null; this.emit(); }
+  }
+
+  /** 导出：format = md | html | pptx | docx */
+  export(id, opts = {}) {
+    const p = this.load(id);
+    const r = writer.exportPanorama(p, opts);
+    this.svc.log.info(`[全景图] 导出「${p.topic}」为 ${opts.format}（${opts.lang === 'en' ? 'English' : '中文'}）：${r.path}`);
+    return r;
+  }
+}
+
+module.exports = { Panorama, FRAMEWORK };
