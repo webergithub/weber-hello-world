@@ -18,6 +18,7 @@ import GenerateView from './components/GenerateView';
 import MergeView from './components/MergeView';
 import FontUnifyView from './components/FontUnifyView';
 import MdExportView from './components/MdExportView';
+import PanoramaView from './components/PanoramaView';
 import LlmWikiView from './components/LlmWikiView';
 import WikiChatView from './components/WikiChatView';
 import TagsView from './components/TagsView';
@@ -617,6 +618,7 @@ const MainArea = React.memo(function MainArea({ view, curId, curName, setViewSta
           {view.type === 'monitor' && <TaskMonitor tab={view.tab || 'queue'} taskId={view.taskId} setTab={(tab, taskId) => setViewState({ type: 'monitor', tab, taskId: taskId || view.taskId })} />}
           {view.type === 'basket' && <BasketView />}
           {view.type === 'mdexport' && <MdExportView />}
+          {view.type === 'panorama' && <PanoramaView />}
           {view.type === 'convert' && <ConvertView />}
           {view.type === 'analytics' && <AnalyticsView />}
           {view.type === 'recycle' && <RecycleView />}

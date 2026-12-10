@@ -2036,3 +2036,43 @@ tr.row-click { cursor: pointer; }
 .autostart .chk.sub { padding-left: 22px; }
 .autostart .chk .tag { margin-left: 6px; }
 .autostart .mono-path { padding-left: 22px; font-family: var(--mono, ui-monospace, Consolas, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* v3.29 全景图 */
+.pano-main { background: var(--bg); }
+.pano-landing { background: transparent; }
+.pano-detail, .pano-run, .pano-manage { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.pano-manage { padding: 0 12px 12px; }
+.pano-bar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line); background: var(--bg2); }
+.pano-bar .btn, .pano-bar .tag, .pano-bar .seg button { white-space: nowrap; }
+.pano-title { font-size: 16px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pano-exp { display: inline-flex; gap: 4px; }
+.pano-live { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--accent-soft); border-bottom: 1px solid var(--line); font-size: 13px; }
+.pano-live .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: busy-spin .8s linear infinite; flex: none; }
+.pano-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
+.pano-sum { color: var(--fg2); margin-bottom: 8px; line-height: 1.6; }
+.pano-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
+.pano-stats .chip b { color: var(--fg); margin-right: 2px; }
+.pano-stats .chip.on { border-color: var(--accent); background: var(--accent-soft); }
+.pano-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.pano-card { background: var(--bg2); border: 1px solid var(--line); border-top: 3px solid rgb(var(--m-smart)); border-radius: var(--radius-lg, 12px); padding: 10px 12px; box-shadow: var(--sh-sm); min-width: 0; }
+.pano-card h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 14px; }
+.pano-no { color: rgb(var(--m-smart)); font-weight: 700; }
+.pano-n { margin-left: auto; color: var(--fg3, var(--fg2)); font-weight: 400; font-size: 12px; }
+.pano-card ul { margin: 0; padding-left: 18px; }
+.pano-card li { margin: 3px 0; line-height: 1.5; overflow-wrap: anywhere; }
+.pano-card.empty { background: transparent; border: 1.5px dashed var(--line); border-top: 1.5px dashed var(--line); box-shadow: none; }
+.pano-card.empty h4 { color: var(--fg2); }
+.pano-blank { color: var(--fg2); font-style: italic; font-size: 12px; padding: 14px 0; text-align: center; }
+.pano-ref { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 6px; font-size: 11px; line-height: 16px; background: var(--bg3); color: var(--accent); cursor: pointer; vertical-align: 1px; }
+.pano-ref:hover { background: var(--accent-soft); }
+.pano-feed { flex: 1; min-height: 120px; overflow: auto; padding: 8px 12px; font-size: 13px; }
+.pano-step { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--line); }
+.pano-step.warn span:last-child { color: var(--warn); }
+.pano-step.error span:last-child { color: var(--danger); }
+.pano-log { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 8px; padding: 8px 12px; }
+.pano-log .pano-feed { flex: none; max-height: 40%; border: 1px solid var(--line); border-radius: var(--radius, 8px); }
+.pano-detail > .dt, .pano-detail > .datatable { flex: 1; min-height: 0; margin: 8px 12px; }
+.pano-exp-pop { position: fixed; z-index: 1000; width: 160px; padding: 6px; background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius, 8px); box-shadow: var(--sh-lg); display: flex; flex-direction: column; gap: 2px; }
+.pano-exp-item { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 10px; border: none; background: transparent; color: var(--fg); border-radius: 6px; cursor: pointer; font: inherit; text-align: left; }
+.pano-exp-item:hover { background: var(--accent-soft); }

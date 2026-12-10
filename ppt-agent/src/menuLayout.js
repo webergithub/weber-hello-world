@@ -12,6 +12,7 @@ export const MENU_ITEMS = {
   notesreview: { icon: '✍', label: '完善讲解词' },
   basket: { icon: '🧺', label: '导出篮' },
   mdexport: { icon: '📝', label: '导出 Markdown' },
+  panorama: { icon: '🗺', label: '全景图' },
   convert: { icon: '🌓', label: 'PPT 黑白底互转' },
   fontunify: { icon: '🔤', label: '字体统一' },
   generate: { icon: '✨', label: '智能生成' },
@@ -29,7 +30,7 @@ export const MENU_COLORS = [['over', '绿'], ['smart', '紫'], ['maint', '橙'],
 export const DEFAULT_MENU = {
   groups: [
     { key: 'over', title: '总览分析', icon: '📊', color: 'over', items: ['search', 'analytics', 'alllib', 'monitor', 'groups', 'tags', 'notesreview'] },
-    { key: 'smart', title: '智能模块', icon: '🤖', color: 'smart', items: ['basket', 'mdexport', 'convert', 'fontunify', 'generate', 'merge', 'llmwiki', 'wikichat', 'plugins'] },
+    { key: 'smart', title: '智能模块', icon: '🤖', color: 'smart', items: ['basket', 'mdexport', 'convert', 'fontunify', 'generate', 'merge', 'llmwiki', 'wikichat', 'panorama', 'plugins'] },
     { key: 'maint', title: '维护', icon: '🧰', color: 'maint', items: ['recycle', 'logs', 'notices'] },
   ],
   hidden: [],

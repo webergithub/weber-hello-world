@@ -761,7 +761,7 @@ app.whenReady().then(async () => {
     },
     // 保存对话框：按用途（key）记住上一次选择的目录
     saveFile: async (defaultName, kind = 'pptx', key = 'export') => {
-      const filters = kind === 'md' ? [{ name: 'Markdown', extensions: ['md'] }] : kind === 'docx' ? [{ name: 'Word', extensions: ['docx'] }] : kind === 'log' ? [{ name: '日志', extensions: ['log', 'txt'] }] : kind === 'txt' ? [{ name: '文本', extensions: ['txt'] }] : [{ name: 'PowerPoint', extensions: ['pptx'] }];
+      const filters = kind === 'md' ? [{ name: 'Markdown', extensions: ['md'] }] : kind === 'docx' ? [{ name: 'Word', extensions: ['docx'] }] : kind === 'html' ? [{ name: 'HTML', extensions: ['html'] }] : kind === 'log' ? [{ name: '日志', extensions: ['log', 'txt'] }] : kind === 'txt' ? [{ name: '文本', extensions: ['txt'] }] : [{ name: 'PowerPoint', extensions: ['pptx'] }];
       const b = readBootstrap();
       const last = (b.lastDirs || {})[key];
       const dir = last && fs.existsSync(last) ? last : app.getPath('documents');
