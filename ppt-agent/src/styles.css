@@ -2088,3 +2088,54 @@ tr.row-click { cursor: pointer; }
 .pano-stats .pano-newchip b { color: var(--danger); }
 .pano-stats .pano-newchip.on { border-color: var(--danger); }
 .dt tr.pano-row-new td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
+/* v3.30 四模块视图（PanelGrid）：2 × 2，可调整大小 / 交换 / 最小化到底部 / 最大化 */
+.pg-wrap { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 6px; }
+.pg-grid { display: flex; flex: 1 1 auto; min-height: 0; }
+.pg-colwrap { display: flex; min-width: 0; min-height: 0; }
+.pg-col { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.pg-panel { min-height: 60px; }
+.pg-head { gap: 6px; }
+.pg-head .pg-icon { flex: none; }
+.pg-head .pg-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pg-actions { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; white-space: nowrap; min-width: 0; overflow: hidden; }
+.pg-head .icon-btn { flex: none; }
+.pg-body { padding: 0; }
+.pg-body > .dt, .pg-body > .datatable { flex: 1; min-height: 0; margin: 6px; }
+.pg-dock { flex-shrink: 0; border: 1px solid var(--line); border-radius: var(--radius, 8px); padding: 4px 8px; }
+.pg-dock .btn { white-space: nowrap; }
+.pg-empty { flex: 1; display: grid; place-items: center; }
+/* v3.30 全景图：业务 / 技术架构 */
+.pano-arch { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 8px 12px 10px; }
+.pano-noarch { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; flex: 1; margin: 16px; border: 1.5px dashed var(--line); border-radius: var(--radius-lg, 12px); }
+.arch-diagram { display: flex; flex-direction: column; gap: 6px; padding: 10px; flex: 1; min-height: min-content; }
+.arch-layer { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 6px; flex: 1 0 auto; min-height: 44px; }
+.arch-lname { position: relative; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: var(--radius, 8px); background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 12.5px; cursor: pointer; }
+.arch-lname > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.arch-ln { color: var(--fg2); font-weight: 400; font-size: 11px; }
+.arch-lname .pano-corner { top: -6px; right: -6px; }
+.arch-layer.on .arch-lname { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.arch-tech .arch-lname { background: rgba(var(--m-smart), .12); color: rgb(var(--m-smart)); }
+.arch-boxes { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; min-width: 0; }
+.arch-box { position: relative; flex: 0 1 168px; min-width: 104px; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 6px 8px; background: var(--bg2); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius, 8px); box-shadow: var(--sh-sm); cursor: pointer; font-size: 12.5px; line-height: 1.35; }
+.arch-tech .arch-box { border-left-color: rgb(var(--m-smart)); }
+.arch-box b { font-weight: 600; overflow-wrap: anywhere; }
+.arch-box .pano-new { position: absolute; top: -7px; right: -5px; margin: 0; }
+.arch-box.unread { border-color: var(--danger); border-left-color: var(--danger); }
+.arch-box:hover { background: var(--bg3); }
+.arch-box.on { box-shadow: 0 0 0 2px var(--accent); }
+.arch-box.empty { flex: 1 1 100%; max-width: none; align-items: center; background: transparent; border: 1.5px dashed var(--line); box-shadow: none; color: var(--fg2); font-style: italic; font-size: 12px; }
+.arch-refs { color: var(--fg2); font-size: 10.5px; }
+.arch-notes { margin: 0; padding: 8px 12px 8px 28px; }
+.arch-notes li { margin: 4px 0; line-height: 1.55; cursor: pointer; border-radius: 4px; padding: 1px 4px; }
+.arch-notes li:hover { background: var(--bg3); }
+.arch-notes li.on { background: var(--accent-soft); }
+.arch-blank { margin: 10px; border: 1.5px dashed var(--line); border-radius: var(--radius, 8px); }
+.arch-detail { padding: 10px 12px; overflow: auto; }
+.arch-detail h3 { margin: 2px 0 6px; font-size: 15px; }
+.arch-detail p { margin: 0 0 8px; line-height: 1.6; }
+.arch-dk { color: var(--fg2); font-size: 11.5px; margin: 8px 0 3px; }
+.arch-rel { margin: 0; padding-left: 18px; }
+.arch-rel li { margin: 3px 0; line-height: 1.5; }
+.arch-rel li.link-row { cursor: pointer; border-radius: 4px; }
+.arch-rel li.link-row:hover { background: var(--bg3); }
+.pano-blank-inline { font-style: italic; }

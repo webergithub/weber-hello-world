@@ -4,6 +4,7 @@ import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import { useSideFold, FoldedSide } from './LlmWikiView';
 import { useSnapshot } from '../useSnapshot';
+import ArchView from './ArchView';
 
 // 全景图（v3.29）：输入主题词 → 从资料库检索 → 按维度整理（每条注明来源，没有资料的维度留白）→ 中文 / English 切换（缺的译文调用大模型翻译）
 // 左侧历史（可折叠），右侧：未选中时为居中的大输入框；选中后为顶部工具栏 + 页签（全景图 / 来源 / 过程）
@@ -15,7 +16,7 @@ const tx = (v, lang) => (v == null ? '' : typeof v === 'string' ? v : v[lang] ||
 const z = (n) => String(n).padStart(2, '0');
 const fmtTime = (ms) => { if (!ms) return ''; const d = new Date(ms); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
 const secs = (ms) => `${((ms || 0) / 1000).toFixed(1)} 秒`;
-const MODE_NAME = { new: '生成', update: '增量补充', rebuild: '全部重建' };
+const MODE_NAME = { new: '生成', update: '增量补充', rebuild: '全部重建', arch: '生成架构图' };
 const LBL = {
   zh: { blank: '待补充（留白）', dims: '维度', items: '条', blanks: '待补充', sources: '来源', files: '文件', fresh: '新补充' },
   en: { blank: 'To be filled (no material yet)', dims: 'dimensions', items: 'items', blanks: 'to be filled', sources: 'sources', files: 'files', fresh: 'new' },
@@ -91,6 +92,10 @@ export default function PanoramaView() {
         }
       }
     } catch (e) { toastErr(e); }
+  };
+  const genArch = async () => {
+    if (!cur || running) return;
+    try { const p = await api.panoBuild({ id: cur.id, mode: 'arch', lang }); if (p) { setCur(p); loadList(); app.toast(`业务 / 技术架构已生成：业务 ${p.stats.biz.items} 个、技术 ${p.stats.tech.items} 个组件`, 'info', { cat: '全景图' }); } } catch (e) { toastErr(e); }
   };
   const switchLang = async (l) => {
     if (!cur || l === lang) return;
@@ -188,7 +193,7 @@ export default function PanoramaView() {
     );
   } else {
     main = <PanoDetail p={cur} lang={lang} tab={tab} setTab={setTab} st={st} running={running} blankOnly={blankOnly} setBlankOnly={setBlankOnly} newOnly={newOnly} setNewOnly={setNewOnly} onRead={markRead}
-      onLang={switchLang} onUpdate={() => rebuild('update')} onRebuild={() => rebuild('rebuild')} onExport={doExport} onDelete={() => remove([cur.id])} />;
+      onLang={switchLang} onUpdate={() => rebuild('update')} onRebuild={() => rebuild('rebuild')} onExport={doExport} onDelete={() => remove([cur.id])} onArch={genArch} />;
   }
 
   return (
@@ -260,14 +265,19 @@ function Feed({ feed = [] }) {
   );
 }
 
-function PanoDetail({ p, lang, tab, setTab, st, running, blankOnly, setBlankOnly, newOnly, setNewOnly, onRead, onLang, onUpdate, onRebuild, onExport, onDelete }) {
+function PanoDetail({ p, lang, tab, setTab, st, running, blankOnly, setBlankOnly, newOnly, setNewOnly, onRead, onLang, onUpdate, onRebuild, onExport, onDelete, onArch }) {
   const app = useApp();
   const L = LBL[lang] || LBL.zh;
   const s = p.stats;
   const srcByRef = useMemo(() => new Map((p.sources || []).map((x) => [x.ref, x])), [p]);
-  const cited = useMemo(() => { const m = new Map(); for (const d of p.dims || []) for (const it of d.items || []) for (const r of it.refs || []) m.set(r, (m.get(r) || 0) + 1); return m; }, [p]);
+  const cited = useMemo(() => {
+    const m = new Map(); const add = (refs) => { for (const r of refs || []) m.set(r, (m.get(r) || 0) + 1); };
+    for (const d of p.dims || []) for (const it of d.items || []) add(it.refs);
+    for (const k of ['biz', 'tech']) { const a = p.arch && p.arch[k]; if (!a) continue; for (const l of a.layers || []) for (const it of l.items || []) add(it.refs); for (const n of a.notes || []) add(n.refs); }
+    return m;
+  }, [p]);
   const mine = running && st && st.id === p.id;
-  const unread = s.unread || 0;
+  const unread = s.unreadMap || 0;
   const srcUnread = (p.sources || []).filter((x) => x.unread).length;
   const dims = (p.dims || []).map((d, k) => ({ d, k })).filter(({ d }) => (!blankOnly || !(d.items || []).length) && (!newOnly || (d.items || []).some((it) => it.unread)));
   const openRef = (r) => { const x = srcByRef.get(r); if (x && x.slideId) app.openSlide(x.slideId); };
@@ -303,7 +313,7 @@ function PanoDetail({ p, lang, tab, setTab, st, running, blankOnly, setBlankOnly
       </div>
       {mine && <div className="pano-live"><span className="spin" /> {st.label}… <span className="muted small">{(st.feed[st.feed.length - 1] || {}).text}</span><div className="spacer" /><button className="btn small" onClick={() => api.panoCancel()}>⏹ 中止</button></div>}
       <div className="tabs">
-        {[['map', '🗺 全景图', unread], ['src', `📚 来源（${s.sources}）`, srcUnread], ['log', '🧾 过程', 0]].map(([k, l, n]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{n ? <span className="pano-dot">{n}</span> : null}</button>)}
+        {[['map', '🗺 全景图', unread], ['biz', '🏢 业务架构', s.unreadBiz], ['tech', '🧩 技术架构', s.unreadTech], ['src', `📚 来源（${s.sources}）`, srcUnread], ['log', '🧾 过程', 0]].map(([k, l, n]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{n ? <span className="pano-dot">{n}</span> : null}</button>)}
       </div>
       {tab === 'map' && (
         <div className="pano-body">
@@ -341,6 +351,12 @@ function PanoDetail({ p, lang, tab, setTab, st, running, blankOnly, setBlankOnly
           </div>
         </div>
       )}
+      {(tab === 'biz' || tab === 'tech') && (s.hasArch ? <div className="pano-arch"><ArchView p={p} kind={tab} lang={lang} onRead={onRead} /></div> : (
+        <div className="pano-noarch">
+          <div className="pano-blank">{L.blank}</div>
+          <button className="btn primary" disabled={running} onClick={onArch}>🏗 生成架构图</button>
+        </div>
+      ))}
       {tab === 'src' && <DataTable id="panoSrc" sessionKey={`panoSrc-${p.id}`} key={p.id} columns={srcCols} rows={p.sources || []} rowKey={(x) => x.ref} rowClass={(x) => (x.unread ? 'pano-row-new' : '')} onRowClick={openSrc} empty="没有来源" />}
       {tab === 'log' && (
         <div className="pano-log">
