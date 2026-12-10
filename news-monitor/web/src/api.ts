@@ -36,6 +36,7 @@ export type Settings = {
   theme: 'light' | 'dark' | 'system';
   lang?: 'zh' | 'en' | 'tr' | 'de' | 'fr' | 'es';
   digest?: { maxItems: number; maxChars: number; onlyRelevant: boolean; auto: boolean };
+  panorama?: { auto: boolean };
   welcome: { showOnStart: boolean };
   schedule: { enabled: boolean; time: string; mode: string; lastRunDate: string };
   crawl: { delayMs: number; maxPages: number; maxDepth: number; maxDocs: number; maxDocMB: number; timeoutSec: number; respectRobots: boolean; screenshots: boolean; notifyPageChange: boolean; changeMinLines: number; userAgent: string };

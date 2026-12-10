@@ -74,6 +74,7 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
             <F label="运行时间" hint="应用（后台服务）需保持运行；错过时间会在下次启动后补跑当天的检查"><input className="input" type="time" value={s.schedule.time} onChange={(e) => up('schedule', { time: e.target.value })} /></F>
             <F label="下次运行">{state?.schedule.next ? fmtTime(state.schedule.next) : '未开启'}<span className="muted small">（{state?.schedule.sources || 0} 个已建基线的监测源）</span></F>
             <F label="上次运行">{s.schedule.lastRunDate || '从未'}</F>
+            <F label="检查后更新全景图" hint="每个任务每天一次：把新采集的资料补充进全景图（新事实、资料与模块的关联），还没有全景图的任务自动建立；已翻译的语言随之更新。也可在全景图页面点“↻ 更新”手动刷新"><Switch on={s.panorama?.auto !== false} onChange={(v) => up('panorama', { auto: v })} /></F>
           </div>
 
           <div className="card" id="sec-digest" style={{ marginTop: 12 }}>

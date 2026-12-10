@@ -267,8 +267,11 @@ try {
   step('业务与技术全景图: build, select module, maximize / minimize panels');
   await page.locator('.topic-card').first().click();
   await page.locator('.scoped .sb-item', { hasText: '全景图' }).click();
-  await page.getByRole('button', { name: '🏛 建立全景图' }).click();
+  // the check already built it (daily auto-update); otherwise build it here
+  await page.locator('.pa-mod, button:has-text("🏛 建立全景图")').first().waitFor();
+  if (await page.getByRole('button', { name: '🏛 建立全景图' }).count()) await page.getByRole('button', { name: '🏛 建立全景图' }).click();
   await page.locator('.pa-mod:not(.st-unknown)').first().waitFor({ timeout: 30000 });
+  if (!(await page.locator('label:has-text("每日自动更新") .switch.on').count())) throw new Error('daily auto-update switch not shown as on');
   if (!(await page.locator('.pa-mod.st-unknown').count())) throw new Error('panorama: no blank (unknown) module');
   await page.locator('.pa-mod:not(.st-unknown)').first().click(); await page.locator('.pano-facts').waitFor(); await shot('25-panorama');
   await page.locator('.pg-head', { hasText: '架构图' }).dblclick(); await page.waitForTimeout(150); await shot('26-panorama-max');
@@ -315,6 +318,12 @@ try {
   await page.locator('tr.clickable', { hasText: 'orders 50 new' }).click(); await page.getByText('网页截图').waitFor(); await shot('22-dark-detail');
   await page.locator('.sb-item', { hasText: '仪表盘' }).click(); await page.locator('.chart-col').first().waitFor(); await shot('23-dark-dashboard');
   await page.locator('.topic-card').first().click(); await page.locator('.scoped .sb-item', { hasText: '网站结构' }).click(); await page.locator('.scan-chip').first().waitFor(); await page.locator('.scan-chip:has(.dot-badge)').first().click(); await page.locator('.sm-badge').first().waitFor(); await shot('23b-dark-sitemap');
+
+  step('sidebar collapses and expands again');
+  await page.locator('.sidebar button[title="收起侧栏"]').click();
+  await page.locator('.sidebar.collapsed').waitFor(); await shot('23c-sidebar-collapsed');
+  await page.locator('.sidebar button[title="展开侧栏"]').click();
+  await page.locator('.sidebar:not(.collapsed) .sb-title').waitFor();
 
   step('narrow window');
   await page.setViewportSize({ width: 1024, height: 700 });

@@ -12,6 +12,7 @@ import { getSettings } from './settings.js';
 import { termsOf } from './monitor.js';
 import { wsDir, SUB } from './workspace.js';
 import { log } from './log.js';
+import { notify } from './notify.js';
 
 export const TASK = 'panorama';
 const bad = (m, status = 400) => Object.assign(new Error(m), { status });
@@ -32,7 +33,7 @@ function material(topicId, sinceId = 0) {
 export function read(topicId, lang) {
   const p = get('SELECT * FROM panoramas WHERE topic_id = ?', topicId);
   const lastId = get('SELECT MAX(id) m FROM items WHERE topic_id = ?', topicId)?.m || 0;
-  if (!p) return { data: null, pending: get("SELECT COUNT(*) n FROM items WHERE topic_id = ? AND change_type != 'filtered'", topicId).n };
+  if (!p) return { data: null, auto: getSettings().panorama?.auto !== false, pending: get("SELECT COUNT(*) n FROM items WHERE topic_id = ? AND change_type != 'filtered'", topicId).n };
   const source = parseJson(p.data, null);
   const tr = parseJson(p.translations, {}) || {};
   const want = LANGS.some((l) => l.id === lang) ? lang : p.lang;
@@ -44,6 +45,7 @@ export function read(topicId, lang) {
   for (const id of ids) { const i = get('SELECT i.id, i.title, i.url, i.kind, COALESCE(i.published_at, i.first_seen) date, s.name source, i.file_path FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = ?', id); if (i) items[id] = { ...i, url: i.url.replace(/#changed-\d+$/, '') }; }
   return { data, items, lang: shown, source: p.lang, available: [p.lang, ...Object.keys(tr).filter((k) => k !== p.lang)], missing: shown !== want ? want : null,
     engine: p.engine, item_count: p.item_count, updated_at: p.updated_at, created_at: p.created_at,
+    auto_day: p.auto_day || '', auto: getSettings().panorama?.auto !== false,
     pending: get("SELECT COUNT(*) n FROM items WHERE topic_id = ? AND id > ? AND change_type != 'filtered'", topicId, p.last_item_id).n, lastId };
 }
 
@@ -118,4 +120,38 @@ export const toMarkdown = (topicId) => kitMarkdown(view(topicId));
 export async function exportPanorama(topicId, format, lang) {
   const v = view(topicId, lang); if (!v.data) throw bad('还没有全景图');
   return kitExport(v, format);
+}
+
+// ---------------------------------------------------------------- daily automatic update (with the scheduled check)
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const quiet = /关闭大模型|还没有配置|未允许联网|没有可用的资料/;
+
+/**
+ * After a check: for every task it touched, once a day, add what was collected since the last build to the panorama
+ * (incremental update: new facts, new links between items and modules) — or build it the first time there is material.
+ * Languages that were translated before are translated again so switching stays instant. Off in 设置 → 定时任务.
+ */
+export async function afterCheck(topicIds, { signal, force = false } = {}) {
+  if (getSettings().panorama?.auto === false) return [];
+  const day = today(); const done = [];
+  for (const tid of [...new Set(topicIds)]) {
+    if (signal?.aborted) break;
+    const p = get('SELECT * FROM panoramas WHERE topic_id = ?', tid);
+    if (!force && p?.auto_day === day) continue;
+    const before = read(tid);
+    if (!before.pending) continue;
+    const langs = p ? Object.keys(parseJson(p.translations, {}) || {}) : [];
+    try {
+      const r = await build(tid, { mode: 'update', signal });
+      run('UPDATE panoramas SET auto_day = ? WHERE topic_id = ?', day, tid);
+      for (const l of langs) { if (signal?.aborted) break; try { await translate(tid, l, { signal }); } catch (e) { log('warn', 'panorama', `全景图自动翻译失败（${l}）：${e.message}`, { topicId: tid }); } }
+      const t = get('SELECT name FROM topics WHERE id = ?', tid);
+      const known = r.data ? [...r.data.business, ...r.data.ict].filter((m) => m.status !== 'unknown').length : 0;
+      notify({ category: '全景图', message: `全景图已${p ? '自动更新' : '自动建立'}：${t?.name}（纳入新资料 ${before.pending} 条，已确认模块 ${known} 个）`, target: { view: 'panorama', topicId: tid }, topicId: tid });
+      done.push(tid);
+    } catch (e) {
+      if (!quiet.test(e.message)) log('warn', 'panorama', `全景图自动更新失败：${e.message}`, { topicId: tid });
+    }
+  }
+  return done;
 }

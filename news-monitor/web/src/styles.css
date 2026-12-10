@@ -47,6 +47,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .sidebar.collapsed { width: 56px; min-width: 56px; }
 .sb-resize { position: absolute; right: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 3; }
 .sb-head { padding: 14px 12px 10px; display: flex; align-items: flex-start; gap: 8px; }
+.sidebar.collapsed .sb-head { flex-direction: column; align-items: center; padding: 12px 0 8px; gap: 6px; } /* 56 px: logo above the » button, both inside the bar */
 .sb-logo { width: 30px; height: 30px; border-radius: 9px; background: var(--brand); color: #fff; display: grid; place-items: center; font-size: 16px; flex-shrink: 0; }
 .sb-title { flex: 1; min-width: 0; }
 .sb-title b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

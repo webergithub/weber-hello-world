@@ -156,7 +156,8 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS panoramas (topic_id INTEGER PRIMARY KEY, data TEXT NOT NULL, lang TEXT DEFAULT 'zh', engine TEXT DEFAULT '', item_count INTEGER DEFAULT 0, last_item_id INTEGER DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS compilations (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT DEFAULT '', kind TEXT DEFAULT 'custom', range_from TEXT, range_to TEXT, topics TEXT DEFAULT '[]', days TEXT DEFAULT '[]', headline TEXT DEFAULT '', summary TEXT DEFAULT '', items TEXT DEFAULT '[]', engine TEXT DEFAULT '', created_at TEXT NOT NULL);
 `);
-addColumn('panoramas', 'translations', "TEXT DEFAULT '{}'"); // { lang: PanoramaData } — content-language versions of the panorama
+addColumn('panoramas', 'translations', "TEXT DEFAULT '{}'");
+addColumn('panoramas', 'auto_day', "TEXT DEFAULT ''"); // last day the daily automatic update ran for this task // { lang: PanoramaData } — content-language versions of the panorama
 // folders (收藏夹): user-made categories items can be filed into while reading; shared by all topics
 db.exec(`
 CREATE TABLE IF NOT EXISTS folders (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, icon TEXT DEFAULT '📁', sort INTEGER DEFAULT 0, created_at TEXT NOT NULL, deleted_at TEXT);

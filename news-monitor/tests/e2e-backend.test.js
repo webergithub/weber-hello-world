@@ -108,6 +108,26 @@ test('daily check finds new article, page change, filters vendor noise, notifies
   assert.equal(again.stats.newItems || 0, 0);
 });
 
+test('全景图 daily auto-update: built by the check, once a day per task, manual refresh still works', async () => {
+  // the check above ran the daily panorama step: the task got its panorama without anyone opening the page
+  const p = await call('GET', `/api/topics/${topic.id}/panorama`);
+  assert.ok(p.data && p.auto === true && p.auto_day, JSON.stringify(p).slice(0, 200));
+  const notes = await call('GET', '/api/notifications');
+  assert.ok((notes.items || notes).some((n) => /全景图已自动(建立|更新)/.test(n.message) && n.target?.view === 'panorama'), 'a notification opens the panorama');
+  // second check the same day: new material waits (once a day), the manual ↻ 更新 adds it
+  site.extraNews.push({ slug: 'a9', title: 'Turkish Airlines expands cargo logistics hub', body: 'Turkish Airlines cargo opens a new logistics hub with automated sorting.' });
+  const r2 = await waitRun((await call('POST', '/api/runs', { type: 'check', topicId: topic.id })).id);
+  assert.equal(r2.status, 'done');
+  const waiting = await call('GET', `/api/topics/${topic.id}/panorama`);
+  assert.ok(waiting.pending >= 1, 'not updated twice on the same day');
+  const manual = await call('POST', `/api/topics/${topic.id}/panorama/build`, { mode: 'update' });
+  assert.equal(manual.pending, 0);
+  // switched off in settings → the check leaves the panorama alone
+  await call('PUT', '/api/settings', { panorama: { auto: false } });
+  assert.equal((await call('GET', `/api/topics/${topic.id}/panorama`)).auto, false);
+  await call('PUT', '/api/settings', { panorama: { auto: true } });
+});
+
 test('AI 识别新动态: judged after the check, re-judge job, strong-only default; folders', async () => {
   const upd = await call('GET', `/api/items?topicId=${topic.id}&scope=updates`);
   const by = (t) => upd.find((u) => u.title === t);
@@ -194,7 +214,7 @@ test('website structure map: built at baseline, changes of each check marked', a
   assert.ok(m.scans.length >= 2, 'baseline scan + check scans');
   assert.equal(m.scans.at(-1).kind, 'baseline');
   // the first check published /news/a3 and changed the home page — look at that scan
-  const hit = m.scans.find((x) => x.kind === 'check' && x.added >= 1);
+  const hit = [...m.scans].reverse().find((x) => x.kind === 'check' && x.added >= 1); // scans are newest first: take the first check
   assert.ok(hit && hit.changed >= 1, JSON.stringify(m.scans));
   const mh = await call('GET', `/api/sources/${off.id}/sitemap?scan=${hit.id}`);
   const node = (p) => mh.nodes.find((n) => n.url && new URL(n.url).pathname === p);

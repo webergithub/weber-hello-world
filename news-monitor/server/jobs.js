@@ -2,6 +2,7 @@
 // (the in-flight request is aborted); resume continues with the sources not yet finished.
 import { classifyRun } from './classify.js';
 import { afterCheck as digestAfterCheck } from './digest.js';
+import { afterCheck as panoramaAfterCheck } from './panorama.js';
 import { all, get, run, now, parseJson } from './db.js';
 import { emit } from './events.js';
 import { log } from './log.js';
@@ -141,6 +142,11 @@ async function execute(id) {
   if (r.type === 'check' && (stats.newItems || stats.changed)) {
     progress.stage = '生成每日要闻'; progress.current = ''; save(true);
     try { await digestAfterCheck(r.source_ids.map((sid) => get('SELECT topic_id FROM sources WHERE id = ?', sid)?.topic_id).filter(Boolean), { signal: controller.signal }); } catch (e) { log('warn', 'digest', `生成每日要闻失败：${e.message}`); }
+  }
+  // 全景图: once a day per task, add the new material (and links) to its panorama — after AI 识别 so relevant items come first
+  if (r.type === 'check') {
+    progress.stage = '更新全景图'; progress.current = ''; save(true);
+    try { const done = await panoramaAfterCheck(r.source_ids.map((sid) => get('SELECT topic_id FROM sources WHERE id = ?', sid)?.topic_id).filter(Boolean), { signal: controller.signal }); if (done.length) { stats.panoramas = done.length; save(true); } } catch (e) { log('warn', 'panorama', `全景图自动更新失败：${e.message}`); }
   }
   progress.stage = '完成'; progress.current = '';
   run("UPDATE runs SET status = 'done', progress = ?, stats = ?, finished_at = ? WHERE id = ?", JSON.stringify(progress), JSON.stringify(stats), now(), id);

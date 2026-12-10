@@ -21,6 +21,7 @@ export const DEFAULTS = {
   welcome: { showOnStart: true },
   digest: { maxItems: 20, maxChars: 300, onlyRelevant: true, auto: true, weeklyAuto: false, weeklyMaxItems: 20, weeklyMaxChars: 500 }, // 每日要闻 / 要闻汇编
   schedule: { enabled: true, time: '08:17', mode: 'check', lastRunDate: '' },
+  panorama: { auto: true }, // 全景图：每天随检查自动增量更新（每个任务每天一次）
   crawl: {
     delayMs: 1000, maxPages: 40, maxDepth: 2, maxDocs: 30, maxDocMB: 20, timeoutSec: 25,
     respectRobots: true, screenshots: true, notifyPageChange: true, changeMinLines: 3,
