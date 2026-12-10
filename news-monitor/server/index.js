@@ -13,7 +13,7 @@ import { aiStatus, runTask, models, LANGS, LANG_NAMES } from './ai.js';
 import { siteMap, nodeHistory, scanSite } from './sitemap.js';
 import { spaceInfo, snapshots as spaceSnapshots, restoreSnapshot, check as spaceCheck, repair as spaceRepair, pack as spacePack, unpack as spaceUnpack, open as spaceOpen, acquireLocks, releaseLocks } from './taskspace.js';
 import { startJob, cancelJob, currentJob, ready as classifyReady } from './classify.js';
-import { read as readPanorama, build as buildPanorama, exportPanorama } from './panorama.js';
+import { read as readPanorama, build as buildPanorama, translate as translatePanorama, exportPanorama } from './panorama.js';
 import { generate as generateDigest, read as readDigest, days as digestDays, compile as compileDigests, compileOptions, listCompilations, readCompilation, compilationAsDigest, lastWeek, dayOf as digestDayOf } from './digest.js';
 import { exportDigests, parseDigests, FORMATS as DIGEST_FORMATS, detectFormat as detectDigestFormat } from './digest-io.js';
 import { candidates, inspect, runImport, missingFeatures } from './importer.js';
@@ -370,15 +370,17 @@ app.post('/api/model/quick', wrap(async (req) => {
   return { ok: true, state: models.state() };
 }));
 // 业务与技术全景图
-app.get('/api/topics/:id/panorama', wrap((req) => readPanorama(id(req))));
-app.post('/api/topics/:id/panorama/build', wrap(async (req) => { const r = await buildPanorama(id(req), { mode: req.body.mode === 'rebuild' ? 'rebuild' : 'update', traceId: req.body.traceId }); touchWorkspace(id(req)); return r; }));
+app.get('/api/topics/:id/panorama', wrap((req) => readPanorama(id(req), req.query.lang)));
+app.post('/api/topics/:id/panorama/translate', wrap((req) => translatePanorama(id(req), String(req.body.lang || ''), { traceId: req.body.traceId })));
+app.post('/api/topics/:id/panorama/build', wrap(async (req) => { const r = await buildPanorama(id(req), { mode: req.body.mode === 'rebuild' ? 'rebuild' : 'update', traceId: req.body.traceId }); touchWorkspace(id(req)); return req.body.lang ? readPanorama(id(req), req.body.lang) : r; }));
 app.get('/api/topics/:id/panorama/export', async (req, res) => {
   try {
     const fmt = String(req.query.format || 'pptx'); const t = get('SELECT name FROM topics WHERE id = ?', id(req));
-    const buf = await exportPanorama(id(req), fmt);
+    const lang = req.query.lang ? String(req.query.lang) : undefined;
+    const buf = await exportPanorama(id(req), fmt, lang);
     const ext = { pptx: 'pptx', docx: 'docx', md: 'md', html: 'html' }[fmt];
     res.setHeader('Content-Type', { pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', md: 'text/markdown; charset=utf-8', html: 'text/html; charset=utf-8' }[fmt]);
-    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`全景图-${t?.name || ''}.${ext}`)}`);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`全景图-${t?.name || ''}${lang ? `-${lang}` : ''}.${ext}`)}`);
     res.send(buf);
   } catch (e) { if ((e.status || 500) >= 500) logError('panorama', e, '导出全景图失败'); res.status(e.status || 500).json({ error: e.message }); }
 });

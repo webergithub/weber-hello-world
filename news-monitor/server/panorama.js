@@ -5,7 +5,7 @@
 // reference/panorama); this file only holds what is specific to this app: material selection, storage, task space.
 import fs from 'node:fs';
 import path from 'node:path';
-import { normalize, collectRefs, toMarkdown as kitMarkdown, exportPanorama as kitExport } from './panorama-kit/panorama-core.js';
+import { normalize, collectRefs, translationTexts, applyTranslation, chunkTexts, LANGS, toMarkdown as kitMarkdown, exportPanorama as kitExport } from './panorama-kit/panorama-core.js';
 import { all, get, run, now, parseJson } from './db.js';
 import { runTask, models } from './ai.js';
 import { getSettings } from './settings.js';
@@ -24,16 +24,26 @@ function material(topicId, sinceId = 0) {
     ORDER BY (i.ai_relevant = 1) DESC, (i.kind IN ('doc', 'article')) DESC, COALESCE(i.published_at, i.first_seen) DESC LIMIT ?`, topicId, sinceId, MAX_ITEMS);
 }
 
-export function read(topicId) {
+/**
+ * lang: the content language to show. The panorama is generated in one language (source); other languages are
+ * translations cached in panoramas.translations. When the requested language has no translation yet, the source is
+ * shown and `missing` names the requested language (the page offers / starts the translation).
+ */
+export function read(topicId, lang) {
   const p = get('SELECT * FROM panoramas WHERE topic_id = ?', topicId);
   const lastId = get('SELECT MAX(id) m FROM items WHERE topic_id = ?', topicId)?.m || 0;
   if (!p) return { data: null, pending: get("SELECT COUNT(*) n FROM items WHERE topic_id = ? AND change_type != 'filtered'", topicId).n };
-  const data = parseJson(p.data, null);
+  const source = parseJson(p.data, null);
+  const tr = parseJson(p.translations, {}) || {};
+  const want = LANGS.some((l) => l.id === lang) ? lang : p.lang;
+  const shown = want === p.lang ? p.lang : tr[want] ? want : p.lang;
+  const data = shown === p.lang ? source : tr[shown];
   // the items a module or comment refers to, for the “数据源” panel
-  const ids = collectRefs(data);
+  const ids = collectRefs(source);
   const items = {};
   for (const id of ids) { const i = get('SELECT i.id, i.title, i.url, i.kind, COALESCE(i.published_at, i.first_seen) date, s.name source, i.file_path FROM items i JOIN sources s ON s.id = i.source_id WHERE i.id = ?', id); if (i) items[id] = { ...i, url: i.url.replace(/#changed-\d+$/, '') }; }
-  return { data, items, lang: p.lang, engine: p.engine, item_count: p.item_count, updated_at: p.updated_at, created_at: p.created_at,
+  return { data, items, lang: shown, source: p.lang, available: [p.lang, ...Object.keys(tr).filter((k) => k !== p.lang)], missing: shown !== want ? want : null,
+    engine: p.engine, item_count: p.item_count, updated_at: p.updated_at, created_at: p.created_at,
     pending: get("SELECT COUNT(*) n FROM items WHERE topic_id = ? AND id > ? AND change_type != 'filtered'", topicId, p.last_item_id).n, lastId };
 }
 
@@ -58,12 +68,34 @@ export async function build(topicId, { mode = 'update', traceId, signal } = {}) 
   const lastId = get('SELECT MAX(id) m FROM items WHERE topic_id = ?', topicId)?.m || 0;
   const count = (prev?.item_count || 0) + items.length;
   const ts = now();
-  run(`INSERT INTO panoramas(topic_id, data, lang, engine, item_count, last_item_id, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)
-    ON CONFLICT(topic_id) DO UPDATE SET data = excluded.data, lang = excluded.lang, engine = excluded.engine, item_count = excluded.item_count, last_item_id = excluded.last_item_id, updated_at = excluded.updated_at`,
+  // a new version invalidates the translations (they are made again when another language is chosen)
+  run(`INSERT INTO panoramas(topic_id, data, lang, engine, item_count, last_item_id, created_at, updated_at, translations) VALUES(?,?,?,?,?,?,?,?,'{}')
+    ON CONFLICT(topic_id) DO UPDATE SET data = excluded.data, lang = excluded.lang, engine = excluded.engine, item_count = excluded.item_count, last_item_id = excluded.last_item_id, updated_at = excluded.updated_at, translations = '{}'`,
   topicId, JSON.stringify(data), lang, r.engine || models.status(TASK).engine || '', mode === 'rebuild' ? items.length : count, lastId, ts, ts);
   log('info', 'panorama', `全景图${prev ? '更新' : '建立'}：${t.name}（资料 ${items.length} 条；业务模块 ${data.business.length}，技术模块 ${data.ict.length}，已确认 ${[...data.business, ...data.ict].filter((m) => m.status !== 'unknown').length}）`, { topicId });
   writeFiles(topicId);
-  return read(topicId);
+  return read(topicId, lang);
+}
+
+/** Translate the panorama into `lang` (text only; ids, refs and statuses unchanged) and cache it. */
+export async function translate(topicId, lang, { traceId, signal } = {}) {
+  const p = get('SELECT * FROM panoramas WHERE topic_id = ?', topicId); if (!p) throw bad('还没有全景图');
+  if (!LANGS.some((l) => l.id === lang)) throw bad('不支持的语言');
+  if (lang === p.lang) return read(topicId, lang);
+  const source = parseJson(p.data, null); const texts = {};
+  const chunks = chunkTexts(translationTexts(source));
+  let engine = '';
+  for (const chunk of chunks) {
+    const r = await runTask('panoramaTranslate', { texts: chunk, lang, from: p.lang }, { traceId, signal });
+    Object.assign(texts, r.result.texts); engine = r.engine || engine;
+  }
+  const tr = parseJson(p.translations, {}) || {};
+  tr[lang] = applyTranslation(source, texts);
+  run('UPDATE panoramas SET translations = ? WHERE topic_id = ?', JSON.stringify(tr), topicId);
+  const t = get('SELECT name FROM topics WHERE id = ?', topicId);
+  log('info', 'panorama', `全景图已翻译为 ${LANGS.find((l) => l.id === lang).label}：${t?.name}（${chunks.length} 段，${engine}）`, { topicId });
+  writeFiles(topicId);
+  return read(topicId, lang);
 }
 
 /** 生成/全景图.md in the task space (the data itself is part of 数据/panorama.json via the task-space writer). */
@@ -73,16 +105,17 @@ function writeFiles(topicId) {
     fs.mkdirSync(path.join(dir, SUB.gen), { recursive: true });
     fs.writeFileSync(path.join(dir, SUB.gen, '全景图.md'), toMarkdown(topicId));
     const p = get('SELECT * FROM panoramas WHERE topic_id = ?', topicId);
-    if (p) fs.writeFileSync(path.join(dir, SUB.data, 'panorama.json'), JSON.stringify({ lang: p.lang, engine: p.engine, item_count: p.item_count, updated_at: p.updated_at, data: parseJson(p.data, null) }, null, 2));
+    if (p) fs.writeFileSync(path.join(dir, SUB.data, 'panorama.json'), JSON.stringify({ lang: p.lang, engine: p.engine, item_count: p.item_count, updated_at: p.updated_at, data: parseJson(p.data, null), translations: parseJson(p.translations, {}) }, null, 2));
   } catch (e) { log('warn', 'panorama', `写入全景图文件失败：${e.message}`, { topicId }); }
 }
 // ---------------------------------------------------------------- export (panorama-kit)
-function view(topicId) {
-  const t = get('SELECT * FROM topics WHERE id = ?', topicId); const r = read(topicId);
+function view(topicId, lang) {
+  const t = get('SELECT * FROM topics WHERE id = ?', topicId); const r = read(topicId, lang);
   return { title: t?.name || '', data: r.data, items: r.items || {}, lang: r.lang, engine: r.engine, updatedAt: r.updated_at, author: '业界动态监测' };
 }
 export const toMarkdown = (topicId) => kitMarkdown(view(topicId));
-export async function exportPanorama(topicId, format) {
-  const v = view(topicId); if (!v.data) throw bad('还没有全景图');
+/** lang: export the language shown on the page (its translation when cached, otherwise the source). */
+export async function exportPanorama(topicId, format, lang) {
+  const v = view(topicId, lang); if (!v.data) throw bad('还没有全景图');
   return kitExport(v, format);
 }

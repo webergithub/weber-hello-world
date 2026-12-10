@@ -408,6 +408,7 @@ label.check { display: inline-flex; gap: 6px; align-items: center; cursor: point
 .space-info .si-kv { flex: 1.3; min-width: 320px; }
 
 /* panel grid and 业务与技术全景图: web/src/panorama-kit/panorama.css (UI skill reference/panorama) */
+.pano-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* ---------- 要闻汇编 ---------- */
 .compile-layout { flex: 1; min-height: 0; display: flex; gap: 12px; }

@@ -14,8 +14,13 @@ type Layout = { order: string[]; col: number; rowL: number; rowR: number; max: s
 export const PANEL_GRID_LABELS = {
   zh: { min: '最小化到下方', max: '最大化', restore: '还原（Esc）', dragHint: '拖动标题可与其他面板交换位置；双击最大化 / 还原', allMin: '所有面板都已最小化，点下方停靠栏恢复', chip: '恢复', restoreLayout: '❐ 还原布局', reset: '重置布局', resetHint: '恢复默认的面板位置与大小' },
   en: { min: 'Minimize to dock', max: 'Maximize', restore: 'Restore (Esc)', dragHint: 'Drag the title to swap panels; double-click to maximize / restore', allMin: 'All panels are minimized — click one in the dock below', chip: 'Restore', restoreLayout: '❐ Restore layout', reset: 'Reset layout', resetHint: 'Restore the default panel positions and sizes' },
+  tr: { min: 'Alta küçült', max: 'Büyüt', restore: 'Geri yükle (Esc)', dragHint: 'Panelleri değiştirmek için başlığı sürükleyin; büyütmek / geri yüklemek için çift tıklayın', allMin: 'Tüm paneller küçültüldü — alttaki çubuktan birine tıklayın', chip: 'Geri yükle', restoreLayout: '❐ Düzeni geri yükle', reset: 'Düzeni sıfırla', resetHint: 'Varsayılan panel konumlarını ve boyutlarını geri yükle' },
+  de: { min: 'Ins Dock minimieren', max: 'Maximieren', restore: 'Wiederherstellen (Esc)', dragHint: 'Titel ziehen, um Bereiche zu tauschen; Doppelklick maximiert / stellt wieder her', allMin: 'Alle Bereiche sind minimiert – unten im Dock anklicken', chip: 'Wiederherstellen', restoreLayout: '❐ Layout wiederherstellen', reset: 'Layout zurücksetzen', resetHint: 'Standardpositionen und -größen wiederherstellen' },
+  fr: { min: 'Réduire dans le dock', max: 'Agrandir', restore: 'Restaurer (Échap)', dragHint: 'Glissez le titre pour échanger les panneaux ; double-clic pour agrandir / restaurer', allMin: 'Tous les panneaux sont réduits — cliquez sur l’un d’eux dans le dock', chip: 'Restaurer', restoreLayout: '❐ Restaurer la disposition', reset: 'Réinitialiser la disposition', resetHint: 'Rétablir les positions et tailles par défaut' },
+  es: { min: 'Minimizar al dock', max: 'Maximizar', restore: 'Restaurar (Esc)', dragHint: 'Arrastra el título para intercambiar paneles; doble clic para maximizar / restaurar', allMin: 'Todos los paneles están minimizados: pulsa uno en el dock', chip: 'Restaurar', restoreLayout: '❐ Restaurar diseño', reset: 'Restablecer diseño', resetHint: 'Restablecer posiciones y tamaños predeterminados' },
 };
 export type PanelGridLabels = typeof PANEL_GRID_LABELS.zh;
+export const panelGridLabels = (lang?: string): PanelGridLabels => (PANEL_GRID_LABELS as Record<string, PanelGridLabels>)[lang || 'zh'] || PANEL_GRID_LABELS.en;
 
 export function PanelGrid({ id, panels, initial, labels = PANEL_GRID_LABELS.zh }: { id: string; panels: Panel[]; initial?: Partial<Layout>; labels?: PanelGridLabels }) {
   const L = labels;

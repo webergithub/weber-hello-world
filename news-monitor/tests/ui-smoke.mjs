@@ -276,6 +276,13 @@ try {
   await page.locator('.pg-head', { hasText: '评论' }).locator('.pg-btn[title="最小化到下方"]').click();
   await page.locator('.pg-chip').first().waitFor(); await shot('27-panorama-min');
   await page.getByRole('button', { name: '重置布局' }).click();
+  // content language: English is translated on first choice (AI progress), then cached; back to the original
+  await page.locator('.pano-lang select').selectOption('en');
+  await page.locator('.pa-mod', { hasText: '[en]' }).first().waitFor({ timeout: 30000 });
+  await page.locator('.pa-mod:not(.st-unknown)').first().click(); await shot('27b-panorama-content-en');
+  if (!(await page.locator('.pano-lang option[value="en"]').textContent()).includes('✓')) throw new Error('English not marked as cached');
+  await page.locator('.pano-lang select').selectOption('zh');
+  await page.waitForFunction(() => !document.querySelector('.pa-mod')?.textContent?.includes('[en]'));
 
   step('要闻汇编: generate the last 7 days');
   await page.locator('.sb-item', { hasText: '要闻汇编' }).first().click();

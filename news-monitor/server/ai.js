@@ -9,7 +9,7 @@ import { getSettings, setSection, getSecret, setSecret } from './settings.js';
 import { DATA_DIR, APP_ROOT } from './paths.js';
 import { log } from './log.js';
 import { emit } from './events.js';
-import { defineDomain, panoramaTask, mockPanorama as mockPanoramaKit } from './panorama-kit/panorama-core.js';
+import { defineDomain, panoramaTask, panoramaTranslateTask, mockPanorama as mockPanoramaKit } from './panorama-kit/panorama-core.js';
 
 const require = createRequire(import.meta.url);
 const am = require('./agent-model');
@@ -124,6 +124,7 @@ ${vendors.length ? `相关厂商（为每个厂商给出其新闻室 / 新闻稿
     },
   },
   panorama: panoramaTask(PANO_DOMAIN),
+  panoramaTranslate: panoramaTranslateTask(),
   weeklyDigest: {
     system: `你是航空业 ICT 情报编辑。根据一段时间内多个监测主题的“每日要闻”，编写要闻汇编（如每周要闻），只输出 JSON：
 {"headline":"标题（25 字以内）","summary":"这段时间的要闻精髓与趋势","items":[{"ref":"日期#序号","brief":"一句话要点（60 字以内）"}]}
@@ -152,8 +153,8 @@ ${vendors.length ? `相关厂商（为每个厂商给出其新闻室 / 新闻稿
 };
 
 
-const LABELS = { expandTerms: '跟踪词解析', proposeSources: '监测范围生成', summarize: '新内容摘要', classifyUpdate: 'AI 识别新动态', dailyDigest: '每日要闻', weeklyDigest: '要闻汇编', panorama: '业务与技术全景图', summarizeSource: '来源基线小结' };
-const DESCS = { expandTerms: '新建主题 / 跟踪词页的“AI 解析补全”', proposeSources: '监测范围页的“AI 生成/补充”', summarize: '每日检查发现的新内容', classifyUpdate: '逐条判断新动态是否与机场 / 航司、其 ICT、AI 强相关（检查后自动进行）', dailyDigest: '按天总结当天的新动态，生成每日要闻卡片（检查后自动更新当天）', weeklyDigest: '把所选主题、所选日期的每日要闻汇编成周要闻等', panorama: '根据基线资料与历次动态，为主题建档并勾勒业务领域与 ICT 技术领域全景图', summarizeSource: '建立基线后为每个来源生成小结' };
+const LABELS = { expandTerms: '跟踪词解析', proposeSources: '监测范围生成', summarize: '新内容摘要', classifyUpdate: 'AI 识别新动态', dailyDigest: '每日要闻', weeklyDigest: '要闻汇编', panorama: '业务与技术全景图', panoramaTranslate: '全景图翻译', summarizeSource: '来源基线小结' };
+const DESCS = { expandTerms: '新建主题 / 跟踪词页的“AI 解析补全”', proposeSources: '监测范围页的“AI 生成/补充”', summarize: '每日检查发现的新内容', classifyUpdate: '逐条判断新动态是否与机场 / 航司、其 ICT、AI 强相关（检查后自动进行）', dailyDigest: '按天总结当天的新动态，生成每日要闻卡片（检查后自动更新当天）', weeklyDigest: '把所选主题、所选日期的每日要闻汇编成周要闻等', panorama: '根据基线资料与历次动态，为主题建档并勾勒业务领域与 ICT 技术领域全景图', panoramaTranslate: '全景图切换内容语言时，把全景图翻译成所选语言（只译文字，结构与来源不变）', summarizeSource: '建立基线后为每个来源生成小结' };
 
 // model failures are errors in the single log (with the provider's reason), other notices warnings
 const amLog = { info: (m) => log('info', 'model', m), warn: (m) => log(/失败/.test(m) ? 'error' : 'warn', 'model', m) };

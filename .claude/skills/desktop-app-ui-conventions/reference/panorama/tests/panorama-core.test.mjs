@@ -46,3 +46,26 @@ test('export: md / html / docx / pptx', async () => {
   }
   await assert.rejects(exportPanorama({ ...view, data: null }, 'md'));
 });
+
+test('content language: translate text only, structure unchanged; labels for six languages', async () => {
+  const { translationTexts, applyTranslation, chunkTexts, panoramaTranslateTask, LANGS, LABELS } = core;
+  assert.deepEqual(LANGS.map((l) => l.id), ['zh', 'en', 'tr', 'de', 'fr', 'es']);
+  for (const l of LANGS) assert.ok(LABELS[l.id]?.status?.unknown, `labels ${l.id}`);
+  const src = mockPanorama({ topic: 'X', items });
+  const texts = translationTexts(src);
+  assert.ok(texts.overview && Object.keys(texts).some((k) => /^i\d+\.layer$/.test(k)));
+  assert.ok(!Object.values(texts).includes('t1'), 'module ids used as comment scope are not sent for translation');
+  const chunks = chunkTexts(texts, 60); assert.ok(chunks.length > 1); assert.deepEqual(Object.assign({}, ...chunks), texts);
+  const task = panoramaTranslateTask();
+  assert.match(task.user({ texts, lang: 'de', from: 'zh' }), /Deutsch/);
+  const out = task.parse(JSON.stringify(task.mock({ texts, lang: 'de' })));
+  delete out.texts.overview;                                   // a key the model dropped keeps the original
+  const de = applyTranslation(src, out.texts);
+  assert.equal(de.overview, src.overview);
+  assert.match(de.business[0].name, /^\[de\] /);
+  assert.deepEqual(de.business.map((m) => [m.id, m.status, m.facts.map((f) => f.refs)]), src.business.map((m) => [m.id, m.status, m.facts.map((f) => f.refs)]));
+  assert.equal(src.business[0].name.startsWith('[de]'), false, 'the source is not modified');
+  const md = toMarkdown({ title: 'X', data: de, items: {}, lang: 'de' });
+  assert.match(md, /Geschäfts- & IKT-Panorama/);
+  assert.equal((await exportPanorama({ title: 'X', data: de, items: {}, lang: 'tr' }, 'md')).toString().includes('İş ve BİT Panoraması'), true);
+});

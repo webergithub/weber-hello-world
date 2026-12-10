@@ -17,6 +17,7 @@ import { all, get, run, now, tx, parseJson } from './db.js';
 import { DATA_DIR, APP_ROOT } from './paths.js';
 import { log, logError } from './log.js';
 import { siteMapOutline } from './sitemap.js';
+import { normalize as normalizePanorama } from './panorama-kit/panorama-core.js';
 
 const VERSION = JSON.parse(fs.readFileSync(path.join(APP_ROOT, 'package.json'), 'utf8')).version;
 export const SUB = { docs: '文档', shots: '截图', gen: '生成', reports: '报告', data: '数据' };
@@ -217,7 +218,7 @@ function writeTaskData(topicId, ws) {
   })).filter((x) => x.pages.length || x.scans.length) };
   writeAtomic(path.join(ws, SUB.data, 'site-map.json'), JSON.stringify(siteMap));
   const pano = get('SELECT * FROM panoramas WHERE topic_id = ?', topicId);
-  if (pano) writeAtomic(path.join(ws, SUB.data, 'panorama.json'), JSON.stringify({ lang: pano.lang, engine: pano.engine, item_count: pano.item_count, updated_at: pano.updated_at, data: parseJson(pano.data, null) }, null, 2));
+  if (pano) writeAtomic(path.join(ws, SUB.data, 'panorama.json'), JSON.stringify({ lang: pano.lang, engine: pano.engine, item_count: pano.item_count, updated_at: pano.updated_at, data: parseJson(pano.data, null), translations: parseJson(pano.translations, {}) }, null, 2));
   writeAtomic(path.join(ws, SUB.data, 'digests.jsonl'), all('SELECT day, headline, summary, items, total, engine, imported, source_file, created_at, updated_at FROM digests WHERE topic_id = ? ORDER BY day', topicId).map((d) => JSON.stringify({ ...d, items: parseJson(d.items, []) })).join('\n'));
   const urlOf = new Map(all('SELECT id, url FROM sources WHERE topic_id = ?', topicId).map((s) => [s.id, s.url]));
   const runs = all("SELECT * FROM runs WHERE status IN ('done', 'cancelled', 'failed') ORDER BY id").filter((r) => r.topic_id === topicId || parseJson(r.source_ids, []).some((x) => urlOf.has(x)));
@@ -387,9 +388,8 @@ export function restoreTaskData(topicId, dir) {
       if (pj?.data && !get('SELECT 1 FROM panoramas WHERE topic_id = ?', topicId)) {
         // facts referred to items by their old ids: keep the facts, drop the refs that are not this task's items
         const valid = new Set(all('SELECT id FROM items WHERE topic_id = ?', topicId).map((x) => x.id));
-        for (const m of [...(pj.data.business || []), ...(pj.data.ict || [])]) for (const f of m.facts || []) f.refs = (f.refs || []).filter((x) => valid.has(x));
-        for (const c of pj.data.comments || []) c.refs = (c.refs || []).filter((x) => valid.has(x));
-        run('INSERT INTO panoramas(topic_id, data, lang, engine, item_count, last_item_id, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)', topicId, JSON.stringify(pj.data), pj.lang || 'zh', pj.engine || '', pj.item_count || 0, get('SELECT MAX(id) m FROM items WHERE topic_id = ?', topicId)?.m || 0, pj.updated_at || now(), pj.updated_at || now());
+        const tr = Object.fromEntries(Object.entries(pj.translations || {}).filter(([, d]) => d && typeof d === 'object').map(([k, d]) => [k, normalizePanorama(d, valid)]));
+        run('INSERT INTO panoramas(topic_id, data, lang, engine, item_count, last_item_id, created_at, updated_at, translations) VALUES(?,?,?,?,?,?,?,?,?)', topicId, JSON.stringify(normalizePanorama(pj.data, valid)), pj.lang || 'zh', pj.engine || '', pj.item_count || 0, get('SELECT MAX(id) m FROM items WHERE topic_id = ?', topicId)?.m || 0, pj.updated_at || now(), pj.updated_at || now(), JSON.stringify(tr));
         out.panorama = 1;
       }
     } catch { /* none */ }

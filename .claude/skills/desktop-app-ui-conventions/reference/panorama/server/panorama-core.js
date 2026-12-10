@@ -17,10 +17,14 @@
 //   tasks.panorama = panoramaTask(domain);           // 注册为 agent-model 任务（system / user / parse / mock）
 //   const data = normalize((await runTask('panorama', input)).result, validIds);
 //   const buf = await exportPanorama({ title, data, items, lang, engine, updatedAt }, 'pptx');
+//   内容语言切换：tasks.panoramaTranslate = panoramaTranslateTask(); 按 chunkTexts(translationTexts(data)) 分块翻译，
+//   applyTranslation(data, 合并后的译文) 得到该语言的版本（结构不变），按语言缓存；导出时 view.lang 用所显示的语言。
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 export const STATUSES = ['known', 'partial', 'unknown'];
+/** 支持的内容 / 界面语言（名称用本语言书写）。 */
+export const LANGS = [{ id: 'zh', label: '中文' }, { id: 'en', label: 'English' }, { id: 'tr', label: 'Türkçe' }, { id: 'de', label: 'Deutsch' }, { id: 'fr', label: 'Français' }, { id: 'es', label: 'Español' }];
 const OUT_LANG = { zh: '简体中文', en: 'English', tr: 'Türkçe (Turkish)', de: 'Deutsch (German)', fr: 'Français (French)', es: 'Español (Spanish)' };
 export const langLine = (lang) => (lang && lang !== 'zh' ? `\n\n输出语言：所有文字（概述、模块名、技术层、描述、事实、评论、待确认）都使用 ${OUT_LANG[lang] || lang} 书写；JSON 键名保持英文。` : '');
 
@@ -134,12 +138,59 @@ export function panoramaTask(domain = defineDomain()) {
   };
 }
 
+// ---------------------------------------------------------------- translation (content language switch)
+// 只翻译文字，不动结构：模块 id、refs、状态、层级、厂商名都保持不变。先取出全部文字（键 → 文本），让模型逐键翻译，
+// 再按键写回原结构的副本——模型漏掉或多出的键都不会破坏数据，漏掉的保留原文。
+export function translationTexts(data) {
+  const t = {}; const put = (k, v) => { if (v && String(v).trim()) t[k] = String(v); };
+  put('overview', data.overview);
+  for (const key of ['business', 'ict']) (data[key] || []).forEach((m, i) => {
+    const p = `${key[0]}${i}`; put(`${p}.name`, m.name); put(`${p}.desc`, m.desc); put(`${p}.layer`, m.layer);
+    (m.facts || []).forEach((f, j) => put(`${p}.f${j}`, f.text));
+  });
+  const ids = new Set([...(data.business || []), ...(data.ict || [])].map((m) => m.id));
+  (data.comments || []).forEach((c, i) => { put(`c${i}.text`, c.text); if (!ids.has(c.scope)) put(`c${i}.scope`, c.scope); });
+  (data.gaps || []).forEach((g, i) => put(`g${i}`, g));
+  return t;
+}
+export function applyTranslation(data, texts) {
+  const d = JSON.parse(JSON.stringify(data)); const v = (k, old) => (typeof texts?.[k] === 'string' && texts[k].trim() ? texts[k] : old);
+  d.overview = v('overview', d.overview);
+  for (const key of ['business', 'ict']) (d[key] || []).forEach((m, i) => {
+    const p = `${key[0]}${i}`; m.name = v(`${p}.name`, m.name); m.desc = v(`${p}.desc`, m.desc); if (m.layer) m.layer = v(`${p}.layer`, m.layer);
+    (m.facts || []).forEach((f, j) => { f.text = v(`${p}.f${j}`, f.text); });
+  });
+  (d.comments || []).forEach((c, i) => { c.text = v(`c${i}.text`, c.text); c.scope = v(`c${i}.scope`, c.scope); });
+  d.gaps = (d.gaps || []).map((g, i) => v(`g${i}`, g));
+  return d;
+}
+/** 把文字表切成若干块（每块约 maxChars 字），长全景图分几次翻译。 */
+export function chunkTexts(texts, maxChars = 6000) {
+  const out = []; let cur = {}; let n = 0;
+  for (const [k, s] of Object.entries(texts)) { if (n + s.length > maxChars && n) { out.push(cur); cur = {}; n = 0; } cur[k] = s; n += s.length; }
+  if (n) out.push(cur);
+  return out;
+}
+/** agent-model 任务：input = { texts: {键: 文本}, lang: 目标语言, from?: 原语言 }，输出 { texts: {键: 译文} }。 */
+export function panoramaTranslateTask() {
+  return {
+    system: '你是专业的行业翻译。把给出的 JSON 对象中每个值翻译成目标语言，保持键不变、不增删键，只输出 JSON：{"texts":{"键":"译文"}}。专有名词（公司、产品、系统、机场 / 航司名称、缩写）保留常用写法；不要添加原文没有的内容。',
+    user: ({ texts, lang, from }) => `目标语言：${OUT_LANG[lang] || lang}${from ? `\n原文语言：${OUT_LANG[from] || from}` : ''}\n待翻译（JSON）：\n${JSON.stringify(texts)}`,
+    mock: ({ texts, lang }) => ({ texts: Object.fromEntries(Object.entries(texts).map(([k, s]) => [k, `[${lang}] ${s}`])) }),
+    parse: (t) => { const j = extractJson(t) || {}; const x = j.texts && typeof j.texts === 'object' ? j.texts : j; return { texts: Object.fromEntries(Object.entries(x).filter(([, s]) => typeof s === 'string')) }; },
+  };
+}
+
 // ---------------------------------------------------------------- export (md / html / docx / pptx)
 export const LABELS = {
   zh: { title: '业务与技术全景图', overview: '概述', business: '业务领域', ict: 'ICT 技术领域', comments: '分析评论', gaps: '待确认', sources: '数据源', status: { known: '已确认', partial: '部分确认', unknown: '待补充' }, vendors: '相关厂商', layer: '技术层', none: '（暂无确认信息）', level: ['', '整体', '领域', '模块'] },
   en: { title: 'Business & ICT Panorama', overview: 'Overview', business: 'Business domains', ict: 'ICT domains', comments: 'Comments', gaps: 'To be confirmed', sources: 'Sources', status: { known: 'Confirmed', partial: 'Partly confirmed', unknown: 'Unknown' }, vendors: 'Vendors', layer: 'Layer', none: '(no confirmed information yet)', level: ['', 'Overall', 'Domain', 'Module'] },
+  tr: { title: 'İş ve BİT Panoraması', overview: 'Genel bakış', business: 'İş alanları', ict: 'BİT alanları', comments: 'Yorumlar', gaps: 'Doğrulanacaklar', sources: 'Kaynaklar', status: { known: 'Doğrulandı', partial: 'Kısmen doğrulandı', unknown: 'Bilinmiyor' }, vendors: 'Tedarikçiler', layer: 'Katman', none: '(henüz doğrulanmış bilgi yok)', level: ['', 'Genel', 'Alan', 'Modül'] },
+  de: { title: 'Geschäfts- & IKT-Panorama', overview: 'Überblick', business: 'Geschäftsbereiche', ict: 'IKT-Bereiche', comments: 'Kommentare', gaps: 'Zu bestätigen', sources: 'Quellen', status: { known: 'Bestätigt', partial: 'Teilweise bestätigt', unknown: 'Unbekannt' }, vendors: 'Anbieter', layer: 'Ebene', none: '(noch keine bestätigten Informationen)', level: ['', 'Gesamt', 'Bereich', 'Modul'] },
+  fr: { title: 'Panorama métier & TIC', overview: 'Aperçu', business: 'Domaines métier', ict: 'Domaines TIC', comments: 'Commentaires', gaps: 'À confirmer', sources: 'Sources', status: { known: 'Confirmé', partial: 'Partiellement confirmé', unknown: 'Inconnu' }, vendors: 'Fournisseurs', layer: 'Couche', none: '(pas encore d’information confirmée)', level: ['', 'Global', 'Domaine', 'Module'] },
+  es: { title: 'Panorama de negocio y TIC', overview: 'Resumen', business: 'Áreas de negocio', ict: 'Áreas TIC', comments: 'Comentarios', gaps: 'Por confirmar', sources: 'Fuentes', status: { known: 'Confirmado', partial: 'Parcialmente confirmado', unknown: 'Desconocido' }, vendors: 'Proveedores', layer: 'Capa', none: '(aún sin información confirmada)', level: ['', 'General', 'Área', 'Módulo'] },
 };
-const lab = (view) => ({ ...(LABELS[view.lang] || (view.lang === 'zh' || !view.lang ? LABELS.zh : LABELS.en)), ...(view.labels || {}) });
+const lab = (view) => ({ ...(LABELS[view.lang] || (!view.lang ? LABELS.zh : LABELS.en)), ...(view.labels || {}) });
 const groupBy = (arr, k) => arr.reduce((m, x) => { (m[x[k] || ''] ||= []).push(x); return m; }, {});
 const stamp = (view) => `${String(view.updatedAt || '').slice(0, 16).replace('T', ' ')}${view.engine ? ` · ${view.engine}` : ''}`;
 

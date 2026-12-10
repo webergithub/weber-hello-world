@@ -4,6 +4,7 @@
 // 页面外壳（标题、↻ 更新 / 重建、导出、空状态、AI 进度）由项目自己做，见 README。
 import React, { useMemo, useState } from 'react';
 import { PanelGrid, PANEL_GRID_LABELS, PanelGridLabels } from './PanelGrid';
+export { panelGridLabels } from './PanelGrid';
 
 export type PanoramaRef = number | string;
 export type PanoramaFact = { text: string; refs: PanoramaRef[] };
@@ -32,8 +33,64 @@ export const PANORAMA_LABELS = {
     clickHint: 'Click a module in the architecture to see details; dashed boxes have no confirmed information yet.', noSources: 'This module has no sources yet.', commentSources: 'Sources cited by comments are listed here.',
     openDetail: 'Open details', original: 'Original',
   },
+  tr: {
+    arch: 'Mimari (iş / BİT)', comments: 'Yorumlar (seviyeye göre)', detail: 'Ayrıntılar', sources: 'Veri kaynakları',
+    business: 'İş alanları', support: '▲ BİT desteği', other: 'Diğer', status: { known: 'Doğrulandı', partial: 'Kısmen doğrulandı', unknown: 'Bilinmiyor' }, legendUnknown: 'Bilinmiyor (boş)',
+    level: ['', 'Genel', 'Alan', 'Modül'], gaps: 'Doğrulanacak: ', back: 'Genel bakışa dön', overview: 'Genel bakış', none: 'Henüz yok',
+    blank: 'Henüz doğrulanmış bilgi yok (boş). Yeni malzeme gelince “↻ Güncelle”ye tıklayın.', vendors: 'Tedarikçiler: ', facts: 'olgu',
+    bizCount: 'İş modülleri', ictCount: 'BİT modülleri', confirmed: 'doğrulanan', basedOn: 'Dayanak', items: 'öğe', pendingNote: (n: number) => ` (${n} yeni öğe henüz eklenmedi)`, updated: 'Güncellendi',
+    clickHint: 'Ayrıntılar için mimarideki bir modüle tıklayın; kesikli kutularda henüz doğrulanmış bilgi yok.', noSources: 'Bu modülün henüz kaynağı yok.', commentSources: 'Yorumlarda atıf yapılan kaynaklar burada listelenir.',
+    openDetail: 'Ayrıntıları aç', original: 'Orijinal',
+  },
+  de: {
+    arch: 'Architektur (Geschäft / IKT)', comments: 'Kommentare (nach Ebene)', detail: 'Details', sources: 'Datenquellen',
+    business: 'Geschäftsbereiche', support: '▲ IKT-Unterstützung', other: 'Sonstige', status: { known: 'Bestätigt', partial: 'Teilweise bestätigt', unknown: 'Unbekannt' }, legendUnknown: 'Unbekannt (leer)',
+    level: ['', 'Gesamt', 'Bereich', 'Modul'], gaps: 'Zu bestätigen: ', back: 'Zurück zum Überblick', overview: 'Überblick', none: 'Noch keine',
+    blank: 'Noch keine bestätigten Informationen (leer). Bei neuem Material „↻ Aktualisieren“.', vendors: 'Anbieter: ', facts: 'Fakten',
+    bizCount: 'Geschäftsmodule', ictCount: 'IKT-Module', confirmed: 'bestätigt', basedOn: 'Grundlage', items: 'Einträge', pendingNote: (n: number) => ` (${n} neue Einträge noch nicht berücksichtigt)`, updated: 'Aktualisiert',
+    clickHint: 'Modul in der Architektur anklicken; gestrichelte Kästen haben noch keine bestätigten Informationen.', noSources: 'Für dieses Modul gibt es noch keine Quellen.', commentSources: 'Von Kommentaren zitierte Quellen erscheinen hier.',
+    openDetail: 'Details öffnen', original: 'Original',
+  },
+  fr: {
+    arch: 'Architecture (métier / TIC)', comments: 'Commentaires (par niveau)', detail: 'Détails', sources: 'Sources de données',
+    business: 'Domaines métier', support: '▲ Support TIC', other: 'Autres', status: { known: 'Confirmé', partial: 'Partiellement confirmé', unknown: 'Inconnu' }, legendUnknown: 'Inconnu (laissé vide)',
+    level: ['', 'Global', 'Domaine', 'Module'], gaps: 'À confirmer : ', back: 'Retour à l’aperçu', overview: 'Aperçu', none: 'Aucun pour l’instant',
+    blank: 'Pas encore d’information confirmée (vide). Cliquez sur « ↻ Mettre à jour » quand de nouvelles sources arrivent.', vendors: 'Fournisseurs : ', facts: 'faits',
+    bizCount: 'Modules métier', ictCount: 'Modules TIC', confirmed: 'confirmés', basedOn: 'Basé sur', items: 'éléments', pendingNote: (n: number) => ` (${n} nouveaux éléments non intégrés)`, updated: 'Mis à jour',
+    clickHint: 'Cliquez sur un module pour le détail ; les cadres pointillés n’ont pas encore d’information confirmée.', noSources: 'Ce module n’a pas encore de source.', commentSources: 'Les sources citées par les commentaires apparaissent ici.',
+    openDetail: 'Ouvrir le détail', original: 'Original',
+  },
+  es: {
+    arch: 'Arquitectura (negocio / TIC)', comments: 'Comentarios (por nivel)', detail: 'Detalles', sources: 'Fuentes de datos',
+    business: 'Áreas de negocio', support: '▲ Soporte TIC', other: 'Otros', status: { known: 'Confirmado', partial: 'Parcialmente confirmado', unknown: 'Desconocido' }, legendUnknown: 'Desconocido (en blanco)',
+    level: ['', 'General', 'Área', 'Módulo'], gaps: 'Por confirmar: ', back: 'Volver al resumen', overview: 'Resumen', none: 'Aún no hay',
+    blank: 'Aún sin información confirmada (en blanco). Pulsa «↻ Actualizar» cuando haya material nuevo.', vendors: 'Proveedores: ', facts: 'hechos',
+    bizCount: 'Módulos de negocio', ictCount: 'Módulos TIC', confirmed: 'confirmados', basedOn: 'Basado en', items: 'elementos', pendingNote: (n: number) => ` (${n} elementos nuevos sin incluir)`, updated: 'Actualizado',
+    clickHint: 'Pulsa un módulo para ver detalles; los cuadros discontinuos aún no tienen información confirmada.', noSources: 'Este módulo aún no tiene fuentes.', commentSources: 'Aquí aparecen las fuentes citadas en los comentarios.',
+    openDetail: 'Abrir detalle', original: 'Original',
+  },
+
 };
 export type PanoramaLabels = typeof PANORAMA_LABELS.zh;
+export const panoramaLabels = (lang?: string): PanoramaLabels => (PANORAMA_LABELS as Record<string, PanoramaLabels>)[lang || 'zh'] || PANORAMA_LABELS.en;
+
+/** 内容语言：中文 / English / 小语种。名称用本语言书写。 */
+export const PANORAMA_LANGS = [{ id: 'zh', label: '中文' }, { id: 'en', label: 'English' }, { id: 'tr', label: 'Türkçe' }, { id: 'de', label: 'Deutsch' }, { id: 'fr', label: 'Français' }, { id: 'es', label: 'Español' }];
+
+/**
+ * 内容语言切换：value 为当前显示的语言，source 为原始生成语言，available 为已缓存的译本；选择未缓存的语言由 onChange 发起翻译。
+ * 选项后缀：● 原文，✓ 已有译本，… 需要翻译。
+ */
+export function PanoramaLangSwitch({ value, source, available = [], onChange, busy, title = '🌐', hint }: { value: string; source?: string; available?: string[]; onChange: (lang: string) => void; busy?: boolean; title?: string; hint?: string }) {
+  return (
+    <label className="pano-lang" title={hint}>
+      <span>{title}</span>
+      <select value={value} disabled={busy} onChange={(e) => onChange(e.target.value)}>
+        {PANORAMA_LANGS.map((l) => <option key={l.id} value={l.id}>{l.label}{l.id === source ? ' ●' : available.includes(l.id) ? ' ✓' : ' …'}</option>)}
+      </select>
+    </label>
+  );
+}
 
 export type PanoramaViewProps = {
   data: PanoramaData;

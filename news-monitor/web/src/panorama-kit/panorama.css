@@ -54,3 +54,5 @@
 .pano-hint { color: var(--text-3, #8a93a1); font-size: 12px; margin-top: 8px; padding: 4px; }
 .ps-meta { color: var(--text-3, #8a93a1); font-size: 11.5px; white-space: nowrap; }
 .ps-open { border: 1px solid var(--border, #e3e7ee); border-radius: 5px; padding: 0 6px; text-decoration: none; color: var(--text-2, #555e6c); font-size: 12px; } .ps-open:hover { border-color: var(--brand, #2f6bff); color: var(--brand, #2f6bff); }
+.pano-lang { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--text-2, #555e6c); }
+.pano-lang select { border: 1px solid var(--border, #e3e7ee); background: var(--panel, #fff); color: var(--text, #1f2633); border-radius: var(--r-control, 6px); padding: 3px 6px; font-size: 12.5px; }

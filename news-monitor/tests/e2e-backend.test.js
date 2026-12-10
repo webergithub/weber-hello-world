@@ -527,6 +527,27 @@ test('全景图: confirmed modules only, unknown left blank, sources linked, upd
   await call('POST', `/api/topics/${topic.id}/workspace/refresh`, {});
   const sp = await call('GET', `/api/topics/${topic.id}/space`);
   assert.ok(fs.existsSync(path.join(sp.dir, '数据', 'panorama.json')) && fs.existsSync(path.join(sp.dir, '生成', '全景图.md')), 'panorama kept in the task space');
+
+  // content language: zh source, English / Turkish translations cached; structure, sources and statuses unchanged
+  const src = await call('GET', `/api/topics/${topic.id}/panorama?lang=en`);
+  assert.equal(src.lang, 'zh'); assert.equal(src.missing, 'en'); assert.deepEqual(src.available, ['zh']);
+  const en = await call('POST', `/api/topics/${topic.id}/panorama/translate`, { lang: 'en' });
+  assert.equal(en.lang, 'en'); assert.equal(en.missing, null); assert.deepEqual(en.available, ['zh', 'en']);
+  assert.match(en.data.business[0].name, /^\[en\] /);
+  const shape = (x) => [...x.business, ...x.ict].map((m) => [m.id, m.status, m.facts.map((f) => f.refs.join())].join('|'));
+  assert.deepEqual(shape(en.data), shape(d), 'translation keeps ids, statuses and refs');
+  await call('POST', `/api/topics/${topic.id}/panorama/translate`, { lang: 'tr' });
+  assert.equal((await call('GET', `/api/topics/${topic.id}/panorama?lang=tr`)).lang, 'tr');
+  assert.equal((await call('GET', `/api/topics/${topic.id}/panorama?lang=de`)).missing, 'de');
+  const zh = await call('GET', `/api/topics/${topic.id}/panorama?lang=zh`); assert.deepEqual(zh.data, d, 'the source is untouched');
+  const mdTr = Buffer.from(await (await fetch(api + `/api/topics/${topic.id}/panorama/export?format=md&lang=tr`)).arrayBuffer()).toString('utf8');
+  assert.ok(mdTr.includes('İş ve BİT Panoraması') && mdTr.includes('[tr] '), 'export in the language shown');
+  await call('POST', `/api/topics/${topic.id}/workspace/refresh`, {});
+  const pj = JSON.parse(fs.readFileSync(path.join(sp.dir, '数据', 'panorama.json'), 'utf8'));
+  assert.deepEqual(Object.keys(pj.translations).sort(), ['en', 'tr'], 'translations saved in the task space');
+  // a new version drops the old translations
+  await call('POST', `/api/topics/${topic.id}/panorama/build`, { mode: 'rebuild' });
+  assert.deepEqual((await call('GET', `/api/topics/${topic.id}/panorama?lang=en`)).available, ['zh']);
 });
 
 test('要闻汇编: pick topics and days, or the last 7 days; export', async () => {
