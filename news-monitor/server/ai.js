@@ -9,6 +9,7 @@ import { getSettings, setSection, getSecret, setSecret } from './settings.js';
 import { DATA_DIR, APP_ROOT } from './paths.js';
 import { log } from './log.js';
 import { emit } from './events.js';
+import { defineDomain, panoramaTask, mockPanorama as mockPanoramaKit } from './panorama-kit/panorama-core.js';
 
 const require = createRequire(import.meta.url);
 const am = require('./agent-model');
@@ -30,22 +31,15 @@ export function extractJson(text) {
 export const OUT_LANG = { zh: '简体中文', en: 'English', tr: 'Türkçe (Turkish)', de: 'Deutsch (German)', fr: 'Français (French)', es: 'Español (Spanish)' };
 const langLine = (lang) => (lang && lang !== 'zh' ? `\n输出语言：所有文字（标题、总结、要点、描述、评论）都用 ${OUT_LANG[lang] || lang} 书写，专有名词保留原文。` : '');
 
-// mock panorama: a fixed skeleton; a module gets facts only when the materials mention it (unknown → left blank)
-const PANO_SKELETON = {
-  business: [['b1', '航空运营', 'Flight operations', /flight|operat|航班|运营|lounge|贵宾/i], ['b2', '机队与维修', 'Fleet & MRO', /aircraft|fleet|wide-body|机队|飞机|technic|维修/i], ['b3', '旅客服务与销售', 'Passenger service & sales', /passenger|booking|reservation|订座|旅客|sales|销售/i], ['b4', '货运物流', 'Cargo & logistics', /cargo|货运|logistic/i], ['b5', '常旅客与忠诚度', 'Loyalty', /miles|loyalty|常旅客|会员/i]],
-  ict: [['t1', '基础设施', 'Infrastructure', '云与数据中心', 'Cloud & data centre', /cloud|data cent|云|数据中心|hybrid/i], ['t2', '平台与数据', 'Platform & data', '数据与集成平台', 'Data & integration platform', /platform|data|平台|数据/i], ['t3', '业务应用', 'Applications', '订座与离港系统', 'Reservation & departure control', /reservation|booking|订座|离港|departure/i], ['t4', '网络安全', 'Security', '网络安全', 'Cyber security', /security|cyber|安全/i], ['t5', '智能化', 'AI & automation', 'AI 应用', 'AI applications', /\bai\b|artificial intelligence|machine learning|人工智能|智能/i]],
-};
-export function mockPanorama({ topic, items, lang }) {
-  const en = lang && lang !== 'zh';
-  const hit = (re) => items.filter((i) => re.test(`${i.title} ${i.summary}`)).slice(0, 4);
-  const node = (id, name, re, extra = {}) => { const h = hit(re); return { id, name, ...extra, status: h.length ? (h.length > 1 ? 'known' : 'partial') : 'unknown', desc: h.length ? `${en ? '[mock] Confirmed by' : '【模拟】已确认，依据'} ${h.length} ${en ? 'items' : '条资料'}` : '', facts: h.map((i) => ({ text: i.title, refs: [i.id] })), vendors: [] }; };
-  const business = PANO_SKELETON.business.map(([id, zh, enName, re]) => node(id, en ? enName : zh, re));
-  const ict = PANO_SKELETON.ict.map(([id, lz, le, nz, ne, re]) => node(id, en ? ne : nz, re, { layer: en ? le : lz }));
-  const known = [...business, ...ict].filter((n) => n.status !== 'unknown');
-  return { overview: `${en ? '[mock] Panorama of' : '【模拟】全景概述：'}${topic}${en ? `, ${known.length} modules confirmed.` : `，已确认 ${known.length} 个模块。`}`, business, ict,
-    comments: [{ level: 1, scope: en ? 'Overall' : '整体', text: en ? '[mock] Only confirmed facts are filled in.' : '【模拟】只填写已确认的信息，其余留白。', refs: [] }, ...known.slice(0, 3).map((n) => ({ level: 2, scope: n.id, text: `${n.name}: ${n.facts[0].text}`, refs: n.facts[0].refs }))],
-    gaps: [...business, ...ict].filter((n) => n.status === 'unknown').map((n) => n.name) };
-}
+// 业务与技术全景图：共用 panorama-kit（UI 规范技能 reference/panorama），这里只给出航空领域的配置
+const PANO_DOMAIN = defineDomain({
+  role: '航空业 ICT 咨询分析师', subject: '航空公司、机场或相关企业',
+  skeleton: {
+    business: [['b1', '航空运营', 'Flight operations', /flight|operat|航班|运营|lounge|贵宾/i], ['b2', '机队与维修', 'Fleet & MRO', /aircraft|fleet|wide-body|机队|飞机|technic|维修/i], ['b3', '旅客服务与销售', 'Passenger service & sales', /passenger|booking|reservation|订座|旅客|sales|销售/i], ['b4', '货运物流', 'Cargo & logistics', /cargo|货运|logistic/i], ['b5', '常旅客与忠诚度', 'Loyalty', /miles|loyalty|常旅客|会员/i]],
+    ict: [['t1', '基础设施', 'Infrastructure', '云与数据中心', 'Cloud & data centre', /cloud|data cent|云|数据中心|hybrid/i], ['t2', '平台与数据', 'Platform & data', '数据与集成平台', 'Data & integration platform', /platform|data|平台|数据/i], ['t3', '业务应用', 'Applications', '订座与离港系统', 'Reservation & departure control', /reservation|booking|订座|离港|departure/i], ['t4', '网络安全', 'Security', '网络安全', 'Cyber security', /security|cyber|安全/i], ['t5', '智能化', 'AI & automation', 'AI 应用', 'AI applications', /\bai\b|artificial intelligence|machine learning|人工智能|智能/i]],
+  },
+});
+export const mockPanorama = (input) => mockPanoramaKit(input, PANO_DOMAIN);
 
 // ---------------- tasks ----------------
 const TASKS = {
@@ -129,29 +123,7 @@ ${vendors.length ? `相关厂商（为每个厂商给出其新闻室 / 新闻稿
       return { aviation: lv(j.aviation), ict: lv(j.ict), ai: lv(j.ai), score: Math.max(0, Math.min(100, Math.round(Number(j.score) || 0))), category: String(j.category || '').slice(0, 20), reason: String(j.reason || '').slice(0, 200) };
     },
   },
-  panorama: {
-    system: `你是航空业 ICT 咨询分析师。根据一个监测主题（航空公司、机场或相关企业）的基线资料与历次新动态，为它建立“业务领域与 ICT 技术领域全景图”。只输出 JSON：
-{"overview":"一段概述（只写已确认的事实）",
- "business":[{"id":"b1","name":"业务模块名","parent":null,"desc":"已确认的描述，未知则留空","status":"known|partial|unknown","facts":[{"text":"一条确认的事实","refs":[资料id]}],"vendors":["相关厂商"]}],
- "ict":[{"id":"t1","layer":"技术层（如 基础设施 / 平台与数据 / 业务应用 / 网络安全 / 智能化）","name":"技术模块名","parent":null,"desc":"…","status":"…","facts":[…],"vendors":[…]}],
- "comments":[{"level":1,"scope":"整体 | 业务 | 技术 | 某个模块 id","text":"分析评论","refs":[资料id]}],
- "gaps":["尚待确认的方面"]}
-规则：
-- 先给出这类组织通常具备的业务模块（6~10 个，可有二级模块）和 ICT 技术支撑模块（按技术层分组，8~14 个），作为骨架。
-- 只在资料能证实时填写 desc / facts / vendors，每条事实必须给出 refs（只能用清单中的资料 id）；资料没有提到的模块 status 为 unknown，desc 留空、facts 为空——不要推测、不要编造。
-- partial 表示只有零星信息；known 表示有多条资料支撑。
-- comments 分层分级：level 1 为整体判断，level 2 为业务 / 技术层面，level 3 为具体模块；每条尽量附 refs。
-- 如果给出了“上一版全景图”，在它的基础上补充和修正（保留已确认的内容与模块 id），把新资料中的事实加进去。`,
-    user: ({ topic, description, terms, vendors, sources, items, previous, lang }) => `监测主题：${topic}${description ? `（${description}）` : ''}\n跟踪词：${(terms || []).slice(0, 20).join('、')}\n相关厂商：${(vendors || []).join('、') || '无'}\n来源小结：\n${(sources || []).map((s) => `- ${s.name}：${(s.summary || '').slice(0, 200)}`).join('\n').slice(0, 3000)}\n资料清单（${items.length} 条，[id] 类型｜来源｜日期｜标题｜摘要）：\n${items.map((i) => `[${i.id}] ${i.kind}｜${i.source}｜${(i.date || '').slice(0, 10)}｜${i.title}｜${(i.summary || '').slice(0, 160)}`).join('\n').slice(0, 20000)}${previous ? `\n\n上一版全景图（JSON）：\n${JSON.stringify(previous).slice(0, 12000)}` : ''}${langLine(lang)}`,
-    mock: (input) => mockPanorama(input),
-    parse: (t) => {
-      const j = extractJson(t) || {};
-      const st = (v) => (['known', 'partial', 'unknown'].includes(v) ? v : 'unknown');
-      const mod = (x, k) => ({ id: String(x.id || `${k}`), name: String(x.name || ''), parent: x.parent ? String(x.parent) : null, layer: x.layer ? String(x.layer) : undefined, desc: String(x.desc || ''), status: st(x.status), facts: (Array.isArray(x.facts) ? x.facts : []).map((f) => ({ text: String(f.text || f), refs: (f.refs || []).map(Number).filter(Boolean) })).filter((f) => f.text), vendors: (x.vendors || []).map(String) });
-      return { overview: String(j.overview || ''), business: (j.business || []).map((x, i) => mod(x, `b${i + 1}`)).filter((x) => x.name), ict: (j.ict || []).map((x, i) => mod(x, `t${i + 1}`)).filter((x) => x.name),
-        comments: (j.comments || []).map((c) => ({ level: [1, 2, 3].includes(Number(c.level)) ? Number(c.level) : 2, scope: String(c.scope || ''), text: String(c.text || ''), refs: (c.refs || []).map(Number).filter(Boolean) })).filter((c) => c.text), gaps: (j.gaps || []).map(String) };
-    },
-  },
+  panorama: panoramaTask(PANO_DOMAIN),
   weeklyDigest: {
     system: `你是航空业 ICT 情报编辑。根据一段时间内多个监测主题的“每日要闻”，编写要闻汇编（如每周要闻），只输出 JSON：
 {"headline":"标题（25 字以内）","summary":"这段时间的要闻精髓与趋势","items":[{"ref":"日期#序号","brief":"一句话要点（60 字以内）"}]}

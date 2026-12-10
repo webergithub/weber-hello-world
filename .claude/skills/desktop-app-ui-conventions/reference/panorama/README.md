@@ -1,0 +1,102 @@
+# panorama-kit · 业务与技术全景图（可复用模块）
+
+为一个“对象”（监测主题、客户、项目、机场 / 航司、企业……）建档：根据已采集的资料，勾勒它的**业务领域模块**和**ICT 技术支撑模块（按技术层）**，只填写资料能证实的事实（每条注明来源），不知道的**留白**；配**分层分级评论**；像 PPT 一样在四个面板中查看；可导出 PowerPoint / Word / Markdown / HTML。
+
+来源：业界动态监测 v0.5（news-monitor）。该应用原样使用这里的文件，并用测试保证两边一致。
+
+## 文件
+
+| 文件 | 放到项目中的位置（建议） | 说明 |
+| --- | --- | --- |
+| `server/panorama-core.js` | `server/panorama-kit/panorama-core.js` | Node ESM，无框架依赖：领域配置、AI 任务定义（agent-model）、解析与规范化、模拟引擎、导出 |
+| `react/PanelGrid.tsx` | `web/src/panorama-kit/PanelGrid.tsx` | 通用 2 × 2 面板：拖动调整大小 / 交换位置、最大化（双击 / Esc 还原）、最小化到停靠栏、重置并记住布局 |
+| `react/PanoramaView.tsx` | `web/src/panorama-kit/PanoramaView.tsx` | 全景图查看器：架构图 / 评论 / 详细信息 / 数据源四个面板，点模块联动 |
+| `react/panorama.css` | `web/src/panorama-kit/panorama.css` | 样式，使用项目的设计变量（未定义时有浅色默认值） |
+| `tests/panorama-core.test.mjs` | `tests/` | 数据契约、模拟引擎、任务定义与四种导出的测试 |
+
+**原样复制，不要就地修改**；领域差异全部通过 `defineDomain()` 与组件参数传入。需要改进时改技能里的文件，再复制回各项目。项目里加一个同步测试（比较项目副本与技能副本是否一致），参见 news-monitor `tests/skill-sync.test.js`。
+
+依赖：React 18；导出需要 `docx`、`pptxgenjs`、`marked`（项目依赖，按需安装）；AI 调用走 **agent-model**（agent-model-connection 技能），不要另写 HTTP 调用。
+
+## 数据契约（PanoramaData）
+
+```jsonc
+{
+  "overview": "只写已确认事实的概述",
+  "business": [{ "id": "b1", "name": "业务模块", "parent": null, "desc": "", "status": "known|partial|unknown",
+                 "facts": [{ "text": "一条事实", "refs": [123] }], "vendors": ["相关厂商"] }],
+  "ict":      [{ "id": "t1", "layer": "基础设施", "name": "云与数据中心", "parent": null, "desc": "", "status": "…", "facts": [], "vendors": [] }],
+  "comments": [{ "level": 1, "scope": "整体 | 模块 id", "text": "评论", "refs": [123] }],   // 1 整体 / 2 领域 / 3 模块
+  "gaps": ["尚待确认的方面"]
+}
+```
+
+规则（`normalize()` 强制执行）：refs 只能是该对象自己的资料 id；没有事实也没有描述的模块降为 `unknown`；`unknown` 模块描述与事实为空（虚线框“待补充（留白）”）。`known` = 多条资料支撑，`partial` = 零星信息。
+
+## 接入步骤
+
+### 1. 领域配置 + 注册 AI 任务（服务端）
+
+```js
+import { defineDomain, panoramaTask, normalize, collectRefs, exportPanorama, toMarkdown } from './panorama-kit/panorama-core.js';
+
+const DOMAIN = defineDomain({
+  role: '航空业 ICT 咨询分析师',              // 模型扮演的角色
+  subject: '航空公司、机场或相关企业',          // 对象是什么
+  layers: ['基础设施', '平台与数据', '业务应用', '网络安全', '智能化'],   // ICT 技术层（默认即此）
+  businessCount: '6~10', ictCount: '8~14',
+  extraRules: [],                            // 额外规则（可选）
+  skeleton: { business: [['b1', '航空运营', 'Flight operations', /flight|航班/i]], ict: [['t1', '基础设施', 'Infrastructure', '云与数据中心', 'Cloud & data centre', /cloud|云/i]] },  // 仅模拟引擎用
+});
+TASKS.panorama = panoramaTask(DOMAIN);      // agent-model 任务：{ system, user, parse, mock }
+```
+
+任务输入：`{ topic, description?, terms?, vendors?, sources?: [{name, summary}], items: [{id, kind, title, summary, source, date}], previous?, lang }`。
+`lang` 取应用的界面语言（zh / en / tr / de / fr / es），模型按该语言输出。
+
+### 2. 存储与构建
+
+- 表：`panoramas(subject_id PK, data JSON, lang, engine, item_count, last_item_id, created_at, updated_at)`。
+- 资料：最多约 160 条，相关度高的优先，其次文档 / 文章，新的在前。
+- **↻ 更新**：只取 `id > last_item_id` 的新资料，并把上一版作为 `previous` 传入（保留已确认内容与模块 id）；没有新资料时返回 `unchanged: true`，不调用模型。**重建**：全部资料、不传 `previous`。
+- 结果：`normalize(result, 该对象全部资料 id 的 Set)` 后保存。
+- 任务空间：写 `生成/全景图.md`（`toMarkdown(view)`）和 `数据/panorama.json`，导入 / 还原任务空间时一并恢复（refs 再过滤一次）。
+- 读取接口返回 `{ data, items: {ref: {id, title, url, kind, date, source}}, lang, engine, item_count, updated_at, pending }`；`items` 由 `collectRefs(data)` 取得。
+
+### 3. 接口（建议）
+
+```
+GET  /api/<对象>/:id/panorama
+POST /api/<对象>/:id/panorama/build      { mode: 'update' | 'rebuild', traceId }   // 走 AI 进度与交互日志
+GET  /api/<对象>/:id/panorama/export?format=pptx|docx|md|html
+```
+
+导出：`exportPanorama({ title, data, items, lang, engine, updatedAt, author }, format)` → Buffer。PowerPoint：概述页、架构图页（蓝 = 已确认，黄 = 部分确认，灰色虚线 = 留白）、每个已确认模块一页、评论与待确认页。
+
+### 4. 页面（前端）
+
+```tsx
+import { PanoramaView, PANORAMA_LABELS } from '../panorama-kit/PanoramaView';
+import { PANEL_GRID_LABELS } from '../panorama-kit/PanelGrid';
+import '../panorama-kit/panorama.css';
+
+<PanoramaView key={subjectId} id="panorama" data={p.data} sources={p.items}
+  meta={{ itemCount: p.item_count, pending: p.pending, updatedAt: p.updated_at, engine: p.engine }}
+  labels={PANORAMA_LABELS.zh} gridLabels={PANEL_GRID_LABELS.zh}     // 或 .en；用运行时翻译层时保持 zh
+  kindLabel={(k) => KIND_LABEL[k] || k} formatDate={fmtTime}
+  onOpenSource={(ref, list) => openItemDetail(ref, list)} />          // 不传则直接打开原文 url
+```
+
+页面外壳由项目自己做（遵循本技能的其他规范）：
+
+- 入口：对象的范围菜单中“🏛 全景图”（紧跟“概览”）。
+- 标题栏：`🏛 业务与技术全景图` + 对象名；有新资料时显示“N 条新资料”标签；`↻ 更新`、`重建`、`📤 导出 ▾`（PowerPoint / Word / Markdown / HTML）。
+- 空状态：说明“只填写资料能证实的信息，不知道的先留白”，按钮“🏛 建立全景图”（没有资料时禁用）。
+- 构建过程用 AI 进度条 + 折叠的交互日志；完成后通知（建立 / 更新 / 重建 / 没有新资料）。
+- 页面左下角 “?” 帮助：四个面板的操作、更新与重建的区别、语言、导出格式。
+
+### 5. 测试
+
+- `tests/panorama-core.test.mjs`（`PANORAMA_CORE=项目里的 panorama-core.js 路径 node --test …`）。
+- 后端端到端：建立 → 已确认与留白模块都存在、留白模块无描述 / 事实、refs 合法、有 level 1 评论 → 无新资料时更新返回 unchanged → 四种导出 → 任务空间文件存在。
+- 界面自动化：建立全景图 → 点已确认模块看到事实 → 双击标题最大化 → Esc 还原（4 个面板）→ 最小化到停靠栏 → 重置布局；切换界面语言后再看一次。

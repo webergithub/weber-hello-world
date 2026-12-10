@@ -1,13 +1,24 @@
-// A 2 × 2 panel workspace (UI conventions: detail views with several panels): drag the splitters to resize, drag a
-// title bar onto another panel to swap them, ⤢ or double-click a title to maximise, — to minimise into the bottom
-// dock; the layout is remembered per page.
+// PanelGrid —— 可复用的 2 × 2 面板工作区（desktop-app-ui-conventions 技能 reference/panorama；复制到项目中原样使用）。
+// 拖动分隔线调整大小（双击复位）、拖动标题与其他面板交换、⤢ 或双击标题最大化（Esc 还原）、— 最小化到下方停靠栏，
+// 布局按 id 记在 localStorage。只依赖 React；样式见 panorama.css（.pg-*）。
 import React, { useEffect, useRef, useState } from 'react';
-import { ls } from '../lib/format';
+
+const ls = {
+  get<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v == null ? d : (JSON.parse(v) as T); } catch { return d; } },
+  set(k: string, v: unknown) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
+};
 
 export type Panel = { key: string; title: React.ReactNode; icon?: string; actions?: React.ReactNode; body: React.ReactNode };
 type Layout = { order: string[]; col: number; rowL: number; rowR: number; max: string | null; min: string[] };
 
-export function PanelGrid({ id, panels, initial }: { id: string; panels: Panel[]; initial?: Partial<Layout> }) {
+export const PANEL_GRID_LABELS = {
+  zh: { min: '最小化到下方', max: '最大化', restore: '还原（Esc）', dragHint: '拖动标题可与其他面板交换位置；双击最大化 / 还原', allMin: '所有面板都已最小化，点下方停靠栏恢复', chip: '恢复', restoreLayout: '❐ 还原布局', reset: '重置布局', resetHint: '恢复默认的面板位置与大小' },
+  en: { min: 'Minimize to dock', max: 'Maximize', restore: 'Restore (Esc)', dragHint: 'Drag the title to swap panels; double-click to maximize / restore', allMin: 'All panels are minimized — click one in the dock below', chip: 'Restore', restoreLayout: '❐ Restore layout', reset: 'Reset layout', resetHint: 'Restore the default panel positions and sizes' },
+};
+export type PanelGridLabels = typeof PANEL_GRID_LABELS.zh;
+
+export function PanelGrid({ id, panels, initial, labels = PANEL_GRID_LABELS.zh }: { id: string; panels: Panel[]; initial?: Partial<Layout>; labels?: PanelGridLabels }) {
+  const L = labels;
   const keys = panels.map((p) => p.key);
   const def: Layout = { order: keys, col: 58, rowL: 66, rowR: 50, max: null, min: [], ...initial };
   const [lay, setLay] = useState<Layout>(() => { const v = ls.get(`panels.${id}`, def) as Layout; return v.order?.length === keys.length && v.order.every((k) => keys.includes(k)) ? { ...def, ...v } : def; });
@@ -36,10 +47,10 @@ export function PanelGrid({ id, panels, initial }: { id: string; panels: Panel[]
       <section key={k} className={`pg-panel ${drag && drag !== k ? 'drop-ok' : ''}`}
         onDragOver={(e) => { if (drag && drag !== k) e.preventDefault(); }} onDrop={(e) => { e.preventDefault(); if (drag) swap(drag, k); setDrag(null); }}>
         <header className="pg-head" draggable onDragStart={(e) => { setDrag(k); e.dataTransfer.effectAllowed = 'move'; }} onDragEnd={() => setDrag(null)}
-          onDoubleClick={() => set({ max: isMax ? null : k })} title="拖动标题可与其他面板交换位置；双击最大化 / 还原">
-          <span className="pg-title">{p.icon} {p.title}</span><span className="grow" />{p.actions}
-          <button className="pg-btn" title="最小化到下方" onClick={() => toggleMin(k)}>—</button>
-          <button className="pg-btn" title={isMax ? '还原（Esc）' : '最大化'} onClick={() => set({ max: isMax ? null : k })}>{isMax ? '❐' : '⤢'}</button>
+          onDoubleClick={() => set({ max: isMax ? null : k })} title={L.dragHint}>
+          <span className="pg-title">{p.icon} {p.title}</span><span className="pg-grow" />{p.actions}
+          <button className="pg-btn" title={L.min} onClick={() => toggleMin(k)}>—</button>
+          <button className="pg-btn" title={isMax ? L.restore : L.max} onClick={() => set({ max: isMax ? null : k })}>{isMax ? '❐' : '⤢'}</button>
         </header>
         <div className="pg-body">{p.body}</div>
       </section>
@@ -61,15 +72,15 @@ export function PanelGrid({ id, panels, initial }: { id: string; panels: Panel[]
           {left.length > 0 && <div className="pg-col" style={{ width: right.length ? `${lay.col}%` : '100%' }}>{column(left, lay.rowL, 'rowL')}</div>}
           {left.length > 0 && right.length > 0 && <div className="pg-split v" onMouseDown={startSplit('col')} onDoubleClick={() => set({ col: 58 })} />}
           {right.length > 0 && <div className="pg-col" style={{ flex: 1 }}>{column(right, lay.rowR, 'rowR')}</div>}
-          {!left.length && !right.length && <div className="muted" style={{ margin: 'auto' }}>所有面板都已最小化，点下方停靠栏恢复</div>}
+          {!left.length && !right.length && <div className="pg-empty">{L.allMin}</div>}
         </>}
       </div>
       {(lay.min.length > 0 || lay.max) && (
         <div className="pg-dock">
-          {lay.min.map((k) => <button key={k} className="pg-chip" onClick={() => toggleMin(k)} title="恢复">{byKey[k].icon} {byKey[k].title}</button>)}
-          <span className="grow" />
-          {lay.max && <button className="btn xs" onClick={() => set({ max: null })}>❐ 还原布局</button>}
-          <button className="btn xs ghost" onClick={() => setLay(def)} title="恢复默认的面板位置与大小">重置布局</button>
+          {lay.min.map((k) => <button key={k} className="pg-chip" onClick={() => toggleMin(k)} title={L.chip}>{byKey[k].icon} {byKey[k].title}</button>)}
+          <span className="pg-grow" />
+          {lay.max && <button className="pg-dbtn" onClick={() => set({ max: null })}>{L.restoreLayout}</button>}
+          <button className="pg-dbtn ghost" onClick={() => setLay(def)} title={L.resetHint}>{L.reset}</button>
         </div>
       )}
     </div>
