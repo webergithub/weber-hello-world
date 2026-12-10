@@ -437,6 +437,15 @@ export default function App() {
   fns.current = { exportSlides, openSlide, openCompare, startParse, openLink, addDir, addAllLocal, bump, setTheme, setView, setDrill, startTour,
     openFile: (id) => { setView({ type: 'file', id, back: view, backDrill: drill }); setDrill(null); } };
   const stableFns = useMemo(() => { const o = {}; for (const k of Object.keys(fns.current)) o[k] = (...a) => fns.current[k](...a); return o; }, []);
+  // v3.29 全景图：增量补充的未读条目数（侧栏红色角标）；生成结束或页面中标为已读后刷新
+  const [panoUnread, setPanoUnread] = useState(0);
+  useEffect(() => {
+    const load = () => api.panoList().then((l) => setPanoUnread(l.reduce((n, r) => n + (r.unread || 0), 0))).catch(() => {});
+    load();
+    const off = on('pano', (d) => { if (!d.running) load(); });
+    window.addEventListener('ppta-pano-read', load);
+    return () => { off(); window.removeEventListener('ppta-pano-read', load); };
+  }, []);
   const modalOpen = !!modal || !!compare;
   const ctx = useMemo(() => ({
     ...stableFns, go: stableFns.setView, drill: setDrill, tasks: ctxTasks, allTasks: ctxAll, taskTick, reloadLogs, refreshTasks, toast, basket: basketApi, config, setConfig,
@@ -455,6 +464,7 @@ export default function App() {
     monitor: { label: `全部任务与历史${tasks.some((t) => isActive(t)) ? ' ●' : ''}`, sub: [['queue', '任务队列'], ['live', '解析动态'], ['history', '解析历史']] },
     notices: { badge: notices.filter((n) => !n.read).length || '' },
     basket: { badge: basket.length || '' },
+    panorama: { badge: panoUnread || '', unread: true },
     merge: { wip: true },
     plugins: { plugin: true }, // 插件位（v3.5）；v3.11 PPT_Agent：大模型解析入库
   };
@@ -479,7 +489,7 @@ export default function App() {
       <div className={`sb-item ${view.type === n.key ? 'active' : ''} ${disabled ? 'disabled' : ''}`} data-tour={`nav-${n.key}`} title={n.label}
         onClick={() => !disabled && clickNav(n)}>
         <span className="ic">{n.icon}</span>{!collapsed && <span className="lbl">{n.label}{n.wip && <span className="wip">建设中</span>}{n.plugin && <span className="wip plugin">插件</span>}</span>}
-        {n.badge ? <span className="sb-badge">{n.badge}</span> : null}
+        {n.badge ? <span className={`sb-badge${n.unread ? ' unread' : ''}`} title={n.unread ? '未读' : undefined}>{n.badge}</span> : null}
         {n.sub && !collapsed && <span className="sb-caret">{view.type === n.key && subOpen[n.key] !== false ? '▾' : '▸'}</span>}
       </div>
       {n.sub && view.type === n.key && subOpen[n.key] !== false && !collapsed && (

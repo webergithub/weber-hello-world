@@ -45,6 +45,8 @@ class Panorama {
     this.db.exec(`CREATE TABLE IF NOT EXISTS panoramas (
       id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL, dir TEXT, lang TEXT, langs TEXT, dims INTEGER DEFAULT 0, items INTEGER DEFAULT 0,
       blanks INTEGER DEFAULT 0, sources INTEGER DEFAULT 0, files INTEGER DEFAULT 0, engine TEXT, created_at INTEGER, updated_at INTEGER)`);
+    // v3.29：增量补充的未读条目数（红色角标）
+    if (!this.db.prepare('PRAGMA table_info(panoramas)').all().some((c) => c.name === 'unread')) this.db.exec('ALTER TABLE panoramas ADD COLUMN unread INTEGER DEFAULT 0');
     this.ready = true;
   }
 
@@ -88,10 +90,10 @@ class Panorama {
     (p.dims || []).forEach((d, i) => { out.push({ id: `d${i}`, v: d.name }); (d.items || []).forEach((it, j) => out.push({ id: `d${i}i${j}`, v: it.text })); });
     return out;
   }
-  save(p) {
+  save(p, { touch = true } = {}) {
     this.init();
     const st = writer.stats(p);
-    const now = Date.now();
+    const now = touch || !p.updated ? Date.now() : p.updated;
     p.updated = now;
     let r = p.id ? this.row(p.id) : null;
     if (!r) {
@@ -108,8 +110,8 @@ class Panorama {
     const langs = this.langsOf(p);
     writer.writeText(path.join(dir, '全景图.md'), writer.toMd(p, langs.includes('zh') ? 'zh' : p.lang));
     if (langs.includes('en')) writer.writeText(path.join(dir, 'panorama.en.md'), writer.toMd(p, 'en'));
-    this.db.prepare('UPDATE panoramas SET topic = ?, lang = ?, langs = ?, dims = ?, items = ?, blanks = ?, sources = ?, files = ?, engine = ?, updated_at = ? WHERE id = ?')
-      .run(p.topic, p.lang, langs.join(','), st.dims, st.items, st.blanks, st.sources, st.files, p.engine || '', now, p.id);
+    this.db.prepare('UPDATE panoramas SET topic = ?, lang = ?, langs = ?, dims = ?, items = ?, blanks = ?, sources = ?, files = ?, engine = ?, updated_at = ?, unread = ? WHERE id = ?')
+      .run(p.topic, p.lang, langs.join(','), st.dims, st.items, st.blanks, st.sources, st.files, p.engine || '', now, st.unread, p.id);
     return p;
   }
   backup(p) {
@@ -195,7 +197,8 @@ class Panorama {
         .slice(0, mode === 'update' ? 60 : MAX_SOURCES);
       const base = old && mode === 'update' ? (old.sources || []) : [];
       let next = base.reduce((m, s) => Math.max(m, Number(String(s.ref).slice(1)) || 0), 0);
-      const fresh = slides.map((s) => { const f = fileOf(s.file_id); const w = wikiOf.get(s.file_id); return { ref: `S${++next}`, slideId: s.id, fileId: s.file_id, fileName: f.name, filePath: f.path, kind: f.kind || 'ppt', idx: s.idx, title: clip(s.title, 80), text: clip(s.text, 400), notes: clip(s.notes, 200), wiki: w ? w.slug : '' }; });
+      const runAt = Date.now();
+      const fresh = slides.map((s) => { const f = fileOf(s.file_id); const w = wikiOf.get(s.file_id); return { ...(mode === 'update' ? { unread: runAt } : {}), ref: `S${++next}`, slideId: s.id, fileId: s.file_id, fileName: f.name, filePath: f.path, kind: f.kind || 'ppt', idx: s.idx, title: clip(s.title, 80), text: clip(s.text, 400), notes: clip(s.notes, 200), wiki: w ? w.slug : '' }; });
       this.step('info', 'search', `检索资料（${((Date.now() - t0) / 1000).toFixed(1)} 秒）：LLMWiki ${wikiSrc.length} 份资料，资料库命中 ${score.size} 页${mode === 'update' ? `，其中新资料 ${fresh.length} 页` : `，选出 ${fresh.length} 页`}（来自 ${new Set(fresh.map((s) => s.fileId)).size} 份文件）`, { detail: fresh.slice(0, 40).map((s) => `${s.ref} 《${s.fileName}》第${s.idx}页 ${s.title}`).join('\n') });
       if (mode === 'update' && !fresh.length) { this.step('info', 'done', '没有新的资料，全景图保持不变'); return this.get(old.id); }
       if (!fresh.length && !base.length) throw new Error('资料库中没有找到与这个主题相关的资料：换个主题词，或先解析 / 炼化更多资料');
@@ -216,7 +219,7 @@ class Panorama {
         if (bj && Array.isArray(bj.dims)) { built = bj; this.step('info', 'reply', `大模型整理完成（${((Date.now() - b0) / 1000).toFixed(1)} 秒${br.usage ? `，输入 ${br.usage.inputTokens || 0} / 输出 ${br.usage.outputTokens || 0} tokens` : ''}）`, { detail: br.text.slice(0, 6000) }); }
         else this.step('warn', 'reply', `大模型没有给出要求的 JSON（${br.error || '格式不对'}），改用离线规则整理`, { detail: br.ok ? br.text.slice(0, 3000) : '' });
       }
-      const dims = this.merge(prevDims, built ? this.fromAi(built, refSet, lang) : this.offline(fresh, lang), lang);
+      const dims = this.merge(prevDims, built ? this.fromAi(built, refSet, lang) : this.offline(fresh, lang), lang, runAt);
       const st0 = { items: dims.reduce((n, d) => n + d.items.length, 0), blanks: dims.filter((d) => !d.items.length).length };
       const p = old && mode === 'update' ? { ...old } : { topic, lang, created: Date.now(), runs: [], id: old ? old.id : null, dir: old ? old.dir : null };
       if (old && mode === 'rebuild') { p.created = old.created; p.runs = old.runs || []; }
@@ -230,11 +233,12 @@ class Panorama {
       if (!old || mode === 'rebuild' || !p.title) { p.title = { [lang]: titleText }; if (names[other(lang)] && mode !== 'update') p.title[other(lang)] = names[other(lang)]; }
       p.summary = { [lang]: sumText };
       p.engine = built ? eng.model : '离线整理';
-      p.runs = [...(p.runs || []), { at: Date.now(), mode, added: fresh.length, items: st0.items, engine: p.engine, ms: Date.now() - t0 }].slice(-50);
+      const newItems = mode === 'update' ? dims.reduce((n, d) => n + d.items.filter((it) => it.unread === runAt).length, 0) : 0;
+      p.runs = [...(p.runs || []), { at: Date.now(), mode, added: fresh.length, items: st0.items, newItems, engine: p.engine, ms: Date.now() - t0 }].slice(-50);
       if (old) this.backup(old);
       this.save(p);
       this.job.id = p.id;
-      this.step('info', 'done', `全景图已${mode === 'new' ? '生成' : mode === 'update' ? '更新' : '重建'}：${dims.length} 个维度、${st0.items} 条（${st0.blanks} 个维度待补充），引用 ${p.sources.length} 页资料，用时 ${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
+      this.step('info', 'done', `全景图已${mode === 'new' ? '生成' : mode === 'update' ? `增量补充 ${newItems} 条（红色角标标出）` : '重建'}：${dims.length} 个维度、${st0.items} 条（${st0.blanks} 个维度待补充），引用 ${p.sources.length} 页资料，用时 ${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
       return this.get(p.id);
     } catch (e) {
       if (stopped()) return this.stopped();
@@ -289,16 +293,22 @@ class Panorama {
     for (const it of items) {
       const k = norm(writer.tx(it.text, lang));
       if (!k) continue;
-      if (seen.has(k)) { const o = seen.get(k); o.refs = [...new Set([...o.refs, ...it.refs])].slice(0, 6); continue; }
+      if (seen.has(k)) {
+        const o = seen.get(k); const before = o.refs.length;
+        o.refs = [...new Set([...o.refs, ...it.refs])].slice(0, 6);
+        if (it.unread && o.refs.length > before && !o.unread) o.unread = it.unread; // 原有条目补充了新来源，也算新补充
+        continue;
+      }
       seen.set(k, it); out.push(it);
     }
     return out;
   }
   /** 增量更新：新条目加到原有维度后面（同名去重，来源合并）；全部重建 / 新建直接用新的 */
-  merge(prev, dims, lang) {
+  merge(prev, dims, lang, runAt = Date.now()) {
     if (!prev) return dims.map((d) => ({ ...d, items: this.dedupe(d.items, lang).slice(0, MAX_ITEMS) }));
-    const out = prev.map((d) => ({ ...d, items: [...(d.items || [])] }));
+    const out = prev.map((d) => ({ ...d, items: (d.items || []).map((it) => ({ ...it, refs: [...(it.refs || [])] })) }));
     for (const d of dims) {
+      for (const it of d.items) it.unread = runAt; // 增量补充的条目：未读（界面红色角标），看过后 markRead 清除
       let t = out.find((x) => x.key === d.key) || out.find((x) => norm(writer.tx(x.name, lang)) === norm(writer.tx(d.name, lang)));
       if (!t) { if (!d.items.length) continue; t = { ...d, items: [] }; out.push(t); }
       t.items = this.dedupe([...t.items, ...d.items], lang).slice(0, MAX_ITEMS + 8);
@@ -350,6 +360,17 @@ class Panorama {
       this.step('error', 'translate', `翻译失败：${e.message}`);
       throw e;
     } finally { this.job = null; this.emit(); }
+  }
+
+  /** 标为已读：nodeIds = ['d0i3', …]（条目）/ ['S12', …]（来源）；不传 = 全部已读。不改更新时间、不备份 */
+  markRead(id, nodeIds = null) {
+    const p = this.load(id);
+    const want = nodeIds ? new Set(nodeIds) : null;
+    let n = 0;
+    (p.dims || []).forEach((d, i) => (d.items || []).forEach((it, j) => { if (it.unread && (!want || want.has(`d${i}i${j}`))) { delete it.unread; n++; } }));
+    for (const s of p.sources || []) if (s.unread && (!want || want.has(s.ref))) { delete s.unread; n++; }
+    if (n) this.save(p, { touch: false });
+    return this.get(id);
   }
 
   /** 导出：format = md | html | pptx | docx */

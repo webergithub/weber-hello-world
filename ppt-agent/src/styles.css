@@ -2076,3 +2076,15 @@ tr.row-click { cursor: pointer; }
 .pano-exp-pop { position: fixed; z-index: 1000; width: 160px; padding: 6px; background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius, 8px); box-shadow: var(--sh-lg); display: flex; flex-direction: column; gap: 2px; }
 .pano-exp-item { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 10px; border: none; background: transparent; color: var(--fg); border-radius: 6px; cursor: pointer; font: inherit; text-align: left; }
 .pano-exp-item:hover { background: var(--accent-soft); }
+/* v3.29 全景图：增量补充的未读红色角标 */
+.sb-badge.unread { background: var(--danger); }
+.pano-card { position: relative; }
+.pano-corner { position: absolute; top: -8px; right: -8px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 600; line-height: 20px; text-align: center; box-shadow: 0 0 0 2px var(--bg); }
+.pano-dot { display: inline-block; min-width: 16px; height: 16px; margin-left: 6px; padding: 0 5px; border-radius: 8px; background: var(--danger); color: #fff; font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; vertical-align: 1px; }
+.pano-new { display: inline-block; margin-right: 5px; padding: 0 4px; border-radius: 4px; background: var(--danger); color: #fff; font-size: 10px; font-weight: 600; line-height: 15px; vertical-align: 1px; }
+.pano-card li.unread { cursor: pointer; }
+.pano-card li.unread:hover { background: var(--bg3); border-radius: 4px; }
+.pano-ref.fresh { box-shadow: inset 0 0 0 1px var(--danger); }
+.pano-stats .pano-newchip b { color: var(--danger); }
+.pano-stats .pano-newchip.on { border-color: var(--danger); }
+.dt tr.pano-row-new td:first-child { box-shadow: inset 3px 0 0 var(--danger); }

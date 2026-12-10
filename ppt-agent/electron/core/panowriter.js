@@ -19,7 +19,7 @@ const fmtTime = (ms) => { const d = new Date(ms || Date.now()); const z = (n) =>
 function stats(p) {
   const dims = p.dims || [];
   const files = new Set((p.sources || []).map((s) => s.fileId));
-  return { dims: dims.length, blanks: dims.filter((d) => !(d.items || []).length).length, items: dims.reduce((n, d) => n + (d.items || []).length, 0), sources: (p.sources || []).length, files: files.size };
+  return { dims: dims.length, blanks: dims.filter((d) => !(d.items || []).length).length, items: dims.reduce((n, d) => n + (d.items || []).length, 0), sources: (p.sources || []).length, files: files.size, unread: dims.reduce((n, d) => n + (d.items || []).filter((it) => it.unread).length, 0) };
 }
 
 // ---------- Markdown ----------

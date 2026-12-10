@@ -2204,6 +2204,28 @@ test('全景图（v3.29）：主题词 → 检索资料 → 按维度整理（�
     const nonblank = rb.dims.length;
     assert.ok(pp.slides.length >= 1 + nonblank + 1, `pptx 页数 ${pp.slides.length}`);
     assert.ok(pp.slides.some((s) => /Definition & Scope/.test(JSON.stringify(s))), 'pptx 有维度名');
+    // 增量补充：模拟上次只用了前 3 页资料，其余为新资料 → 只整理新的，新条目标为未读（红色角标），可逐条 / 全部标为已读
+    const old = svc.pano.load(p.id);
+    const keep = new Set(old.sources.slice(0, 3).map((x) => x.ref));
+    old.sources = old.sources.filter((x) => keep.has(x.ref));
+    for (const d of old.dims) d.items = d.items.filter((it) => it.refs.some((r) => keep.has(r))).map((it) => ({ ...it, refs: it.refs.filter((r) => keep.has(r)) }));
+    svc.pano.save(old);
+    const itemsBefore = svc.pano.get(p.id).stats.items;
+    const inc = await svc.pano.build({ id: p.id, mode: 'update' });
+    assert.ok(inc.stats.unread > 0 && inc.stats.items > itemsBefore, `增量补充 ${inc.stats.unread} 条`);
+    assert.ok(inc.dims.some((d) => d.items.some((it) => !it.unread)), '原有条目不是未读');
+    assert.ok(inc.sources.some((x) => x.unread) && inc.sources.filter((x) => keep.has(x.ref)).every((x) => !x.unread), '只有新资料标为未读');
+    assert.strictEqual(inc.runs[inc.runs.length - 1].newItems, inc.stats.unread);
+    assert.strictEqual(svc.pano.list().find((r) => r.id === p.id).unread, inc.stats.unread);
+    const di = inc.dims.findIndex((d) => d.items.some((it) => it.unread));
+    const dj = inc.dims[di].items.findIndex((it) => it.unread);
+    const r1 = svc.pano.markRead(p.id, [`d${di}i${dj}`]);
+    assert.strictEqual(r1.stats.unread, inc.stats.unread - 1);
+    assert.strictEqual(r1.updated, inc.updated, '标为已读不改更新时间');
+    const r2 = svc.pano.markRead(p.id);
+    assert.ok(r2.stats.unread === 0 && !r2.sources.some((x) => x.unread) && svc.pano.list().find((r) => r.id === p.id).unread === 0);
+    const rb2 = await svc.pano.build({ id: p.id, mode: 'rebuild', lang: 'zh' });
+    assert.strictEqual(rb2.stats.unread, 0, '全部重建不标未读');
     // 列表与回收站
     assert.strictEqual(svc.pano.list().length, 2);
     const n0 = svc.trash.count();

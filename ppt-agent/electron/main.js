@@ -731,6 +731,7 @@ app.whenReady().then(async () => {
     panoTranslate: (id, lang) => service.pano.translate(id, lang),
     panoExport: (id, opts) => service.pano.export(id, opts || {}),
     panoDelete: (ids) => service.pano.remove(ids || []),
+    panoRead: (id, nodeIds) => service.pano.markRead(id, nodeIds || null),
     mdExportFiles: (ids) => service.mdExportFiles(ids),
     mdExportResolve: (ids) => service.mdExportResolve(ids),
     mdExport: (items, opts) => service.mdExport(items, opts),
