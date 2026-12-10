@@ -98,7 +98,7 @@ const DEFAULT_CONFIG = {
   // 启动（v3.21）：autoProcess = 启动后自动继续后台处理（补扫错过的定时扫描、PPT_Agent 轮询、旧数据补算 / 乱码修复），默认关闭——启动时不解析文档，一律手动开始
   startup: { autoProcess: false },
   // v3.22 LLMWiki 工作模式：allowWeb = 允许 Agent 联网搜集公开信息（默认关闭，打开需确认）；searchUrl = 搜索接口（{q} 为关键词，可返回 JSON 或 HTML）
-  wikiWork: { allowWeb: false, searchUrl: '', maxSteps: 24 },
+  wikiWork: { allowWeb: false, searchUrl: '', maxSteps: 24, design: true },
   // 讲解词生成（v3.24）：自定义讲解套路、默认套路（auto = 由大模型按页面内容选择）、是否检索 LLMWiki 与条数
   notesGen: { defaultSkill: 'auto', useWiki: true, wikiTop: 6 },
   // 词条（v3.21）：内置中英领域词表的修改 / 停用与自定义词条（id ≥ 10000），见 glossary.configure

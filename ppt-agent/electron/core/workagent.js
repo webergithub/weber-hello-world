@@ -17,7 +17,7 @@ const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\r\n\t]+/g, ' ').rep
 
 // v3.25：工作过程完整保存（不再只留最近 600 条、工具结果不再截到 4000 字）
 const FEED_CONTENT_MAX = 30000;
-const DEFAULTS = { allowWeb: false, searchUrl: '', maxSteps: 24 };
+const DEFAULTS = { allowWeb: false, searchUrl: '', maxSteps: 24, design: true };
 const TOOL_LABEL = {
   todo_write: '更新计划', template_info: '分析模板', read_slides: '读取上传文档', wiki_search: '检索 Wiki', wiki_read: '阅读 Wiki 页面',
   library_search: '检索资料库页面', web_search: '联网搜索', web_fetch: '读取网页', create_deck: '生成 PPT', read_output: '检查生成结果',
@@ -52,8 +52,9 @@ class WorkAgent {
       c.searchUrl = u;
     }
     if (patch.maxSteps !== undefined) c.maxSteps = Math.max(4, Math.min(60, Number(patch.maxSteps) || DEFAULTS.maxSteps));
+    if (patch.design !== undefined) c.design = !!patch.design;
     this.svc.setConfig({ wikiWork: c });
-    this.svc.log.info(`[工作] 设置：联网搜集 ${c.allowWeb ? '开' : '关'}，最多 ${c.maxSteps} 步${c.searchUrl ? `，搜索地址 ${(() => { try { return new URL(c.searchUrl.replace('{q}', 'x')).host; } catch { return ''; } })()}` : ''}`);
+    this.svc.log.info(`[工作] 设置：联网搜集 ${c.allowWeb ? '开' : '关'}，最多 ${c.maxSteps} 步，版面组件 ${c.design ? '开' : '关'}${c.searchUrl ? `，搜索地址 ${(() => { try { return new URL(c.searchUrl.replace('{q}', 'x')).host; } catch { return ''; } })()}` : ''}`);
     return c;
   }
   get root() { return path.join(this.svc.dataDir, 'work'); }

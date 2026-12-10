@@ -4,7 +4,7 @@
 // （检查项参照 DeepSeek Harness office-pptx 技能的“Check and deliver”：重新打开生成的文件核对页数、内容、标题顺序与讲解词）。
 const { KIND_LABEL, LAYOUT_KINDS } = require('./pptbuild');
 const { methodHints } = require('./pptmethods');
-const { normVisual, visualText } = require('./pptvisual');
+const { normVisual, visualText, VISUAL_NAMES: VNAMES } = require('./pptvisual');
 
 const one = (s, n = 200) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const KINDS = Object.keys(KIND_LABEL);
@@ -190,7 +190,7 @@ function parsePlanMd(md) {
 function pageToMd(pg) {
   const L = [`## 第 ${pg.no} 页｜${pg.title || ''}`];
   if (pg.layout) L.push(`- 版式：${layoutText(pg.layout)}`);
-  if (pg.visual) L.push(`- 呈现：${visualText(pg.visual)}`);
+  if (pg.visual || !['title', 'section', 'end'].includes(pg.layout || 'content')) L.push(`- 呈现：${visualText(pg.visual || 'auto')}`);
   if (pg.section) L.push(`- 章节：${pg.section}`);
   if (pg.subtitle) L.push(`- 副标题：${one(pg.subtitle, 300)}`);
   L.push('');
@@ -210,7 +210,7 @@ function parsePage(m, lines) {
     const kv = l.match(/^[-*]\s*(版式|呈现|章节|副标题|标题)\s*[：:]\s*(.*)$/);
     if (!kv) continue;
     const v = kv[2].trim();
-    if (kv[1] === '版式') pg.layout = normLayout(v); else if (kv[1] === '呈现') pg.visual = normVisual(v); else if (kv[1] === '章节') pg.section = v; else if (kv[1] === '副标题') pg.subtitle = v; else pg.title = v;
+    if (kv[1] === '版式') pg.layout = normLayout(v); else if (kv[1] === '呈现') { const x = normVisual(v); pg.visual = x === 'auto' ? '' : x; } else if (kv[1] === '章节') pg.section = v; else if (kv[1] === '副标题') pg.subtitle = v; else pg.title = v;
   }
   for (const b of list) {
     const h = b.m[1].trim();
@@ -415,6 +415,12 @@ function checkDeck(outline, c, opts = {}) {
     if (!['title', 'end', 'section'].includes(kind) && !(pg.sources || []).length) add('info', no, '没有写依据（来源）');
   });
   for (const [, nos] of dup) if (nos.length > 1) add('warn', nos[0], `标题重复：第 ${nos.join('、')} 页`);
+  // v3.31 版面：正文页大多是文字列表时提醒（要点按“短标题：说明”、数字、流程等写法组织即可画成卡片 / 数字 / 流程）
+  const vis = opts.visuals || [];
+  const bodyIdx = pages.map((pg, i) => (['title', 'section', 'end', 'titleOnly', 'blank'].includes(pg.layout || 'content') ? -1 : i)).filter((i) => i >= 0 && vis[i]);
+  const plainN = bodyIdx.filter((i) => vis[i] === 'bullets').length;
+  if (bodyIdx.length >= 4 && plainN / bodyIdx.length > 0.6) add('info', null, `${bodyIdx.length} 个正文页中有 ${plainN} 页是文字列表：可在 content.md 的“- 呈现：”中选卡片 / 数字 / 流程 / 时间线 / 分层，或按对应写法改写要点`);
+  for (let i = 1; i < bodyIdx.length - 1; i++) { const a = vis[bodyIdx[i - 1]], b = vis[bodyIdx[i]], c = vis[bodyIdx[i + 1]]; if (a === b && b === c && a !== 'bullets' && bodyIdx[i + 1] - bodyIdx[i - 1] === 2) { add('info', pages[bodyIdx[i]].no, `连续 3 页都是“${(VNAMES[a] || a)}”版面，可换一种呈现`); break; } }
   methodChecks(pages, opts, add);
   return { ok: !items.some((x) => x.level === 'error'), errors: items.filter((x) => x.level === 'error').length, warns: items.filter((x) => x.level === 'warn').length, items, titles };
 }
@@ -468,7 +474,11 @@ function pageFromTool(a, planPage) {
     const s = String(x ?? ''); const m = s.match(/^(\s*)/); return { text: one(s.replace(/^\s*[-*•]\s*/, ''), 400), level: Math.min(4, Math.floor((m ? m[1].length : 0) / 2)) };
   }).filter((x) => x.text);
   const t = a.table && Array.isArray(a.table.header) && a.table.header.length ? { header: a.table.header.map((x) => one(x, 60)), rows: (Array.isArray(a.table.rows) ? a.table.rows : []).slice(0, 20).map((r) => (Array.isArray(r) ? r : [r]).map((x) => one(x, 120))) } : null;
-  return { no: planPage.no, title: one(a.title || planPage.title, 60), subtitle: one(a.subtitle || '', 200), layout: normLayout(a.layout || planPage.layout || 'content'), visual: normVisual(a.visual || planPage.visual || ''), section: one(a.section || planPage.section || '', 40), bullets: items(a.bullets), cases: items(a.cases), table: t, notes: String(a.notes || '').trim().slice(0, 3000), sources: (Array.isArray(a.sources) ? a.sources : a.sources ? [a.sources] : []).map((x) => one(x, 200)).filter(Boolean).slice(0, 12) };
+  // 两栏对比：第二栏接在第一栏后面（每栏以短标题开头），版面按顶层条目平分为两栏
+  const b2 = items(a.bullets2);
+  const bl = items(a.bullets).concat(b2);
+  const vis = normVisual(a.visual || planPage.visual || '') || (b2.length ? 'compare' : '');
+  return { no: planPage.no, title: one(a.title || planPage.title, 60), subtitle: one(a.subtitle || '', 200), layout: normLayout(a.layout || planPage.layout || 'content'), visual: vis === 'auto' ? '' : vis, section: one(a.section || planPage.section || '', 40), bullets: bl, cases: items(a.cases), table: t, notes: String(a.notes || '').trim().slice(0, 3000), sources: (Array.isArray(a.sources) ? a.sources : a.sources ? [a.sources] : []).map((x) => one(x, 200)).filter(Boolean).slice(0, 12) };
 }
 
 // ---------- v3.27 original.md：上传 PPT 中所选页面的文字（可编辑），拆解与撰写以它为准 ----------

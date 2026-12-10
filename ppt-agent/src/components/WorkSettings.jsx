@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useApp } from '../ctx';
 
-/** 设置 → LLMWiki 工作模式（v3.22）：联网搜集（默认关闭，打开需确认）、搜索地址、最多步数 */
+/** 设置 → LLMWiki 工作模式（v3.22）：联网搜集（默认关闭，打开需确认）、搜索地址、最多步数；v3.31 版面组件开关 */
 export default function WorkSettings() {
   const app = useApp();
   const [c, setC] = useState(null);
@@ -18,6 +18,7 @@ export default function WorkSettings() {
   return (
     <div className="ws-grid">
       <label className="chk"><input type="checkbox" checked={!!c.allowWeb} onChange={(e) => toggleWeb(e.target.checked)} /> 允许工作模式联网搜集</label>
+      <label className="chk ws-design"><input type="checkbox" checked={c.design !== false} onChange={(e) => save({ design: e.target.checked }, e.target.checked ? '生成 PPT 时使用版面组件' : '生成 PPT 时只填写模板占位符')} /> 生成 PPT 时使用版面组件（卡片、数字、流程、时间线等）</label>
       <div className="row ws-row">
         <span className="ws-l">搜索地址</span>
         <input className="input" value={url} disabled={!c.allowWeb} placeholder="https://搜索服务/search?q={q}&format=json" onChange={(e) => setUrl(e.target.value)} />

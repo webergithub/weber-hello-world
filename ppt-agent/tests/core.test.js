@@ -2575,3 +2575,68 @@ test('崩溃日志（v3.25）：日志放在程序目录、崩溃报告带原因
   assert.ok(!fs.existsSync(old) && all.indexOf('旧日志行') < all.indexOf('新日志行') && all.includes('以上为旧位置的日志'));
   logger.file = keep;
 });
+
+test('工作模式 PPT 版面组件（v3.31）：按内容自动选择卡片 / 数字 / 流程 / 时间线 / 分层 / 案例 / 表格；“呈现”可指定；版面不超出页面；深色背景换文字色；检查能识别重排后的要点', async () => {
+  const pb = require('../electron/core/pptbuild');
+  const pv = require('../electron/core/pptvisual');
+  const wp = require('../electron/core/workplan');
+  const { openZip } = require('../electron/core/zip');
+  // 数字识别
+  assert.deepStrictEqual(pv.kpiOf('放行正常率 78%，低于行业均值 86%'), { value: '78%', label: '放行正常率', note: '低于行业均值 86%' });
+  assert.strictEqual(pv.kpiOf('放行正常率从 79% 提升到 88%').value, '79% → 88%');
+  assert.match(pv.kpiOf('放行正常率从 79% 提升到 88%').note, /提升 9 个百分点/);
+  assert.strictEqual(pv.kpiOf('资源调度粗放：机位、廊桥冲突每月 30 余次').value, '30+ 次');
+  assert.strictEqual(pv.kpiOf('早高峰 7:00-9:00 延误占全天 42%').value, '42%');
+  assert.strictEqual(pv.kpiOf('信息孤岛：塔台、航司、地服各用一套系统'), null);
+  assert.strictEqual(pv.normVisual('卡片（cards）'), 'cards');
+  assert.strictEqual(pv.normVisual('时间线'), 'timeline');
+  assert.strictEqual(pv.normVisual('乱写'), '');
+  // content.md → 自动版面
+  const md = fs.readFileSync(path.join(__dirname, 'content-acdm.md'), 'utf8');
+  const { content } = wp.parseContentMd(md);
+  assert.ok(wp.contentToMd(content).includes('- 呈现：自动（auto）'), 'content.md 写出“呈现”');
+  const tplA = P('机场运营', 'A-CDM机场协同决策介绍.pptx');
+  const info = await pb.analyzeTemplate(tplA, { maxSlides: 1 });
+  const out = path.join(tmp, 'v331-design.pptx');
+  const b = await pb.buildDeck(tplA, wp.contentToSpec(content, info), out);
+  assert.deepStrictEqual(b.visuals, ['cover', 'agenda', 'kpi', 'cards', 'layers', 'flow', 'timeline', 'case', 'table', 'end']);
+  // 所有形状都在页面内
+  const z = await openZip(out);
+  try {
+    for (let i = 1; i <= 10; i++) {
+      const x = await z.text(`ppt/slides/slide${i}.xml`);
+      assert.ok(!/<p:style>/.test(x) && !/normAutofit/.test(x), `第 ${i} 页不用形状样式 / 自动缩放`);
+      for (const m of x.matchAll(/<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/g)) {
+        const [X, Y, W, H] = m.slice(1).map(Number);
+        assert.ok(X >= 0 && Y >= 0 && X + W <= 9144000 + 2 && Y + H <= 5143500 + 2, `第 ${i} 页形状超出页面：${m[0]}`);
+      }
+    }
+  } finally { z.close(); }
+  const chk = wp.checkDeck(await pb.outline(out), content, { visuals: b.visuals });
+  assert.strictEqual(chk.warns, 0, JSON.stringify(chk.items.filter((x) => x.level === 'warn')));
+  assert.ok((await pb.outline(out))[8].text.includes('先到先服务'), '检查读取表格文字');
+  // “呈现”指定：要点改画成卡片；不适合的指定改用自动并提示
+  const c2 = JSON.parse(JSON.stringify(content));
+  c2.pages[2].visual = 'bullets'; c2.pages[6].visual = 'table';
+  const b2 = await pb.buildDeck(tplA, wp.contentToSpec(c2, info), path.join(tmp, 'v331-b.pptx'));
+  assert.strictEqual(b2.visuals[2], 'bullets');
+  assert.strictEqual(b2.visuals[6], 'timeline');
+  assert.ok(b2.warnings.some((w) => /第 7 页.*不适合/.test(w)));
+  // 关闭版面组件：回到只填写占位符
+  const b3 = await pb.buildDeck(tplA, wp.contentToSpec(content, info, { design: false }), path.join(tmp, 'v331-plain.pptx'), { design: false });
+  assert.ok(b3.visuals.every((v) => v === 'plain'));
+  // 深色背景（母版背景为深色、文字仍是 dk1）：正文与标题用浅色文字
+  const tplD = P('技术方案', 'Smart Airport AI Platform_dark.pptx');
+  const outD = path.join(tmp, 'v331-dark.pptx');
+  await pb.buildDeck(tplD, wp.contentToSpec(content, await pb.analyzeTemplate(tplD, { maxSlides: 1 })), outD);
+  const zd = await openZip(outD);
+  try { const x = await zd.text('ppt/slides/slide4.xml'); assert.ok(/srgbClr val="F3F5F9"/.test(x) && /srgbClr val="FFFFFF"/.test(x)); } finally { zd.close(); }
+  // 模型交稿：visual 与第二栏
+  const pg = wp.pageFromTool({ title: 'A', visual: 'compare', bullets: ['左', '  1'], bullets2: ['右', '  2'], notes: 'n' }, { no: 3, title: 'A', layout: 'content' });
+  assert.strictEqual(pg.visual, 'compare');
+  assert.strictEqual(pg.bullets.length, 4);
+  assert.strictEqual(wp.pageFromTool({ title: 'A', visual: 'auto', bullets: ['x'], notes: '' }, { no: 1 }).visual, '');
+  // 版面单一的提醒
+  const flat = wp.checkDeck([], { pages: [1, 2, 3, 4, 5].map((no) => ({ no, title: `t${no}`, layout: 'content', bullets: [{ text: 'x', level: 0 }] })) }, { visuals: ['bullets', 'bullets', 'bullets', 'bullets', 'bullets'] });
+  assert.ok(flat.items.some((x) => /文字列表/.test(x.text)));
+});
