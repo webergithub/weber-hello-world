@@ -2217,6 +2217,24 @@ test('全景图（v3.29 / v3.30 业务与技术架构）：主题词 → 检索�
     }
     assert.ok(/<html/.test(fs.readFileSync(path.join(out, 'p.html'), 'utf8')) && /Definition &amp; Scope/.test(fs.readFileSync(path.join(out, 'p.html'), 'utf8')));
     assert.ok(/Business Architecture/.test(fs.readFileSync(path.join(out, 'p.html'), 'utf8')) && /Technical Architecture/.test(fs.readFileSync(path.join(out, 'p.md'), 'utf8')));
+    // v3.31 架构图：HTML 内嵌 SVG（浅色 / 深色变量）；单独导出 SVG（带标题）/ PNG（只接受 PNG 数据）；界面按面板大小挑画布宽度
+    const ph = fs.readFileSync(path.join(out, 'p.html'), 'utf8');
+    assert.ok((ph.match(/<svg /g) || []).length === 2 && /--ad-c1:/.test(ph) && /prefers-color-scheme:dark/.test(ph) && /data-node="b\d+i\d+"/.test(ph), 'HTML 内嵌两张架构图');
+    const sv = svc.pano.export(p.id, { format: 'svg', kind: 'tech', lang: 'zh', out: path.join(out, 'a.svg') });
+    const svt = fs.readFileSync(sv.path, 'utf8');
+    assert.ok(/^<\?xml/.test(svt) && /技术架构/.test(svt) && !/var\(--ad-/.test(svt) && /待补充（留白）/.test(svt), 'SVG 独立文件、颜色固定');
+    assert.throws(() => svc.pano.export(p.id, { format: 'png', kind: 'biz', lang: 'zh', out: path.join(out, 'a.png'), data: 'data:image/png;base64,AAAA' }), /图片数据不正确/);
+    assert.throws(() => svc.pano.export(p.id, { format: 'svg', kind: 'x', lang: 'zh', out: path.join(out, 'x.svg') }), /未知的架构/);
+    const png = Buffer.alloc(200); png.writeUInt32BE(0x89504e47, 0);
+    const pr = svc.pano.export(p.id, { format: 'png', kind: 'biz', lang: 'zh', out: path.join(out, 'a.png'), data: 'data:image/png;base64,' + png.toString('base64') });
+    assert.strictEqual(fs.statSync(pr.path).size, 200);
+    const ui = svc.pano.archSvg(p.id, 'biz', 'zh');
+    assert.ok(/var\(--ad-bg/.test(ui.svg) && ui.w === 1200);
+    const narrow = svc.pano.archSvg(p.id, 'biz', 'zh', { fit: { w: 400, h: 600 } });
+    const wide = svc.pano.archSvg(p.id, 'biz', 'zh', { fit: { w: 1600, h: 400 } });
+    assert.ok(narrow.w < wide.w, `窄面板用更窄的画布 ${narrow.w} < ${wide.w}`);
+    const ex = svc.pano.archSvg(p.id, 'tech', 'en', { exportMode: true });
+    assert.ok(/Technical Architecture/.test(ex.svg) && !/var\(--ad-/.test(ex.svg));
     const zmd = svc.pano.export(p.id, { format: 'md', lang: 'zh', out: path.join(out, 'z.md') });
     assert.ok(/## 技术架构[\s\S]*### 架构解读/.test(fs.readFileSync(zmd.path, 'utf8')) && /待补充（留白）/.test(fs.readFileSync(zmd.path, 'utf8')));
     const zdoc = svc.pano.export(p.id, { format: 'docx', lang: 'zh', out: path.join(out, 'z.docx') });

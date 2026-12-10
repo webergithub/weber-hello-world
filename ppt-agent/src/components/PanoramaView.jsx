@@ -5,6 +5,7 @@ import DataTable from './DataTable';
 import { useSideFold, FoldedSide } from './LlmWikiView';
 import { useSnapshot } from '../useSnapshot';
 import ArchView from './ArchView';
+import ExportMenu from './ExportMenu';
 
 // 全景图（v3.29）：输入主题词 → 从资料库检索 → 按维度整理（每条注明来源，没有资料的维度留白）→ 中文 / English 切换（缺的译文调用大模型翻译）
 // 左侧历史（可折叠），右侧：未选中时为居中的大输入框；选中后为顶部工具栏 + 页签（全景图 / 来源 / 过程）
@@ -209,36 +210,6 @@ export default function PanoramaView() {
   );
 }
 
-/** 导出菜单：按视口定位（不会被容器裁掉），点外面 / 滚动 / 改变窗口大小时关闭 */
-function ExportMenu({ disabled, onExport }) {
-  const [pos, setPos] = useState(null);
-  const btn = useRef(null);
-  const pop = useRef(null);
-  useEffect(() => {
-    if (!pos) return undefined;
-    const close = (e) => { if (e && e.type === 'mousedown' && ((pop.current && pop.current.contains(e.target)) || (btn.current && btn.current.contains(e.target)))) return; setPos(null); };
-    window.addEventListener('mousedown', close); window.addEventListener('resize', close); window.addEventListener('scroll', close, true);
-    return () => { window.removeEventListener('mousedown', close); window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true); };
-  }, [pos]);
-  const toggle = () => {
-    if (pos) { setPos(null); return; }
-    const r = btn.current.getBoundingClientRect();
-    const h = EXPORTS.length * 34 + 12, w = 160;
-    const top = r.bottom + 4 + h > window.innerHeight ? Math.max(8, r.top - 4 - h) : r.bottom + 4;
-    setPos({ top, left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) });
-  };
-  return (
-    <>
-      <button ref={btn} className={`btn pano-exp-btn ${pos ? 'on' : ''}`} disabled={disabled} onClick={toggle}>⇩ 导出 ▾</button>
-      {pos && (
-        <div ref={pop} className="pano-exp-pop" style={{ top: pos.top, left: pos.left }}>
-          {EXPORTS.map(([f, label, ext]) => <button key={f} className="pano-exp-item" onClick={() => { setPos(null); onExport(f, label, ext); }}>{label}<span className="muted small">.{ext}</span></button>)}
-        </div>
-      )}
-    </>
-  );
-}
-
 /** 生成中（还没有结果）：主题、阶段、用时与过程 */
 function RunPanel({ st, onCancel }) {
   const [, tick] = useState(0);
@@ -307,7 +278,7 @@ function PanoDetail({ p, lang, tab, setTab, st, running, blankOnly, setBlankOnly
         <div className="spacer" />
         <button className="btn" disabled={running} onClick={onUpdate}>↻ 增量补充</button>
         <button className="btn" disabled={running} onClick={onRebuild}>⟳ 全部重建</button>
-        <ExportMenu disabled={running} onExport={onExport} />
+        <ExportMenu disabled={running} onExport={onExport} items={EXPORTS} />
         <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(p.dir)}>📂</button>
         <button className="btn tiny ghost" title="删除" disabled={running} onClick={onDelete}>🗑</button>
       </div>

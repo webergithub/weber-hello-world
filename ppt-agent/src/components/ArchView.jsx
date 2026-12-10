@@ -1,8 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useApp } from '../ctx';
+import { useKeymap, comboOf, isTyping } from '../keymap';
 import DataTable from './DataTable';
 import PanelGrid from './PanelGrid';
+import ZoomStage, { FIT, zoomBy } from './ZoomStage';
+import ExportMenu from './ExportMenu';
 
 // 全景图的业务 / 技术架构（v3.30）：四模块视图——🏗 架构图（分层方块，点击驱动详情与来源）、💬 架构解读、📋 详情、📚 来源。
 // 只显示资料中有依据的组件（每个都有来源编号）；没有资料的层显示虚线“待补充（留白）”；增量补充的组件带红色“新”。
@@ -12,6 +15,29 @@ const NAME = { biz: '业务架构图', tech: '技术架构图' };
 const BLANK = { zh: '待补充（留白）', en: 'To be filled (no material yet)' };
 const SEL = new Map(); // 会话内记住每个全景图 / 架构的选中项
 const KEYS = ['diagram', 'detail', 'notes', 'sources'];
+const IMG_EXPORTS = [['svg', 'SVG 矢量图', 'svg'], ['png', 'PNG 图片', 'png']];
+const VIEWS = new Map(); // 会话内记住每张架构图的缩放
+
+/** SVG 文本画成 PNG（2 倍清晰度，白底），返回 dataURL */
+function svgToPng(svg, w, h, scale = 2) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+        const g = c.getContext('2d');
+        g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/png'));
+      } catch (e) { URL.revokeObjectURL(url); reject(e); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('架构图无法转换为图片')); };
+    img.src = url;
+  });
+}
 
 export default function ArchView({ p, kind, lang, onRead }) {
   const app = useApp();
@@ -37,30 +63,88 @@ export default function ArchView({ p, kind, lang, onRead }) {
   layers.forEach((l, i) => (l.items || []).forEach((it, j) => { if (it.unread) unreadIds.push(`${pre}${i}i${j}`); }));
   notes.forEach((n, k) => { if (n.unread) unreadIds.push(`${pre}n${k}`); });
 
-  // 🏗 架构图
+  // 🏗 架构图：与导出共用同一份 SVG（archsvg.js），放在缩放舞台中（Ctrl + 滚轮 / 拖动 / 缩放条 / 快捷键）
+  const [svg, setSvg] = useState(null);
+  const [svgErr, setSvgErr] = useState('');
+  const svgBox = useRef(null);
+  const downAt = useRef(null);
+  const vKey = `${memKey}:${lang}`;
+  const [view, setViewS] = useState(() => VIEWS.get(vKey) || FIT);
+  const setView = React.useCallback((f) => setViewS((cur) => { const v = typeof f === 'function' ? f(cur) : f; VIEWS.set(vKey, v); return v; }), [vKey]);
+  useEffect(() => { setViewS(VIEWS.get(vKey) || FIT); }, [vKey]);
+  // 按面板大小挑画布宽度（窄面板多折行、字更大）；尺寸按 40px 取整并防抖
+  const graphRef = useRef(null);
+  const [fit, setFit] = useState(null);
+  const f0 = useRef(false);
+  useEffect(() => {
+    const el = graphRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    let t = null;
+    const ro = new ResizeObserver(() => {
+      clearTimeout(t);
+      t = setTimeout(() => { const r = el.getBoundingClientRect(); if (r.width > 40 && r.height > 40) setFit((f) => { const n = { w: Math.round(r.width / 40) * 40, h: Math.round(r.height / 40) * 40 }; return f && f.w === n.w && f.h === n.h ? f : n; }); }, f0.current ? 180 : 0);
+      f0.current = true;
+    });
+    ro.observe(el);
+    return () => { clearTimeout(t); ro.disconnect(); };
+  }, []);
+  const ver = `${p.id}|${p.updated || ''}|${kind}|${lang}|${unreadIds.join(',')}|${layers.length}|${fit ? `${fit.w}x${fit.h}` : ''}`;
+  useEffect(() => {
+    if (!fit) return undefined;
+    let live = true;
+    setSvgErr('');
+    api.panoArchSvg(p.id, kind, lang, { fit }).then((r) => { if (live) setSvg(r); }).catch((e) => { if (live) { setSvg(null); setSvgErr(e.message || String(e)); } });
+    return () => { live = false; };
+  }, [ver]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 选中高亮：直接切换 SVG 元素的 class
+  useEffect(() => {
+    const el = svgBox.current;
+    if (!el) return;
+    el.querySelectorAll('.sel').forEach((n) => n.classList.remove('sel'));
+    if (item) { const n = el.querySelector(`[data-node="${pre}${sel.l}i${sel.j}"]`); if (n) n.classList.add('sel'); }
+    else if (layer) { const n = el.querySelector(`[data-layer="${sel.l}"]`); if (n) n.classList.add('sel'); }
+  });
+  const onSvgDown = (e) => { downAt.current = { x: e.clientX, y: e.clientY }; };
+  const onSvgClick = (e) => {
+    const d = downAt.current;
+    if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return; // 拖动平移后不算点击
+    const n = e.target.closest('[data-node]');
+    if (n) {
+      const m = /^[bt](\d+)i(\d+)$/.exec(n.getAttribute('data-node'));
+      if (m && layers[+m[1]] && (layers[+m[1]].items || [])[+m[2]]) pickItem(+m[1], +m[2]);
+      return;
+    }
+    const g = e.target.closest('[data-layer]');
+    if (g) { const l = +g.getAttribute('data-layer'); if (layers[l]) setSel({ type: 'layer', l }); }
+  };
+  const km = useKeymap();
+  const onKey = (e) => {
+    if (isTyping(e)) return;
+    const act = km.lut.get(comboOf(e));
+    if (act === 'zoomIn') setView((v) => zoomBy(v, 1.25));
+    else if (act === 'zoomOut') setView((v) => zoomBy(v, 1 / 1.25));
+    else if (act === 'zoomFit') setView(FIT);
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  };
+  const doExportImg = async (fmt, label, ext) => {
+    const base = `${(tx(p.title, lang) || p.topic || '全景图').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40)}_${NAME[kind]}_${lang === 'en' ? 'EN' : '中文'}`;
+    const out = await api.saveFile(`${base}.${ext}`, ext, 'panorama');
+    if (!out) return;
+    try {
+      let data = null;
+      if (fmt === 'png') { const r = await api.panoArchSvg(p.id, kind, lang, { exportMode: true }); data = await svgToPng(r.svg, r.w, r.h); }
+      const r = await api.panoExport(p.id, { format: fmt, kind, lang, out, data });
+      app.toast(`已导出${NAME[kind]}（${label}）：${String(r.path).split(/[\\/]/).pop()}`, 'info', { cat: '全景图', label: '在资源管理器中显示', link: { type: 'reveal', path: r.path } });
+    } catch (e) { app.toast(e.message || String(e), 'error', { cat: '全景图' }); }
+  };
   const diagram = (
-    <div className={`arch-diagram arch-${kind}`}>
-      {layers.map((l, i) => {
-        const items = l.items || [];
-        const nNew = items.filter((it) => it.unread).length;
-        return (
-          <div key={l.key || i} className={`arch-layer${layer && sel.l === i ? ' on' : ''}`}>
-            <div className="arch-lname" onClick={() => setSel({ type: 'layer', l: i })} title={tx(l.name, lang)}>
-              <span>{tx(l.name, lang)}</span><span className="arch-ln">{items.length}</span>
-              {nNew > 0 && <span className="pano-corner" title="增量补充的未读组件">{nNew}</span>}
-            </div>
-            <div className="arch-boxes">
-              {items.length ? items.map((it, j) => (
-                <div key={j} className={`arch-box${it.unread ? ' unread' : ''}${item && sel.l === i && sel.j === j ? ' on' : ''}`} onClick={() => pickItem(i, j)} title={tx(it.desc, lang)}>
-                  {it.unread ? <span className="pano-new" title="增量补充（点击标为已读）">新</span> : null}
-                  <b>{tx(it.name, lang)}</b>
-                  <span className="arch-refs">{(it.refs || []).slice(0, 3).join(' ')}</span>
-                </div>
-              )) : <div className="arch-box empty" onClick={() => setSel({ type: 'layer', l: i })}>{blank}</div>}
-            </div>
-          </div>
-        );
-      })}
+    <div ref={graphRef} className={`arch-graph arch-${kind}`} tabIndex={0} onKeyDown={onKey}>
+      {svg ? (
+        <ZoomStage view={view} setView={setView} className="arch-zoom">
+          <div ref={svgBox} className="arch-svgbox" onMouseDown={onSvgDown} onClick={onSvgClick} dangerouslySetInnerHTML={{ __html: svg.svg }} />
+        </ZoomStage>
+      ) : <div className="muted arch-loading">{svgErr || '…'}</div>}
     </div>
   );
 
@@ -145,6 +229,7 @@ export default function ArchView({ p, kind, lang, onRead }) {
     diagram: { icon: '🏗', title: NAME[kind], body: diagram, actions: <>
       <span className="muted small">{layers.length} 层 · {nItems} 个组件{nBlank ? ` · ${nBlank} 层待补充` : ''}</span>
       {unreadIds.length > 0 && <button className="btn tiny ghost arch-readall" onClick={() => onRead(unreadIds)}>✓ 全部已读</button>}
+      <ExportMenu items={IMG_EXPORTS} onExport={doExportImg} disabled={!svg} label="⇩ 导出图 ▾" className="tiny ghost arch-exp" />
     </> },
     notes: { icon: '💬', title: '架构解读', body: notesBody, actions: notes.length ? <span className="muted small">{notes.length}</span> : null },
     detail: { icon: '📋', title: '详情', body: detail, actions: sel ? <button className="btn tiny ghost arch-clear" onClick={() => setSel(null)}>✕</button> : null },

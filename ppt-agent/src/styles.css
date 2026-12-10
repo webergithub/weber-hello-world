@@ -2139,3 +2139,20 @@ tr.row-click { cursor: pointer; }
 .arch-rel li.link-row { cursor: pointer; border-radius: 4px; }
 .arch-rel li.link-row:hover { background: var(--bg3); }
 .pano-blank-inline { font-style: italic; }
+
+/* ===== v3.31 业务 / 技术架构图（SVG，archsvg.js）：颜色只经 --ad-* 变量，浅色 / 深色两套 ===== */
+:root, :root[data-theme="dark"] { --ad-bg: var(--bg2); --ad-fg: var(--fg); --ad-fg2: var(--fg2); --ad-line: var(--line); --ad-card: var(--bg3); --ad-new: #eb6263;
+  --ad-c1: #338ced; --ad-c2: #e76624; --ad-c3: #00a888; --ad-c4: #d28e05; --ad-c5: #e24d8b; --ad-c6: #0aac23; }
+:root[data-theme="light"] { --ad-bg: var(--bg2); --ad-fg: #191919; --ad-fg2: #666666; --ad-line: #dfe3ea; --ad-card: #ffffff; --ad-new: #dc3c3d;
+  --ad-c1: #257de0; --ad-c2: #f47230; --ad-c3: #00b894; --ad-c4: #f2a600; --ad-c5: #ee7fac; --ad-c6: #008a17; }
+.arch-graph { position: relative; flex: 1; min-height: 0; height: 100%; display: flex; outline: none; background: var(--ad-bg); }
+.arch-graph:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.arch-graph > .zoom-stage { flex: 1; }
+.arch-svgbox { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; padding: 6px; box-sizing: border-box; }
+.arch-svgbox > svg { width: 100%; height: 100%; display: block; user-select: none; }
+.arch-loading { margin: auto; }
+.arch-svgbox .ad-node:hover .ad-card { stroke: var(--accent) !important; stroke-width: 1.5px !important; }
+.arch-svgbox .ad-node.sel .ad-card { stroke: var(--accent) !important; stroke-width: 2.5px !important; }
+.arch-svgbox .ad-layer:hover > rect:first-of-type { fill-opacity: .22 !important; }
+.arch-svgbox .ad-layer.sel > rect:first-of-type { stroke: var(--accent) !important; stroke-width: 2px !important; }
+.btn.arch-exp { white-space: nowrap; }

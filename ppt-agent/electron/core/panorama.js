@@ -437,10 +437,17 @@ class Panorama {
   }
 
   /** 导出：format = md | html | pptx | docx */
+  /** 架构图 SVG（界面：css 变量跟随浅色 / 深色；exportMode：固定浅色，供画成 PNG） */
+  archSvg(id, kind, lang, { exportMode = false, fit = null } = {}) {
+    const p = this.load(id);
+    const l = lang === 'en' || lang === 'zh' ? lang : p.lang;
+    const box = fit && Number(fit.w) > 0 && Number(fit.h) > 0 ? { w: Math.min(4000, Number(fit.w)), h: Math.min(4000, Number(fit.h)) } : null;
+    return writer.archDiagram(p, kind, l, exportMode ? {} : { css: true, header: false, fit: box });
+  }
   export(id, opts = {}) {
     const p = this.load(id);
     const r = writer.exportPanorama(p, opts);
-    this.svc.log.info(`[全景图] 导出「${p.topic}」为 ${opts.format}（${opts.lang === 'en' ? 'English' : '中文'}）：${r.path}`);
+    this.svc.log.info(`[全景图] 导出「${p.topic}」${opts.format === 'svg' || opts.format === 'png' ? `的${opts.kind === 'tech' ? '技术' : '业务'}架构图` : ''}为 ${opts.format}（${opts.lang === 'en' ? 'English' : '中文'}）：${r.path}`);
     return r;
   }
 }
