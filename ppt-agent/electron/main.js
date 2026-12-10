@@ -84,6 +84,7 @@ function updateTrayMenu() {
     { label: '显示主窗口', click: showWindow },
     ...(running ? [{ label: `正在解析：${running.name}`, enabled: false }] : []),
     { type: 'separator' },
+    ...(autoStartSupported() ? [{ label: '开机时自动启动', type: 'checkbox', checked: loginItemOn(), click: (mi) => { try { autoStartSet({ enabled: mi.checked }); } catch (e) { if (logger) logger.child('app').warn('开机启动设置失败', e); } } }, { type: 'separator' }] : []),
     { label: '完全退出', click: () => { showWindow(); confirmQuit(); } },
   ]));
   tray.setToolTip(running ? `PPT智能体 · 正在解析：${running.name}` : 'PPT智能体');
@@ -118,9 +119,9 @@ function resolveDataDir() {
   return path.join(app.getPath('userData'), 'data');
 }
 
-function createWindow() {
+function createWindow(hidden = false) {
   win = new BrowserWindow({
-    width: 1480, height: 920, minWidth: 1100, minHeight: 680,
+    width: 1480, height: 920, minWidth: 1100, minHeight: 680, show: !hidden,
     title: 'PPT智能体', backgroundColor: '#0f1115', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
@@ -217,10 +218,53 @@ function lastEstimate() {
   return best;
 }
 
+// 开机启动（v3.28）：Windows 写当前用户的“启动”登记项（便携版登记 exe 本身的位置 PORTABLE_EXECUTABLE_FILE），带 --autostart 参数；
+// 意愿记在 bootstrap.json 的 autoStart / autoStartHidden；程序位置变了（便携版移动了文件夹）启动时重新登记。测试用 PPTA_FAKE_LOGIN_ITEM=1
+const AUTOSTART_ARG = '--autostart';
+const launchedAtLogin = process.argv.includes(AUTOSTART_ARG);
+const autoStartExe = () => process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+const fakeLoginItem = () => process.env.PPTA_FAKE_LOGIN_ITEM === '1';
+const autoStartSupported = () => fakeLoginItem() || (app.isPackaged && (process.platform === 'win32' || process.platform === 'darwin'));
+function loginItemOn() {
+  if (fakeLoginItem()) { const f = readBootstrap().fakeLoginItem; return !!(f && f.on && f.path === autoStartExe()); }
+  try { return !!app.getLoginItemSettings({ path: autoStartExe(), args: [AUTOSTART_ARG] }).openAtLogin; } catch { return false; }
+}
+function setLoginItem(on) {
+  if (fakeLoginItem()) { const b = readBootstrap(); b.fakeLoginItem = { on: !!on, path: autoStartExe(), args: [AUTOSTART_ARG] }; writeBootstrap(b); return; }
+  app.setLoginItemSettings({ openAtLogin: !!on, path: autoStartExe(), args: [AUTOSTART_ARG] });
+}
+function autoStartInfo() {
+  const b = readBootstrap();
+  return { supported: autoStartSupported(), enabled: autoStartSupported() && loginItemOn(), wanted: !!b.autoStart, hidden: b.autoStartHidden !== false, exe: autoStartExe(), launchedAtLogin, portable: !!process.env.PORTABLE_EXECUTABLE_FILE };
+}
+function autoStartSet(opts = {}) {
+  if (!autoStartSupported()) throw new Error('当前运行方式不支持开机启动');
+  const b = readBootstrap();
+  if (opts.hidden !== undefined) b.autoStartHidden = !!opts.hidden;
+  if (opts.enabled !== undefined) {
+    b.autoStart = !!opts.enabled;
+    setLoginItem(b.autoStart);
+    if (logger) logger.child('app').info(`开机启动：${b.autoStart ? '已开启' : '已关闭'}（${autoStartExe()}）`);
+  }
+  writeBootstrap({ ...readBootstrap(), autoStart: b.autoStart, autoStartHidden: b.autoStartHidden });
+  updateTrayMenu();
+  return autoStartInfo();
+}
+// 启动时核对：想要开机启动但登记的不是当前位置（便携版换了文件夹）→ 重新登记
+function autoStartRefresh() {
+  try {
+    const b = readBootstrap();
+    if (!b.autoStart || !autoStartSupported() || loginItemOn()) return;
+    setLoginItem(true);
+    if (logger) logger.child('app').info(`开机启动：程序位置已变化，已重新登记为 ${autoStartExe()}`);
+  } catch (e) { if (logger) logger.child('app').warn('开机启动登记失败', e); }
+}
+
 // 启动时是否先选择数据目录：未勾选“记住选择”、不是刚刚主动切换目录后的重启；使用环境变量 PPTA_DATA_DIR 时不询问（PPTA_ASK_DIR=1 强制询问）
 // v3.4 起选择在加载资料库之前进行；旧版本勾选过“记住选择”的，升级后重新询问一次
 function shouldAskDataDir() {
   if (process.env.PPTA_DATA_DIR && process.env.PPTA_ASK_DIR !== '1') return false;
+  if (launchedAtLogin) return false; // 开机启动时不弹窗询问，直接用上次的数据目录
   const b = readBootstrap();
   if (!b.askReset34) {
     b.askReset34 = true;
@@ -610,6 +654,8 @@ app.whenReady().then(async () => {
       const history = (b.dataDirHistory || []).map((d) => ({ dir: d, exists: fs.existsSync(d), hasData: fs.existsSync(path.join(d, 'ppt-agent.db')), current: path.resolve(d) === path.resolve(service.dataDir) }));
       return { current: service.dataDir, free: freeOf(service.dataDir), space: spaceNeed(service.dataDir), bootstrap: b.dataDir || null, env: process.env.PPTA_DATA_DIR || null, defaultDir: path.join(app.getPath('userData'), 'data'), portable: process.env.PORTABLE_EXECUTABLE_DIR || null, history, ask: b.askDataDir !== false };
     },
+    autoStartInfo: () => autoStartInfo(),
+    autoStartSet: (opts) => autoStartSet(opts || {}),
     setDataDirAsk: (ask) => { writeBootstrap({ ...readBootstrap(), askDataDir: !!ask }); return true; },
     removeDataDirHistory: (dir) => { const b = readBootstrap(); writeBootstrap({ ...b, dataDirHistory: (b.dataDirHistory || []).filter((d) => path.resolve(d) !== path.resolve(dir)) }); return true; },
     sendFeedback: (fb) => service.sendFeedback(fb, { version: app.getVersion() }),
@@ -758,7 +804,10 @@ app.whenReady().then(async () => {
     { label: '文件', submenu: [{ label: '打开数据目录', click: () => shell.openPath(service.dataDir) }, { type: 'separator' }, { role: 'quit', label: '退出' }] },
     { label: '视图', submenu: [{ role: 'reload', label: '刷新' }, { role: 'toggleDevTools', label: '开发者工具' }, { type: 'separator' }, { role: 'resetZoom', label: '实际大小' }, { role: 'zoomIn', label: '放大' }, { role: 'zoomOut', label: '缩小' }, { role: 'togglefullscreen', label: '全屏' }] },
   ]));
-  createWindow();
+  autoStartRefresh();
+  const startHidden = launchedAtLogin && readBootstrap().autoStartHidden !== false && !!tray;
+  createWindow(startHidden);
+  if (launchedAtLogin) logger.child('app').info(`开机自动启动${startHidden ? '（最小化到图标栏）' : ''}`);
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 

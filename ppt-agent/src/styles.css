@@ -2030,3 +2030,9 @@ tr.row-click { cursor: pointer; }
 .wp-viewer-md { min-width: 0; overflow: auto; background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
 .wp-orig { padding: 8px 0 8px 10px; }
 .wp-orig > .wp-doc { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--bg); }
+
+/* v3.28 开机启动 */
+.autostart { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 10px; }
+.autostart .chk.sub { padding-left: 22px; }
+.autostart .chk .tag { margin-left: 6px; }
+.autostart .mono-path { padding-left: 22px; font-family: var(--mono, ui-monospace, Consolas, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

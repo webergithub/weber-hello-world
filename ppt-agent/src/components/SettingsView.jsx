@@ -16,7 +16,7 @@ import MenuLayoutEditor from './MenuLayoutEditor';
 
 // 设置（v3.21）：左侧固定的导航卡片列出全部条目（图标列 + 文字列对齐），右侧一页滚动；当前条目随滚动高亮，点击平滑滚动
 export const SET_SECS = [
-  ['types', '📄', '解析文档类型', '常规'], ['startup', '🚀', '启动与后台处理', '常规'], ['watch', '⏰', '定时监测更新', '常规'], ['perf', '⚡', '资源与优先级', '常规'], ['procs', '🧹', '后台 Office 进程', '常规'],
+  ['types', '📄', '解析文档类型', '常规'], ['startup', '🚀', '开机启动与后台处理', '常规'], ['watch', '⏰', '定时监测更新', '常规'], ['perf', '⚡', '资源与优先级', '常规'], ['procs', '🧹', '后台 Office 进程', '常规'],
   ['thumbs', '🖼', '页面截图', '常规'], ['maint', '🛠', '相似分组与维护', '常规'], ['langs', '🌐', '讲解词小语种', '常规'],
   ['theme', '🎨', '界面主题', '界面'], ['menu', '🧭', '菜单布局', '界面'], ['keys', '⌨️', '快捷键与滚轮', '界面'], ['close', '🚪', '关闭窗口时', '界面'], ['notices', '🔔', '已关闭的提示栏', '界面'],
   ['mail', '✉', '反馈邮件', '反馈'], ['agent', '🤖', 'PPT_Agent', '大模型'], ['plugin', '📜', 'AI 调用脚本', '大模型'], ['wikiwork', '🧰', 'LLMWiki 工作模式', '大模型'], ['notesgen', '🧩', '讲解词生成', '大模型'], ['glossary', '📖', '词条', '词条'],
@@ -28,6 +28,22 @@ const LAST = { sec: null, top: 0 };
 const topOf = (box, el) => el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
 
 const fmtGB = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.round((n || 0) / 1048576)} MB`);
+
+// 开机启动（v3.28）：登记在系统中（主进程 autoStartInfo / autoStartSet），不在 config 中
+function AutoStart() {
+  const app = useApp();
+  const [st, setSt] = useState(null);
+  useEffect(() => { api.autoStartInfo().then(setSt).catch(() => {}); }, []);
+  if (!st) return null;
+  const put = async (patch, msg) => { const prev = st; setSt({ ...st, ...patch }); try { setSt(await api.autoStartSet(patch)); if (msg) app.toast(msg); } catch (e) { setSt(prev); app.toast(e.message, 'error'); } };
+  return (
+    <div className="autostart" data-autostart>
+      <label className="chk"><input type="checkbox" disabled={!st.supported} checked={!!st.enabled} onChange={(e) => put({ enabled: e.target.checked }, e.target.checked ? '已设置为开机时自动启动' : '已取消开机启动')} /> 开机时自动启动{!st.supported ? <span className="tag small">当前运行方式不支持</span> : null}</label>
+      <label className="chk sub"><input type="checkbox" disabled={!st.supported || !st.enabled} checked={!!st.hidden} onChange={(e) => put({ hidden: e.target.checked })} /> 开机启动时最小化到右下角图标栏</label>
+      {st.supported && st.enabled ? <div className="muted small mono-path" title={st.exe}>{st.exe}</div> : null}
+    </div>
+  );
+}
 
 export default function SettingsView({ focus }) {
   const app = useApp();
@@ -122,7 +138,8 @@ export default function SettingsView({ focus }) {
           </div>
         </section>
         <section {...sec('startup')}>
-          <h3>启动与后台处理</h3>
+          <h3>开机启动与后台处理</h3>
+          <AutoStart />
           <label className="chk"><input type="checkbox" checked={!!(cfg.startup || {}).autoProcess} onChange={(e) => saveNow({ startup: { autoProcess: e.target.checked } }, e.target.checked ? '下次启动后自动继续后台处理' : '启动时不自动处理文档')} /> 启动后自动继续后台处理</label>
           <div className="row"><button className="btn" onClick={async () => { try { await api.computeRelationsNow(); app.toast('正在后台计算页面关联', 'info', { label: '查看运行日志', link: { type: 'view', view: { type: 'logs' } } }); } catch (e) { app.toast(e.message, 'error'); } }}>🔗 补算页面关联</button></div>
         </section>
