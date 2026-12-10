@@ -51,8 +51,8 @@ export function Modal({ title, onClose, children, foot, size = '' }: { title: Re
   );
 }
 
-export const Switch = ({ on, onChange, title }: { on: boolean; onChange: (v: boolean) => void; title?: string }) => (
-  <button type="button" className={`switch ${on ? 'on' : ''}`} title={title} onClick={(e) => { e.stopPropagation(); onChange(!on); }} />
+export const Switch = ({ on, onChange, title, disabled }: { on: boolean; onChange: (v: boolean) => void; title?: string; disabled?: boolean }) => (
+  <button type="button" className={`switch ${on ? 'on' : ''}`} title={title} disabled={disabled} onClick={(e) => { e.stopPropagation(); if (!disabled) onChange(!on); }} />
 );
 
 export function Stat({ k, v, unit, onClick, mc, active }: { k: string; v: React.ReactNode; unit?: string; onClick?: () => void; mc?: string; active?: boolean }) {

@@ -139,7 +139,7 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
 function DesktopSection() {
   const [d, setD] = useState<{ closeAction: 'ask' | 'tray' | 'quit'; openAtLogin: boolean; portable?: boolean; appDir?: string } | null>(null);
   useEffect(() => { window.desktop?.info().then(setD); }, []);
-  if (!window.desktop) return <div className="card" id="sec-desktop"><div className="section-rule" style={{ marginTop: 0 }}>桌面与托盘</div><div className="muted small">当前在浏览器中运行。安装桌面版后可设置托盘、开机自启动。</div></div>;
+  if (!window.desktop) return <div className="card" id="sec-desktop"><div className="section-rule" style={{ marginTop: 0 }}>桌面与托盘</div><F label="开机自动启动" hint="当前在浏览器中运行（本机服务）：请使用桌面版（绿色版 exe 或 zip）开启；或用系统“任务计划程序”在登录时运行 npm start。"><Switch on={false} disabled onChange={() => {}} /></F></div>;
   if (!d) return null;
   return (
     <div className="card" id="sec-desktop">
