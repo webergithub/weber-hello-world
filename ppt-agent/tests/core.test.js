@@ -1837,7 +1837,7 @@ test('LLMWiki 工作模式分步生成（v3.25）：拆解 → plan.md（可改�
   const wp = require('../electron/core/workplan');
   const pb = require('../electron/core/pptbuild');
   // Markdown 往返
-  const c0 = { title: 'T', pages: [{ no: 1, title: '封面', subtitle: 's', layout: 'title', section: '开篇', bullets: [], cases: [], table: null, notes: '', sources: [] }, { no: 2, title: 'A', subtitle: '', layout: 'content', section: '正文', bullets: [{ text: 'a', level: 0 }, { text: 'a1', level: 1 }], cases: [{ text: '某客户', level: 0 }], table: { header: ['x', 'y'], rows: [['1', '2']] }, notes: '讲\n两行', sources: ['Wiki：x'] }] };
+  const c0 = { title: 'T', pages: [{ no: 1, title: '封面', subtitle: 's', layout: 'title', visual: '', section: '开篇', bullets: [], cases: [], table: null, notes: '', sources: [] }, { no: 2, title: 'A', subtitle: '', layout: 'content', visual: 'cards', section: '正文', bullets: [{ text: 'a', level: 0 }, { text: 'a1', level: 1 }], cases: [{ text: '某客户', level: 0 }], table: { header: ['x', 'y'], rows: [['1', '2']] }, notes: '讲\n两行', sources: ['Wiki：x'] }] };
   assert.deepStrictEqual(wp.parseContentMd(wp.contentToMd(c0)).content, c0, 'content.md 往返');
   assert.deepStrictEqual(wp.parseContentMd(wp.replacePageBlock(wp.contentToMd(c0), { ...c0.pages[1], no: 5, title: 'E' })).content.pages.map((x) => x.no), [1, 2, 5]);
   assert.strictEqual(wp.normLayout('两栏内容'), 'twoContent');

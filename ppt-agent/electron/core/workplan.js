@@ -4,6 +4,7 @@
 // （检查项参照 DeepSeek Harness office-pptx 技能的“Check and deliver”：重新打开生成的文件核对页数、内容、标题顺序与讲解词）。
 const { KIND_LABEL, LAYOUT_KINDS } = require('./pptbuild');
 const { methodHints } = require('./pptmethods');
+const { normVisual, visualText } = require('./pptvisual');
 
 const one = (s, n = 200) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const KINDS = Object.keys(KIND_LABEL);
@@ -183,12 +184,13 @@ function parsePlanMd(md) {
 
 // ---------- content.md ----------
 /**
- * content = { title, pages: [{ no, title, subtitle, layout, section, bullets: [{text, level}], cases: [{text, level}],
+ * content = { title, pages: [{ no, title, subtitle, layout, visual（v3.31 呈现：auto/cards/kpi/flow/timeline/layers/agenda/compare/case/table/statement/bullets）, section, bullets: [{text, level}], cases: [{text, level}],
  *             table: { header, rows } | null, notes, sources: [] }] }
  */
 function pageToMd(pg) {
   const L = [`## 第 ${pg.no} 页｜${pg.title || ''}`];
   if (pg.layout) L.push(`- 版式：${layoutText(pg.layout)}`);
+  if (pg.visual) L.push(`- 呈现：${visualText(pg.visual)}`);
   if (pg.section) L.push(`- 章节：${pg.section}`);
   if (pg.subtitle) L.push(`- 副标题：${one(pg.subtitle, 300)}`);
   L.push('');
@@ -202,13 +204,13 @@ function pageToMd(pg) {
 function contentToMd(c) { return [`# ${c.title || '新 PPT'}`, '', ...(c.pages || []).map(pageToMd)].join('\n'); }
 
 function parsePage(m, lines) {
-  const pg = { no: +m[1], title: (m[2] || '').trim(), subtitle: '', layout: '', section: '', bullets: [], cases: [], table: null, notes: '', sources: [] };
+  const pg = { no: +m[1], title: (m[2] || '').trim(), subtitle: '', layout: '', visual: '', section: '', bullets: [], cases: [], table: null, notes: '', sources: [] };
   const { pre, list } = blocks(lines, /^###\s+(.*)$/);
   for (const l of pre) {
-    const kv = l.match(/^[-*]\s*(版式|章节|副标题|标题)\s*[：:]\s*(.*)$/);
+    const kv = l.match(/^[-*]\s*(版式|呈现|章节|副标题|标题)\s*[：:]\s*(.*)$/);
     if (!kv) continue;
     const v = kv[2].trim();
-    if (kv[1] === '版式') pg.layout = normLayout(v); else if (kv[1] === '章节') pg.section = v; else if (kv[1] === '副标题') pg.subtitle = v; else pg.title = v;
+    if (kv[1] === '版式') pg.layout = normLayout(v); else if (kv[1] === '呈现') pg.visual = normVisual(v); else if (kv[1] === '章节') pg.section = v; else if (kv[1] === '副标题') pg.subtitle = v; else pg.title = v;
   }
   for (const b of list) {
     const h = b.m[1].trim();
@@ -326,7 +328,24 @@ function twoColumnLayout(info) {
   const l = (info.layouts || []).find((x) => (LAYOUT_KINDS.twoContent || []).includes(x.type)) || (info.layouts || []).find((x) => x.placeholders.filter((p) => BODY_PH.has(p.type)).length >= 2);
   return l || null;
 }
-function contentToSpec(c, info) {
+function contentToSpec(c, info, opts = {}) {
+  if (opts.design !== false) {
+    // v3.31 版面组件：要点 / 案例 / 表格原样交给 pptvisual，由“呈现”或内容自动决定版面
+    const slides = (c.pages || []).map((pg) => {
+      let layout = pg.layout || 'content';
+      if ((layout === 'titleOnly' || layout === 'blank') && ((pg.bullets || []).length || (pg.cases || []).length || pg.table)) layout = 'content';
+      const notes = [String(pg.notes || '').trim(), (pg.sources || []).length ? `依据：${pg.sources.join('；')}` : ''].filter(Boolean).join('\n\n');
+      const s = { layout, title: pg.title || '', notes };
+      if (pg.visual) s.visual = pg.visual;
+      if (pg.subtitle) s.subtitle = pg.subtitle;
+      if (pg.section) s.section = pg.section;
+      if ((pg.bullets || []).length) s.bullets = pg.bullets.map((x) => ({ ...x }));
+      if ((pg.cases || []).length) s.cases = pg.cases.map((x) => ({ ...x }));
+      if (pg.table && (pg.table.header || []).length) s.table = pg.table;
+      return s;
+    });
+    return { title: c.title || '新 PPT', slides };
+  }
   const two = twoColumnLayout(info);
   const slides = (c.pages || []).map((pg) => {
     let layout = pg.layout || 'content';
@@ -357,6 +376,18 @@ function contentToSpec(c, info) {
 
 // ---------- 生成后检查（DSH office-pptx：Check and deliver） ----------
 const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+// 版面组件会重排文字（数字与标签分开、“：”拆成标题与说明）：按二字组 / 字覆盖率判断要点是否出现在页面中
+const PUNCT = /[，,；;。:：、（）()“”"'→\-–—·/|]/g;
+function coverage(t, normText) {
+  const a = [...norm(t).replace(PUNCT, '')];
+  const page = String(normText).replace(PUNCT, '');
+  if (a.length < 2) return page.includes(a.join('')) ? 1 : 0;
+  let hit = 0;
+  for (let i = 0; i < a.length - 1; i++) if (page.includes(a[i] + a[i + 1])) hit++;
+  const chars = new Set(page);
+  const ch = a.filter((c) => chars.has(c)).length / a.length;
+  return Math.max(hit / (a.length - 1), ch >= 0.85 ? 0.8 : 0);
+}
 function checkDeck(outline, c, opts = {}) {
   const items = [];
   const add = (level, no, text) => items.push({ level, no, text });
@@ -373,7 +404,7 @@ function checkDeck(outline, c, opts = {}) {
     const kind = pg.layout || 'content';
     const text = String(s.text || '');
     if (!['title', 'section', 'end', 'titleOnly', 'blank'].includes(kind) && !text.trim()) add('warn', no, '正文为空（内容没有写进版式的正文占位符）');
-    else { const miss = (pg.bullets || []).concat(pg.cases || []).filter((x) => !norm(text).includes(norm(x.text).slice(0, 12))); if (miss.length && text.trim()) add('warn', no, `${miss.length} 条要点没有出现在生成的页面中（版式的占位符不够）`); else if (miss.length) add('warn', no, '要点没有写进页面（所选版式没有正文占位符）'); }
+    else { const nt = norm(text); const miss = (pg.bullets || []).concat(pg.cases || []).filter((x) => !nt.includes(norm(x.text).slice(0, 12)) && coverage(x.text, nt) < 0.8); if (miss.length && text.trim()) add('warn', no, `${miss.length} 条要点没有出现在生成的页面中（版式的占位符不够）`); else if (miss.length) add('warn', no, '要点没有写进页面（所选版式没有正文占位符）'); }
     const tops = (pg.bullets || []).filter((x) => x.level === 0).length;
     if (tops > 7) add('warn', no, `要点 ${tops} 条，可能放不下（建议 ≤ 6 条或拆成两页）`);
     const long = (pg.bullets || []).concat(pg.cases || []).filter((x) => x.text.length > 60);
@@ -437,7 +468,7 @@ function pageFromTool(a, planPage) {
     const s = String(x ?? ''); const m = s.match(/^(\s*)/); return { text: one(s.replace(/^\s*[-*•]\s*/, ''), 400), level: Math.min(4, Math.floor((m ? m[1].length : 0) / 2)) };
   }).filter((x) => x.text);
   const t = a.table && Array.isArray(a.table.header) && a.table.header.length ? { header: a.table.header.map((x) => one(x, 60)), rows: (Array.isArray(a.table.rows) ? a.table.rows : []).slice(0, 20).map((r) => (Array.isArray(r) ? r : [r]).map((x) => one(x, 120))) } : null;
-  return { no: planPage.no, title: one(a.title || planPage.title, 60), subtitle: one(a.subtitle || '', 200), layout: normLayout(a.layout || planPage.layout || 'content'), section: one(a.section || planPage.section || '', 40), bullets: items(a.bullets), cases: items(a.cases), table: t, notes: String(a.notes || '').trim().slice(0, 3000), sources: (Array.isArray(a.sources) ? a.sources : a.sources ? [a.sources] : []).map((x) => one(x, 200)).filter(Boolean).slice(0, 12) };
+  return { no: planPage.no, title: one(a.title || planPage.title, 60), subtitle: one(a.subtitle || '', 200), layout: normLayout(a.layout || planPage.layout || 'content'), visual: normVisual(a.visual || planPage.visual || ''), section: one(a.section || planPage.section || '', 40), bullets: items(a.bullets), cases: items(a.cases), table: t, notes: String(a.notes || '').trim().slice(0, 3000), sources: (Array.isArray(a.sources) ? a.sources : a.sources ? [a.sources] : []).map((x) => one(x, 200)).filter(Boolean).slice(0, 12) };
 }
 
 // ---------- v3.27 original.md：上传 PPT 中所选页面的文字（可编辑），拆解与撰写以它为准 ----------

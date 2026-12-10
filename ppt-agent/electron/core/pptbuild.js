@@ -13,6 +13,7 @@ const posix = path.posix;
 const crypto = require('crypto');
 const { ZipWriter } = require('./zipwriter');
 const { openZip } = require('./zip');
+const pv = require('./pptvisual');
 
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -164,6 +165,13 @@ async function analyzeTemplate(file, { maxSlides = 60 } = {}) {
       const rels = await pkg.rels(part);
       const lay = rels.find((r) => r.type === RT.slideLayout);
       const shapes = (xml.match(SP_RE) || []).map(shapeInfo).filter((s) => s.hasText && (s.text || s.ph) && !NON_CONTENT_PH.has(s.ph));
+      // 表格的文字（每行一行，单元格用“ | ”分隔）
+      for (const gf of xml.match(/<p:graphicFrame\b[\s\S]*?<\/p:graphicFrame>/g) || []) {
+        if (!/<a:tbl>/.test(gf)) continue;
+        const c = /<p:cNvPr\b[^>]*>/.exec(gf); const a = c ? attrs(c[0]) : {};
+        const rowsT = (gf.match(/<a:tr\b[\s\S]*?<\/a:tr>/g) || []).map((tr) => (tr.match(/<a:tc\b[\s\S]*?<\/a:tc>/g) || []).map((tc) => unesc([...tc.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((m) => m[1]).join(''))).join(' | '));
+        shapes.push({ id: a.id ? String(a.id) : null, name: a.name || '表格', ph: null, idx: null, text: rowsT.join('\n').trim(), table: true });
+      }
       const notesRel = rels.find((r) => r.type === RT.notesSlide);
       let notes = '';
       if (notesRel && pkg.has(notesRel.abs)) {
@@ -363,6 +371,40 @@ function uniquePath(p) {
   for (let i = 2; ; i++) { const q = `${stem}(${i})${ext}`; if (!fs.existsSync(q)) return q; }
 }
 
+
+// ---------- 背景明暗（v3.31：版面组件的文字颜色）----------
+const lumOf = (hex) => { const h = String(hex || '').replace('#', ''); if (!/^[0-9a-f]{6}$/i.test(h)) return null; const c = [0, 2, 4].map((i) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+async function toneOf(pkg, layout, cache) {
+  if (cache.has(layout.part)) return cache.get(layout.part);
+  let tone = null;
+  try {
+    const mx = await pkg.text(layout.master);
+    const lx = await pkg.text(layout.part);
+    const map = attrs((/<p:clrMap\b[^>]*>/.exec(mx) || [''])[0]);
+    const ov = /<p:clrMapOvr>\s*<a:overrideClrMapping\b[^>]*>/.exec(lx); if (ov) Object.assign(map, attrs(ov[0]));
+    const mrels = await pkg.rels(layout.master);
+    const th = mrels.find((r) => /\/theme$/.test(r.type));
+    const tx = th && pkg.has(th.abs) ? await pkg.text(th.abs) : '';
+    const scheme = (name) => { const m = new RegExp(`<a:${name}>\\s*<a:(?:srgbClr val="([0-9A-Fa-f]{6})"|sysClr\\b[^>]*lastClr="([0-9A-Fa-f]{6})")`).exec(tx); return m ? (m[1] || m[2]) : null; };
+    const resolve = (fragment) => {
+      let m = /<a:srgbClr val="([0-9A-Fa-f]{6})"/.exec(fragment); if (m) return m[1];
+      m = /<a:sysClr\b[^>]*lastClr="([0-9A-Fa-f]{6})"/.exec(fragment); if (m) return m[1];
+      m = /<a:schemeClr val="(\w+)"/.exec(fragment); if (m) { const k = map[m[1]] || m[1]; return scheme(k); }
+      return null;
+    };
+    const bgXml = (/<p:bg>[\s\S]*?<\/p:bg>/.exec(lx) || /<p:bg>[\s\S]*?<\/p:bg>/.exec(mx) || [''])[0];
+    let bg = null;
+    if (/<a:blipFill/.test(bgXml)) bg = null; // 图片背景：不判断
+    else if (bgXml) bg = resolve((/<a:solidFill>[\s\S]*?<\/a:solidFill>|<a:gs\b[\s\S]*?<\/a:gs>|<p:bgRef\b[\s\S]*?<\/p:bgRef>/.exec(bgXml) || [''])[0]);
+    else bg = scheme(map.bg1 || 'lt1');
+    const text = scheme(map.tx1 || 'dk1');
+    const lb = lumOf(bg), lt = lumOf(text);
+    if (lb != null) tone = { dark: lb < 0.25, fix: lt == null || Math.abs(lb - lt) < 0.35, bg };
+  } catch (_e) { tone = null; }
+  cache.set(layout.part, tone);
+  return tone;
+}
+
 /**
  * 生成新 PPT。spec = { title, slides[], sections? }；返回 { path, slides, warnings[], layoutsUsed }
  */
@@ -435,6 +477,10 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
     const warnings = [];
     const slideNames = [];
     const layoutsUsed = new Map();
+    const design = opts.design !== false && !(spec && spec.design === false);
+    const visuals = [];
+    const tones = new Map();
+    let sectionNo = 0;
     for (let i = 0; i < list.length; i++) {
       const s = list[i];
       const name = `ppt/slides/slide${i + 1}.xml`;
@@ -455,9 +501,18 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
           if (t) rels.push({ ...r, target: relTarget(name, t) });
         }
         layoutsUsed.set(`复用第 ${s.from} 页`, (layoutsUsed.get(`复用第 ${s.from} 页`) || 0) + 1);
+        visuals.push('copy');
       } else {
         const layout = chooseLayout(layouts, s.layout);
-        const r0 = await slideFromLayout(pkg, layout, s);
+        let r0;
+        if (design && s.design !== false) {
+          // v3.31 版面组件：按页面尺寸重新排版，按内容画卡片 / 数字 / 流程 / 时间线 / 分层 / 案例 / 表格等
+          if (s.layout === 'section') sectionNo++;
+          const sn = { ...s, bullets: normItems(s.bullets), bullets2: normItems(s.bullets2), cases: normItems(s.cases) };
+          const v = pv.renderSlide(pkg.size, layout.placeholders, sn, { sectionNo: sectionNo || 1, tone: await toneOf(pkg, layout, tones) });
+          r0 = { xml: SLIDE_OPEN + TREE_OPEN + v.parts.join('') + TREE_CLOSE, warn: v.warn };
+          visuals.push(v.visual);
+        } else { r0 = await slideFromLayout(pkg, layout, s); visuals.push('plain'); }
         xml = r0.xml;
         r0.warn.forEach((w) => warnings.push(`第 ${i + 1} 页：${w}`));
         const lt = await importPart(layout.part, null);
@@ -531,7 +586,7 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
     fs.renameSync(tmp, outPath);
     const size = fs.statSync(outPath).size;
     log.info(`[工作] 生成 PPT：${outPath}（${list.length} 页，${(size / 1024 / 1024).toFixed(2)} MB，模板 ${path.basename(templatePath)}${warnings.length ? `，提示 ${warnings.length} 条` : ''}）`);
-    return { path: outPath, slides: list.length, size, warnings, layoutsUsed: [...layoutsUsed].map(([name, n]) => ({ name, n })) };
+    return { path: outPath, slides: list.length, size, warnings, layoutsUsed: [...layoutsUsed].map(([name, n]) => ({ name, n })), visuals };
   } finally { zip.close(); }
 }
 
