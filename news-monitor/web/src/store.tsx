@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Folder, GET, Notice, POST, Run, Target, Topic, onSlowRequest, subscribe } from './api';
+import { applyLang, Lang } from './i18n';
 
 export type View = { name: string; topicId?: number; params?: Record<string, any> };
 export type Toast = { id: number; level: string; message: string; target?: Target };
@@ -127,6 +128,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const th = state?.settings.theme;
     if (!th || th === 'system') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', th);
   }, [state?.settings.theme]);
+  useEffect(() => { if (state) applyLang((state.settings.lang || 'zh') as Lang); }, [state?.settings.lang, !!state]); // eslint-disable-line
 
   const value = useMemo<Ctx>(() => ({ state, topics, folders, refreshFolders, view, canGoBack: stack.length > 0, slow, toasts, runs, refresh, refreshTopics, go, back, toggle, toast, openTarget, dismissToast, on, confirm, prompt, dialog }),
     [state, topics, folders, refreshFolders, view, stack.length, slow, toasts, runs, refresh, refreshTopics, go, back, toggle, toast, openTarget, dismissToast, on, confirm, prompt, dialog]);

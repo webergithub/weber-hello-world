@@ -5,3 +5,4 @@ web/dist/
 release/
 NewsMonitor.log
 NewsMonitor.settings.json
+NewsMonitor.preset.json

@@ -505,3 +505,62 @@ test('任务空间 v2: .nmtask file, lock, snapshots + restore, check / repair /
   const op = await call('POST', '/api/workspaces/open', { path: sp.taskFile });
   assert.deepEqual([op.topicId, op.how], [topic.id, 'same']);
 });
+
+test('全景图: confirmed modules only, unknown left blank, sources linked, update, export', async () => {
+  const r = await call('POST', `/api/topics/${topic.id}/panorama/build`, { mode: 'rebuild' });
+  const d = r.data;
+  assert.ok(d.business.length >= 4 && d.ict.length >= 4, JSON.stringify(d).slice(0, 300));
+  const known = [...d.business, ...d.ict].filter((m) => m.status !== 'unknown');
+  const unknown = [...d.business, ...d.ict].filter((m) => m.status === 'unknown');
+  assert.ok(known.length >= 1 && unknown.length >= 1, 'some modules confirmed, others left blank');
+  assert.ok(unknown.every((m) => !m.desc && !m.facts.length), 'unknown modules carry no invented content');
+  assert.ok(known.every((m) => m.facts.every((f) => f.refs.every((x) => r.items[x]))), 'every fact points at a collected item');
+  assert.ok(d.ict.some((m) => m.layer), 'ICT modules grouped by layer');
+  assert.ok(d.comments.some((c) => c.level === 1), 'layered comments');
+  assert.equal(r.pending, 0);
+  const again = await call('POST', `/api/topics/${topic.id}/panorama/build`, { mode: 'update' });
+  assert.equal(again.unchanged, true, 'nothing new → unchanged');
+  for (const [fmt, magic] of [['pptx', 'PK'], ['docx', 'PK'], ['md', '\ufeff# '], ['html', '<!doctype']]) {
+    const x = await fetch(api + `/api/topics/${topic.id}/panorama/export?format=${fmt}`); assert.equal(x.status, 200, fmt);
+    assert.ok(Buffer.from(await x.arrayBuffer()).toString('utf8', 0, 12).startsWith(magic), fmt);
+  }
+  await call('POST', `/api/topics/${topic.id}/workspace/refresh`, {});
+  const sp = await call('GET', `/api/topics/${topic.id}/space`);
+  assert.ok(fs.existsSync(path.join(sp.dir, '数据', 'panorama.json')) && fs.existsSync(path.join(sp.dir, '生成', '全景图.md')), 'panorama kept in the task space');
+});
+
+test('要闻汇编: pick topics and days, or the last 7 days; export', async () => {
+  const today = new Date(); const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const opts = await call('GET', `/api/compile/options?topicIds=${topic.id}&from=${day}&to=${day}`);
+  assert.equal(opts[0].topicId, topic.id); assert.ok(opts[0].days.some((d) => d.day === day));
+  const c = await call('POST', '/api/compilations', { picks: [{ topicId: topic.id, day }], title: '测试汇编' });
+  assert.equal(c.title, '测试汇编'); assert.ok(c.summary && c.items.length >= 1 && c.items.length <= 20, JSON.stringify(c).slice(0, 300));
+  assert.ok(c.items.every((x) => x.itemId), 'items link to collected items');
+  const w = await call('POST', '/api/compilations', { lastDays: 7, topicIds: [topic.id] });
+  assert.equal(w.kind, 'recent'); assert.ok(w.items.length >= 1);
+  assert.ok((await call('GET', '/api/compilations')).length >= 2);
+  const x = await fetch(api + `/api/compilations/${c.id}/export?format=docx`); assert.equal(x.status, 200);
+  await fetch(api + `/api/compilations/${c.id}`, { method: 'DELETE' });
+  assert.ok(!(await call('GET', '/api/compilations')).some((y) => y.id === c.id));
+});
+
+test('大模型快速配置: defaults, preset key stays on the server, save', async () => {
+  const http = await import('node:http');
+  const llm = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`); }); });
+  await new Promise((ok) => llm.listen(0, '127.0.0.1', ok));
+  const q0 = await call('GET', '/api/model/quick');
+  assert.equal(q0.baseURL, 'http://models.ascend.huawei.com/v1'); assert.equal(q0.model, 'glm-5.3-flash'); assert.equal(q0.hasPresetKey, false);
+  await assert.rejects(call('POST', '/api/model/quick', {}), /API Key/);
+  const pf = path.join(tmp, 'NewsMonitor.preset.json'); process.env.NM_PRESET_FILE = pf;
+  fs.writeFileSync(pf, JSON.stringify({ llm: { baseURL: 'http://models.ascend.huawei.com/v1', model: 'glm-5.3-flash', apiKey: 'sk-dummy-preset-for-test' } }));
+  const q1 = await call('GET', '/api/model/quick');
+  assert.equal(q1.hasPresetKey, true); assert.ok(!JSON.stringify(q1).includes('sk-dummy'), 'the preset key is never sent to the UI');
+  const base = `http://127.0.0.1:${llm.address().port}/v1`;
+  const t = await call('POST', '/api/model/quick', { baseURL: base, model: 'glm-5.3-flash', test: true });
+  assert.equal(t.ok, true, JSON.stringify(t));
+  await call('POST', '/api/model/quick', { baseURL: base, model: 'glm-5.3-flash' });
+  const st = await call('GET', '/api/model/state');
+  assert.equal(st.config.llm.model, 'glm-5.3-flash'); assert.equal(st.config.llm.hasApiKey, true); assert.equal(st.config.allowNetwork, true);
+  assert.ok(!JSON.stringify(st).includes('sk-dummy'));
+  llm.close(); delete process.env.NM_PRESET_FILE;
+});

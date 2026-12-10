@@ -35,7 +35,7 @@ export async function generate(topicId, day, { signal } = {}) {
   if (!every.length) { run('DELETE FROM digests WHERE topic_id = ? AND day = ? AND imported = 0', topicId, day); return null; }
   // strongly related first; with "只看强相关" the items AI judged as not strongly related are left out
   const pool = (c.onlyRelevant && every.some((i) => i.ai_relevant === 1) ? every.filter((i) => i.ai_relevant !== 0) : every).slice(0, 80);
-  const ai = await tryTask(TASK, { day, topic: scopeName(topicId), maxItems: c.maxItems, maxChars: c.maxChars, items: pool.map((i) => ({ id: i.id, title: i.title, source: i.source, category: i.ai_category, score: i.ai_score, summary: i.summary })) }, { signal, ctx: { topicId: topicId || null } });
+  const ai = await tryTask(TASK, { lang: getSettings().lang || 'zh', day, topic: scopeName(topicId), maxItems: c.maxItems, maxChars: c.maxChars, items: pool.map((i) => ({ id: i.id, title: i.title, source: i.source, category: i.ai_category, score: i.ai_score, summary: i.summary })) }, { signal, ctx: { topicId: topicId || null } });
   let headline = ''; let summary = ''; let picks = [];
   const byId = new Map(pool.map((i) => [i.id, i]));
   if (ai) {
@@ -92,6 +92,7 @@ export async function afterCheck(topicIds, { signal } = {}) {
   if (!cfg().auto) return;
   const day = dayOf();
   for (const tid of [...new Set(topicIds), 0]) { if (signal?.aborted) return; try { await generate(tid, day, { signal }); } catch (e) { log('warn', 'digest', `生成每日要闻失败：${e.message}`, { topicId: tid || null }); } }
+  await weeklyIfDue({ signal });
 }
 
 /** 报告/每日要闻-<day>.md in the task folder (topic digests only). */
@@ -117,4 +118,64 @@ export function toMarkdown(list) {
       ...d.items.map((x) => `${x.n}. [${x.title.replace(/[[\]]/g, '')}](${x.url}) — ${[x.source, x.category, x.score != null ? `评分 ${x.score}` : ''].filter(Boolean).join('｜')}${x.brief ? `\n   ${x.brief}` : ''}`),
       '', `<!-- nm-digest ${JSON.stringify(d).replace(/--/g, '\\u002d\\u002d')} -->`, ''].join('\n');
   }).join('\n---\n\n');
+}
+
+// ---------------------------------------------------------------- 要闻汇编 (weekly / custom compilations)
+const daysBetween = (from, to) => { const out = []; const d = new Date(`${from}T00:00:00`); const e = new Date(`${to}T00:00:00`); while (d <= e && out.length < 62) { out.push(dayOf(d.toISOString())); d.setDate(d.getDate() + 1); } return out; };
+/** what can go into a compilation: per topic and day, the digest (or that one can be made) */
+export function compileOptions(topicIds, from, to) {
+  const days = daysBetween(from, to);
+  return (topicIds.length ? topicIds : all('SELECT id FROM topics WHERE deleted_at IS NULL ORDER BY id').map((t) => t.id)).map((tid) => ({
+    topicId: tid, name: scopeName(tid),
+    days: days.map((day) => { const d = get('SELECT items, headline FROM digests WHERE topic_id = ? AND day = ?', tid, day); return { day, digest: d ? { items: parseJson(d.items, []).length, headline: d.headline } : null, updates: dayItems(tid, day).length }; }).filter((x) => x.digest || x.updates),
+  }));
+}
+/** picks: [{topicId, day}] — missing daily digests are made first */
+export async function compile({ picks, title, kind = 'custom', from, to, signal, traceId }) {
+  const c = cfg(); const lang = getSettings().lang || 'zh';
+  const digests = [];
+  for (const p of picks) {
+    let d = read(p.topicId, p.day);
+    if (!d) d = await generate(p.topicId, p.day, { signal });
+    if (d && d.items.length) digests.push({ ...d, key: `${d.day}~${digests.length + 1}` });
+  }
+  if (!digests.length) throw Object.assign(new Error('所选日期没有要闻（也没有新动态）'), { status: 400 });
+  const days = [...new Set(digests.map((d) => d.day))].sort();
+  from = from || days[0]; to = to || days.at(-1);
+  const topics = [...new Set(digests.map((d) => d.scope))];
+  const range = from === to ? from : `${from} ~ ${to}`;
+  const r = await tryTask('weeklyDigest', { lang, range, topics, maxItems: c.weeklyMaxItems || 20, maxChars: c.weeklyMaxChars || 500, digests }, { signal });
+  const byRef = new Map(digests.flatMap((d) => d.items.map((x, n) => [`${d.key}#${n + 1}`, { ...x, day: d.day, scope: d.scope }])));
+  let headline; let summary; let items;
+  if (r) {
+    headline = r.result.headline; summary = [...r.result.summary].slice(0, c.weeklyMaxChars || 500).join('');
+    items = r.result.items.map((x) => (byRef.has(x.ref) ? { ...byRef.get(x.ref), brief: x.brief || byRef.get(x.ref).brief } : null)).filter(Boolean);
+  } else {
+    headline = `${range} 要闻汇编`; summary = [...digests.map((d) => `${d.day}（${d.scope}）：${d.headline || d.summary.slice(0, 60)}`).join('；')].slice(0, c.weeklyMaxChars || 500).join('');
+    items = digests.flatMap((d) => d.items.slice(0, 3).map((x) => ({ ...x, day: d.day, scope: d.scope })));
+  }
+  items = [...new Map(items.map((x) => [x.url || x.title, x])).values()].slice(0, c.weeklyMaxItems || 20);
+  const id = Number(run('INSERT INTO compilations(title, kind, range_from, range_to, topics, days, headline, summary, items, engine, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    title || `${kind === 'week' ? '每周要闻' : '要闻汇编'} ${range}`, kind, from, to, JSON.stringify(topics), JSON.stringify(picks), headline, summary, JSON.stringify(items), r ? (r.engine || 'AI') : 'extract', now()).lastInsertRowid);
+  log('info', 'digest', `要闻汇编：${range}，${topics.length} 个主题，${digests.length} 份每日要闻 → ${items.length} 条`);
+  emit('digest.changed', {});
+  return readCompilation(id);
+}
+export const listCompilations = () => all('SELECT id, title, kind, range_from, range_to, topics, headline, engine, created_at, items FROM compilations ORDER BY id DESC LIMIT 200').map((c) => ({ ...c, topics: parseJson(c.topics, []), items: parseJson(c.items, []).length }));
+export function readCompilation(id) {
+  const c = get('SELECT * FROM compilations WHERE id = ?', id); if (!c) return null;
+  const items = parseJson(c.items, []).map((x) => { const it = x.itemId ? get('SELECT id, topic_id, read FROM items WHERE id = ?', x.itemId) : (x.url ? get('SELECT id, topic_id, read FROM items WHERE url = ? ORDER BY id DESC LIMIT 1', x.url) : null); return { ...x, itemId: it?.id || null, topicId: it?.topic_id || null, read: it ? it.read : 1 }; });
+  return { ...c, topics: parseJson(c.topics, []), days: parseJson(c.days, []), items };
+}
+/** as a digest-shaped object for the shared exporters */
+export const compilationAsDigest = (c) => ({ day: c.range_from === c.range_to ? c.range_from : `${c.range_from} ~ ${c.range_to}`, scope: c.topics.join('、'), headline: c.headline || c.title, summary: c.summary, total: c.items.length, engine: c.engine, items: c.items.map((x) => ({ ...x, source: `${x.source}${x.day ? ` · ${x.day}` : ''}` })) });
+/** last Monday–Sunday */
+export function lastWeek() { const d = new Date(); const dow = (d.getDay() + 6) % 7; const mon = new Date(d); mon.setDate(d.getDate() - dow - 7); const sun = new Date(mon); sun.setDate(mon.getDate() + 6); return [dayOf(mon.toISOString()), dayOf(sun.toISOString())]; }
+export async function weeklyIfDue({ signal } = {}) {
+  if (!cfg().weeklyAuto) return null;
+  const [from, to] = lastWeek();
+  if (get("SELECT 1 FROM compilations WHERE kind = 'week' AND range_from = ? AND range_to = ?", from, to)) return null;
+  const picks = compileOptions([], from, to).flatMap((t) => t.days.map((d) => ({ topicId: t.topicId, day: d.day })));
+  if (!picks.length) return null;
+  try { return await compile({ picks, kind: 'week', from, to, signal }); } catch (e) { log('warn', 'digest', `自动生成每周要闻失败：${e.message}`); return null; }
 }

@@ -13,7 +13,8 @@ import { aiStatus, runTask, models, LANGS, LANG_NAMES } from './ai.js';
 import { siteMap, nodeHistory, scanSite } from './sitemap.js';
 import { spaceInfo, snapshots as spaceSnapshots, restoreSnapshot, check as spaceCheck, repair as spaceRepair, pack as spacePack, unpack as spaceUnpack, open as spaceOpen, acquireLocks, releaseLocks } from './taskspace.js';
 import { startJob, cancelJob, currentJob, ready as classifyReady } from './classify.js';
-import { generate as generateDigest, read as readDigest, days as digestDays } from './digest.js';
+import { read as readPanorama, build as buildPanorama, exportPanorama } from './panorama.js';
+import { generate as generateDigest, read as readDigest, days as digestDays, compile as compileDigests, compileOptions, listCompilations, readCompilation, compilationAsDigest, lastWeek, dayOf as digestDayOf } from './digest.js';
 import { exportDigests, parseDigests, FORMATS as DIGEST_FORMATS, detectFormat as detectDigestFormat } from './digest-io.js';
 import { candidates, inspect, runImport, missingFeatures } from './importer.js';
 import { ensureWorkspace, touchWorkspace, writeManifest, listWorkspace, importWorkspace, workspaceRoot, resolveRef, flushWorkspaces, migrateWorkspaces, wsDir } from './workspace.js';
@@ -324,6 +325,63 @@ app.get('/api/items/:id', wrap((req) => {
   if (!r.read) run('UPDATE items SET read = 1 WHERE id = ?', r.id);
   return itemRow(r);
 }));
+// 要闻汇编
+app.get('/api/compile/options', wrap((req) => compileOptions(String(req.query.topicIds || '').split(',').filter(Boolean).map(Number), String(req.query.from), String(req.query.to))));
+app.get('/api/compilations', wrap(() => listCompilations()));
+app.get('/api/compilations/:id', wrap((req) => readCompilation(id(req)) || Promise.reject(Object.assign(new Error('汇编不存在'), { status: 404 }))));
+app.post('/api/compilations', wrap((req) => {
+  let picks = req.body.picks || [];
+  if (req.body.lastDays || req.body.lastWeek) { const to = new Date(); const from = new Date(); from.setDate(to.getDate() - (Number(req.body.lastDays) || 7) + 1);
+    const [f, t] = req.body.lastWeek ? lastWeek() : [digestDayOf(from.toISOString()), digestDayOf(to.toISOString())];
+    picks = compileOptions((req.body.topicIds || []).map(Number), f, t).flatMap((x) => x.days.map((d) => ({ topicId: x.topicId, day: d.day })));
+    return compileDigests({ picks, kind: req.body.lastWeek ? 'week' : 'recent', from: f, to: t, title: req.body.title });
+  }
+  return compileDigests({ picks, kind: req.body.kind || 'custom', title: req.body.title });
+}));
+app.delete('/api/compilations/:id', wrap((req) => { run('DELETE FROM compilations WHERE id = ?', id(req)); emit('digest.changed', {}); return { ok: true }; }));
+app.get('/api/compilations/:id/export', async (req, res) => {
+  try {
+    const c = readCompilation(id(req)); if (!c) return res.status(404).json({ error: '汇编不存在' });
+    const fmt = String(req.query.format || 'html'); const buf = await exportDigests([compilationAsDigest(c)], fmt);
+    res.setHeader('Content-Type', DIGEST_FORMATS[fmt].mime);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${c.title.replace(/[\\/:*?"<>|~ ]+/g, '_')}.${DIGEST_FORMATS[fmt].ext}`)}`);
+    res.send(buf);
+  } catch (e) { logError('digest', e, '导出要闻汇编失败'); res.status(e.status || 500).json({ error: e.message }); }
+});
+// 大模型快速配置（新手欢迎页）：默认地址与模型；Key 可由应用旁的预置文件提供——只在服务端读取，绝不返回界面
+const QUICK_DEFAULT = { provider: 'custom', protocol: 'openai', baseURL: 'http://models.ascend.huawei.com/v1', model: 'glm-5.3-flash' };
+function preset() {
+  const f = process.env.NM_PRESET_FILE || path.join(APP_ROOT, 'NewsMonitor.preset.json');
+  try { const j = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\ufeff/, '')); return j.llm || j; } catch { return {}; }
+}
+app.get('/api/model/quick', wrap(() => {
+  const p = preset(); const cur = getSettings().ai?.llm || {};
+  return { baseURL: p.baseURL || QUICK_DEFAULT.baseURL, model: p.model || QUICK_DEFAULT.model, hasPresetKey: !!p.apiKey, configured: !!(cur.baseURL && (cur.apiKeyEnc || !/^https?:\/\//.test(cur.baseURL || 'x'))) || !!cur.apiKeyEnc, current: { baseURL: cur.baseURL || '', model: cur.model || '' } };
+}));
+app.post('/api/model/quick', wrap(async (req) => {
+  const p = preset(); const b = req.body || {};
+  const apiKey = String(b.apiKey || '').trim() || (b.usePreset !== false ? p.apiKey || '' : '');
+  if (!apiKey) throw bad('请填写 API Key');
+  const llm = { provider: p.provider || QUICK_DEFAULT.provider, protocol: p.protocol || QUICK_DEFAULT.protocol, baseURL: String(b.baseURL || p.baseURL || QUICK_DEFAULT.baseURL).trim(), model: String(b.model || p.model || QUICK_DEFAULT.model).trim() };
+  if (b.test) return models.test({ ...llm, apiKey, once: true });
+  models.setConfig({ allowNetwork: true, llm: { ...llm, apiKey } });
+  log('info', 'model', `快速配置大模型：${llm.baseURL}（模型 ${llm.model}，Key ${String(b.apiKey || '').trim() ? '用户填写' : '预置'}）`);
+  emit('settings', publicSettings());
+  return { ok: true, state: models.state() };
+}));
+// 业务与技术全景图
+app.get('/api/topics/:id/panorama', wrap((req) => readPanorama(id(req))));
+app.post('/api/topics/:id/panorama/build', wrap(async (req) => { const r = await buildPanorama(id(req), { mode: req.body.mode === 'rebuild' ? 'rebuild' : 'update', traceId: req.body.traceId }); touchWorkspace(id(req)); return r; }));
+app.get('/api/topics/:id/panorama/export', async (req, res) => {
+  try {
+    const fmt = String(req.query.format || 'pptx'); const t = get('SELECT name FROM topics WHERE id = ?', id(req));
+    const buf = await exportPanorama(id(req), fmt);
+    const ext = { pptx: 'pptx', docx: 'docx', md: 'md', html: 'html' }[fmt];
+    res.setHeader('Content-Type', { pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', md: 'text/markdown; charset=utf-8', html: 'text/html; charset=utf-8' }[fmt]);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`全景图-${t?.name || ''}.${ext}`)}`);
+    res.send(buf);
+  } catch (e) { if ((e.status || 500) >= 500) logError('panorama', e, '导出全景图失败'); res.status(e.status || 500).json({ error: e.message }); }
+});
 // 每日要闻
 app.get('/api/digests/days', wrap((req) => digestDays(req.query.topicId)));
 app.get('/api/digests/day/:day', wrap((req) => readDigest(req.query.topicId, req.params.day)));

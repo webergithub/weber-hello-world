@@ -1,0 +1,459 @@
+正在加载|Loading|Yükleniyor|Wird geladen|Chargement|Cargando
+取消|Cancel|İptal|Abbrechen|Annuler|Cancelar
+类型|Type|Tür|Typ|Type|Tipo
+跟踪词|Tracking terms|İzleme terimleri|Suchbegriffe|Termes suivis|Términos de seguimiento
+未读|Unread|Okunmamış|Ungelesen|Non lu|No leído
+类别|Category|Kategori|Kategorie|Catégorie|Categoría
+状态|Status|Durum|Status|Statut|Estado
+主题|Topic|Konu|Thema|Sujet|Tema
+模型连接|Model connection|Model bağlantısı|Modellverbindung|Connexion au modèle|Conexión del modelo
+设置|Settings|Ayarlar|Einstellungen|Paramètres|Ajustes
+监测范围|Monitoring scope|İzleme kapsamı|Überwachungsumfang|Périmètre de veille|Ámbito de seguimiento
+每日要闻|Daily briefing|Günlük bülten|Tagesbriefing|Brief quotidien|Resumen diario
+数据目录|Data folder|Veri klasörü|Datenordner|Dossier de données|Carpeta de datos
+关闭|Close|Kapat|Schließen|Fermer|Cerrar
+新动态|Updates|Güncellemeler|Neuigkeiten|Nouveautés|Novedades
+来源|Source|Kaynak|Quelle|Source|Fuente
+文档|Documents|Belgeler|Dokumente|Documents|Documentos
+语言|Language|Dil|Sprache|Langue|Idioma
+新建监测主题|New monitoring topic|Yeni izleme konusu|Neues Überwachungsthema|Nouveau sujet de veille|Nuevo tema de seguimiento
+监测主题|Monitoring topics|İzleme konuları|Überwachungsthemen|Sujets de veille|Temas de seguimiento
+立即检查|Check now|Şimdi kontrol et|Jetzt prüfen|Vérifier maintenant|Comprobar ahora
+恢复|Restore|Geri yükle|Wiederherstellen|Restaurer|Restaurar
+任务空间|Task space|Görev alanı|Aufgabenbereich|Espace de tâche|Espacio de tarea
+仪表盘|Dashboard|Pano|Dashboard|Tableau de bord|Panel
+通知管理|Notifications|Bildirimler|Benachrichtigungen|Notifications|Notificaciones
+运行日志|Run log|Çalışma günlüğü|Protokoll|Journal|Registro
+回收站|Recycle bin|Geri dönüşüm kutusu|Papierkorb|Corbeille|Papelera
+建设中|In progress|Geliştiriliyor|In Arbeit|En cours|En desarrollo
+正在读取|Reading|Okunuyor|Wird gelesen|Lecture|Leyendo
+任务文件夹|Task folder|Görev klasörü|Aufgabenordner|Dossier de tâche|Carpeta de tarea
+历史快照|Snapshots|Anlık görüntüler|Schnappschüsse|Instantanés|Instantáneas
+在资源管理器中显示|Show in Explorer|Gezginde göster|Im Explorer zeigen|Afficher dans l’explorateur|Mostrar en el explorador
+大小|Size|Boyut|Größe|Taille|Tamaño
+导出|Export|Dışa aktar|Exportieren|Exporter|Exportar
+监测源|Sources|Kaynaklar|Quellen|Sources|Fuentes
+基线内容|Baseline content|Temel içerik|Basisinhalt|Contenu de référence|Contenido base
+网址|URL|URL|URL|URL|URL
+页面|Pages|Sayfalar|Seiten|Pages|Páginas
+保存|Save|Kaydet|Speichern|Enregistrer|Guardar
+摘要|Summary|Özet|Zusammenfassung|Résumé|Resumen
+已读|Read|Okundu|Gelesen|Lu|Leído
+确定|OK|Tamam|OK|OK|Aceptar
+添加|Add|Ekle|Hinzufügen|Ajouter|Añadir
+全选|Select all|Tümünü seç|Alle auswählen|Tout sélectionner|Seleccionar todo
+全不选|Select none|Hiçbirini seçme|Keine auswählen|Tout désélectionner|No seleccionar
+接口地址|Endpoint|Uç nokta|Endpunkt|Point d’accès|Endpoint
+导入历史任务|Import earlier tasks|Önceki görevleri içe aktar|Frühere Aufgaben importieren|Importer des tâches antérieures|Importar tareas anteriores
+导入历史设置|Import earlier settings|Önceki ayarları içe aktar|Frühere Einstellungen importieren|Importer des paramètres antérieurs|Importar ajustes anteriores
+总览|Overview|Genel bakış|Übersicht|Vue d’ensemble|Resumen general
+操作引导|Guided tour|Rehberli tur|Geführte Tour|Visite guidée|Visita guiada
+全部显示|Show all|Tümünü göster|Alle anzeigen|Tout afficher|Mostrar todo
+帮助|Help|Yardım|Hilfe|Aide|Ayuda
+任务向导|Task wizard|Görev sihirbazı|Aufgabenassistent|Assistant de tâche|Asistente de tarea
+业务与技术全景图|Business & ICT panorama|İş ve BİT panoraması|Geschäfts- & IKT-Panorama|Panorama métier & TIC|Panorama de negocio y TIC
+网站结构|Site structure|Site yapısı|Website-Struktur|Structure du site|Estructura del sitio
+网站结构图|Site map|Site haritası|Website-Karte|Plan du site|Mapa del sitio
+基线资料库|Baseline library|Temel kütüphane|Basisbibliothek|Bibliothèque de référence|Biblioteca base
+运行记录|Runs|Çalıştırmalar|Läufe|Exécutions|Ejecuciones
+要闻汇编|News compilation|Haber derlemesi|Nachrichtensammlung|Compilation d’actualités|Compilación de noticias
+新建文件夹|New folder|Yeni klasör|Neuer Ordner|Nouveau dossier|Nueva carpeta
+大模型|AI model|Yapay zekâ modeli|KI-Modell|Modèle IA|Modelo de IA
+去设置|Set up|Ayarla|Einrichten|Configurer|Configurar
+同步|Sync|Eşitle|Synchronisieren|Synchroniser|Sincronizar
+检查与修复|Check & repair|Kontrol ve onarım|Prüfen & reparieren|Vérifier et réparer|Comprobar y reparar
+打包导出|Pack & export|Paketle ve dışa aktar|Packen & exportieren|Empaqueter et exporter|Empaquetar y exportar
+时间|Time|Zaman|Zeit|Heure|Hora
+暂无|None yet|Henüz yok|Noch keine|Aucun pour l’instant|Aún no hay
+说明|Notes|Açıklama|Hinweis|Description|Descripción
+公开文档|Public documents|Açık belgeler|Öffentliche Dokumente|Documents publics|Documentos públicos
+启用|Enabled|Etkin|Aktiv|Activé|Activado
+名称|Name|Ad|Name|Nom|Nombre
+最近检查|Last check|Son kontrol|Letzte Prüfung|Dernière vérification|Última comprobación
+删除|Delete|Sil|Löschen|Supprimer|Eliminar
+手工添加|Add manually|Elle ekle|Manuell hinzufügen|Ajouter manuellement|Añadir manualmente
+相关厂商|Related vendors|İlgili tedarikçiler|Zugehörige Anbieter|Fournisseurs liés|Proveedores relacionados
+收起|Collapse|Daralt|Einklappen|Réduire|Contraer
+只选强相关动态|Strongly related only|Yalnızca güçlü ilgili|Nur stark relevante|Seulement très pertinents|Solo muy relacionadas
+标题|Title|Başlık|Titel|Titre|Título
+命中词|Matched terms|Eşleşen terimler|Treffer|Termes trouvés|Términos encontrados
+截图|Screenshot|Ekran görüntüsü|Screenshot|Capture|Captura
+标为未读|Mark unread|Okunmadı yap|Als ungelesen markieren|Marquer non lu|Marcar como no leído
+标为已读|Mark read|Okundu yap|Als gelesen markieren|Marquer lu|Marcar como leído
+全部标为已读|Mark all read|Tümünü okundu yap|Alle als gelesen markieren|Tout marquer lu|Marcar todo como leído
+机场 / 航司|Airport / airline|Havalimanı / havayolu|Flughafen / Airline|Aéroport / compagnie|Aeropuerto / aerolínea
+评分|Score|Puan|Bewertung|Score|Puntuación
+新内容|New content|Yeni içerik|Neue Inhalte|Nouveau contenu|Contenido nuevo
+页面更新|Page update|Sayfa güncellemesi|Seitenänderung|Mise à jour de page|Actualización de página
+错误|Errors|Hatalar|Fehler|Erreurs|Errores
+当前目录|Current folder|Geçerli klasör|Aktueller Ordner|Dossier actuel|Carpeta actual
+切换目录|Switch folder|Klasör değiştir|Ordner wechseln|Changer de dossier|Cambiar carpeta
+桌面与托盘|Desktop & tray|Masaüstü ve tepsi|Desktop & Infobereich|Bureau et zone de notification|Escritorio y bandeja
+新增|New|Yeni|Neu|Nouveau|Nuevo
+更新|Update|Güncelle|Aktualisieren|Mettre à jour|Actualizar
+移除|Removed|Kaldırıldı|Entfernt|Supprimé|Eliminado
+所属国家|Country|Ülke|Land|Pays|País
+建议|Suggested|Önerilen|Empfohlen|Suggéré|Sugerido
+添加厂商|Add vendor|Tedarikçi ekle|Anbieter hinzufügen|Ajouter un fournisseur|Añadir proveedor
+暂无相关厂商|No related vendors|İlgili tedarikçi yok|Keine zugehörigen Anbieter|Aucun fournisseur lié|Sin proveedores relacionados
+仅命中词|Matches only|Yalnızca eşleşenler|Nur Treffer|Correspondances seulement|Solo coincidencias
+结构图|Site map|Site haritası|Struktur|Plan|Mapa
+详情（交互日志）|Details (interaction log)|Ayrıntılar (etkileşim günlüğü)|Details (Interaktionsprotokoll)|Détails (journal d’échanges)|Detalles (registro de interacción)
+引擎 / 模型|Engine / model|Motor / model|Engine / Modell|Moteur / modèle|Motor / modelo
+发送内容|Sent content|Gönderilen içerik|Gesendeter Inhalt|Contenu envoyé|Contenido enviado
+系统提示词|System prompt|Sistem istemi|Systemprompt|Invite système|Indicación del sistema
+解析结果|Parsed result|Ayrıştırma sonucu|Analyseergebnis|Résultat analysé|Resultado analizado
+欢迎使用 业界动态监测|Welcome to Industry Monitor|Sektör İzleyici’ye hoş geldiniz|Willkommen beim Branchenmonitor|Bienvenue dans Veille sectorielle|Bienvenido a Monitor sectorial
+反馈|Feedback|Geri bildirim|Feedback|Commentaires|Comentarios
+主题菜单|Topic menu|Konu menüsü|Themenmenü|Menu du sujet|Menú del tema
+通知与日志|Notifications & log|Bildirimler ve günlük|Benachrichtigungen & Protokoll|Notifications et journal|Notificaciones y registro
+本页说明|About this page|Bu sayfa hakkında|Zu dieser Seite|À propos de cette page|Sobre esta página
+下次打开时继续显示|Show again next time|Bir dahaki sefere yine göster|Beim nächsten Start wieder zeigen|Afficher la prochaine fois|Mostrar la próxima vez
+新建第一个监测主题|Create the first topic|İlk konuyu oluştur|Erstes Thema anlegen|Créer le premier sujet|Crear el primer tema
+跳过|Skip|Atla|Überspringen|Passer|Omitir
+上一步|Back|Geri|Zurück|Précédent|Anterior
+下一步|Next|İleri|Weiter|Suivant|Siguiente
+完成|Done|Bitti|Fertig|Terminé|Hecho
+发送|Send|Gönder|Senden|Envoyer|Enviar
+全选（当前筛选结果）|Select all (filtered)|Tümünü seç (filtrelenmiş)|Alle auswählen (gefiltert)|Tout sélectionner (filtré)|Seleccionar todo (filtrado)
+列类型|Column type|Sütun türü|Spaltentyp|Type de colonne|Tipo de columna
+搜索值|Search values|Değer ara|Werte suchen|Rechercher des valeurs|Buscar valores
+清除筛选|Clear filters|Filtreleri temizle|Filter löschen|Effacer les filtres|Borrar filtros
+开|On|Açık|Ein|Oui|Sí
+关|Off|Kapalı|Aus|Non|No
+取消选择|Deselect|Seçimi kaldır|Auswahl aufheben|Désélectionner|Deseleccionar
+恢复默认|Reset to default|Varsayılana dön|Standard wiederherstellen|Rétablir par défaut|Restablecer
+重置列宽|Reset column widths|Sütun genişliklerini sıfırla|Spaltenbreiten zurücksetzen|Réinitialiser les largeurs|Restablecer anchos
+没有符合条件的记录|No matching records|Eşleşen kayıt yok|Keine passenden Einträge|Aucun enregistrement correspondant|No hay registros coincidentes
+暂无数据|No data|Veri yok|Keine Daten|Aucune donnée|Sin datos
+显示更多|Show more|Daha fazla göster|Mehr anzeigen|Afficher plus|Mostrar más
+升序|Ascending|Artan|Aufsteigend|Croissant|Ascendente
+降序|Descending|Azalan|Absteigend|Décroissant|Descendente
+文本|Text|Metin|Text|Texte|Texto
+数字|Number|Sayı|Zahl|Nombre|Número
+日期|Date|Tarih|Datum|Date|Fecha
+多值|Multi-value|Çok değerli|Mehrfachwert|Multivaleur|Multivalor
+条件筛选|Condition|Koşul|Bedingung|Condition|Condición
+清除|Clear|Temizle|Löschen|Effacer|Borrar
+最小化到下方|Minimize to dock|Alta küçült|Ins Dock minimieren|Réduire dans le dock|Minimizar al dock
+还原布局|Restore layout|Düzeni geri yükle|Layout wiederherstellen|Restaurer la disposition|Restaurar diseño
+重置布局|Reset layout|Düzeni sıfırla|Layout zurücksetzen|Réinitialiser la disposition|Restablecer diseño
+未读新动态|Unread updates|Okunmamış güncellemeler|Ungelesene Neuigkeiten|Nouveautés non lues|Novedades no leídas
+概览|Overview|Genel bakış|Überblick|Aperçu|Resumen
+全景图|Panorama|Panorama|Panorama|Panorama|Panorama
+全部资料库|All libraries|Tüm kütüphaneler|Alle Bibliotheken|Toutes les bibliothèques|Todas las bibliotecas
+全部运行记录|All runs|Tüm çalıştırmalar|Alle Läufe|Toutes les exécutions|Todas las ejecuciones
+全部新动态|All updates|Tüm güncellemeler|Alle Neuigkeiten|Toutes les nouveautés|Todas las novedades
+工具|Tools|Araçlar|Werkzeuge|Outils|Herramientas
+立即检查全部|Check all now|Hepsini şimdi kontrol et|Alles jetzt prüfen|Tout vérifier maintenant|Comprobar todo ahora
+趋势分析|Trend analysis|Eğilim analizi|Trendanalyse|Analyse des tendances|Análisis de tendencias
+维护|Maintenance|Bakım|Wartung|Maintenance|Mantenimiento
+原始新动态信息汇总|All raw updates|Tüm ham güncellemeler|Alle Rohmeldungen|Toutes les nouveautés brutes|Todas las novedades sin filtrar
+AI 识别新动态|AI-screened updates|YZ ile süzülen güncellemeler|KI-gefilterte Neuigkeiten|Nouveautés filtrées par IA|Novedades filtradas por IA
+业界动态监测|Industry Monitor|Sektör İzleyici|Branchenmonitor|Veille sectorielle|Monitor sectorial
+从关键词新建（AI 解析）|New from keyword (AI)|Anahtar kelimeden yeni (YZ)|Neu aus Stichwort (KI)|Nouveau à partir d’un mot-clé (IA)|Nuevo desde palabra clave (IA)
+手工新建（不使用 AI）|New manually (no AI)|Elle yeni (YZ’siz)|Manuell neu (ohne KI)|Nouveau manuellement (sans IA)|Nuevo manual (sin IA)
+导入历史任务（任务文件夹）|Import earlier tasks (task folder)|Önceki görevleri içe aktar (görev klasörü)|Frühere Aufgaben importieren (Aufgabenordner)|Importer des tâches (dossier de tâche)|Importar tareas (carpeta de tarea)
+批量导入关键词|Bulk import keywords|Toplu anahtar kelime aktarımı|Stichwörter massenimportieren|Importer des mots-clés en masse|Importar palabras clave en lote
+还没有监测主题|No topics yet|Henüz konu yok|Noch keine Themen|Aucun sujet pour l’instant|Aún no hay temas
+本地用户|Local user|Yerel kullanıcı|Lokaler Benutzer|Utilisateur local|Usuario local
+大模型快速配置|AI model quick setup|YZ modeli hızlı kurulum|KI-Modell-Schnelleinrichtung|Configuration rapide du modèle IA|Configuración rápida del modelo IA
+第一步：大模型快速配置|Step 1: AI model quick setup|1. adım: YZ modeli hızlı kurulum|Schritt 1: KI-Modell schnell einrichten|Étape 1 : configuration rapide du modèle IA|Paso 1: configuración rápida del modelo IA
+一键配置|One-click setup|Tek tıkla kurulum|Mit einem Klick einrichten|Configurer en un clic|Configurar con un clic
+重新配置|Reconfigure|Yeniden yapılandır|Neu einrichten|Reconfigurer|Reconfigurar
+稍后|Later|Sonra|Später|Plus tard|Más tarde
+模型|Model|Model|Modell|Modèle|Modelo
+确认保存|Confirm & save|Onayla ve kaydet|Bestätigen & speichern|Confirmer et enregistrer|Confirmar y guardar
+测试|Test|Test et|Testen|Tester|Probar
+新设置|New settings|Yeni ayarlar|Neue Einstellungen|Nouveaux paramètres|Nuevos ajustes
+已导入旧版本的设置|Settings imported from an earlier version|Önceki sürümün ayarları aktarıldı|Einstellungen der früheren Version übernommen|Paramètres importés d’une version antérieure|Ajustes importados de una versión anterior
+沿用本机已有的设置|Using the settings on this computer|Bu bilgisayardaki ayarlar kullanılıyor|Einstellungen dieses Computers werden verwendet|Paramètres de cet ordinateur utilisés|Usando los ajustes de este equipo
+定时检查|Scheduled check|Zamanlanmış kontrol|Geplante Prüfung|Vérification planifiée|Comprobación programada
+任务|Tasks|Görevler|Aufgaben|Tâches|Tareas
+从旧版本导入设置|Import settings from an earlier version|Önceki sürümden ayarları aktar|Einstellungen aus früherer Version importieren|Importer les paramètres d’une version antérieure|Importar ajustes de una versión anterior
+开始使用|Get started|Başla|Loslegen|Commencer|Empezar
+不沿用，使用新设置|Start with new settings|Yeni ayarlarla başla|Mit neuen Einstellungen beginnen|Repartir de nouveaux paramètres|Empezar con ajustes nuevos
+从其他文件导入|Import from another file|Başka dosyadan aktar|Aus anderer Datei importieren|Importer depuis un autre fichier|Importar desde otro archivo
+查看设置|View settings|Ayarları görüntüle|Einstellungen ansehen|Voir les paramètres|Ver ajustes
+沿用（推荐）|Keep (recommended)|Koru (önerilen)|Beibehalten (empfohlen)|Conserver (recommandé)|Mantener (recomendado)
+返回|Back|Geri|Zurück|Retour|Volver
+选择文件夹|Choose folder|Klasör seç|Ordner wählen|Choisir un dossier|Elegir carpeta
+选择设置文件|Choose settings file|Ayar dosyası seç|Einstellungsdatei wählen|Choisir le fichier de paramètres|Elegir archivo de ajustes
+选择旧数据目录|Choose old data folder|Eski veri klasörünü seç|Alten Datenordner wählen|Choisir l’ancien dossier de données|Elegir carpeta de datos antigua
+选择任务文件夹|Choose task folder|Görev klasörü seç|Aufgabenordner wählen|Choisir le dossier de tâche|Elegir carpeta de tarea
+选择任务空间文件 / 任务包|Choose task space file / package|Görev alanı dosyası / paketi seç|Aufgabendatei / -paket wählen|Choisir un fichier / paquet de tâche|Elegir archivo / paquete de tarea
+正在查找|Searching|Aranıyor|Suche läuft|Recherche|Buscando
+查看|View|Görüntüle|Ansehen|Voir|Ver
+已存在|Already exists|Zaten var|Bereits vorhanden|Existe déjà|Ya existe
+导入结果|Import result|İçe aktarma sonucu|Importergebnis|Résultat de l’import|Resultado de la importación
+原位置关联|Linked in place|Yerinde bağlı|Am Ort verknüpft|Lié sur place|Vinculado en su lugar
+打开任务|Open task|Görevi aç|Aufgabe öffnen|Ouvrir la tâche|Abrir tarea
+开启网站结构图|Turn on site map|Site haritasını aç|Website-Karte einschalten|Activer le plan du site|Activar mapa del sitio
+刷新生成文件|Refresh generated files|Oluşturulan dosyaları yenile|Generierte Dateien aktualisieren|Actualiser les fichiers générés|Actualizar archivos generados
+全部文件|All files|Tüm dosyalar|Alle Dateien|Tous les fichiers|Todos los archivos
+文件|File|Dosya|Datei|Fichier|Archivo
+文件夹|Folder|Klasör|Ordner|Dossier|Carpeta
+修改时间|Modified|Değiştirilme|Geändert|Modifié|Modificado
+关联内容|Related item|İlgili öğe|Zugehöriger Eintrag|Élément lié|Elemento relacionado
+操作|Actions|İşlemler|Aktionen|Actions|Acciones
+打开|Open|Aç|Öffnen|Ouvrir|Abrir
+打开文件夹|Open folder|Klasörü aç|Ordner öffnen|Ouvrir le dossier|Abrir carpeta
+位置|Location|Konum|Ort|Emplacement|Ubicación
+格式|Format|Biçim|Format|Format|Formato
+使用状态|In use|Kullanım durumu|Nutzung|Utilisation|Uso
+功能|Feature|Özellik|Funktion|Fonction|Función
+结果|Result|Sonuç|Ergebnis|Résultat|Resultado
+功能使用|Feature use|Özellik kullanımı|Funktionsnutzung|Utilisation des fonctions|Uso de funciones
+全部开启|Turn all on|Hepsini aç|Alle einschalten|Tout activer|Activar todo
+全部关闭|Turn all off|Hepsini kapat|Alle ausschalten|Tout désactiver|Desactivar todo
+使用大模型|Use AI model|YZ modeli kullan|KI-Modell verwenden|Utiliser le modèle IA|Usar modelo de IA
+调用记录|Call log|Çağrı kaydı|Aufrufprotokoll|Journal des appels|Registro de llamadas
+查看详细描述|View details|Ayrıntıları görüntüle|Details ansehen|Voir les détails|Ver detalles
+原文|Original|Orijinal|Original|Original|Original
+还没有全景图|No panorama yet|Henüz panorama yok|Noch kein Panorama|Pas encore de panorama|Aún no hay panorama
+架构图（业务模块 / 技术支撑）|Architecture (business / ICT)|Mimari (iş / BİT)|Architektur (Geschäft / IKT)|Architecture (métier / TIC)|Arquitectura (negocio / TIC)
+评论（分层分级）|Comments (by level)|Yorumlar (seviyeye göre)|Kommentare (nach Ebene)|Commentaires (par niveau)|Comentarios (por nivel)
+详细信息|Details|Ayrıntılar|Details|Détails|Detalles
+数据源|Data sources|Veri kaynakları|Datenquellen|Sources de données|Fuentes de datos
+业务领域|Business domains|İş alanları|Geschäftsbereiche|Domaines métier|Áreas de negocio
+技术支撑|ICT support|BİT desteği|IKT-Unterstützung|Support TIC|Soporte TIC
+已确认|Confirmed|Doğrulandı|Bestätigt|Confirmé|Confirmado
+部分确认|Partly confirmed|Kısmen doğrulandı|Teilweise bestätigt|Partiellement confirmé|Parcialmente confirmado
+待补充（留白）|Unknown (left blank)|Bilinmiyor (boş)|Unbekannt (leer)|Inconnu (laissé vide)|Desconocido (en blanco)
+待补充|Unknown|Bilinmiyor|Unbekannt|Inconnu|Desconocido
+返回概述|Back to overview|Genel bakışa dön|Zurück zum Überblick|Retour à l’aperçu|Volver al resumen
+概述|Overview|Genel bakış|Überblick|Aperçu|Resumen
+业务模块|Business modules|İş modülleri|Geschäftsmodule|Modules métier|Módulos de negocio
+技术模块|ICT modules|BİT modülleri|IKT-Module|Modules TIC|Módulos TIC
+依据资料|Based on|Dayanak|Grundlage|Sources utilisées|Basado en
+更新时间|Updated|Güncellendi|Aktualisiert|Mis à jour|Actualizado
+重建|Rebuild|Yeniden oluştur|Neu aufbauen|Reconstruire|Reconstruir
+建立全景图|Build panorama|Panorama oluştur|Panorama erstellen|Construire le panorama|Crear panorama
+删除主题|Delete topic|Konuyu sil|Thema löschen|Supprimer le sujet|Eliminar tema
+主题概览|Topic overview|Konu özeti|Themenüberblick|Aperçu du sujet|Resumen del tema
+补充跟踪词与相关厂商|Add terms & vendors|Terim ve tedarikçi ekle|Begriffe & Anbieter ergänzen|Compléter termes et fournisseurs|Completar términos y proveedores
+查看网站结构图|View site map|Site haritasını gör|Website-Karte ansehen|Voir le plan du site|Ver mapa del sitio
+添加监测源|Add sources|Kaynak ekle|Quellen hinzufügen|Ajouter des sources|Añadir fuentes
+添加时间|Added|Eklenme|Hinzugefügt|Ajouté|Añadido
+厂商|Vendor|Tedarikçi|Anbieter|Fournisseur|Proveedor
+仅命中词通知|Notify on matches only|Yalnızca eşleşmede bildir|Nur bei Treffern benachrichtigen|Notifier seulement les correspondances|Notificar solo coincidencias
+基线时间|Baseline time|Temel zamanı|Basiszeit|Date de référence|Fecha base
+跟踪理由|Reason|Gerekçe|Begründung|Motif|Motivo
+最新动态|Latest updates|Son güncellemeler|Neueste Meldungen|Dernières nouveautés|Últimas novedades
+查看全部 →|View all →|Tümünü gör →|Alle ansehen →|Tout voir →|Ver todo →
+各来源基线小结|Baseline summaries|Temel özetler|Basiszusammenfassungen|Résumés de référence|Resúmenes base
+AI 解析补全|AI expand|YZ ile genişlet|KI-Ergänzung|Compléter par IA|Completar con IA
+加入清单|Add to list|Listeye ekle|Zur Liste hinzufügen|Ajouter à la liste|Añadir a la lista
+AI 生成/补充|AI generate/extend|YZ ile oluştur/genişlet|KI erzeugen/ergänzen|Générer/compléter par IA|Generar/completar con IA
+建立基线|Build baseline|Temel oluştur|Basis aufbauen|Établir la référence|Crear base
+AI 生成监测范围|AI monitoring scope|YZ izleme kapsamı|KI-Überwachungsumfang|Périmètre par IA|Ámbito por IA
+加入监测范围|Add to scope|Kapsama ekle|Zum Umfang hinzufügen|Ajouter au périmètre|Añadir al ámbito
+播放操作引导|Play guided tour|Rehberli turu başlat|Tour abspielen|Lancer la visite|Iniciar visita
+欢迎页|Welcome page|Karşılama sayfası|Willkommensseite|Page d’accueil|Página de bienvenida
+保存为 Markdown|Save as Markdown|Markdown olarak kaydet|Als Markdown speichern|Enregistrer en Markdown|Guardar como Markdown
+保存为 Word|Save as Word|Word olarak kaydet|Als Word speichern|Enregistrer en Word|Guardar como Word
+还没有新动态|No updates yet|Henüz güncelleme yok|Noch keine Neuigkeiten|Pas encore de nouveautés|Aún no hay novedades
+未生成|Not generated|Oluşturulmadı|Nicht erzeugt|Non généré|No generado
+要闻详情|Briefing item|Bülten ayrıntısı|Meldungsdetails|Détail de l’actualité|Detalle de la noticia
+导入|Import|İçe aktar|Importieren|Importer|Importar
+要闻条数（上限）|Max. items|En fazla öğe|Max. Meldungen|Nombre max. d’éléments|Máx. elementos
+总结字数（上限）|Max. summary length|En fazla özet uzunluğu|Max. Zusammenfassungslänge|Longueur max. du résumé|Longitud máx. del resumen
+检查后自动生成当日要闻|Auto-generate after checks|Kontrolden sonra otomatik oluştur|Nach Prüfung automatisch erzeugen|Générer après chaque vérification|Generar tras cada comprobación
+生成|Generate|Oluştur|Erzeugen|Générer|Generar
+重新生成|Regenerate|Yeniden oluştur|Neu erzeugen|Régénérer|Regenerar
+查看原文|View original|Orijinali gör|Original ansehen|Voir l’original|Ver original
+还没有要闻汇编|No compilations yet|Henüz derleme yok|Noch keine Sammlungen|Pas encore de compilation|Aún no hay compilaciones
+全部主题|All topics|Tüm konular|Alle Themen|Tous les sujets|Todos los temas
+每周一自动生成上周要闻|Weekly digest every Monday|Her pazartesi haftalık bülten|Wochenrückblick jeden Montag|Synthèse hebdo chaque lundi|Resumen semanal cada lunes
+生成上周要闻|Last week’s digest|Geçen haftanın bülteni|Rückblick letzte Woche|Synthèse de la semaine dernière|Resumen de la semana pasada
+立即生成近一周要闻|Digest of the last 7 days|Son 7 günün bülteni|Rückblick der letzten 7 Tage|Synthèse des 7 derniers jours|Resumen de los últimos 7 días
+内容详情|Item details|Öğe ayrıntıları|Eintragsdetails|Détails de l’élément|Detalles del elemento
+来源类别|Source category|Kaynak kategorisi|Quellkategorie|Catégorie de source|Categoría de fuente
+打开文件|Open file|Dosyayı aç|Datei öffnen|Ouvrir le fichier|Abrir archivo
+全部来源|All sources|Tüm kaynaklar|Alle Quellen|Toutes les sources|Todas las fuentes
+上一条|Previous|Önceki|Vorheriger|Précédent|Anterior
+下一条|Next|Sonraki|Nächster|Suivant|Siguiente
+打开原文|Open original|Orijinali aç|Original öffnen|Ouvrir l’original|Abrir original
+截图位置|Screenshot location|Ekran görüntüsü konumu|Screenshot-Ort|Emplacement de la capture|Ubicación de la captura
+AI 识别|AI screening|YZ süzme|KI-Bewertung|Filtrage IA|Filtrado IA
+新增内容|Added text|Eklenen metin|Hinzugefügter Text|Texte ajouté|Texto añadido
+正文|Body|Metin|Text|Texte|Texto
+网页截图|Page screenshot|Sayfa görüntüsü|Seiten-Screenshot|Capture de la page|Captura de la página
+原图|Full size|Tam boyut|Originalgröße|Taille réelle|Tamaño real
+开始你的第一个监测主题|Start your first topic|İlk konunuzu başlatın|Erstes Thema starten|Commencez votre premier sujet|Empieza tu primer tema
+暂无通知|No notifications|Bildirim yok|Keine Benachrichtigungen|Aucune notification|Sin notificaciones
+关键词|Keyword|Anahtar kelime|Stichwort|Mot-clé|Palabra clave
+回收站是空的|The recycle bin is empty|Geri dönüşüm kutusu boş|Der Papierkorb ist leer|La corbeille est vide|La papelera está vacía
+级别|Level|Seviye|Stufe|Niveau|Nivel
+消息|Message|Mesaj|Nachricht|Message|Mensaje
+所属主题|Topic|Konu|Thema|Sujet|Tema
+删除时间|Deleted|Silinme|Gelöscht|Supprimé le|Eliminado
+刷新|Refresh|Yenile|Aktualisieren|Actualiser|Actualizar
+近 14 天新动态|Updates, last 14 days|Son 14 gün güncellemeleri|Neuigkeiten der letzten 14 Tage|Nouveautés des 14 derniers jours|Novedades de los últimos 14 días
+各主题|By topic|Konulara göre|Nach Thema|Par sujet|Por tema
+所有主题|All topics|Tüm konular|Alle Themen|Tous les sujets|Todos los temas
+自动滚动|Auto-scroll|Otomatik kaydır|Automatisch scrollen|Défilement auto|Desplazamiento automático
+打开日志位置|Open log location|Günlük konumunu aç|Protokollort öffnen|Ouvrir l’emplacement du journal|Abrir ubicación del registro
+导出筛选结果|Export filtered|Filtrelenenleri dışa aktar|Gefilterte exportieren|Exporter le filtrage|Exportar filtrado
+导出全部|Export all|Hepsini dışa aktar|Alle exportieren|Tout exporter|Exportar todo
+清空|Clear all|Hepsini temizle|Alles leeren|Tout vider|Vaciar
+永久删除|Delete permanently|Kalıcı olarak sil|Endgültig löschen|Supprimer définitivement|Eliminar definitivamente
+还没有运行记录|No runs yet|Henüz çalıştırma yok|Noch keine Läufe|Aucune exécution|Aún no hay ejecuciones
+文章|Article|Makale|Artikel|Article|Artículo
+运行进度|Run progress|Çalışma ilerlemesi|Laufstatus|Progression|Progreso
+触发|Trigger|Tetikleyici|Auslöser|Déclencheur|Disparador
+进度|Progress|İlerleme|Fortschritt|Progression|Progreso
+开始|Start|Başlat|Start|Démarrer|Iniciar
+耗时|Duration|Süre|Dauer|Durée|Duración
+暂停|Pause|Duraklat|Pause|Pause|Pausar
+继续|Resume|Devam|Fortsetzen|Reprendre|Reanudar
+中止|Stop|Durdur|Abbrechen|Arrêter|Detener
+过程明细|Steps|Adımlar|Schritte|Étapes|Pasos
+跟随最新|Follow latest|Sonuncuyu izle|Neuestem folgen|Suivre le dernier|Seguir el último
+当前状态|Current status|Geçerli durum|Aktueller Status|État actuel|Estado actual
+每日定时检查|Daily scheduled check|Günlük zamanlanmış kontrol|Tägliche geplante Prüfung|Vérification quotidienne planifiée|Comprobación diaria programada
+运行时间|Run time|Çalışma saati|Uhrzeit|Heure d’exécution|Hora de ejecución
+下次运行|Next run|Sonraki çalışma|Nächster Lauf|Prochaine exécution|Próxima ejecución
+上次运行|Last run|Son çalışma|Letzter Lauf|Dernière exécution|Última ejecución
+要闻条数上限|Max. items|En fazla öğe|Max. Meldungen|Nombre max. d’éléments|Máx. elementos
+总结字数上限|Max. summary length|En fazla özet uzunluğu|Max. Zusammenfassungslänge|Longueur max. du résumé|Longitud máx. del resumen
+检查后自动生成|Generate after checks|Kontrolden sonra oluştur|Nach Prüfungen erzeugen|Générer après les vérifications|Generar tras comprobaciones
+请求间隔（毫秒）|Request interval (ms)|İstek aralığı (ms)|Anfrageintervall (ms)|Intervalle de requête (ms)|Intervalo de solicitud (ms)
+请求超时（秒）|Request timeout (s)|İstek zaman aşımı (sn)|Zeitlimit (s)|Délai de requête (s)|Tiempo límite (s)
+新内容截图|Screenshot new items|Yeni öğelerin görüntüsü|Neue Einträge fotografieren|Capturer les nouveautés|Capturar novedades
+页面内容变化通知|Notify page changes|Sayfa değişikliklerini bildir|Seitenänderungen melden|Notifier les changements de page|Notificar cambios de página
+预设|Presets|Hazır ayarlar|Vorgaben|Préréglages|Preajustes
+启动时显示欢迎页|Show welcome at start|Başlangıçta karşılama göster|Willkommen beim Start zeigen|Afficher l’accueil au démarrage|Mostrar bienvenida al iniciar
+发件邮箱|Sender mailbox|Gönderen e-posta|Absender-Postfach|Boîte d’envoi|Buzón de envío
+运行方式|Run mode|Çalışma şekli|Betriebsart|Mode d’exécution|Modo de ejecución
+关闭窗口时|When closing the window|Pencere kapatılınca|Beim Schließen des Fensters|À la fermeture de la fenêtre|Al cerrar la ventana
+开机自动启动|Start with Windows|Windows ile başlat|Mit Windows starten|Lancer au démarrage|Iniciar con Windows
+占用 / 可用|Used / free|Kullanılan / boş|Belegt / frei|Utilisé / libre|Usado / libre
+迁移数据|Move data|Verileri taşı|Daten verschieben|Déplacer les données|Mover datos
+启动时询问|Ask at start|Başlangıçta sor|Beim Start fragen|Demander au démarrage|Preguntar al iniciar
+用过的目录|Used folders|Kullanılan klasörler|Verwendete Ordner|Dossiers utilisés|Carpetas usadas
+导入历史|Import history|Geçmişi içe aktar|Verlauf importieren|Importer l’historique|Importar historial
+任务空间文件|Task space files|Görev alanı dosyaları|Aufgabendateien|Fichiers d’espace de tâche|Archivos de espacio de tarea
+设置文件|Settings file|Ayar dosyası|Einstellungsdatei|Fichier de paramètres|Archivo de ajustes
+保存设置|Save settings|Ayarları kaydet|Einstellungen speichern|Enregistrer les paramètres|Guardar ajustes
+定时任务|Schedule|Zamanlama|Zeitplan|Planification|Programación
+采集参数|Crawling|Tarama|Erfassung|Collecte|Rastreo
+外观|Appearance|Görünüm|Darstellung|Apparence|Apariencia
+快捷键|Shortcuts|Kısayollar|Tastenkürzel|Raccourcis|Atajos
+欢迎与引导|Welcome & tour|Karşılama ve tur|Willkommen & Tour|Accueil et visite|Bienvenida y visita
+重新播放引导|Replay tour|Turu yeniden oynat|Tour erneut abspielen|Rejouer la visite|Repetir visita
+反馈发件邮箱|Feedback mailbox|Geri bildirim e-postası|Feedback-Postfach|Boîte des commentaires|Buzón de comentarios
+反馈邮箱|Feedback mailbox|Geri bildirim e-postası|Feedback-Postfach|Boîte des commentaires|Buzón de comentarios
+绿色版|Portable|Taşınabilir|Portabel|Portable|Portátil
+安装版|Installed|Kurulu|Installiert|Installé|Instalado
+浅色|Light|Açık|Hell|Clair|Claro
+深色|Dark|Koyu|Dunkel|Sombre|Oscuro
+跟随系统|System|Sistem|System|Système|Sistema
+任务文件夹|Task folder|Görev klasörü|Aufgabenordner|Dossier de tâche|Carpeta de tarea
+收藏|Favorites|Favoriler|Favoriten|Favoris|Favoritos
+收藏到…|Save to…|Kaydet…|Speichern in…|Enregistrer dans…|Guardar en…
+已收藏|Saved|Kaydedildi|Gespeichert|Enregistré|Guardado
+强相关|Strongly related|Güçlü ilgili|Stark relevant|Très pertinent|Muy relacionado
+弱相关及以上|Weakly related or more|Zayıf ilgili ve üstü|Schwach relevant oder mehr|Faiblement pertinent ou plus|Poco relacionado o más
+全部|All|Tümü|Alle|Tout|Todo
+未识别|Not screened|Süzülmedi|Nicht bewertet|Non filtré|Sin filtrar
+ICT 强相关|ICT strongly related|BİT ile güçlü ilgili|Stark IKT-relevant|Très lié aux TIC|Muy relacionado con TIC
+涉及 AI|Involves AI|YZ içeriyor|Betrifft KI|Concerne l’IA|Implica IA
+全部日期|All dates|Tüm tarihler|Alle Tage|Toutes les dates|Todas las fechas
+发现时间|Found|Bulunma|Gefunden|Trouvé|Encontrado
+发布时间|Published|Yayın|Veröffentlicht|Publié|Publicado
+AI 分类|AI category|YZ kategorisi|KI-Kategorie|Catégorie IA|Categoría IA
+AI 判断理由|AI reasoning|YZ gerekçesi|KI-Begründung|Justification IA|Razonamiento IA
+重新识别|Re-screen|Yeniden süz|Neu bewerten|Refiltrer|Volver a filtrar
+全部重新识别|Re-screen all|Hepsini yeniden süz|Alle neu bewerten|Tout refiltrer|Volver a filtrar todo
+移出文件夹|Remove from folder|Klasörden çıkar|Aus Ordner entfernen|Retirer du dossier|Quitar de la carpeta
+重命名|Rename|Yeniden adlandır|Umbenennen|Renommer|Cambiar nombre
+删除文件夹|Delete folder|Klasörü sil|Ordner löschen|Supprimer le dossier|Eliminar carpeta
+立即扫描结构|Scan structure now|Yapıyı şimdi tara|Struktur jetzt scannen|Analyser la structure|Escanear estructura ahora
+检查记录|Checks|Kontroller|Prüfungen|Vérifications|Comprobaciones
+全部变化|All changes|Tüm değişiklikler|Alle Änderungen|Tous les changements|Todos los cambios
+展开全部|Expand all|Hepsini genişlet|Alle aufklappen|Tout développer|Expandir todo
+适应|Fit|Sığdır|Anpassen|Ajuster|Ajustar
+查找页面|Find page|Sayfa bul|Seite suchen|Chercher une page|Buscar página
+运行|Run|Çalıştır|Ausführen|Exécuter|Ejecutar
+诊断实际调用|Diagnose real calls|Gerçek çağrıları tanıla|Echte Aufrufe diagnostizieren|Diagnostiquer les appels réels|Diagnosticar llamadas reales
+允许连接大模型|Allow connecting to the AI model|YZ modeline bağlanmaya izin ver|Verbindung zum KI-Modell erlauben|Autoriser la connexion au modèle IA|Permitir conectar al modelo IA
+服务商|Provider|Sağlayıcı|Anbieter|Fournisseur|Proveedor
+接口协议|Protocol|Protokol|Protokoll|Protocole|Protocolo
+推理|Reasoning|Akıl yürütme|Reasoning|Raisonnement|Razonamiento
+运行中|Running|Çalışıyor|Läuft|En cours|En ejecución
+排队中|Queued|Sırada|In Warteschlange|En file|En cola
+已暂停|Paused|Duraklatıldı|Pausiert|En pause|En pausa
+已完成|Done|Tamamlandı|Fertig|Terminé|Completado
+失败|Failed|Başarısız|Fehlgeschlagen|Échec|Fallido
+已中止|Stopped|Durduruldu|Abgebrochen|Arrêté|Detenido
+基线|Baseline|Temel|Basis|Référence|Base
+检查|Check|Kontrol|Prüfung|Vérification|Comprobación
+手工|Manual|Elle|Manuell|Manuel|Manual
+自动|Auto|Otomatik|Automatisch|Auto|Auto
+官网|Official site|Resmî site|Offizielle Website|Site officiel|Sitio oficial
+配色|Color theme|Renk teması|Farbschema|Thème de couleur|Tema de color
+界面语言|Interface language|Arayüz dili|Oberflächensprache|Langue de l’interface|Idioma de la interfaz
+同时用于 AI 生成的内容（要闻、汇编、全景图）|Also used for AI-generated content (briefings, compilations, panorama)|YZ içeriği için de kullanılır (bültenler, derlemeler, panorama)|Gilt auch für KI-Inhalte (Briefings, Sammlungen, Panorama)|S’applique aussi aux contenus IA (briefs, compilations, panorama)|También para el contenido de IA (resúmenes, compilaciones, panorama)
+关键词 → 跟踪词|Keyword → tracking terms|Anahtar kelime → izleme terimleri|Stichwort → Suchbegriffe|Mot-clé → termes suivis|Palabra clave → términos
+输入“土航”，AI 补全为 土耳其航空 / Turkish Airlines / THY 等|Type a short name; AI expands it to full names, English names and codes|Kısa bir ad yazın; YZ tam adlara, İngilizce adlara ve kodlara genişletir|Kurzname eingeben; die KI ergänzt volle Namen, englische Namen und Codes|Saisissez un nom court ; l’IA le complète (noms complets, anglais, codes)|Escribe un nombre corto; la IA lo amplía a nombres completos, en inglés y códigos
+生成监测范围|Build monitoring scope|İzleme kapsamı oluştur|Überwachungsumfang erstellen|Construire le périmètre|Crear ámbito de seguimiento
+官网、新闻页、LinkedIn / Facebook、行业媒体、ICT 供应商|Official sites, newsrooms, LinkedIn / Facebook, trade media, ICT vendors|Resmî siteler, haber sayfaları, LinkedIn / Facebook, sektör medyası, BİT tedarikçileri|Websites, Newsrooms, LinkedIn / Facebook, Fachmedien, IKT-Anbieter|Sites officiels, salles de presse, LinkedIn / Facebook, médias spécialisés, fournisseurs TIC|Sitios oficiales, salas de prensa, LinkedIn / Facebook, medios del sector, proveedores TIC
+下载公开页面、历史文章与 PDF/Office 文档，生成小结|Download public pages, past articles and PDF/Office documents, then summarize|Açık sayfaları, geçmiş makaleleri ve PDF/Office belgelerini indirip özetler|Öffentliche Seiten, frühere Artikel und PDF/Office-Dokumente laden und zusammenfassen|Télécharge pages publiques, articles et documents PDF/Office, puis les résume|Descarga páginas públicas, artículos y documentos PDF/Office y los resume
+与基线比较，发现新文章、新文档、页面更新|Compare with the baseline to find new articles, documents and page changes|Temelle karşılaştırıp yeni makale, belge ve sayfa değişikliklerini bulur|Mit der Basis vergleichen: neue Artikel, Dokumente und Seitenänderungen|Compare à la référence : nouveaux articles, documents et changements|Compara con la base: nuevos artículos, documentos y cambios
+截图与摘要|Screenshots & summaries|Ekran görüntüleri ve özetler|Screenshots & Zusammenfassungen|Captures et résumés|Capturas y resúmenes
+新内容自动截图保存，AI 生成中文摘要|New items are captured automatically and summarized by AI|Yeni öğeler otomatik yakalanır ve YZ ile özetlenir|Neue Einträge werden automatisch erfasst und von der KI zusammengefasst|Les nouveautés sont capturées et résumées par l’IA|Las novedades se capturan y la IA las resume
+通知|Notifications|Bildirimler|Benachrichtigungen|Notifications|Notificaciones
+应用内通知，点击直达内容详情|In-app notifications that open the item directly|Öğeyi doğrudan açan uygulama içi bildirimler|In-App-Benachrichtigungen mit direktem Sprung zum Eintrag|Notifications dans l’application, menant directement à l’élément|Notificaciones en la aplicación que abren el elemento
+流程：关键词 → 跟踪词 → 监测范围 → 建立基线 → 每日检查 → 新动态通知|Flow: keyword → tracking terms → scope → baseline → daily check → update notifications|Akış: anahtar kelime → terimler → kapsam → temel → günlük kontrol → bildirim|Ablauf: Stichwort → Begriffe → Umfang → Basis → tägliche Prüfung → Benachrichtigung|Parcours : mot-clé → termes → périmètre → référence → vérification quotidienne → notification|Flujo: palabra clave → términos → ámbito → base → comprobación diaria → aviso
+⭐ 大模型快速配置|⭐ AI model quick setup|⭐ YZ modeli hızlı kurulum|⭐ KI-Modell-Schnelleinrichtung|⭐ Configuration rapide du modèle IA|⭐ Configuración rápida del modelo IA
+粘贴 API Key|Paste API key|API anahtarını yapıştırın|API-Schlüssel einfügen|Coller la clé API|Pegar clave API
+保存中…|Saving…|Kaydediliyor…|Wird gespeichert…|Enregistrement…|Guardando…
+测试中…|Testing…|Test ediliyor…|Wird getestet…|Test en cours…|Probando…
+连接失败|Connection failed|Bağlantı başarısız|Verbindung fehlgeschlagen|Échec de la connexion|Error de conexión
+保存后加密存放，界面中不会显示。|Stored encrypted after saving; never shown in the interface.|Kaydedildikten sonra şifreli saklanır; arayüzde gösterilmez.|Wird verschlüsselt gespeichert und nie angezeigt.|Stockée chiffrée, jamais affichée dans l’interface.|Se guarda cifrada y nunca se muestra.
+已预置（加密，不可见）—— 直接点“确认保存”即可|Preset (encrypted, hidden) — just click “Confirm & save”|Hazır (şifreli, gizli) — “Onayla ve kaydet”e tıklayın|Vorbelegt (verschlüsselt, verborgen) – einfach „Bestätigen & speichern“|Préconfigurée (chiffrée, masquée) — cliquez sur « Confirmer et enregistrer »|Preconfigurada (cifrada, oculta): pulsa «Confirmar y guardar»
+本应用没有预置 Key，请粘贴服务商提供的 API Key。|No key is preset; paste the API key from your provider.|Hazır anahtar yok; sağlayıcınızın API anahtarını yapıştırın.|Kein Schlüssel vorbelegt; API-Schlüssel des Anbieters einfügen.|Aucune clé préconfigurée ; collez la clé API de votre fournisseur.|No hay clave preconfigurada; pega la clave API de tu proveedor.
+1. 选择主题|1. Choose topics|1. Konuları seçin|1. Themen wählen|1. Choisir les sujets|1. Elegir temas
+2. 时间范围|2. Date range|2. Tarih aralığı|2. Zeitraum|2. Période|2. Rango de fechas
+3. 勾选每日要闻|3. Tick daily briefings|3. Günlük bültenleri işaretleyin|3. Tagesbriefings ankreuzen|3. Cocher les briefs quotidiens|3. Marcar resúmenes diarios
+生成汇编|Generate compilation|Derleme oluştur|Sammlung erzeugen|Générer la compilation|Generar compilación
+把多个主题、多天的每日要闻汇编成每周要闻等|Combine daily briefings across topics and days, e.g. into a weekly digest|Konular ve günler arası bültenleri haftalık özet gibi derleyin|Tagesbriefings mehrerer Themen und Tage z. B. zum Wochenrückblick bündeln|Regroupez les briefs de plusieurs sujets et jours, p. ex. en synthèse hebdo|Combina resúmenes de varios temas y días, p. ej. en un resumen semanal
+所选范围内没有每日要闻或新动态|No briefings or updates in this range|Bu aralıkta bülten veya güncelleme yok|Keine Briefings oder Neuigkeiten im Zeitraum|Aucun brief ni nouveauté sur cette période|No hay resúmenes ni novedades en este rango
+将先生成要闻|Briefing will be generated first|Önce bülten oluşturulacak|Briefing wird zuerst erzeugt|Le brief sera d’abord généré|Primero se generará el resumen
+近7天|Last 7 days|Son 7 gün|Letzte 7 Tage|7 derniers jours|Últimos 7 días
+近14天|Last 14 days|Son 14 gün|Letzte 14 Tage|14 derniers jours|Últimos 14 días
+近30天|Last 30 days|Son 30 gün|Letzte 30 Tage|30 derniers jours|Últimos 30 días
+点左侧架构图中的模块查看详情；虚线框为暂无确认信息的模块（留白）。|Click a module in the architecture to see details; dashed boxes have no confirmed information yet (left blank).|Ayrıntılar için mimarideki bir modüle tıklayın; kesikli kutularda henüz doğrulanmış bilgi yok.|Modul in der Architektur anklicken; gestrichelte Kästen haben noch keine bestätigten Infos (leer).|Cliquez sur un module pour le détail ; les cadres pointillés n’ont pas encore d’information confirmée.|Pulsa un módulo para ver detalles; los cuadros discontinuos aún no tienen información confirmada.
+暂无已确认的信息（留白）。新资料出现后点“↻ 更新”补充。|No confirmed information yet (left blank). Click “↻ Update” when new material arrives.|Henüz doğrulanmış bilgi yok. Yeni malzeme gelince “↻ Güncelle”ye tıklayın.|Noch keine bestätigten Infos (leer). Bei neuem Material „↻ Aktualisieren“.|Aucune information confirmée (vide). Cliquez sur « ↻ Mettre à jour » quand de nouvelles sources arrivent.|Aún sin información confirmada. Pulsa «↻ Actualizar» cuando haya material nuevo.
+待确认：|To confirm:|Doğrulanacak:|Zu bestätigen:|À confirmer :|Por confirmar:
+整体|Overall|Genel|Gesamt|Global|General
+领域|Domain|Alan|Bereich|Domaine|Área
+模块|Module|Modül|Modul|Module|Módulo
+基础设施|Infrastructure|Altyapı|Infrastruktur|Infrastructure|Infraestructura
+平台与数据|Platform & data|Platform ve veri|Plattform & Daten|Plateforme et données|Plataforma y datos
+业务应用|Business applications|İş uygulamaları|Geschäftsanwendungen|Applications métier|Aplicaciones de negocio
+网络安全|Cybersecurity|Siber güvenlik|Cybersicherheit|Cybersécurité|Ciberseguridad
+智能化|AI & automation|YZ ve otomasyon|KI & Automatisierung|IA et automatisation|IA y automatización
+最大化|Maximize|Büyüt|Maximieren|Agrandir|Maximizar
+最小化|Minimize|Küçült|Minimieren|Réduire|Minimizar
+词 ·|terms ·|terim ·|Begriffe ·|termes ·|términos ·
+源 · 检查|sources · checked|kaynak · kontrol|Quellen · geprüft|sources · vérifié|fuentes · comprobado
+从未|never|hiç|nie|jamais|nunca
+刚刚|just now|az önce|gerade eben|à l’instant|ahora mismo
+条|items|öğe|Einträge|éléments|elementos
+评论引用的数据源会列在这里。|Sources cited by comments are listed here.|Yorumlarda atıf yapılan kaynaklar burada listelenir.|Von Kommentaren zitierte Quellen erscheinen hier.|Les sources citées par les commentaires apparaissent ici.|Aquí aparecen las fuentes citadas en los comentarios.
+基线：抓取深度|Baseline: crawl depth|Temel: tarama derinliği|Basis: Crawl-Tiefe|Référence : profondeur|Base: profundidad
+基线：每源最多文档|Baseline: max. documents per source|Temel: kaynak başına en fazla belge|Basis: max. Dokumente pro Quelle|Référence : documents max. par source|Base: máx. documentos por fuente
+单个文档上限（MB）|Max. document size (MB)|En fazla belge boyutu (MB)|Max. Dokumentgröße (MB)|Taille max. d’un document (Mo)|Tamaño máx. de documento (MB)
+遵守 robots.txt|Respect robots.txt|robots.txt’e uy|robots.txt beachten|Respecter robots.txt|Respetar robots.txt
+新增至少|At least|En az|Mindestens|Au moins|Al menos
+行才算更新|new lines count as an update|yeni satır güncelleme sayılır|neue Zeilen gelten als Änderung|nouvelles lignes = mise à jour|líneas nuevas cuentan como cambio
+详情页：上一条|Detail page: previous|Ayrıntı: önceki|Detailseite: vorheriger|Détail : précédent|Detalle: anterior
+详情页：下一条|Detail page: next|Ayrıntı: sonraki|Detailseite: nächster|Détail : suivant|Detalle: siguiente
+返回上一页|Go back|Geri dön|Zurück|Retour|Volver
+录制|Record|Kaydet|Aufnehmen|Enregistrer|Grabar
+切换条目（默认）|switch items (default)|öğe değiştir (varsayılan)|Einträge wechseln (Standard)|changer d’élément (défaut)|cambiar elemento (predeterminado)
+切换条目|switch items|öğe değiştir|Einträge wechseln|changer d’élément|cambiar elemento
+一键配置|One-click setup|Tek tıkla kurulum|Mit einem Klick einrichten|Configurer en un clic|Configurar con un clic
+默认使用 models.ascend.huawei.com · glm-5.3-flash，确认即可开始使用 AI 解析、AI 识别、每日要闻与全景图。|Defaults to models.ascend.huawei.com · glm-5.3-flash; confirm to start using AI parsing, screening, briefings and the panorama.|Varsayılan: models.ascend.huawei.com · glm-5.3-flash; YZ özelliklerini kullanmak için onaylayın.|Standard: models.ascend.huawei.com · glm-5.3-flash; bestätigen, um KI-Funktionen zu nutzen.|Par défaut : models.ascend.huawei.com · glm-5.3-flash ; confirmez pour utiliser les fonctions IA.|Por defecto: models.ascend.huawei.com · glm-5.3-flash; confirma para usar las funciones de IA.

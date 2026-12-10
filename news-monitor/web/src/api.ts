@@ -34,6 +34,7 @@ export type Target = { view?: string; topicId?: number; itemId?: number; runId?:
 export type LogEntry = { time: string; level: string; module: string; message: string; topicId?: number; sourceId?: number };
 export type Settings = {
   theme: 'light' | 'dark' | 'system';
+  lang?: 'zh' | 'en' | 'tr' | 'de' | 'fr' | 'es';
   digest?: { maxItems: number; maxChars: number; onlyRelevant: boolean; auto: boolean };
   welcome: { showOnStart: boolean };
   schedule: { enabled: boolean; time: string; mode: string; lastRunDate: string };

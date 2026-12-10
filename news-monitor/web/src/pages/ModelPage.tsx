@@ -1,3 +1,4 @@
+import { QuickModelCard } from '../components/QuickModel';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useApp, useEvent } from '../store';
 import { GET, POST, api } from '../api';
@@ -82,6 +83,7 @@ export function ModelPage() {
         <button className="btn" onClick={diagnose} disabled={diagBusy || unsaved} title={unsaved ? '先保存设置再诊断（诊断只用已保存的设置）' : '用已保存的设置，按实际功能的方式调用一次真实大小的任务'}>{diagBusy ? '诊断中…' : '🩺 诊断实际调用'}</button>
         <button className="btn primary" onClick={save} disabled={!unsaved}>💾 保存</button>
       </div>
+      <QuickModelCard compact />
       <div className="card mc-panel">
         <ModelSettings
           form={form} setForm={(p: Partial<Llm>) => { setFormState((f) => ({ ...f, ...p })); setDirty(true); }}

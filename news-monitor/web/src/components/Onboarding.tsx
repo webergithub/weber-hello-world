@@ -2,6 +2,8 @@ import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { POST, api } from '../api';
 import { useApp } from '../store';
 import { Modal } from './ui';
+import { LangSelect } from './LangSelect';
+import { QuickModelCard } from './QuickModel';
 import { ls } from '../lib/format';
 
 export function Welcome({ onClose, onTour }: { onClose: () => void; onTour: () => void }) {
@@ -22,10 +24,12 @@ export function Welcome({ onClose, onTour }: { onClose: () => void; onTour: () =
   ];
   return (
     <Modal title="欢迎使用 业界动态监测" onClose={() => close()} foot={<>
+      <LangSelect compact />
       <label className="check small" style={{ marginRight: 'auto' }}><input type="checkbox" checked={again} onChange={(e) => setAgain(e.target.checked)} />下次打开时继续显示</label>
       <button className="btn" onClick={() => close(true)}>操作引导</button>
       <button className="btn primary" onClick={() => { close(); go({ name: 'new-topic' }); }}>新建第一个监测主题</button>
     </>}>
+      <QuickModelCard />
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
         {cards.map(([i, t, d]) => <div key={t} className="card"><div style={{ fontSize: 22 }}>{i}</div><b>{t}</b><div className="muted small">{d}</div></div>)}
       </div>

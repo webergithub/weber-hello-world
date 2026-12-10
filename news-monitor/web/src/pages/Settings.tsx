@@ -4,6 +4,7 @@ import { useApp } from '../store';
 import { PageHelp, Switch } from '../components/ui';
 import { fmtTime } from '../lib/format';
 import { DEFAULT_KEYS } from './ItemPages';
+import { LangSelect } from '../components/LangSelect';
 
 const SECTIONS = [['desktop', '🖥', '桌面与托盘'], ['ai', '🔌', '大模型'], ['schedule', '🕘', '定时任务'], ['crawl', '🕸', '采集参数'], ['digest', '🗞', '每日要闻'], ['theme', '🎨', '外观'], ['shortcuts', '⌨', '快捷键'], ['data', '💾', '数据目录'], ['welcome', '👋', '欢迎与引导'], ['feedback', '💬', '反馈邮箱']];
 const KEY_LABEL: Record<string, string> = { prevItem: '详情页：上一条', nextItem: '详情页：下一条', back: '返回上一页' };
@@ -99,7 +100,8 @@ export function SettingsPage({ params = {} }: { params?: Record<string, any> }) 
 
           <div className="card" id="sec-theme" style={{ marginTop: 12 }}>
             <div className="section-rule" style={{ marginTop: 0 }}>外观</div>
-            <F label="主题"><div className="seg">{(['light', 'dark', 'system'] as const).map((t) => <button key={t} className={s.theme === t ? 'on' : ''} onClick={() => { setS({ ...s, theme: t }); api('PUT', '/api/settings', { theme: t }).then(refresh); }}>{{ light: '浅色', dark: '深色', system: '跟随系统' }[t]}</button>)}</div></F>
+            <F label="界面语言" hint="同时用于 AI 生成的内容（要闻、汇编、全景图）"><LangSelect /></F>
+            <F label="配色"><div className="seg">{(['light', 'dark', 'system'] as const).map((t) => <button key={t} className={s.theme === t ? 'on' : ''} onClick={() => { setS({ ...s, theme: t }); api('PUT', '/api/settings', { theme: t }).then(refresh); }}>{{ light: '浅色', dark: '深色', system: '跟随系统' }[t]}</button>)}</div></F>
           </div>
 
           <div className="card" id="sec-shortcuts" style={{ marginTop: 12 }}>

@@ -85,6 +85,7 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
                   <div className="scoped" data-tour="scoped">
                     <Item icon="🧭" label="任务向导" name="wizard" topicId={t.id} mc="var(--m-topic)" />
                     <Item icon="📋" label="概览" name="topic" topicId={t.id} mc="var(--m-topic)" />
+                    <Item icon="🏛" label="全景图" name="panorama" topicId={t.id} mc="var(--m-topic)" title="业务与技术全景图" />
                     <Item icon="🔤" label="跟踪词" name="terms" topicId={t.id} cnt={t.term_count} mc="var(--m-topic)" />
                     <Item icon="🌐" label="监测范围" name="sources" topicId={t.id} cnt={t.source_count} mc="var(--m-topic)" />
                     <Item icon="🗺" label="网站结构" name="sitemap" topicId={t.id} badge={t.site_badge} mc="var(--m-topic)" />
@@ -103,7 +104,8 @@ export function Sidebar({ onFeedback }: { onFeedback: () => void }) {
         <Section k="overview" icon="📊" title="总览" mc="var(--m-overview)" tour="overview">
           <Item icon="📊" label="仪表盘" name="dashboard" mc="var(--m-overview)" />
           <UpdatesGroup mc="var(--m-overview)" t={{ unread_count: topics.reduce((a, x) => a + x.unread_count, 0), update_count: topics.reduce((a, x) => a + x.update_count, 0), ai_relevant_unread: topics.reduce((a, x) => a + (x.ai_relevant_unread || 0), 0), ai_relevant_count: topics.reduce((a, x) => a + (x.ai_relevant_count || 0), 0), ai_pending: topics.reduce((a, x) => a + (x.ai_pending || 0), 0) }} />
-          <Item icon="📚" label="全部资料库" name="library" mc="var(--m-overview)" />
+          <Item icon="📚" label="要闻汇编" name="compile" mc="var(--m-overview)" title="多选主题与每日要闻，生成每周要闻等" />
+          <Item icon="🗃" label="全部资料库" name="library" mc="var(--m-overview)" />
           <Item icon="⏱" label="全部运行记录" name="runs" mc="var(--m-overview)" />
         </Section>
         <Section k="tools" icon="🛠" title="工具" mc="var(--m-tool)">

@@ -15,6 +15,8 @@ import { HelpPage } from './pages/Help';
 import { ModelPage } from './pages/ModelPage';
 import { SiteMapPage } from './pages/SiteMapPage';
 import { DigestPage } from './pages/DigestPage';
+import { PanoramaPage } from './pages/PanoramaPage';
+import { CompilePage } from './pages/CompilePage';
 import { ImportPage } from './pages/ImportPage';
 import { SettingsStartup, SettingsStatus } from './components/SettingsStartup';
 import { WorkspacePage } from './pages/WorkspacePage';
@@ -68,6 +70,8 @@ export function App() {
     case 'library': page = <LibraryPage key={`library-${tid}`} topicId={tid} params={p} />; break;
     case 'updates': page = <RawUpdatesPage key={key} topicId={tid} params={p} />; break;
     case 'ai-updates': page = <AiUpdatesPage key={key} topicId={tid} params={p} />; break;
+    case 'compile': page = <CompilePage key={key} />; break;
+    case 'panorama': page = <PanoramaPage key={key} topicId={tid!} />; break;
     case 'digest': page = <DigestPage key={key} topicId={tid} params={p} />; break;
     case 'folder': page = <FolderPage key={key} topicId={tid} params={p} />; break;
     case 'item': page = <ItemDetail key={`item-${tid}`} params={p} />; break;

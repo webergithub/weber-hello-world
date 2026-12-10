@@ -216,6 +216,8 @@ function writeTaskData(topicId, ws) {
     changes: all('SELECT scan_id, url, change, title, detail, at FROM site_changes WHERE source_id = ? ORDER BY id', s.id),
   })).filter((x) => x.pages.length || x.scans.length) };
   writeAtomic(path.join(ws, SUB.data, 'site-map.json'), JSON.stringify(siteMap));
+  const pano = get('SELECT * FROM panoramas WHERE topic_id = ?', topicId);
+  if (pano) writeAtomic(path.join(ws, SUB.data, 'panorama.json'), JSON.stringify({ lang: pano.lang, engine: pano.engine, item_count: pano.item_count, updated_at: pano.updated_at, data: parseJson(pano.data, null) }, null, 2));
   writeAtomic(path.join(ws, SUB.data, 'digests.jsonl'), all('SELECT day, headline, summary, items, total, engine, imported, source_file, created_at, updated_at FROM digests WHERE topic_id = ? ORDER BY day', topicId).map((d) => JSON.stringify({ ...d, items: parseJson(d.items, []) })).join('\n'));
   const urlOf = new Map(all('SELECT id, url FROM sources WHERE topic_id = ?', topicId).map((s) => [s.id, s.url]));
   const runs = all("SELECT * FROM runs WHERE status IN ('done', 'cancelled', 'failed') ORDER BY id").filter((r) => r.topic_id === topicId || parseJson(r.source_ids, []).some((x) => urlOf.has(x)));
@@ -380,6 +382,17 @@ export function restoreTaskData(topicId, dir) {
         topicId, d.day, d.headline || '', d.summary || '', JSON.stringify((d.items || []).map((x) => ({ ...x, itemId: null }))), d.total || 0, d.engine || '', d.imported ? 1 : 0, d.source_file || '', d.created_at || now(), d.updated_at || now());
       out.digests++;
     }
+    try {
+      const pj = JSON.parse(read('panorama.json') || 'null');
+      if (pj?.data && !get('SELECT 1 FROM panoramas WHERE topic_id = ?', topicId)) {
+        // facts referred to items by their old ids: keep the facts, drop the refs that are not this task's items
+        const valid = new Set(all('SELECT id FROM items WHERE topic_id = ?', topicId).map((x) => x.id));
+        for (const m of [...(pj.data.business || []), ...(pj.data.ict || [])]) for (const f of m.facts || []) f.refs = (f.refs || []).filter((x) => valid.has(x));
+        for (const c of pj.data.comments || []) c.refs = (c.refs || []).filter((x) => valid.has(x));
+        run('INSERT INTO panoramas(topic_id, data, lang, engine, item_count, last_item_id, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?)', topicId, JSON.stringify(pj.data), pj.lang || 'zh', pj.engine || '', pj.item_count || 0, get('SELECT MAX(id) m FROM items WHERE topic_id = ?', topicId)?.m || 0, pj.updated_at || now(), pj.updated_at || now());
+        out.panorama = 1;
+      }
+    } catch { /* none */ }
     for (const r of lines('runs.jsonl')) {
       const ids = (r.sources || []).map((u) => srcByUrl.get(u)).filter(Boolean);
       run('INSERT INTO runs(type, trigger, topic_id, source_ids, status, progress, stats, queued_at, started_at, finished_at) VALUES(?,?,?,?,?,?,?,?,?,?)', r.type || 'check', r.trigger || 'manual', topicId, JSON.stringify(ids), r.status || 'done', JSON.stringify({ stage: '完成（导入的记录）' }), JSON.stringify(r.stats || {}), r.queued_at || now(), r.started_at || null, r.finished_at || null);

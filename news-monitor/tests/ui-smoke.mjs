@@ -264,6 +264,40 @@ try {
   await page.locator('.imp-missing').first().waitFor();
   await shot('24c-import-result');
 
+  step('业务与技术全景图: build, select module, maximize / minimize panels');
+  await page.locator('.topic-card').first().click();
+  await page.locator('.scoped .sb-item', { hasText: '全景图' }).click();
+  await page.getByRole('button', { name: '🏛 建立全景图' }).click();
+  await page.locator('.pa-mod:not(.st-unknown)').first().waitFor({ timeout: 30000 });
+  if (!(await page.locator('.pa-mod.st-unknown').count())) throw new Error('panorama: no blank (unknown) module');
+  await page.locator('.pa-mod:not(.st-unknown)').first().click(); await page.locator('.pano-facts').waitFor(); await shot('25-panorama');
+  await page.locator('.pg-head', { hasText: '架构图' }).dblclick(); await page.waitForTimeout(150); await shot('26-panorama-max');
+  await page.keyboard.press('Escape'); if ((await page.locator('.pg-panel').count()) !== 4) throw new Error('Esc did not restore the panels');
+  await page.locator('.pg-head', { hasText: '评论' }).locator('.pg-btn[title="最小化到下方"]').click();
+  await page.locator('.pg-chip').first().waitFor(); await shot('27-panorama-min');
+  await page.getByRole('button', { name: '重置布局' }).click();
+
+  step('要闻汇编: generate the last 7 days');
+  await page.locator('.sb-item', { hasText: '要闻汇编' }).first().click();
+  await page.getByRole('button', { name: '⚡ 立即生成近一周要闻' }).click();
+  await page.locator('.compile-main .digest-card').waitFor({ timeout: 30000 }); await shot('28-compile');
+
+  step('大模型快速配置 dialog');
+  await page.locator('.sb-item', { hasText: '模型连接' }).first().click();
+  await page.locator('.quick-card').click(); await page.locator('.quick-form').waitFor(); await shot('29-quick-model');
+  await page.getByRole('button', { name: '稍后' }).click();
+
+  step('interface language: English, German, back to Chinese');
+  const setLang = (lang) => fetch(app + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang }) });
+  await page.locator('[data-tour="settings"]').click(); await page.getByText('采集参数').first().waitFor();
+  await page.locator('#sec-theme').scrollIntoViewIfNeeded();
+  await page.locator('#sec-theme').getByRole('button', { name: 'English' }).click();
+  await page.locator('.sb-item', { hasText: 'Dashboard' }).waitFor(); await shot('30-lang-en-settings');
+  await page.locator('.topic-card').first().click();
+  await page.locator('.scoped .sb-item', { hasText: 'Panorama' }).click(); await page.locator('.pa-mod').first().waitFor(); await shot('31-lang-en-panorama');
+  await setLang('de'); await page.reload(); await page.locator('.sb-item', { hasText: 'Einstellungen' }).waitFor(); await shot('32-lang-de');
+  await setLang('zh'); await page.reload(); await page.locator('.sb-item', { hasText: '仪表盘' }).waitFor();
+
   step('dark theme');
   await api('/api/settings', null);
   await fetch(app + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ theme: 'dark' }) });

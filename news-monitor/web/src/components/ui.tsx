@@ -18,6 +18,7 @@ export function Popover({ anchor, onClose, children, width, className = '' }: { 
     setPos({ left, top: openUp ? Math.max(8, a.top - Math.min(h, maxH) - 4) : a.bottom + 4, maxH });
   }, [anchor]);
   useEffect(() => {
+    if (!anchor) return; // closed popovers must not listen (they used to swallow Esc for the whole page)
     const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node) && !anchor?.contains(e.target as Node)) onClose(); };
     const scroll = (e: Event) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };

@@ -17,8 +17,9 @@ if (!gs.has('app')) {
 
 export const DEFAULTS = {
   theme: 'system',
+  lang: 'zh', // 应用语言：zh / en / tr / de / fr / es（界面与 AI 生成内容）
   welcome: { showOnStart: true },
-  digest: { maxItems: 20, maxChars: 300, onlyRelevant: true, auto: true }, // 每日要闻
+  digest: { maxItems: 20, maxChars: 300, onlyRelevant: true, auto: true, weeklyAuto: false, weeklyMaxItems: 20, weeklyMaxChars: 500 }, // 每日要闻 / 要闻汇编
   schedule: { enabled: true, time: '08:17', mode: 'check', lastRunDate: '' },
   crawl: {
     delayMs: 1000, maxPages: 40, maxDepth: 2, maxDocs: 30, maxDocMB: 20, timeoutSec: 25,

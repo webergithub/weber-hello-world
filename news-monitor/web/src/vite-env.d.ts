@@ -19,3 +19,4 @@ interface Window {
 }
 type DirInfo = { path: string; exists: boolean; hasData: boolean; empty: boolean; writable: boolean; free: number | null };
 type DirPlan = { ok: boolean; reason?: string; mode?: 'open' | 'copy'; target?: string; hasData?: boolean; exists?: boolean; size?: number; free?: number | null };
+declare module '*?raw' { const s: string; export default s; }

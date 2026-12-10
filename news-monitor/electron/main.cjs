@@ -36,6 +36,8 @@ process.env.NM_SETTINGS_FALLBACK_DIR = userData();
 // where the importer looks for earlier versions (sibling folders of this application folder, the installed version)
 process.env.NM_APP_DIR = process.env.NM_APP_DIR || (PORTABLE || app.isPackaged ? EXE_DIR : '');
 process.env.NM_INSTALLED_USERDATA = USER_DIR;
+// optional preset (e.g. the model key of a privately shared package) beside the exe — read by the service only
+process.env.NM_PRESET_FILE = process.env.NM_PRESET_FILE || path.join(app.isPackaged || PORTABLE ? EXE_DIR : ROOT, 'NewsMonitor.preset.json');
 const SETTINGS_EXISTED = fs.existsSync(process.env.NM_SETTINGS_FILE);
 const migratedFrom = migrateOldSettings();
 const gs = require('../server/global-settings.cjs');
