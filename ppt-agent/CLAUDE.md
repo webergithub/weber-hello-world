@@ -127,7 +127,8 @@
 
 - 架构可视化图（v3.31，用户要求，按 UI 规范）：`electron/core/archsvg.js`（`archSvg / archSvgFit`，类别色 `HUES` 已按数据可视化规范校验，界面用 `--ad-*` 变量的 css 模式，导出用固定颜色）；`panorama.archSvg(id, kind, lang, { exportMode, fit })`；`ArchView.jsx` 用 `ZoomStage`（缩放键走 keymap）、点击用 `data-node / data-layer` 委托、拖动后不算点击；导出图走共用 `ExportMenu.jsx` + `panoExport({ format: 'svg' | 'png', kind, data })`（PNG 主进程校验签名）；`panowriter` 的 HTML 内嵌同款 SVG、PPTX 架构页用同一风格。
 - 工作模式 PPT 版面组件（v3.31，用户要求“质量接近人工”）：`electron/core/pptvisual.js`（`renderSlide / autoVisual / normVisual / kpiOf / fitSize / frame`），`pptbuild.buildDeck(..., { design })` 对版式页调用 `pv.renderSlide(size, placeholders, spec, { tone })`，`toneOf` 识别深色背景；不写 `p:style / normAutofit`，所有形状必须在页面内（单元测试检查），版心按页面尺寸算、不信模板占位符；content.md 每页“呈现”= `visual`（`workplan` 往返一致），`contentToSpec` 设计模式传原始要点；新增版式要同时补 `VISUALS / VISUAL_ALIAS / autoVisual`、撰写提示词 `WRITE_SYSTEM` 的写法、相关写作技能与测试；基准样例 `tests/content-acdm.md`（改渲染后用 soffice 渲染成图与参考对比）。`config.wikiWork.design = false` 恢复文字版式。
-- 相关推荐顺序（v3.31.1，用户要求）：`RelatedRail` 从推荐栏点开的页面不重新计算推荐——记住推荐来源页（anchor）与点开过的页面 id，只有切到其他页面（翻页 / 换文件 / “↻ 改为当前页的推荐”）才换成当前页的推荐；当前页在列表中 `.rel-card.cur` 高亮。新的推荐 / 关联列表也要这样保持顺序。
+- 相关推荐顺序（v3.31.1，用户要求）：`RelatedRail` 从推荐栏点开的页面不重新计算推荐——记住推荐来源页（anchor）与点开过的页面 id，只有切到其他页面（翻页 / 换文件 / “↻ 改为当前页的推荐”）才换成当前页的推荐；当前页在列表中 `.rel-card.cur` 高亮。新的推荐 / 关联列表也要这样保持顺序。- 工作模式 PPT 图表与模板（v3.32）：图表只由 `pptchart.js` 生成（数据来自 content.md 的表格，`chartOf` 返回 null 时画表格，不要为了画图丢掉单位 / 文字）；所有版面代码按 720×405 磅设计页写坐标，由 `Canvas` 输出时乘 `K`，不要自己换算；避让模板装饰一律经 `pptbuild.decoOf` → `ctx.deco` → `frame()`，新版面只用 `box`，不要写死页边；主题色文字用 `C.accentTx`、主题色块上的文字用 `C.white`（会随主题色深浅换）。改渲染后用 `tests/content-acdm.md / content-ops.md` × `tests/fixtures/tpl-*.pptx` 与深色模板渲染成图逐页看，再跑测试。应用内预览 `pptx.js layout.items` + `SlidePreview.HtmlSlide` 要与生成的版面同步（新形状补 `GEOMS / GEOM_CSS`），用户多半先看预览。
+
 ## 结构
 
 - `electron/core/`：解析（pptx.js、docx.js、pdf.js）、检索（search.js）、导出（exporter.js）、黑白底互转（converter.js）、服务编排（service.js）、数据库（db.js）。

@@ -39,18 +39,19 @@ const WRITE_SYSTEM = (o) => `你是“PPT智能体”的 PPT 撰写专家，正�
 5. 只写有依据的内容，不要编造数字、客户名、日期；资料不足的地方写“待补充：…”。语言与用户要求一致。
 
 # 版面（visual）：要点的写法决定生成的版面，不要只写一串平铺的句子
-生成程序会把要点画成结构化的版面（卡片、数字、流程、时间线、分层、案例、表格），请选一个 visual 并按对应写法组织要点：
+生成程序会把要点画成结构化的版面（卡片、数字、图表、流程、时间线、分层、案例、表格），请选一个 visual 并按对应写法组织要点：
 - cards（并列的 2~6 个观点 / 目标 / 能力）：每条“短标题：一句说明”，短标题 ≤ 8 字；也可短标题 + 二级要点。
 - kpi（2~4 个关键数字）：每条一个数字，“指标名 数字单位，补充说明”或“指标：……数字单位”，如“放行正常率 78%，低于行业均值 86%”“放行正常率从 79% 提升到 88%”。
+- chart（趋势 / 排名 / 占比 / 与目标对比）：把数据写进 table，程序画成 PowerPoint 原生图表。第一列是类别或时间，其余 1~3 列是同一单位的纯数字（如 82 或 82%，不写“约”“待补充”），单位写在表头（“放行正常率（%）”），3~10 行；要和目标 / 行业均值比，就把它作为第二列并在表头写明“目标”。时间写成“5 月”“2026 Q1”会画折线图。标题写结论（“9 月达到 91%”），bullets 写 1~3 条从图中读出的结论。有 3 个以上可比的数字时优先用 chart，不要写成文字列表。
 - flow（流程 / 链路）：每条一个环节，“环节名：步骤1 → 步骤2 → 步骤3”，每步 ≤ 8 字。
 - timeline（阶段 / 路线图）：每条“一期（0-6 个月）：交付内容”或“2026 Q1：……”。
 - layers（分层架构）：每条“××层：包含的内容”，按自下而上或自上而下的顺序写。
 - agenda（目录页）：每条 ≤ 12 字的章节名。
 - compare（两栏对比）：第一栏放 bullets、第二栏放 bullets2；两栏各以一个短标题开头、细节用二级要点。
 - case（案例页）：左侧 bullets 写 2~3 个结果数字（同 kpi 写法），cases 写“案例名”加二级要点“挑战：… / 做法：… / 结果：…”。
-- table（多维对比 / 参数）：用 table，表头 2~5 列、≤ 8 行，每格 ≤ 15 字。
+- table（文字类的多维对比 / 参数，或单位不同的数字）：用 table，表头 2~5 列、≤ 8 行，每格 ≤ 15 字。
 - statement（一句话观点 / 过渡）：bullets 只写一句主张（≤ 40 字），可加 1~2 条支撑。
-- bullets：确实需要连续论述时再用，3~5 条。
+- bullets：确实需要连续论述时再用，3~5 条，每条一句完整的话、长短接近。
 不确定时写 auto，程序按要点的写法自动选择；同一份 PPT 中相邻页面尽量换用不同的版面。`;
 
 const WRITE_PAGE = {
@@ -60,7 +61,7 @@ const WRITE_PAGE = {
     title: { type: 'string', description: 'Page title written the way the deck method asks (default: a conclusion, ≤ 25 characters)' },
     subtitle: { type: 'string' },
     layout: { type: 'string', description: 'title | section | content | twoContent | comparison | titleOnly | end (default: the planned layout)' },
-    visual: { type: 'string', enum: ['auto', 'cards', 'kpi', 'flow', 'timeline', 'layers', 'agenda', 'compare', 'case', 'table', 'statement', 'bullets'], description: 'How the page is drawn; write the bullets in the matching pattern (see system prompt). auto = decided from the bullets' },
+    visual: { type: 'string', enum: ['auto', 'cards', 'kpi', 'flow', 'timeline', 'layers', 'agenda', 'compare', 'case', 'chart', 'table', 'statement', 'bullets'], description: 'How the page is drawn; write the bullets in the matching pattern (see system prompt). auto = decided from the bullets' },
     bullets: { type: 'array', items: {} },
     bullets2: { type: 'array', items: {}, description: 'visual = compare: the second column (each column starts with a short heading, details as sub-items)' },
     cases: { type: 'array', items: {}, description: 'Case items (one top-level item per case, sub-items for challenge / solution / result)' },

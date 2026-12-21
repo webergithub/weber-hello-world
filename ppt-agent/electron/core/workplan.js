@@ -184,7 +184,7 @@ function parsePlanMd(md) {
 
 // ---------- content.md ----------
 /**
- * content = { title, pages: [{ no, title, subtitle, layout, visual（v3.31 呈现：auto/cards/kpi/flow/timeline/layers/agenda/compare/case/table/statement/bullets）, section, bullets: [{text, level}], cases: [{text, level}],
+ * content = { title, pages: [{ no, title, subtitle, layout, visual（v3.31 呈现：auto/cards/kpi/flow/timeline/layers/agenda/compare/case/chart/table/statement/bullets）, section, bullets: [{text, level}], cases: [{text, level}],
  *             table: { header, rows } | null, notes, sources: [] }] }
  */
 function pageToMd(pg) {
@@ -277,14 +277,14 @@ function heuristicPages(info, topic, slides = info.slides) {
   return slides.map((s) => {
     const i = info.slides.indexOf(s);
     const kind = slideKind(info, s, i, n);
-    const lines = s.shapes.filter((x) => x.text && x.text !== s.title).flatMap((x) => x.text.split('\n')).map((x) => x.trim()).filter(Boolean);
+    const lines = s.shapes.filter((x) => x.text && !x.chart && x.text !== s.title).flatMap((x) => x.text.split('\n')).map((x) => x.trim()).filter(Boolean);
     const focus = kind === 'title' ? `点题：${one(topic, 60)}` : kind === 'end' ? '结束与致谢' : one(lines.slice(0, 2).join('；') || s.title, 80);
     const asks = [];
     if (kind === 'content' || kind === 'twoContent' || kind === 'comparison') {
       asks.push(`围绕“${one(topic, 40)}”重写本页：${one(s.title || focus, 40)}`);
       if (lines.length) asks.push(`保持原页的结构（约 ${Math.min(6, lines.length)} 条要点），每条要点给出依据`);
       if (s.tables) asks.push('用表格对比关键数据，注明数据来源');
-      if (s.charts) asks.push('给出关键数据（来自 Wiki / 资料库，不编造）');
+      if (s.charts) asks.push('把关键数据写进表格并画成图表（呈现写 chart）；数据来自原页图表、Wiki / 资料库，不编造');
     } else if (kind === 'title') asks.push('标题点明主题，副标题写清对象与场合');
     else if (kind === 'section') asks.push('章节名简短，概括本章要讲的内容');
     const cases = kind === 'title' || kind === 'end' || kind === 'section' ? [] : lines.filter((l) => CASE_RE.test(l)).slice(0, 2).map((l) => ({ name: one(l, 40), use: '换成与主题相关的同类案例（从 Wiki / 资料库中找）' }));

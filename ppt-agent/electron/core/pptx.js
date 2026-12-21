@@ -196,7 +196,7 @@ async function bgOfPart(pkg, part, x, ctx) {
 
 // ---------------- 形状与文字 ----------------
 function xfrmOf(spPr) {
-  const x = spPr && child(spPr, 'a:xfrm');
+  const x = spPr && (spPr.tag === 'p:xfrm' ? spPr : child(spPr, 'a:xfrm')); // graphicFrame 的位置直接在 p:xfrm 上
   if (!x) return null;
   const off = child(x, 'a:off'), ext = child(x, 'a:ext');
   if (!off || !ext) return null;
@@ -210,6 +210,41 @@ function applyGroup(box, tf) {
   if (!box || !tf) return box;
   const sx = tf.w / tf.ch.w, sy = tf.h / tf.ch.h;
   return { x: tf.x + (box.x - tf.ch.x) * sx, y: tf.y + (box.y - tf.ch.y) * sy, w: box.w * sx, h: box.h * sy };
+}
+
+/** 颜色的不透明度（0~1；没有 a:alpha 为 1） */
+function alphaOf(node) {
+  const c = node && node.children.find((k) => /Clr$/.test(k.tag));
+  const a = c && child(c, 'a:alpha');
+  return a ? Math.max(0, Math.min(1, Number(a.attrs.val) / 100000)) : 1;
+}
+const GEOMS = { roundRect: 'round', ellipse: 'oval', chevron: 'chev', homePlate: 'plate', rtTriangle: 'tri', triangle: 'tri3', rightArrow: 'plate' };
+/** 占位符没有写在页面上的文字样式：版式占位符 → 母版标题样式 */
+function phTextStyle(type, idx, layoutX, masterX, ctx) {
+  const out = {};
+  const take = (lv) => {
+    if (!lv) return;
+    const d = child(lv, 'a:defRPr');
+    if (!out.algn && lv.attrs.algn) out.algn = lv.attrs.algn;
+    if (d) { if (!out.color) out.color = colorFrom(child(d, 'a:solidFill'), ctx); if (!out.sz && d.attrs.sz) out.sz = Number(d.attrs.sz) / 100; }
+  };
+  const title = type === 'title' || type === 'ctrTitle';
+  for (const [x, own] of [[layoutX, true], [masterX, false]]) {
+    for (const sp of x ? findAll(xpath(x, 'p:cSld', 'p:spTree'), 'p:sp') : []) {
+      const ph = findFirst(child(sp, 'p:nvSpPr'), 'p:ph');
+      if (!ph) continue;
+      const t = ph.attrs.type || 'body', isT = t === 'title' || t === 'ctrTitle';
+      if (title ? !isT : !(t === type && (!own || !idx || (ph.attrs.idx || '') === idx))) continue;
+      const tb = child(sp, 'p:txBody');
+      take(xpath(tb, 'a:lstStyle') && child(xpath(tb, 'a:lstStyle'), 'a:lvl1pPr'));
+      const bp = child(tb, 'a:bodyPr');
+      if (!out.anchor && bp && bp.attrs.anchor) out.anchor = bp.attrs.anchor;
+      break;
+    }
+  }
+  const st = masterX && child(masterX, 'p:txStyles');
+  take(st && child(child(st, title ? 'p:titleStyle' : 'p:bodyStyle'), 'a:lvl1pPr'));
+  return out;
 }
 
 function phKey(ph) { return ph ? `${ph.attrs.type || 'body'}|${ph.attrs.idx || ''}` : null; }
@@ -286,7 +321,15 @@ async function chartInfo(pkg, part, rid) {
   }
   const typeNode = findFirst(x, 'c:plotArea');
   const kind = typeNode ? (typeNode.children.find((c) => /Chart$/.test(c.tag)) || {}).tag : '';
-  return { title, series, categories: [...categories].slice(0, 50), kind: (kind || '').replace('c:', '') };
+  return { title, series, categories: [...categories].slice(0, 50), kind: (kind || '').replace('c:', ''), horiz: ((findFirst(x, 'c:barDir') || { attrs: {} }).attrs.val) === 'bar' };
+}
+
+/** 版式预览画图用的精简数据（最多 4 个系列 × 24 个点；不能画的返回空，界面显示占位） */
+function chartPreview(info) {
+  if (!/^(bar|line|area)Chart$/.test(info.kind || '') || !info.series.length) return {};
+  const data = info.series.slice(0, 4).map((s) => ({ n: String(s.name || '').slice(0, 24), v: s.values.slice(0, 24).map(Number) }));
+  if (!data[0].v.length || data.some((s) => s.v.some((v) => !Number.isFinite(v)))) return {};
+  return { data, cats: info.categories.slice(0, 24).map((c) => String(c).slice(0, 16)), horiz: info.horiz };
 }
 
 async function diagramText(pkg, part, gd) {
@@ -405,6 +448,7 @@ async function parseSlide(pkg, part, index, ctxBase, opts) {
 
   const defaultTextColor = ctx.theme[ctx.clrMap.tx1] || '000000';
 
+  let cur = part; // 当前部件：母版 / 版式的装饰也用同一套读取（只进预览，不进正文）
   async function walk(tree, groupTf) {
     for (const node of tree.children) {
       let n = node;
@@ -423,6 +467,7 @@ async function parseSlide(pkg, part, index, ctxBase, opts) {
         if (n.tag === 'p:sp') await onShape(n, groupTf);
         else if (n.tag === 'p:pic') await onPic(n, groupTf);
         else if (n.tag === 'p:graphicFrame') await onFrame(n, groupTf);
+        else if (n.tag === 'p:cxnSp') onLine(n, groupTf);
       } catch (e) { slide.errors.push(`${n.tag}: ${e.message}`); }
     }
   }
@@ -431,6 +476,15 @@ async function parseSlide(pkg, part, index, ctxBase, opts) {
     let box = xfrmOf(child(node, prName));
     if (!box && ph) box = lookupPh(ph, phMaps);
     return box ? applyGroup(box, groupTf) : null;
+  }
+
+  function onLine(n, groupTf) {
+    const pr = child(n, 'p:spPr'), ln = pr && child(pr, 'a:ln');
+    const box = boxFor(n, 'p:spPr', null, groupTf);
+    const col = ln && colorFrom(child(ln, 'a:solidFill'), ctx);
+    const th = Number((ln && ln.attrs.w) || 9525);
+    if (!box || !col || (box.w > th * 3 && box.h > th * 3)) return; // 只画水平 / 垂直线
+    items.push({ t: 'text', ...box, w: Math.max(box.w, th), h: Math.max(box.h, th), paras: [], fill: col });
   }
 
   async function onShape(sp, groupTf) {
@@ -442,12 +496,22 @@ async function parseSlide(pkg, part, index, ctxBase, opts) {
     const box = boxFor(sp, 'p:spPr', ph, groupTf);
     const isTitle = type === 'title' || type === 'ctrTitle';
     const paras = paragraphs(child(sp, 'p:txBody'), ctx, { bullet: type === 'body' || (ph && !type) || (ph && type === 'obj') ? true : false });
-    const fill = await fillInfo(pkg, part, child(sp, 'p:spPr'), ctx);
+    const fill = await fillInfo(pkg, cur, child(sp, 'p:spPr'), ctx);
     const styleFill = !fill && findFirst(child(sp, 'p:style'), 'a:fillRef');
     const shapeFill = fill ? fill.color : (styleFill && Number(styleFill.attrs.idx) > 0 ? colorFrom(styleFill, ctx) : null);
     const text = paras.map((p) => p.text).join('\n').trim();
     for (const p of paras) for (const r of p.runs) if (r.color && r.text.trim()) textColors.push({ c: r.color, w: r.text.length, onFill: !!shapeFill });
-    if (box) items.push({ t: 'text', ...box, paras, fill: shapeFill, title: isTitle, ph: type, tb: isTextBox });
+    if (box) {
+      const spPr = child(sp, 'p:spPr');
+      const alpha = fill && shapeFill ? alphaOf(child(spPr, 'a:solidFill')) : 1;
+      const geom = GEOMS[(child(spPr, 'a:prstGeom') || { attrs: {} }).attrs.prst];
+      const xf = child(spPr, 'a:xfrm');
+      const bodyPr = child(child(sp, 'p:txBody'), 'a:bodyPr');
+      const st = ph ? phTextStyle(type, ph.attrs.idx || '', layoutX, masterX, ctx) : {};
+      const anchor = (bodyPr && bodyPr.attrs.anchor) || st.anchor;
+      const flush = bodyPr && bodyPr.attrs.lIns === '0';
+      items.push({ t: 'text', ...box, paras, fill: shapeFill, title: isTitle, ph: type, tb: isTextBox, ...(alpha < 1 ? { a: alpha } : {}), ...(geom ? { g: geom } : {}), ...(geom && xf && xf.attrs.flipH === '1' ? { fh: 1 } : {}), ...(anchor ? { an: anchor } : {}), ...(flush ? { fl: 1 } : {}), ...(st.color ? { pc: st.color } : {}), ...(st.sz ? { ps: st.sz } : {}), ...(st.algn ? { pa: st.algn } : {}) });
+    }
     if (!text) return;
     if (isTitle && !slide.title) slide.title = text.replace(/\s*\n\s*/g, ' ');
     slide.blocks.push({ kind: isTitle ? 'title' : (type === 'subTitle' ? 'subtitle' : 'text'), paras: paras.filter((p) => p.text.trim()).map((p) => ({ text: p.text, lvl: p.lvl, bullet: p.bullet })), maxSz: Math.max(0, ...paras.flatMap((p) => p.runs.map((r) => r.sz || 0))), y: box ? box.y : 0 });
@@ -460,7 +524,7 @@ async function parseSlide(pkg, part, index, ctxBase, opts) {
     const box = boxFor(pic, 'p:spPr', findFirst(nvPr, 'p:ph'), groupTf);
     const blip = findFirst(child(pic, 'p:blipFill'), 'a:blip');
     const rid = blip && (blip.attrs['r:embed'] || blip.attrs['r:link']);
-    const imgRel = rid && await pkg.relById(part, rid);
+    const imgRel = rid && await pkg.relById(cur, rid);
     const src = imgRel && imgRel.abs ? await extractImage(pkg, imgRel.abs, opts.mediaDir, key) : null;
     const vNode = findFirst(nvPr, 'a:videoFile') || findFirst(nvPr, 'a:audioFile') || findFirst(nvPr, 'a:quickTimeFile');
     const mNode = findFirst(nvPr, 'p14:media');
@@ -468,9 +532,9 @@ async function parseSlide(pkg, part, index, ctxBase, opts) {
     if (vNode || mNode) {
       const ids = [mNode && mNode.attrs['r:embed'], mNode && mNode.attrs['r:link'], vNode && (vNode.attrs['r:link'] || vNode.attrs['r:embed'])].filter(Boolean);
       let mediaRel = null;
-      for (const id of ids) { mediaRel = await pkg.relById(part, id); if (mediaRel && !(mediaRel.external && ids.length > 1 && mediaRel.target === 'NULL')) break; }
+      for (const id of ids) { mediaRel = await pkg.relById(cur, id); if (mediaRel && !(mediaRel.external && ids.length > 1 && mediaRel.target === 'NULL')) break; }
       if (mediaRel) {
-        const v = await videoInfo(pkg, part, mediaRel, opts);
+        const v = await videoInfo(pkg, cur, mediaRel, opts);
         v.title = desc || cNv.attrs.name || '';
         slide.media.push(v);
         slide.blocks.push({ kind: v.type, media: v, y: box ? box.y : 0 });
@@ -498,14 +562,20 @@ async function parseSlide(pkg, part, index, ctxBase, opts) {
       const rows = findAll(gd, 'a:tr').map((tr) => kids(tr, 'a:tc').filter((tc) => !tc.attrs.hMerge && !tc.attrs.vMerge).map((tc) => findAll(tc, 'a:p').map((p) => findAll(p, 'a:t').map(textOf).join('')).join(' ').trim()));
       for (const t of findAll(gd, 'a:rPr')) { const c = colorFrom(child(t, 'a:solidFill'), ctx); if (c) textColors.push({ c, w: 3, onFill: true }); }
       slide.blocks.push({ kind: 'table', rows, y: box ? box.y : 0 });
-      if (box) items.push({ t: 'table', ...box, rows });
+      if (box) {
+        const tr = findFirst(gd, 'a:tr'), tc = tr && child(tr, 'a:tc');
+        const hf = tc && colorFrom(child(child(tc, 'a:tcPr'), 'a:solidFill'), ctx);
+        const rp = tc && findFirst(tc, 'a:rPr');
+        const cols = findAll(gd, 'a:gridCol').map((c) => Number(c.attrs.w) || 0);
+        items.push({ t: 'table', ...box, rows, ...(hf ? { hf } : {}), ...(rp && colorFrom(child(rp, 'a:solidFill'), ctx) ? { hc: colorFrom(child(rp, 'a:solidFill'), ctx) } : {}), ...(rp && rp.attrs.sz ? { sz: Number(rp.attrs.sz) / 100 } : {}), ...(cols.length ? { cw: cols.map((c) => Math.round((c / (cols.reduce((a, b) => a + b, 0) || 1)) * 1000) / 10) } : {}) });
+      }
     } else if (uri.endsWith('/chart')) {
       const c = findFirst(gd, 'c:chart');
-      const info = c ? await chartInfo(pkg, part, c.attrs['r:id']) : { title: '', series: [], categories: [] };
+      const info = c ? await chartInfo(pkg, cur, c.attrs['r:id']) : { title: '', series: [], categories: [] };
       slide.blocks.push({ kind: 'chart', chart: info, y: box ? box.y : 0 });
-      if (box) items.push({ t: 'chart', ...box, title: info.title || info.series.map((s) => s.name).join(' / '), kind: info.kind });
+      if (box) items.push({ t: 'chart', ...box, title: info.title || info.series.map((s) => s.name).join(' / '), kind: info.kind, ...chartPreview(info) });
     } else if (uri.endsWith('/diagram')) {
-      const texts = await diagramText(pkg, part, gd);
+      const texts = await diagramText(pkg, cur, gd);
       slide.blocks.push({ kind: 'smartart', items: texts, y: box ? box.y : 0 });
       if (box) items.push({ t: 'text', ...box, paras: texts.map((tx) => ({ text: tx, runs: [{ text: tx }], lvl: 0, bullet: true })), fill: null });
     } else {
@@ -516,6 +586,24 @@ async function parseSlide(pkg, part, index, ctxBase, opts) {
   }
 
   await walk(xpath(x, 'p:cSld', 'p:spTree') || { children: [] }, null);
+
+  // 母版 / 版式上的装饰（Logo、色条、封面图片）：只用于内置版式预览
+  const decor = [];
+  if (x.attrs.showMasterSp !== '0' && x.attrs.showMasterSp !== 'false') {
+    const keep = { items: items.splice(0), blocks: slide.blocks, media: slide.media, title: slide.title, colors: textColors.length, bg: { ...bg } };
+    const lx = layoutX, hideM = lx && (lx.attrs.showMasterSp === '0' || lx.attrs.showMasterSp === 'false');
+    for (const [px, pp] of [[hideM ? null : masterX, masterPart], [lx, layoutPart]]) {
+      const tree = px && xpath(px, 'p:cSld', 'p:spTree');
+      if (!tree) continue;
+      const own = tree.children.filter((n) => /^p:(sp|pic|grpSp|cxnSp)$/.test(n.tag) && !(n.tag === 'p:sp' && findFirst(child(n, 'p:nvSpPr'), 'p:ph')) && !(n.tag === 'p:pic' && findFirst(child(n, 'p:nvPicPr'), 'p:ph')));
+      if (own.length > 40) continue; // 特别复杂的母版图形不放进预览
+      cur = pp; slide.blocks = []; slide.media = [];
+      await walk({ children: own }, null);
+    }
+    decor.push(...items.splice(0).filter((it) => it.t === 'pic' ? it.src : it.t === 'text' && (it.fill || it.paras.some((q) => q.text.trim()))).slice(0, 40).map((it) => ({ ...it, d: 1 })));
+    items.push(...keep.items); slide.blocks = keep.blocks; slide.media = keep.media; slide.title = keep.title; textColors.length = keep.colors; Object.assign(bg, keep.bg);
+    cur = part;
+  }
 
   // 字幕部件（PowerPoint 隐藏式字幕 / 任意关联的字幕文件）
   for (const rel of await pkg.rels(part)) {
@@ -566,8 +654,8 @@ async function parseSlide(pkg, part, index, ctxBase, opts) {
   slide.bg = { color: bg.color ? '#' + bg.color : null, image: bg.imageUrl || null, lum: Math.round(lum * 1000) / 1000, source: bg.source };
   slide.theme = lum < 0.3 ? 'dark' : 'light';
   slide.layout = {
-    w: W, h: H, bg: slide.bg, textColor: '#' + defaultTextColor, font: th.majorFont,
-    items: items.map((it) => ({ ...it, x: it.x / W, y: it.y / H, w: it.w / W, h: it.h / H })),
+    w: W, h: H, bg: slide.bg, textColor: '#' + defaultTextColor, ...(ctx.theme[ctx.clrMap.accent1] ? { accent: '#' + ctx.theme[ctx.clrMap.accent1] } : {}), font: th.majorFont,
+    items: [...decor, ...items].map((it) => ({ ...it, x: it.x / W, y: it.y / H, w: it.w / W, h: it.h / H })),
   };
   slide.text = blocksToText(slide.blocks.filter((b) => b.kind !== 'title'));
   return slide;

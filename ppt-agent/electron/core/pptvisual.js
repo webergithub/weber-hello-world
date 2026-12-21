@@ -4,16 +4,19 @@
 //   ① 版面按页面尺寸重新计算（模板的占位符常是 4:3 的位置，放到 16:9 页面会溢出页面）；
 //   ② 字号按文字量与区域估算（中文 1em、西文约 0.55em），不依赖 normAutofit（LibreOffice / WPS 不会重算）；
 //   ③ 颜色只用主题色（schemeClr accent1 / tx1 / bg1），跟随模板；文字颜色一律显式写出、不用形状样式（避免白字 / 阴影）；
-//   ④ 标题左对齐 + 主题色短线；正文区域 = 标题下方到页面底部留白。
-// 版面：cover / section / end / bullets / cards / kpi / flow / timeline / layers / agenda / compare / case / table / statement。
+//   ④ 标题左对齐 + 主题色短线；正文区域 = 标题下方到页面底部留白；
+//   ⑤ v3.32：版面按 720×405 磅的“设计页面”计算，写出时整体乘以 K（宽屏 13.33 英寸 = 1.33 倍），字号与间距随页面放大；
+//   ⑥ v3.32：避开模板自带的装饰（标题线 / 色条 / Logo / 页脚，见 pptbuild.decoOf）；版式自带整幅图片时用模板自己的标题位置与颜色。
+// 版面：cover / section / end / bullets / cards / kpi / flow / timeline / layers / agenda / compare / case / chart / table / statement。
+const pc = require('./pptchart');
 
 const PT = 12700; // 1 磅 = 12700 EMU
-const VISUALS = ['auto', 'bullets', 'cards', 'kpi', 'flow', 'timeline', 'layers', 'agenda', 'compare', 'case', 'table', 'statement'];
-const VISUAL_NAMES = { auto: '自动', bullets: '要点', cards: '卡片', kpi: '数字', flow: '流程', timeline: '时间线', layers: '分层', agenda: '目录', compare: '对比', case: '案例', table: '表格', statement: '金句' };
+const VISUALS = ['auto', 'bullets', 'cards', 'kpi', 'flow', 'timeline', 'layers', 'agenda', 'compare', 'case', 'chart', 'table', 'statement'];
+const VISUAL_NAMES = { auto: '自动', bullets: '要点', cards: '卡片', kpi: '数字', flow: '流程', timeline: '时间线', layers: '分层', agenda: '目录', compare: '对比', case: '案例', chart: '图表', table: '表格', statement: '金句' };
 const VISUAL_ALIAS = {
   自动: 'auto', 要点: 'bullets', 列表: 'bullets', 卡片: 'cards', 并列: 'cards', 数字: 'kpi', 指标: 'kpi', 数据: 'kpi', kpi: 'kpi', 流程: 'flow', 步骤: 'flow', 链路: 'flow',
   时间线: 'timeline', 里程碑: 'timeline', 路线图: 'timeline', 阶段: 'timeline', 分层: 'layers', 架构: 'layers', 层级: 'layers', 目录: 'agenda', 提纲: 'agenda', 议程: 'agenda',
-  对比: 'compare', 两栏: 'compare', 案例: 'case', 表格: 'table', 金句: 'statement', 观点: 'statement', 强调: 'statement',
+  对比: 'compare', 两栏: 'compare', 案例: 'case', 图表: 'chart', 柱状图: 'chart', 柱形图: 'chart', 条形图: 'chart', 折线图: 'chart', 趋势图: 'chart', 趋势: 'chart', 表格: 'table', 金句: 'statement', 观点: 'statement', 强调: 'statement',
 };
 /** “卡片（cards）”“cards”“卡片” → 'cards'；无法识别 → '' */
 function normVisual(v) {
@@ -63,53 +66,63 @@ const fitsAt = (paras, wEmu, hEmu, pt, lh = 1.22) => { const wPt = wEmu / PT; le
 const BASE_C = {
   accent: '<a:schemeClr val="accent1"/>',
   accentDark: '<a:schemeClr val="accent1"><a:lumMod val="75000"/></a:schemeClr>',
+  accentLight: '<a:schemeClr val="accent1"><a:lumMod val="60000"/><a:lumOff val="40000"/></a:schemeClr>',
   tint: (a = 12) => `<a:schemeClr val="accent1"><a:alpha val="${a * 1000}"/></a:schemeClr>`,
   tx: '<a:schemeClr val="tx1"/>',
   muted: '<a:schemeClr val="tx1"><a:lumMod val="65000"/><a:lumOff val="35000"/></a:schemeClr>',
-  line: '<a:schemeClr val="tx1"><a:alpha val="18000"/></a:schemeClr>',
-  white: '<a:srgbClr val="FFFFFF"/>',
+  line: '<a:schemeClr val="bg1"><a:lumMod val="85000"/></a:schemeClr>',
+  ref: '<a:schemeClr val="bg1"><a:lumMod val="65000"/></a:schemeClr>', // 对照系列（目标 / 均值 / 去年）用灰色
+  accentTx: '<a:schemeClr val="accent1"/>', // 主题色文字（浅色主题色时加深）
+  white: '<a:srgbClr val="FFFFFF"/>', // 主题色块上的文字（浅色主题色时改为深色）
   bg: '<a:schemeClr val="bg1"/>',
   title: null, // 标题占位符默认沿用模板颜色
 };
 let C = BASE_C;
 /** 背景与模板文字色对比不足（如母版把背景画成深色、文字仍是 dk1）时改用明确的文字色 */
 function paletteFor(tone) {
-  if (!tone || !tone.fix) return BASE_C;
+  if (!tone) return BASE_C;
+  const extra = {};
+  if (tone.titleFix) extra.title = tone.dark ? '<a:srgbClr val="FFFFFF"/>' : BASE_C.tx;
+  if (tone.accentLum != null && tone.accentLum > 0.42) { extra.white = '<a:srgbClr val="1F2937"/>'; if (!tone.dark) extra.accentTx = '<a:schemeClr val="accent1"><a:lumMod val="50000"/></a:schemeClr>'; }
+  if (tone.dark) { extra.line = '<a:srgbClr val="5B6472"/>'; extra.ref = '<a:srgbClr val="8B95A5"/>'; if (tone.accentLum != null && tone.accentLum < 0.12) extra.accentTx = '<a:schemeClr val="accent1"><a:lumMod val="60000"/><a:lumOff val="40000"/></a:schemeClr>'; }
+  if (!tone.fix) return { ...BASE_C, ...extra };
   const srgb = (v, a) => `<a:srgbClr val="${v}">${a ? `<a:alpha val="${a * 1000}"/>` : ''}</a:srgbClr>`;
   return tone.dark
-    ? { ...BASE_C, tx: srgb('F3F5F9'), muted: srgb('B6BFCC'), line: srgb('FFFFFF', 22), bg: tone.bg ? srgb(tone.bg) : srgb('111111'), title: srgb('FFFFFF') }
-    : { ...BASE_C, tx: srgb('1F2937'), muted: srgb('6B7280'), line: srgb('000000', 16), bg: tone.bg ? srgb(tone.bg) : srgb('FFFFFF'), title: srgb('111827') };
+    ? { ...BASE_C, tx: srgb('F3F5F9'), muted: srgb('B6BFCC'), ...extra, bg: tone.bg ? srgb(tone.bg) : srgb('111111'), title: srgb('FFFFFF') }
+    : { ...BASE_C, tx: srgb('1F2937'), muted: srgb('6B7280'), line: srgb('D9DDE3'), ref: srgb('9CA3AF'), ...extra, bg: tone.bg ? srgb(tone.bg) : srgb('FFFFFF'), title: srgb('111827') };
 }
+let K = 1; // 设计页面 → 实际页面的比例
+const Z = (v) => Math.round(v * K);
 const fillXml = (f) => (f ? `<a:solidFill>${f}</a:solidFill>` : '<a:noFill/>');
 
 // ---------- 形状 ----------
 /** run = { t, sz, b, i, color } */
 function runXml(r, lang) {
-  return `<a:r><a:rPr lang="${lang}" altLang="en-US" sz="${Math.round(r.sz * 100)}"${r.b ? ' b="1"' : ' b="0"'}${r.i ? ' i="1"' : ''} dirty="0"><a:solidFill>${r.color || C.tx}</a:solidFill></a:rPr><a:t>${esc(r.t)}</a:t></a:r>`;
+  return `<a:r><a:rPr lang="${lang}" altLang="en-US" sz="${Z(r.sz * 100)}"${r.b ? ' b="1"' : ' b="0"'}${r.i ? ' i="1"' : ''} dirty="0"><a:solidFill>${r.color || C.tx}</a:solidFill></a:rPr><a:t>${esc(r.t)}</a:t></a:r>`;
 }
 /** para = { runs: [run], algn, bullet: '•' | '–' | null, lvl, before(pt), lh(%) } */
 function paraXml(p, lang) {
   const sz0 = (p.runs[0] && p.runs[0].sz) || 14;
   const ind = p.bullet ? Math.round(sz0 * 1.1 * PT) : 0;
   const marL = (p.marL || 0) + ind;
-  const pPr = `<a:pPr marL="${marL}" indent="${-ind}" algn="${p.algn || 'l'}"${p.lvl ? ` lvl="${p.lvl}"` : ''}><a:lnSpc><a:spcPct val="${(p.lh || 110) * 1000}"/></a:lnSpc><a:spcBef><a:spcPts val="${Math.round((p.before || 0) * 100)}"/></a:spcBef>${p.bullet ? `<a:buClr>${p.buColor || C.accent}</a:buClr><a:buFont typeface="Arial"/><a:buChar char="${p.bullet}"/>` : '<a:buNone/>'}</a:pPr>`;
+  const pPr = `<a:pPr marL="${Z(marL)}" indent="${-Z(ind)}" algn="${p.algn || 'l'}"${p.lvl ? ` lvl="${p.lvl}"` : ''}><a:lnSpc><a:spcPct val="${(p.lh || 110) * 1000}"/></a:lnSpc><a:spcBef><a:spcPts val="${Z((p.before || 0) * 100)}"/></a:spcBef>${p.bullet ? `<a:buClr>${p.buColor || C.accent}</a:buClr><a:buFont typeface="Arial"/><a:buChar char="${p.bullet}"/>` : '<a:buNone/>'}</a:pPr>`;
   const runs = p.runs.filter((r) => r.t != null && r.t !== '');
-  if (!runs.length) return `<a:p>${pPr}<a:endParaRPr lang="${lang}" sz="${Math.round(sz0 * 100)}" dirty="0"/></a:p>`;
+  if (!runs.length) return `<a:p>${pPr}<a:endParaRPr lang="${lang}" sz="${Z(sz0 * 100)}" dirty="0"/></a:p>`;
   return `<a:p>${pPr}${runs.map((r) => runXml(r, lang)).join('')}</a:p>`;
 }
 
 class Canvas {
-  constructor(size, lang = 'zh-CN') { this.W = size.cx; this.H = size.cy; this.lang = lang; this.parts = []; this.id = 2; }
+  constructor(size, lang = 'zh-CN') { this.W = size.cx / K; this.H = size.cy / K; this.charts = []; this.lang = lang; this.parts = []; this.id = 2; }
   /** o = { x, y, w, h, geom, adj, fill, line, lineW, dash, paras, anchor, ins, name, rot, flipH } */
   shape(o) {
     const id = this.id++;
     const geom = o.geom || 'rect';
     const av = o.adj != null ? `<a:gd name="adj" fmla="val ${o.adj}"/>` : '';
-    const ln = o.line ? `<a:ln w="${Math.round((o.lineW || 0.75) * PT)}"><a:solidFill>${o.line}</a:solidFill>${o.dash ? '<a:prstDash val="dash"/>' : ''}</a:ln>` : '<a:ln><a:noFill/></a:ln>';
+    const ln = o.line ? `<a:ln w="${Z((o.lineW || 0.75) * PT)}"><a:solidFill>${o.line}</a:solidFill>${o.dash ? '<a:prstDash val="dash"/>' : ''}</a:ln>` : '<a:ln><a:noFill/></a:ln>';
     const ins = o.ins || [6, 4, 6, 4];
-    const tx = o.paras ? `<p:txBody><a:bodyPr wrap="square" lIns="${Math.round(ins[0] * PT)}" tIns="${Math.round(ins[1] * PT)}" rIns="${Math.round(ins[2] * PT)}" bIns="${Math.round(ins[3] * PT)}" anchor="${o.anchor || 't'}" rtlCol="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${o.paras.map((p) => paraXml(p, this.lang)).join('')}</p:txBody>` : '';
+    const tx = o.paras ? `<p:txBody><a:bodyPr wrap="square" lIns="${Z(ins[0] * PT)}" tIns="${Z(ins[1] * PT)}" rIns="${Z(ins[2] * PT)}" bIns="${Z(ins[3] * PT)}" anchor="${o.anchor || 't'}" rtlCol="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${o.paras.map((p) => paraXml(p, this.lang)).join('')}</p:txBody>` : '';
     const nm = o.name || (o.paras ? `文本 ${id}` : `形状 ${id}`);
-    this.parts.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(nm)}"/><p:cNvSpPr${o.paras && !o.fill && !o.line ? ' txBox="1"' : ''}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm${o.flipH ? ' flipH="1"' : ''}><a:off x="${Math.round(o.x)}" y="${Math.round(o.y)}"/><a:ext cx="${Math.max(1, Math.round(o.w))}" cy="${Math.max(1, Math.round(o.h))}"/></a:xfrm><a:prstGeom prst="${geom}"><a:avLst>${av}</a:avLst></a:prstGeom>${fillXml(o.fill)}${ln}</p:spPr>${tx}</p:sp>`);
+    this.parts.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(nm)}"/><p:cNvSpPr${o.paras && !o.fill && !o.line ? ' txBox="1"' : ''}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm${o.flipH ? ' flipH="1"' : ''}><a:off x="${Math.floor(o.x * K)}" y="${Math.floor(o.y * K)}"/><a:ext cx="${Math.max(1, Math.floor(o.w * K))}" cy="${Math.max(1, Math.floor(o.h * K))}"/></a:xfrm><a:prstGeom prst="${geom}"><a:avLst>${av}</a:avLst></a:prstGeom>${fillXml(o.fill)}${ln}</p:spPr>${tx}</p:sp>`);
     return id;
   }
   text(x, y, w, h, paras, o = {}) { return this.shape({ x, y, w, h, paras, ins: o.ins || [0, 0, 0, 0], anchor: o.anchor || 't', name: o.name, fill: o.fill, line: o.line }); }
@@ -119,9 +132,9 @@ class Canvas {
     const nm = ph.type === 'ctrTitle' || ph.type === 'title' ? `标题 ${id}` : `副标题 ${id}`;
     const body = paras.map((p) => {
       const pPr = `<a:pPr algn="${p.algn || 'l'}"><a:lnSpc><a:spcPct val="${(p.lh || 100) * 1000}"/></a:lnSpc><a:buNone/></a:pPr>`;
-      return `<a:p>${pPr}${p.runs.map((r) => `<a:r><a:rPr lang="${this.lang}" altLang="en-US" sz="${Math.round(r.sz * 100)}"${r.b ? ' b="1"' : ''} dirty="0">${r.color ? `<a:solidFill>${r.color}</a:solidFill>` : ''}</a:rPr><a:t>${esc(r.t)}</a:t></a:r>`).join('')}</a:p>`;
+      return `<a:p>${pPr}${p.runs.map((r) => `<a:r><a:rPr lang="${this.lang}" altLang="en-US" sz="${Z(r.sz * 100)}"${r.b ? ' b="1"' : ''} dirty="0">${r.color ? `<a:solidFill>${r.color}</a:solidFill>` : ''}</a:rPr><a:t>${esc(r.t)}</a:t></a:r>`).join('')}</a:p>`;
     }).join('');
-    this.parts.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${nm}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph.tag}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.round(w)}" cy="${Math.round(h)}"/></a:xfrm></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="${o.anchor || 'ctr'}"><a:noAutofit/></a:bodyPr><a:lstStyle/>${body}</p:txBody></p:sp>`);
+    this.parts.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${nm}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph.tag}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.floor(x * K)}" y="${Math.floor(y * K)}"/><a:ext cx="${Math.floor(w * K)}" cy="${Math.floor(h * K)}"/></a:xfrm></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="${o.anchor || 'ctr'}"><a:noAutofit/></a:bodyPr><a:lstStyle/>${body}</p:txBody></p:sp>`);
     return id;
   }
   table(x, y, w, h, t, o = {}) {
@@ -130,29 +143,45 @@ class Canvas {
     const rows = (t.rows || []).map((r) => (Array.isArray(r) ? r : [r]).map((v) => String(v ?? '')));
     const cols = Math.max(1, header.length, ...rows.map((r) => r.length));
     const all = header.length ? [header, ...rows] : rows;
-    // 列宽按内容长度分配（每列至少 10%）
-    const lens = Array.from({ length: cols }, (_, k) => Math.max(4, ...all.map((r) => textW(r[k] || '', 1))));
-    const tot = lens.reduce((a, b) => a + b, 0);
-    let ws = lens.map((l) => Math.max(0.1, l / tot));
-    const s = ws.reduce((a, b) => a + b, 0); ws = ws.map((v) => Math.round((v / s) * w));
-    // 字号：每格文字按列宽折行后的总高度放得下
-    let sz = 16;
+    // 列宽：短列按内容给足不折行，余下的给长列；字号先保证高度放得下，再看短列是否折行
+    const nat = (sz) => Array.from({ length: cols }, (_, k) => Math.max(3 * sz, ...all.map((r, i) => textW(r[k] || '', sz) * (i === 0 || k === 0 ? 1.06 : 1))) + 22);
+    const widths = (sz) => {
+      const W0 = w / PT, ns = nat(sz), sum = ns.reduce((a, b) => a + b, 0);
+      if (sum <= W0) return ns.map((v) => (v + (W0 - sum) * (0.5 / cols + 0.5 * v / sum)) * PT);
+      const order = ns.map((v, k) => [v, k]).sort((a, b) => a[0] - b[0]);
+      const out = []; let left = W0, n = cols;
+      for (const [v, k] of order) { const g = Math.min(v, left / n); out[k] = g * PT; left -= g; n--; }
+      return out;
+    };
+    let sz = 16, ws = widths(sz);
     for (; sz > 9; sz -= 0.5) {
-      const hh = all.reduce((acc, r) => acc + Math.max(...ws.map((cw, k) => lineCount(r[k] || '', sz, cw / PT - 14))) * sz * 1.25 + 12, 0);
-      if (hh <= h / PT) break;
+      ws = widths(sz);
+      const hh = all.reduce((acc, r) => acc + Math.max(...ws.map((cw, k) => lineCount(r[k] || '', sz, cw / PT - 18))) * sz * 1.25 + 12, 0);
+      const broken = sz > 12 && ws.some((cw, k) => all.some((r) => (r[k] || '').length <= 10 && lineCount(r[k] || '', sz, cw / PT - 18) > 1));
+      if (hh <= h / PT && !broken) break;
     }
-    const rowH = Math.round(Math.min(h / Math.max(1, all.length), (sz * 2.6) * PT));
-    const border = `<a:lnL w="6350"><a:solidFill>${C.line}</a:solidFill></a:lnL><a:lnR w="6350"><a:solidFill>${C.line}</a:solidFill></a:lnR><a:lnT w="6350"><a:solidFill>${C.line}</a:solidFill></a:lnT><a:lnB w="6350"><a:solidFill>${C.line}</a:solidFill></a:lnB>`;
+    ws = ws.map(Math.floor);
+    const rowH = Math.round(Math.min(h / Math.max(1, all.length), (sz * (all.length <= 5 ? 3.4 : 2.8)) * PT));
+    const no = (t) => `<a:${t} w="0"><a:noFill/></a:${t}>`;
+    const border = `${no('lnL')}${no('lnR')}${no('lnT')}<a:lnB w="${Z(9525)}"><a:solidFill>${C.line}</a:solidFill></a:lnB>`; // 只留横线
     const cell = (txt, ri, k) => {
       const head = header.length && ri === 0;
       const first = k === 0 && !head;
       const fill = head ? C.accent : ri % 2 === (header.length ? 0 : 1) ? C.tint(8) : null;
-      return `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="l"><a:buNone/></a:pPr><a:r><a:rPr lang="${this.lang}" altLang="en-US" sz="${Math.round(sz * 100)}"${head || first ? ' b="1"' : ' b="0"'} dirty="0"><a:solidFill>${head ? C.white : C.tx}</a:solidFill></a:rPr><a:t>${esc(txt)}</a:t></a:r></a:p></a:txBody><a:tcPr marL="${Math.round(7 * PT)}" marR="${Math.round(7 * PT)}" marT="${Math.round(4 * PT)}" marB="${Math.round(4 * PT)}" anchor="ctr">${border}${fill ? `<a:solidFill>${fill}</a:solidFill>` : '<a:noFill/>'}</a:tcPr></a:tc>`;
+      return `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="l"><a:buNone/></a:pPr><a:r><a:rPr lang="${this.lang}" altLang="en-US" sz="${Z(sz * 100)}"${head || first ? ' b="1"' : ' b="0"'} dirty="0"><a:solidFill>${head ? C.white : C.tx}</a:solidFill></a:rPr><a:t>${esc(txt)}</a:t></a:r></a:p></a:txBody><a:tcPr marL="${Z(8 * PT)}" marR="${Z(8 * PT)}" marT="${Z(4 * PT)}" marB="${Z(4 * PT)}" anchor="ctr">${border}${fill ? `<a:solidFill>${fill}</a:solidFill>` : '<a:noFill/>'}</a:tcPr></a:tc>`;
     };
-    const grid = ws.map((cw) => `<a:gridCol w="${cw}"/>`).join('');
-    const trs = all.map((r, ri) => `<a:tr h="${rowH}">${Array.from({ length: cols }, (_, k) => cell(r[k] ?? '', ri, k)).join('')}</a:tr>`).join('');
-    this.parts.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="表格 ${id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${ws.reduce((a, b) => a + b, 0)}" cy="${rowH * all.length}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="${header.length ? 1 : 0}" bandRow="1"/><a:tblGrid>${grid}</a:tblGrid>${trs}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`);
+    const grid = ws.map((cw) => `<a:gridCol w="${Z(cw)}"/>`).join('');
+    const trs = all.map((r, ri) => `<a:tr h="${Z(rowH)}">${Array.from({ length: cols }, (_, k) => cell(r[k] ?? '', ri, k)).join('')}</a:tr>`).join('');
+    this.parts.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="表格 ${id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${Z(x)}" y="${Z(y)}"/><a:ext cx="${ws.reduce((a, b) => a + Z(b), 0)}" cy="${Z(rowH) * all.length}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="${header.length ? 1 : 0}" bandRow="1"/><a:tblGrid>${grid}</a:tblGrid>${trs}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`);
     return { id, h: rowH * all.length, sz };
+  }
+  /** 原生图表：rid 用占位“@chartN@”，由 pptbuild 写部件时替换 */
+  chart(x, y, w, h, ch, o) {
+    const id = this.id++;
+    const no = this.charts.length;
+    this.charts.push({ xml: pc.chartXml(ch, { ...o, sz: o.sz * K }), data: ch });
+    this.parts.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="图表 ${id}" descr="${esc(pc.chartText(ch).replace(/\n/g, '；'))}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${Math.floor(x * K)}" y="${Math.floor(y * K)}"/><a:ext cx="${Math.floor(w * K)}" cy="${Math.floor(h * K)}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="@chart${no}@"/></a:graphicData></a:graphic></p:graphicFrame>`);
+    return id;
   }
 }
 
@@ -191,6 +220,8 @@ function kpiOf(text) {
     const around = rest0.slice(Math.max(0, x.index - 1), x.index + x[0].length + 1);
     if (/[:：]\d|\d[:：]|\d-\d|[A-Za-z]\d|\d[A-Za-z]/.test(around)) continue;
     if (!x[2] && Math.abs(parseFloat(x[1])) < 10 && !/\./.test(x[1])) continue;
+    // “第 3 个月”“9 月”“2026 年”“3 期”是序号 / 日期，不是指标
+    if (/第\s*$/.test(rest0.slice(0, x.index)) || (!x[2] && /^\s*(月|日|号|期|季度|阶段|级|层|步)/.test(rest0.slice(x.index + x[0].length))) || (x[2] === '年' && /^(19|20)\d{2}$/.test(x[1]))) continue;
     m = x; break;
   }
   if (!m) return null;
@@ -198,7 +229,7 @@ function kpiOf(text) {
   const plus = /^\s*(以上|余|多|\+)\s*(次|个|项|家|人|台|套|起|架次)?/.exec(post);
   const unit = m[2] ? (/[%％]/.test(m[2]) ? '%' : ` ${m[2]}`) : '';
   const value = `${/约\s*$/.test(pre) ? '约 ' : ''}${m[1]}${unit}${plus ? `+${plus[2] && !unit ? ` ${plus[2]}` : ''}` : ''}`;
-  const clean = (x) => String(x || '').replace(/\s+/g, ' ').replace(/^[\s,，；;。:：约达超近以上余多+]+|[\s,，；;。:：约达超近]+$/g, '').trim();
+  const clean = (x) => String(x || '').replace(/\s+/g, ' ').replace(/^[\s,，；;。:：+]+/, '').replace(/^(以上|余|多)\s*/, '').replace(/(约|达到?|超过?|近|[\s,，；;。:：])+$/, '').trim();
   const post2 = clean(post.slice(plus ? plus[0].length : 0));
   // 句子按“，”分：数字所在的分句作为标签（去掉数字），其余作为说明
   const parts = rest0.split(/[，,；;。]\s*/);
@@ -206,6 +237,9 @@ function kpiOf(text) {
   const inPart = clean(parts[at].replace(m[0], ' ').replace(/(以上|余次|余|多次)/, ''));
   const others = parts.filter((_, i) => i !== at).map(clean).filter(Boolean).join('，');
   if (head) return { value, label: head, note: [others, inPart].filter(Boolean).join('，') || post2 };
+  // 数字在句子中间：去掉数字会读不通，标签用原句
+  const seg = parts[at], k = seg.indexOf(m[0]);
+  if (k >= 0 && clean(seg.slice(0, k)) && clean(seg.slice(k + m[0].length + (plus ? plus[0].length : 0)))) return { value, label: seg.trim(), note: others };
   return { value, label: inPart || others, note: inPart ? others : '' };
 }
 /** 大数字的文字段：数字大、单位 / “约”小（与界面统计卡片一致） */
@@ -234,7 +268,7 @@ function autoVisual(s) {
   const n = gs.length;
   const ok = (x) => x && renderable(x, s, gs);
   if (v && v !== 'auto' && ok(v)) return v;
-  if (s.table && (s.table.header || []).length) return 'table';
+  if (s.table && (s.table.header || []).length) return pc.chartOf(s.table) ? 'chart' : 'table';
   if ((s.cases || []).length) return 'case';
   if ((s.bullets2 || []).length || kind === 'comparison') return 'compare';
   if (n === 0) return s.subtitle ? 'statement' : 'bullets';
@@ -252,6 +286,7 @@ function autoVisual(s) {
 function renderable(v, s, gs) {
   const n = gs.length;
   switch (v) {
+    case 'chart': return !!pc.chartOf(s.table);
     case 'table': return !!(s.table && (s.table.header || []).length);
     case 'case': return (s.cases || []).length > 0;
     case 'compare': return (s.bullets2 || []).length > 0 || n >= 2;
@@ -267,23 +302,72 @@ function renderable(v, s, gs) {
 
 // ---------- 版面 ----------
 /** 页面框架：标题区 / 正文区（按页面尺寸计算，不用模板 4:3 的占位符位置） */
-function frame(cv) {
+function frame(cv, deco) {
   const W = cv.W, H = cv.H;
   const M = Math.round(W * 0.055);
-  return { W, H, M, titleY: Math.round(H * 0.05), titleH: Math.round(H * 0.13), barY: Math.round(H * 0.195), bodyY: Math.round(H * 0.245), bodyB: Math.round(H * 0.93) };
+  const f = { W, H, M, x0: M, x1: W - M, tx1: W - M, titleY: Math.round(H * 0.05), titleH: Math.round(H * 0.13), barY: Math.round(H * 0.195), bodyY: Math.round(H * 0.245), bodyB: Math.round(H * 0.93), bar: true };
+  if (!deco) return f;
+  const u = (v) => v / K;
+  if (deco.left) f.x0 = Math.max(f.x0, u(deco.left) + W * 0.025);
+  if (deco.right) f.x1 = Math.min(f.x1, u(deco.right) - W * 0.025);
+  f.tx1 = f.x1;
+  if (deco.title) { // 模板有标题线 / 标题色条：标题放在模板的标题位置，正文从装饰下方开始，不再画自己的短线
+    const t = deco.title;
+    f.x0 = Math.max(W * 0.02, u(t.x)); if (!deco.right) f.x1 = Math.max(f.x0 + W * 0.6, Math.min(W - W * 0.03, W - f.x0)); f.tx1 = Math.min(f.x1, u(t.x + t.cx));
+    f.titleY = u(t.y); f.titleH = u(t.cy); f.bar = false; f.titleIn = true; f.titleInherit = !!deco.titleInherit;
+    f.bodyY = Math.max(u(deco.top), f.titleY + f.titleH) + H * 0.045;
+  }
+  for (const l of deco.logos || []) if (u(l.y) < f.titleY + f.titleH && u(l.y + l.cy) > f.titleY && u(l.x) > W * 0.5) f.tx1 = Math.min(f.tx1, u(l.x) - W * 0.02);
+  for (const l of deco.logos || []) if (u(l.y + l.cy) > f.bodyY && u(l.y) < H * 0.35 && u(l.x) > W * 0.5) f.bodyY = Math.min(H * 0.32, u(l.y + l.cy) + H * 0.02);
+  if (deco.bottom) f.bodyB = Math.min(f.bodyB, u(deco.bottom) - H * 0.03);
+  return f;
 }
 function drawTitle(cv, f, s, titlePh) {
   const t = String(s.title || '');
-  const w = f.W - 2 * f.M;
-  let sz = 26;
-  while (sz > 16 && lineCount(t, sz, w / PT) > 1) sz -= 1;
-  if (lineCount(t, sz, w / PT) > 1) { sz = 22; while (sz > 14 && lineCount(t, sz, w / PT) > 2) sz -= 1; }
-  const paras = [{ runs: [{ t, sz, b: true, color: C.title }], algn: 'l', lh: 100 }];
-  if (titlePh) cv.placeholder(titlePh, f.M, f.titleY, w, f.titleH, paras, { anchor: 'b' });
-  else cv.text(f.M, f.titleY, w, f.titleH, [{ runs: [{ t, sz, b: true, color: C.tx }], algn: 'l', lh: 100 }], { anchor: 'b', name: '标题' });
-  cv.shape({ x: f.M, y: f.barY, w: Math.round(f.W * 0.05), h: Math.round(3 * PT), fill: C.accent, name: '标题线' });
+  const w = f.tx1 - f.x0;
+  const cap = f.titleH / PT / 1.15;
+  let sz = Math.min(26, cap);
+  while (sz > 17 && lineCount(t, sz, w / PT) > 1) sz -= 1;
+  if (lineCount(t, sz, w / PT) > 1) { sz = Math.min(22, cap / 2); while (sz > 12 && lineCount(t, sz, w / PT) > 2) sz -= 1; }
+  const paras = [{ runs: [{ t, sz, b: true, color: f.titleInherit ? null : C.title }], algn: 'l', lh: 100 }];
+  const anchor = f.titleIn ? 'ctr' : 'b';
+  if (titlePh) cv.placeholder(titlePh, f.x0, f.titleY, w, f.titleH, paras, { anchor });
+  else cv.text(f.x0, f.titleY, w, f.titleH, [{ runs: [{ t, sz, b: true, color: C.tx }], algn: 'l', lh: 100 }], { anchor, name: '标题' });
+  if (f.bar) cv.shape({ x: f.x0, y: f.barY, w: Math.round(f.W * 0.05), h: Math.round(3 * PT), fill: C.accent, name: '标题线' });
 }
-const body = (f) => ({ x: f.M, y: f.bodyY, w: f.W - 2 * f.M, h: f.bodyB - f.bodyY });
+/** 页脚：左侧章节名（模板没有页脚装饰时）、右侧页码 */
+function drawFooter(cv, f, s, ctx) {
+  if (ctx.pageNo === false) return;
+  const deco = ctx.deco || {};
+  const fld = `<a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="en-US" sz="${Z(900)}" dirty="0">${deco.num ? '' : `<a:solidFill>${C.muted}</a:solidFill>`}</a:rPr><a:t>${ctx.no || ''}</a:t></a:fld>`;
+  const id = cv.id++;
+  if (deco.num) {
+    const b = deco.num.box;
+    const xf = b ? '' : `<a:xfrm><a:off x="${Math.floor((f.x1 - 80 * PT) * K)}" y="${Math.floor(cv.H * 0.945 * K)}"/><a:ext cx="${Z(80 * PT)}" cy="${Z(cv.H * 0.04)}"/></a:xfrm>`;
+    cv.parts.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="灯片编号占位符 ${id}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${deco.num.tag}</p:nvPr></p:nvSpPr><p:spPr>${xf}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p>${b ? '' : '<a:pPr algn="r"/>'}${fld}</a:p></p:txBody></p:sp>`);
+  } else if (!deco.bottom) {
+    cv.parts.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="页码 ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.floor((f.x1 - 80 * PT) * K)}" y="${Math.floor(cv.H * 0.945 * K)}"/><a:ext cx="${Z(80 * PT)}" cy="${Z(cv.H * 0.04)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn="r"/>${fld}</a:p></p:txBody></p:sp>`);
+  }
+}
+const body = (f) => ({ x: f.x0, y: f.bodyY, w: f.x1 - f.x0, h: f.bodyB - f.bodyY });
+
+/** 3~6 条并列的完整句子：序号 + 文字分行排开，占满正文区（不再是页面上方一小段字） */
+function drawPoints(cv, box, gs) {
+  const n = gs.length;
+  const gap = Math.round(box.h * 0.03);
+  const rh = Math.min((box.h - gap * (n - 1)) / n, box.h * 0.26);
+  const nw = Math.min(rh, 34 * PT);
+  const tw = box.w - nw - 34 * PT;
+  const txt = gs.map((g) => (g.split ? `${g.head}：${g.desc}` : g.text));
+  const sz = Math.min(...txt.map((t) => fitSize([{ text: t }], tw, rh - 10 * PT, 18, 11)));
+  gs.forEach((g, i) => {
+    const y = box.y + i * (rh + gap);
+    card(cv, box.x, y, box.w, rh, { fill: C.tint(8), name: `要点 ${i + 1} 底` });
+    cv.shape({ x: box.x, y, w: Math.round(4 * PT), h: rh, fill: C.accent, name: `要点 ${i + 1} 色条` });
+    cv.text(box.x + 12 * PT, y, nw, rh, [{ runs: [{ t: String(i + 1).padStart(2, '0'), sz: Math.min(20, sz * 1.25), b: true, color: C.accentTx }], algn: 'l', lh: 100 }], { anchor: 'ctr', name: `要点 ${i + 1} 序号` });
+    cv.text(box.x + 12 * PT + nw + 8 * PT, y, tw, rh, [{ runs: g.split ? [{ t: `${g.head}：`, sz, b: true, color: C.tx }, { t: g.desc, sz, color: C.tx }] : [{ t: g.text, sz, color: C.tx }], lh: 110 }], { anchor: 'ctr', name: `要点 ${i + 1}` });
+  });
+}
 
 function drawBullets(cv, box, items, o = {}) {
   const list = (items || []).filter((x) => String(x.text || '').trim());
@@ -295,7 +379,7 @@ function drawBullets(cv, box, items, o = {}) {
     const s = lv ? sz * 0.86 : sz;
     const m = !lv && SEP.exec(it.text);
     const runs = m ? [{ t: `${m[1]}：`, sz: s, b: true, color: C.tx }, { t: m[2], sz: s, color: C.tx }] : [{ t: it.text, sz: s, color: lv ? C.muted : C.tx }];
-    return { runs, bullet: lv ? '–' : '•', marL: Math.round(lv * s * 1.3 * PT), before: i && !lv ? s * 0.55 : s * 0.2, lh: 112, buColor: lv ? C.muted : C.accent };
+    return { runs, bullet: lv ? '–' : '•', marL: Math.round(lv * s * 1.3 * PT), before: i && !lv ? s * (o.gap || 0.55) : s * 0.2, lh: 112, buColor: lv ? C.muted : C.accent };
   });
   cv.text(box.x, box.y, box.w, box.h, paras, { name: o.name || '要点' });
 }
@@ -341,16 +425,19 @@ function drawKpi(cv, box, gs) {
   const tiles = ks.filter((x) => x.k), others = ks.filter((x) => !x.k);
   const n = tiles.length;
   const gap = Math.round(box.w * 0.02);
-  const tileH = others.length ? box.h * 0.5 : Math.min(box.h * 0.62, box.h);
+  let tileH = others.length ? box.h * 0.5 : box.h * 0.62;
   const tw = (box.w - gap * (n - 1)) / n;
   const vs = Math.min(...tiles.map(({ k }) => fitSize([{ text: k.value }], tw - 20 * PT, tileH * 0.42, 40, 18, 1.1)));
-  const ls = Math.min(...tiles.map(({ g, k }) => fitSize([{ text: k.label || ' ' }, ...(k.note ? [{ text: k.note, k: 0.85 }] : []), ...g.children.map((c) => ({ text: c, k: 0.85 }))], tw - 20 * PT, tileH * 0.42, 15, 10)));
+  const subPs = tiles.map(({ g, k }) => [{ text: k.label || ' ' }, ...(k.note ? [{ text: k.note, k: 0.88, gap: 0.3 }] : []), ...g.children.map((c) => ({ text: c, k: 0.88, gap: 0.3 }))]);
+  const subSize = () => Math.min(...subPs.map((ps) => fitSize(ps, tw - 24 * PT, tileH * 0.4, 15, 9)));
+  while (tileH < box.h * (others.length ? 0.66 : 0.9) && subSize() < 12) tileH += box.h * 0.04; // 说明多时卡片加高，不压小字
+  const ls = subSize();
   const y0 = others.length ? box.y : box.y + (box.h - tileH) * 0.3;
   tiles.forEach(({ g, k }, i) => {
     const x = box.x + i * (tw + gap);
     card(cv, x, y0, tw, tileH, { name: `指标 ${i + 1}` });
     cv.shape({ x, y: y0, w: Math.round(4 * PT), h: tileH, fill: C.accent, name: `指标 ${i + 1} 色条` });
-    cv.text(x + 14 * PT, y0 + tileH * 0.1, tw - 22 * PT, tileH * 0.4, [{ runs: valueRuns(k.value, vs, C.accent), lh: 100 }], { anchor: 'b', name: `指标 ${i + 1} 数字` });
+    cv.text(x + 14 * PT, y0 + tileH * 0.1, tw - 22 * PT, tileH * 0.4, [{ runs: valueRuns(k.value, vs, C.accentTx), lh: 100 }], { anchor: 'b', name: `指标 ${i + 1} 数字` });
     const sub = [k.label ? { runs: [{ t: k.label, sz: ls, b: true, color: C.tx }], lh: 110 } : null, k.note ? { runs: [{ t: k.note, sz: ls * 0.88, color: C.muted }], before: 3, lh: 110 } : null,
       ...g.children.map((c) => ({ runs: [{ t: c, sz: ls * 0.88, color: C.muted }], before: 3, lh: 110 }))].filter(Boolean);
     if (sub.length) cv.text(x + 14 * PT, y0 + tileH * 0.54, tw - 22 * PT, tileH * 0.42, sub, { name: `指标 ${i + 1} 说明` });
@@ -406,7 +493,7 @@ function drawTimeline(cv, box, gs) {
   ps.forEach((p, i) => {
     const cx = box.x + seg * i + seg / 2;
     const d = 14 * PT;
-    cv.text(cx - seg / 2 + 8 * PT, box.y, seg - 16 * PT, lineY - box.y - d, [{ runs: [{ t: p.name, sz: ns, b: true, color: C.accent }], algn: 'ctr', lh: 100 }, ...(p.when ? [{ runs: [{ t: p.when, sz: ns * 0.62, color: C.muted }], algn: 'ctr', before: 3 }] : [])], { anchor: 'b', name: `阶段 ${i + 1}` });
+    cv.text(cx - seg / 2 + 8 * PT, box.y, seg - 16 * PT, lineY - box.y - d, [{ runs: [{ t: p.name, sz: ns, b: true, color: C.accentTx }], algn: 'ctr', lh: 100 }, ...(p.when ? [{ runs: [{ t: p.when, sz: ns * 0.62, color: C.muted }], algn: 'ctr', before: 3 }] : [])], { anchor: 'b', name: `阶段 ${i + 1}` });
     cv.shape({ x: cx - d / 2, y: lineY - d / 2, w: d, h: d, geom: 'ellipse', fill: C.accent, line: C.bg, lineW: 2, name: `节点 ${i + 1}` });
     const cy = lineY + d;
     if (p.desc) {
@@ -447,7 +534,7 @@ function drawAgenda(cv, box, gs) {
     const x = box.x + i * (cw + gap);
     card(cv, x, y, cw, ch, { name: `目录 ${i + 1}` });
     cv.shape({ x, y, w: cw, h: Math.round(4 * PT), fill: C.accent, name: `目录 ${i + 1} 色条` });
-    cv.text(x + 10 * PT, y + ch * 0.12, cw - 20 * PT, ch * 0.32, [{ runs: [{ t: String(i + 1).padStart(2, '0'), sz: Math.min(36, cw / PT * 0.3), b: true, color: C.accent }], algn: 'ctr', lh: 100 }], { anchor: 'ctr', name: `目录 ${i + 1} 序号` });
+    cv.text(x + 10 * PT, y + ch * 0.12, cw - 20 * PT, ch * 0.32, [{ runs: [{ t: String(i + 1).padStart(2, '0'), sz: Math.min(36, cw / PT * 0.3), b: true, color: C.accentTx }], algn: 'ctr', lh: 100 }], { anchor: 'ctr', name: `目录 ${i + 1} 序号` });
     cv.text(x + 10 * PT, y + ch * 0.5, cw - 20 * PT, ch * 0.45, [{ runs: [{ t: g.text, sz: ts, b: true, color: C.tx }], algn: 'ctr', lh: 110 }], { name: `目录 ${i + 1} 名称` });
   });
 }
@@ -455,12 +542,16 @@ function drawAgenda(cv, box, gs) {
 function drawStatement(cv, box, s, gs) {
   const main = gs.length ? gs[0].text : s.subtitle;
   const rest = gs.length ? [...gs[0].children, ...gs.slice(1).map((g) => g.text)] : [];
-  const w = box.w * 0.84, x = box.x + (box.w - w) / 2;
-  const ms = fitSize([{ text: main }], w, box.h * 0.45, 30, 16, 1.25);
-  const y = box.y + box.h * 0.12;
-  cv.shape({ x: x - 16 * PT, y, w: Math.round(5 * PT), h: box.h * 0.45, fill: C.accent, name: '强调线' });
-  cv.text(x, y, w, box.h * 0.45, [{ runs: [{ t: main, sz: ms, b: true, color: C.tx }], lh: 120 }], { anchor: 'ctr', name: '观点' });
-  if (rest.length) drawBullets(cv, { x, y: y + box.h * 0.52, w, h: box.h * 0.36 }, rest.map((t) => ({ text: t, level: 0 })), { max: 16 });
+  const h = rest.length ? box.h * 0.5 : box.h * 0.62;
+  const y = box.y + (rest.length ? 0 : box.h * 0.08);
+  const pad = 34 * PT;
+  const ms = fitSize([{ text: main }], box.w - pad * 2, h - 30 * PT, 34, 16, 1.25);
+  cv.shape({ x: box.x, y, w: box.w, h, fill: C.tint(9), name: '观点底' });
+  cv.shape({ x: box.x, y, w: Math.round(7 * PT), h, fill: C.accent, name: '强调线' });
+  // 句中的数字用主题色突出
+  const runs = String(main).split(/((?:[+-]?\d[\d,.]*\s*(?:%|％|个百分点|万元|亿元|万人|万吨|分钟|小时|天|倍|万|亿|元)))/).filter(Boolean).map((t) => ({ t, sz: ms, b: true, color: /^[+-]?\d[\d,.]*\s*\D+$/.test(t) && t.length < 14 ? C.accentTx : C.tx }));
+  cv.text(box.x + pad, y, box.w - pad * 2, h, [{ runs, lh: 120 }], { anchor: 'ctr', name: '观点' });
+  if (rest.length) drawBullets(cv, { x: box.x + 7 * PT, y: y + h + box.h * 0.06, w: box.w - 14 * PT, h: box.h * 0.42 }, rest.map((t) => ({ text: t, level: 0 })), { max: 18, gap: 0.8 });
 }
 
 function drawCompare(cv, box, s, gs) {
@@ -472,18 +563,23 @@ function drawCompare(cv, box, s, gs) {
   }
   const gap = Math.round(box.w * 0.03);
   const cw = (box.w - gap) / 2;
-  [a, b].forEach((items, k) => {
+  const isHead = (l) => l.length > 0 && l[0].level === 0 && l[0].text.length <= 16 && l.slice(1).every((x) => x.level > 0);
+  const strip = (l) => ({ head: l[0].text, list: l.slice(1).map((x) => ({ ...x, level: x.level - 1 })) });
+  const heads = [a, b].map((l) => isHead(l));
+  const cols = [a, b].map((l) => (heads[0] && heads[1] && (a.length > 1 || b.length > 1) ? strip(l) : isHead(l) && l.length > 1 ? strip(l) : { head: '', list: l }));
+  // 两栏同一字号；卡片高度按内容收（至少占正文区 55%）
+  const hh = cols.some((c) => c.head) ? 36 * PT : 0;
+  const iw = cw - 28 * PT;
+  const psOf = (l) => l.map((it, i) => ({ text: it.text, k: it.level ? 0.86 : 1, gap: i && !it.level ? 0.8 : 0.2, indent: 1.2 + (it.level || 0) * 1.2 }));
+  const sz = Math.min(...cols.map((c) => fitSize(psOf(c.list), iw, box.h - hh - 28 * PT, 22, 11)));
+  const need = Math.max(...cols.map((c) => psOf(c.list).reduce((h, p) => h + lineCount(p.text, sz * p.k, iw / PT - p.indent * sz * p.k) * sz * p.k * 1.25 + p.gap * sz, 0))) * PT + hh + 34 * PT;
+  const ch = Math.min(box.h, Math.max(box.h * 0.68, need));
+  cols.forEach((c, k) => {
     const x = box.x + k * (cw + gap);
-    let list = items;
-    let head = '';
-    if (list.length > 1 && list[0].level === 0 && list.slice(1).every((x) => x.level > 0) && list[0].text.length <= 16) { head = list[0].text; list = list.slice(1).map((x) => ({ ...x, level: x.level - 1 })); }
-    card(cv, x, box.y, cw, box.h, { fill: C.tint(k ? 14 : 7), name: `栏 ${k + 1}` });
-    let y = box.y + 12 * PT;
-    if (head) {
-      cv.shape({ x, y: box.y, w: cw, h: 34 * PT, geom: 'rect', fill: k ? C.accent : C.accentDark, anchor: 'ctr', ins: [14, 2, 10, 2], paras: [{ runs: [{ t: head, sz: 16, b: true, color: C.white }] }], name: `栏 ${k + 1} 标题` });
-      y = box.y + 34 * PT + 12 * PT;
-    }
-    drawBullets(cv, { x: x + 14 * PT, y, w: cw - 28 * PT, h: box.y + box.h - y - 10 * PT }, list, { max: 18 });
+    cv.shape({ x, y: box.y, w: cw, h: ch, fill: C.tint(k ? 14 : 7), name: `栏 ${k + 1}` });
+    if (c.head) cv.shape({ x, y: box.y, w: cw, h: hh, fill: k ? C.accent : C.ref, anchor: 'ctr', ins: [14, 2, 10, 2], paras: [{ runs: [{ t: c.head, sz: 16, b: true, color: C.white }] }], name: `栏 ${k + 1} 标题` });
+    const y = box.y + hh + 14 * PT;
+    drawBullets(cv, { x: x + 14 * PT, y, w: iw, h: box.y + ch - y - 8 * PT }, c.list, { max: sz, gap: need < box.h * 0.5 ? 1.2 : 0.8 });
   });
 }
 
@@ -503,7 +599,7 @@ function drawCase(cv, box, s, gs) {
         card(cv, left.x, y, lw, th, { name: `指标 ${i + 1}` });
         cv.shape({ x: left.x, y, w: Math.round(4 * PT), h: th, fill: C.accent, name: `指标 ${i + 1} 色条` });
         if (k) {
-          cv.text(left.x + 14 * PT, y + 4 * PT, lw - 22 * PT, th * 0.56, [{ runs: valueRuns(k.value, vs, C.accent), lh: 100 }], { anchor: 'b', name: `指标 ${i + 1} 数字` });
+          cv.text(left.x + 14 * PT, y + 4 * PT, lw - 22 * PT, th * 0.56, [{ runs: valueRuns(k.value, vs, C.accentTx), lh: 100 }], { anchor: 'b', name: `指标 ${i + 1} 数字` });
           cv.text(left.x + 14 * PT, y + th * 0.6, lw - 22 * PT, th * 0.38, [{ runs: [{ t: [k.label, k.note].filter(Boolean).join('，'), sz: Math.min(13, vs * 0.5), color: C.muted }], lh: 105 }], { name: `指标 ${i + 1} 说明` });
         } else cv.text(left.x + 14 * PT, y, lw - 22 * PT, th, [{ runs: [{ t: g.text, sz: 13, color: C.tx }] }], { anchor: 'ctr' });
       });
@@ -527,7 +623,7 @@ function drawCase(cv, box, s, gs) {
     const y = by + i * (h1 + g2);
     card(cv, rx, y, rw, h1, { fill: C.tint(8), name: `案例 ${i + 1}` });
     cv.shape({ x: rx, y, w: Math.round(3 * PT), h: h1, fill: C.accent, name: `案例 ${i + 1} 色条` });
-    const paras = [...(p.k ? [{ runs: [{ t: p.k, sz: Math.min(13, vs), b: true, color: C.accent }], lh: 100 }] : []), { runs: [{ t: p.v, sz: vs, color: C.tx }], before: p.k ? 3 : 0, lh: 112 }];
+    const paras = [...(p.k ? [{ runs: [{ t: p.k, sz: Math.min(13, vs), b: true, color: C.accentTx }], lh: 100 }] : []), { runs: [{ t: p.v, sz: vs, color: C.tx }], before: p.k ? 3 : 0, lh: 112 }];
     cv.text(rx + 14 * PT, y + 6 * PT, rw - 24 * PT, h1 - 12 * PT, paras, { anchor: 'ctr', name: `案例 ${i + 1} 文字` });
   });
 }
@@ -544,29 +640,117 @@ function drawTable(cv, box, s) {
   cv.table(box.x, y, box.w, box.y + box.h - y, s.table);
 }
 
+/** 图表页：左侧图表（或整幅）+ 右侧读数结论 */
+function drawChart(cv, box, s, gs) {
+  const ch = pc.chartOf(s.table);
+  const notes = gs.slice(0, 4);
+  // 一两条短结论：放在图表下方的结论条；多条 / 有子项：放右侧
+  const strip = notes.length > 0 && notes.length <= 2 && notes.every((g) => !g.children.length && g.text.length <= 40) && ch.type !== 'line';
+  const side = notes.length > 0 && !strip;
+  const full = box;
+  if (strip) { const hh = notes.length * 28 * PT + 10 * PT; box = { ...box, h: box.h - hh - 10 * PT }; }
+  const gap = Math.round(box.w * 0.03);
+  const w = side ? Math.round(box.w * 0.64) : box.w;
+  const single = ch.series.length === 1;
+  // 条形图没有自然顺序时从大到小排（“其他”放最后）
+  if (ch.type === 'bar' && single && !ch.cats.some((c) => /^\s*[\d一二三四五六七八九十]+\s*[、.)）]/.test(c))) {
+    const other = (c) => /^(其他|其它|other)/i.test(c);
+    const idx = ch.cats.map((_, i) => i).sort((a, b) => (other(ch.cats[a]) - other(ch.cats[b])) || ch.series[0].values[b] - ch.series[0].values[a]);
+    ch.cats = idx.map((i) => ch.cats[i]); ch.series[0].values = idx.map((i) => ch.series[0].values[i]);
+  }
+  const refK = ch.series.length > 1 ? ch.series.findIndex((x) => pc.REF.test(x.name)) : -1;
+  let pal = [C.accent, C.accentLight, C.ref, '<a:schemeClr val="accent2"/>'];
+  if (refK >= 0) { const rest = [C.accent, C.accentLight, '<a:schemeClr val="accent2"/>']; let r = 0; pal = ch.series.map((_, k) => (k === refK ? C.ref : rest[r++])); }
+  const v0 = ch.series[0].values;
+  const hi = single && ch.type !== 'line' ? v0.indexOf(Math.max(...v0)) : -1;
+  const label = `${single ? ch.series[0].name : ch.series.map((x) => x.name).join(' / ')}${ch.unit ? `（${ch.unit}）` : ''}`;
+  const lh = 20 * PT;
+  cv.text(box.x, box.y, w, lh, [{ runs: [{ t: label, sz: 12, color: C.muted }], lh: 100 }], { anchor: 'ctr', name: '图表标题' });
+  const n = ch.cats.length * ch.series.length;
+  cv.chart(box.x, box.y + lh, w, box.h - lh, ch, { colors: single && hi >= 0 ? [C.accentLight] : pal, hi, hiColor: C.accent, tx: C.tx, muted: C.muted, line: C.line, sz: n > 14 ? 10 : n > 8 ? 11.5 : 13 });
+  if (strip) {
+    const y = box.y + box.h + 10 * PT, hh = full.y + full.h - y;
+    cv.shape({ x: box.x, y, w: box.w, h: hh, fill: C.tint(10), name: '结论底' });
+    cv.shape({ x: box.x, y, w: Math.round(4 * PT), h: hh, fill: C.accent, name: '结论色条' });
+    const nz = Math.min(...notes.map((g) => fitSize([{ text: g.text }], box.w - 36 * PT, 26 * PT, 17, 11)));
+    cv.text(box.x + 16 * PT, y, box.w - 28 * PT, hh, notes.map((g) => ({ runs: [{ t: g.text, sz: nz, b: true, color: C.tx }], before: 0, lh: 125 })), { anchor: 'ctr', name: '结论' });
+  }
+  if (!side) return;
+  const x = box.x + w + gap, rw = box.w - w - gap;
+  const items = []; notes.forEach((g) => { items.push({ text: g.text, level: 0 }); g.children.forEach((c) => items.push({ text: c, level: 1 })); });
+  card(cv, x, box.y, rw, box.h, { fill: C.tint(8), name: '结论底' });
+  cv.shape({ x, y: box.y, w: rw, h: Math.round(3 * PT), fill: C.accent, name: '结论色条' });
+  const ks = notes.map((g) => (g.children.length ? null : kpiOf(g.text)));
+  const iw = rw - 24 * PT;
+  const each = (box.h - 20 * PT) / notes.length;
+  if (ks.every((k) => k && k.label)) { // 每条结论都有数字：数字放大
+    const vs = Math.min(...ks.map((k) => fitSize([{ text: k.value }], iw, each * 0.42, 28, 14, 1.1)));
+    const ls = Math.min(...ks.map((k) => fitSize([{ text: [k.label, k.note].filter(Boolean).join('，') }], iw, each * 0.46, 14, 9.5)));
+    ks.forEach((k, i) => {
+      const y = box.y + 12 * PT + i * each;
+      cv.text(x + 12 * PT, y, iw, each * 0.42, [{ runs: valueRuns(k.value, vs, C.accentTx), lh: 100 }], { anchor: 'b', name: `结论 ${i + 1} 数字` });
+      cv.text(x + 12 * PT, y + each * 0.45, iw, each * 0.5, [{ runs: [{ t: [k.label, k.note].filter(Boolean).join('，'), sz: ls, color: C.tx }], lh: 110 }], { name: `结论 ${i + 1}` });
+    });
+  } else drawBullets(cv, { x: x + 12 * PT, y: box.y + 14 * PT, w: iw, h: box.h - 24 * PT }, items, { max: 16, gap: 0.9 });
+}
+
 // ---------- 封面 / 章节 / 结束 ----------
+/** 标题字号：放得下，并避免最后一行只剩一两个字（稍小一点能少一行就缩小） */
+function titleSize(t, max, min, wPt, hPt, lines) {
+  let sz = max;
+  while (sz > min && (lineCount(t, sz, wPt) > lines || lineCount(t, sz, wPt) * sz * 1.18 > hPt)) sz -= 1;
+  const n = lineCount(t, sz, wPt);
+  if (n > 1 && textW(t, sz) - (n - 1) * wPt < wPt * 0.35) for (let k = sz; k >= Math.max(min, sz * 0.74); k -= 1) if (lineCount(t, k, wPt) < n) return k;
+  return sz;
+}
+/** 版式自带整幅图片：用模板自己的标题 / 副标题位置与颜色，不画自己的色块 */
+function drawArt(cv, s, phs, deco) {
+  const u = (v) => v / K;
+  const titlePh = phs.find((p) => p.type === 'ctrTitle' || p.type === 'title');
+  const subPh = phs.find((p) => p.type === 'subTitle') || phs.find((p) => p.type === 'body');
+  const t = String(s.title || '');
+  const b = deco.title || { x: cv.W * K * 0.08, y: cv.H * K * 0.34, cx: cv.W * K * 0.6, cy: cv.H * K * 0.22 };
+  const w = u(b.cx), h = u(b.cy);
+  const sz = titleSize(t, 36, 16, w / PT, h / PT, 3);
+  const color = deco.titleColor || null;
+  const algn = deco.titleAlgn || 'l';
+  if (titlePh) cv.placeholder(titlePh, u(b.x), u(b.y), w, h, [{ runs: [{ t, sz, b: true, color: null }], algn }], { anchor: deco.titleAnchor || 'b' });
+  else cv.text(u(b.x), u(b.y), w, h, [{ runs: [{ t, sz, b: true, color: color || C.white }], algn }], { anchor: 'b', name: '标题' });
+  const sub = s.subtitle || (s.bullets || []).map((x) => x.text).join('；');
+  if (!sub) return;
+  const sb = deco.sub || { x: b.x, y: b.y + b.cy + cv.H * K * 0.03, cx: b.cx, cy: cv.H * K * 0.14 };
+  const sp = [{ runs: [{ t: sub, sz: fitSize([{ text: sub }], u(sb.cx), u(sb.cy), 18, 11), color: deco.subColor ? null : color }], algn }];
+  if (subPh && subPh.type === 'subTitle') cv.placeholder(subPh, u(sb.x), u(sb.y), u(sb.cx), u(sb.cy), sp, { anchor: 't' });
+  else cv.text(u(sb.x), u(sb.y), u(sb.cx), u(sb.cy), sp.map((p) => ({ ...p, runs: p.runs.map((r) => ({ ...r, color: r.color || C.white })) })), { name: '副标题' });
+}
 function drawCover(cv, f, s, phs, kind) {
   const titlePh = phs.find((p) => p.type === 'ctrTitle' || p.type === 'title');
   const subPh = phs.find((p) => p.type === 'subTitle') || null;
   const W = f.W, H = f.H;
-  const band = Math.round(W * 0.03);
-  cv.shape({ x: 0, y: 0, w: band, h: H, fill: C.accent, name: '色带' });
-  const x = Math.round(W * 0.1), w = Math.round(W * 0.8);
+  const end = kind === 'end';
+  // 封面：右侧主题色块 + 斜切装饰；结束页：整页主题色
+  const px = end ? 0 : Math.round(W * 0.68);
+  cv.shape({ x: px, y: 0, w: W - px, h: H, fill: C.accent, name: '色块' });
+  if (!end) cv.shape({ x: Math.round(W * 0.655), y: 0, w: Math.round(W * 0.012), h: H, fill: C.accentLight, name: '色带' });
+  const wash = (a) => `<a:srgbClr val="FFFFFF"><a:alpha val="${a * 1000}"/></a:srgbClr>`;
+  cv.shape({ x: W * 0.74, y: H * 0.5, w: W * 0.26, h: H * 0.5, geom: 'rtTriangle', flipH: true, fill: wash(10), name: '装饰 1' });
+  cv.shape({ x: W * 0.84, y: H * 0.2, w: W * 0.16, h: H * 0.8, geom: 'rtTriangle', flipH: true, fill: wash(8), name: '装饰 2' });
+  const x = Math.round(W * 0.08), w = Math.round(W * (end ? 0.62 : 0.53));
+  const TT = end ? C.white : C.title;
   const t = String(s.title || '');
   const big = kind === 'end' ? 40 : 36;
-  let sz = big;
-  while (sz > 22 && lineCount(t, sz, w / PT) > 2) sz -= 1;
+  const sz = titleSize(t, big, 20, w / PT, H * 0.36 / PT, 2);
   const tl = lineCount(t, sz, w / PT);
   const th = tl * sz * 1.18 * PT;
   const ty = Math.round(H * (kind === 'end' ? 0.36 : 0.32));
-  const paras = [{ runs: [{ t, sz, b: true, color: C.title }], algn: 'l', lh: 100 }];
+  const paras = [{ runs: [{ t, sz, b: true, color: TT }], algn: 'l', lh: 100 }];
   if (titlePh) cv.placeholder(titlePh, x, ty, w, th, paras, { anchor: 'b' });
-  else cv.text(x, ty, w, th, [{ runs: [{ t, sz, b: true, color: C.tx }], lh: 100 }], { anchor: 'b', name: '标题' });
-  cv.shape({ x, y: ty + th + 14 * PT, w: Math.round(W * 0.07), h: Math.round(4 * PT), fill: C.accent, name: '标题线' });
+  else cv.text(x, ty, w, th, [{ runs: [{ t, sz, b: true, color: end ? C.white : C.tx }], lh: 100 }], { anchor: 'b', name: '标题' });
+  cv.shape({ x, y: ty + th + 14 * PT, w: Math.round(W * 0.07), h: Math.round(4 * PT), fill: end ? C.white : C.accent, name: '标题线' });
   const sub = s.subtitle || (kind !== 'title' ? (s.bullets || []).map((b) => b.text).join('；') : '');
   if (sub) {
     const ss = fitSize([{ text: sub }], w, H * 0.16, 18, 11);
-    const sp = [{ runs: [{ t: sub, sz: ss, color: C.muted }], algn: 'l', lh: 110 }];
+    const sp = [{ runs: [{ t: sub, sz: ss, color: end ? C.white : C.muted }], algn: 'l', lh: 110 }];
     const sy = ty + th + 30 * PT;
     if (subPh) cv.placeholder(subPh, x, sy, w, H * 0.18, sp, { anchor: 't' });
     else cv.text(x, sy, w, H * 0.18, sp, { name: '副标题' });
@@ -593,18 +777,22 @@ function drawSection(cv, f, s, phs, no) {
  */
 function renderSlide(size, phs, s, ctx = {}) {
   C = paletteFor(ctx.tone);
-  try { return renderInner(size, phs, s, ctx); } finally { C = BASE_C; }
+  K = Math.min(size.cx / (720 * PT), size.cy / (405 * PT)) || 1;
+  try { return renderInner(size, phs, s, ctx); } finally { C = BASE_C; K = 1; }
 }
 function renderInner(size, phs, s, ctx) {
   const lang = /[一-鿿]/.test(`${s.title || ''}${(s.bullets || []).map((x) => x.text).join('')}`) ? 'zh-CN' : 'en-US';
   const cv = new Canvas(size, lang);
-  const f = frame(cv);
+  const deco = ctx.deco || null;
   const warn = [];
   const visual = autoVisual(s);
   const want = normVisual(s.visual);
   if (want && want !== 'auto' && want !== visual) warn.push(`呈现“${VISUAL_NAMES[want] || want}”不适合这一页的内容，改用“${VISUAL_NAMES[visual] || visual}”`);
-  if (visual === 'cover' || visual === 'end') { drawCover(cv, f, s, phs, visual === 'cover' ? 'title' : 'end'); return { parts: cv.parts, visual, warn }; }
-  if (visual === 'section') { drawSection(cv, f, s, phs, ctx.sectionNo || 1); return { parts: cv.parts, visual, warn }; }
+  const out = () => ({ parts: cv.parts, charts: cv.charts, visual, warn });
+  if (deco && deco.art && ['cover', 'end', 'section'].includes(visual)) { drawArt(cv, s, phs, deco); return out(); }
+  const f = frame(cv, ['cover', 'end', 'section'].includes(visual) ? null : deco);
+  if (visual === 'cover' || visual === 'end') { drawCover(cv, f, s, phs, visual === 'cover' ? 'title' : 'end'); return out(); }
+  if (visual === 'section') { drawSection(cv, f, s, phs, ctx.sectionNo || 1); return out(); }
   const titlePh = phs.find((p) => p.type === 'title' || p.type === 'ctrTitle');
   drawTitle(cv, f, s, titlePh);
   const box = body(f);
@@ -619,16 +807,20 @@ function renderInner(size, phs, s, ctx) {
     case 'statement': drawStatement(cv, box, s, gs); break;
     case 'compare': drawCompare(cv, box, s, gs); break;
     case 'case': drawCase(cv, box, s, gs); break;
+    case 'chart': drawChart(cv, box, s, gs); break;
     case 'table': drawTable(cv, box, s); break;
     default: {
       const items = [...(s.bullets || [])];
       if (s.subtitle) items.unshift({ text: s.subtitle, level: 0 });
-      drawBullets(cv, box, items);
+      const g2 = groups(items);
+      if (g2.length >= 2 && g2.length <= 6 && g2.every((g) => !g.children.length && g.text.length <= 110)) { drawPoints(cv, box, g2); break; }
+      drawBullets(cv, box, items, { gap: 0.9 });
       const ps = items.map((it) => ({ text: it.text, k: it.level ? 0.86 : 1, gap: 0.55, indent: 1.2 }));
       if (!fitsAt(ps, box.w, box.h, 11)) warn.push('文字太多，最小字号也放不下，建议拆成两页或精简');
     }
   }
-  return { parts: cv.parts, visual, warn };
+  drawFooter(cv, f, s, ctx);
+  return out();
 }
 
 module.exports = { renderSlide, autoVisual, normVisual, visualText, VISUALS, VISUAL_NAMES, groups, kpiOf, phaseOf, fitSize, lineCount, textW, frame };

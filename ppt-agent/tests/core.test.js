@@ -2640,3 +2640,85 @@ test('工作模式 PPT 版面组件（v3.31）：按内容自动选择卡片 / �
   const flat = wp.checkDeck([], { pages: [1, 2, 3, 4, 5].map((no) => ({ no, title: `t${no}`, layout: 'content', bullets: [{ text: 'x', level: 0 }] })) }, { visuals: ['bullets', 'bullets', 'bullets', 'bullets', 'bullets'] });
   assert.ok(flat.items.some((x) => /文字列表/.test(x.text)));
 });
+
+test('工作模式 PPT 图表与企业模板（v3.32）：数据表画成原生图表（内嵌工作簿）；避开模板的标题线 / 色条 / 封面图；宽屏放大；原图表数据可读出', async () => {
+  const pb = require('../electron/core/pptbuild');
+  const pv = require('../electron/core/pptvisual');
+  const pc = require('../electron/core/pptchart');
+  const wp = require('../electron/core/workplan');
+  const { openZip } = require('../electron/core/zip');
+  // 能不能画图
+  const T = (header, ...rows) => pc.chartOf({ header, rows });
+  assert.strictEqual(T(['月份', '正常率（%）'], ['5 月', '82'], ['6 月', '84'], ['7 月', '87'], ['8 月', '89']).type, 'line');
+  assert.strictEqual(T(['原因', '占比'], ['衔接', '38%'], ['流控', '27%'], ['其他', '35%']).type, 'bar');
+  const two = T(['基地', '实际（分钟）', '目标（分钟）'], ['北京', '38', '35'], ['上海', '41', '35'], ['广州', '44', '36']);
+  assert.deepStrictEqual([two.type, two.unit, two.series.map((x) => x.name)], ['column', '分钟', ['实际', '目标']]);
+  assert.strictEqual(T(['基地', '架次'], ['北京', '1,044'], ['上海', '900'], ['广州', '800']).series[0].values[0], 1044);
+  assert.strictEqual(T(['基地', '架次', '人数'], ['北京', '9', '1044'], ['上海', '9', '900'], ['广州', '8', '800']), null, '量级差太多');
+  assert.strictEqual(T(['项目', '值'], ['a', '1'], ['b', '待补充'], ['c', '3']), null, '有待补充：保留表格');
+  assert.strictEqual(T(['项目', '人数（人）', '费用（万元）'], ['a', '1', '2'], ['b', '2', '3'], ['c', '3', '4']), null, '单位不同不共用一条轴');
+  assert.strictEqual(T(['项目', '说明'], ['a', '快'], ['b', '慢'], ['c', '中']), null);
+  // 序号 / 日期不当作指标；数字在句中时标签保留原句
+  assert.strictEqual(pv.kpiOf('上线 A-CDM 后第 3 个月起突破 87%').value, '87%');
+  assert.strictEqual(pv.kpiOf('上线 A-CDM 后第 3 个月起突破 87%').label, '上线 A-CDM 后第 3 个月起突破');
+  assert.strictEqual(pv.kpiOf('2026 年完成试点'), null);
+  assert.strictEqual(pv.normVisual('图表（chart）'), 'chart');
+
+  const { content } = wp.parseContentMd(fs.readFileSync(path.join(__dirname, 'content-ops.md'), 'utf8'));
+  const build = async (tpl, name) => {
+    const f = path.join(__dirname, 'fixtures', tpl), out = path.join(tmp, name);
+    const b = await pb.buildDeck(f, wp.contentToSpec(content, await pb.analyzeTemplate(f, { maxSlides: 1 })), out);
+    return { b, out };
+  };
+  const { b, out } = await build('tpl-corp.pptx', 'v332-corp.pptx');
+  assert.deepStrictEqual(b.visuals, ['cover', 'chart', 'chart', 'chart', 'bullets', 'section', 'bullets', 'compare', 'table', 'statement', 'end']);
+  const z = await openZip(out);
+  try {
+    const W = 12191695, H = 6858000;
+    const boxes = (x) => [...x.matchAll(/name="([^"]*)"[\s\S]*?<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/g)].slice(1).map((m) => ({ name: m[1], x: +m[2], y: +m[3], w: +m[4], h: +m[5] }));
+    const ct = await z.text('[Content_Types].xml');
+    for (let i = 1; i <= 11; i++) {
+      const x = await z.text(`ppt/slides/slide${i}.xml`);
+      assert.ok(!/@chart\d+@/.test(x));
+      for (const o of boxes(x)) {
+        assert.ok(o.x >= 0 && o.y >= 0 && o.x + o.w <= W + 400 && o.y + o.h <= H, `第 ${i} 页超出页面：${o.name}`);
+        if (![1, 6, 11].includes(i) && !/编号|页码/.test(o.name)) {
+          if (/^标题 /.test(o.name)) assert.ok(o.y + o.h <= H * 0.136, `第 ${i} 页标题在模板标题线上方`);
+          else assert.ok(o.y >= H * 0.135 && o.y + o.h <= H * 0.955, `第 ${i} 页“${o.name}”压在模板的标题线 / 页脚上`);
+        }
+      }
+    }
+    // 封面与结束页沿用模板整幅图片：只有占位符，不画自己的色块
+    for (const i of [1, 11]) assert.ok(!/name="色块"/.test(await z.text(`ppt/slides/slide${i}.xml`)), `第 ${i} 页保留模板封面`);
+    // 宽屏按比例放大：正文字号 ≥ 16 磅
+    const sizes = [...(await z.text('ppt/slides/slide5.xml')).matchAll(/ sz="(\d+)"/g)].map((m) => +m[1]).filter((v) => v > 1300);
+    assert.ok(Math.max(...sizes) >= 2000 && sizes.length >= 5);
+    // 图表部件、内嵌工作簿、关系与内容类型
+    for (let k = 1; k <= 3; k++) {
+      assert.ok(ct.includes(`/ppt/charts/chart${k}.xml`));
+      const rel = await z.text(`ppt/charts/_rels/chart${k}.xml.rels`);
+      assert.ok(rel.includes('Microsoft_Excel_Sheet'));
+    }
+    assert.ok(/Extension="xlsx"/.test(ct));
+    assert.ok((await z.text('ppt/charts/chart1.xml')).includes('<c:lineChart>'));
+    assert.ok(/barDir val="bar"/.test(await z.text('ppt/charts/chart2.xml')));
+    const xl = path.join(tmp, 'v332.xlsx');
+    fs.writeFileSync(xl, await z.buffer('ppt/embeddings/Microsoft_Excel_Sheet1.xlsx'));
+    const xz = await openZip(xl);
+    try { assert.ok(/<v>82<\/v>/.test(await xz.text('xl/worksheets/sheet1.xml'))); } finally { xz.close(); }
+  } finally { z.close(); }
+  // 图表数据能读回来（检查 / 拆解原 PPT 都用得到）
+  const ol = await pb.outline(out);
+  assert.ok(ol[1].text.includes('5 月 | 82%'), ol[1].text);
+  assert.strictEqual(wp.checkDeck(ol, content, { visuals: b.visuals }).errors, 0);
+  // 标题条上的白字标题：封面 / 章节页白底时改用正文色；浅色主题色块上用深色字
+  const { out: o2 } = await build('tpl-bar.pptx', 'v332-bar.pptx');
+  const z2 = await openZip(o2);
+  try {
+    const title = (x) => /<p:ph type="(?:ctrTitle|title)"[\s\S]*?<\/p:sp>/.exec(x)[0];
+    assert.ok(/schemeClr val="tx1"/.test(title(await z2.text('ppt/slides/slide1.xml'))));
+    assert.ok(/schemeClr val="tx1"/.test(title(await z2.text('ppt/slides/slide6.xml'))));
+    assert.ok(!/solidFill/.test(title(await z2.text('ppt/slides/slide2.xml')).split('<p:txBody>')[1]), '标题条内沿用模板颜色');
+    assert.ok(/srgbClr val="1F2937"/.test(await z2.text('ppt/slides/slide6.xml')));
+  } finally { z2.close(); }
+});
