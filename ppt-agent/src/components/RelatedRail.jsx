@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api, THEME_LABEL } from '../api';
 import { useApp } from '../ctx';
 import SlidePreview from './SlidePreview';
@@ -21,12 +21,27 @@ export default function RelatedRail({ slide, onPick, open: openProp, setOpen: se
   const open = openProp !== undefined ? openProp : openState;
   const setOpen = (v) => { try { localStorage.setItem('ppta.relRail', v ? '1' : '0'); } catch { /* ignore */ } (setOpenProp || setOpenState)(v); };
   const [data, setData] = useState(null);
+  // 推荐来源页（anchor）：从推荐栏点开的页面不重新计算推荐，列表与顺序保持不变；
+  // 翻页 / 换文件等其他方式切换页面时才改为当前页的推荐。
+  const [anchor, setAnchor] = useState(slide || null);
+  const visited = useRef(new Set());
+  const sid = slide ? slide.id : null;
+  useEffect(() => {
+    if (!slide) { setAnchor(null); visited.current = new Set(); return; }
+    if (anchor && (slide.id === anchor.id || visited.current.has(slide.id))) return;
+    visited.current = new Set();
+    setAnchor(slide);
+  }, [sid]); // eslint-disable-line react-hooks/exhaustive-deps
+  const aid = anchor ? anchor.id : null;
   useEffect(() => {
     let off = false;
     setData(null);
-    if (slide) loadRelated(slide.id).then((d) => { if (!off) setData(d); });
+    if (aid) loadRelated(aid).then((d) => { if (!off) setData(d); });
     return () => { off = true; };
-  }, [slide && slide.id, app.taskTick]);
+  }, [aid, app.taskTick]);
+  const pick = (it) => { visited.current.add(it.id); onPick(it); };
+  const pinned = anchor && slide && anchor.id !== slide.id;
+  const reanchor = () => { visited.current = new Set(); setAnchor(slide); };
 
   const isWord = data ? data.kind === 'word' || data.kind === 'pdf' : false; // 当前是文档（Word / PDF）页面
   const total = data ? data.ppt.length + data.word.length : 0;
@@ -37,7 +52,7 @@ export default function RelatedRail({ slide, onPick, open: openProp, setOpen: se
   const card = (it) => {
     const inBasket = app.basket.items.includes(it.id);
     return (
-      <div key={it.id} className={`rel-card ${it.kind === 'word' || it.kind === 'pdf' ? 'word' : ''}`} data-rel={it.id} onClick={() => onPick(it)} title={`${it.filePath}\n点击在当前位置查看该${it.kind === 'word' ? '节' : '页'}`}>
+      <div key={it.id} className={`rel-card ${it.kind === 'word' || it.kind === 'pdf' ? 'word' : ''} ${slide && it.id === slide.id ? 'cur' : ''}`} data-rel={it.id} onClick={() => pick(it)} title={`${it.filePath}\n点击在当前位置查看该${it.kind === 'word' ? '节' : '页'}`}>
         <div className="rc-thumb"><SlidePreview slide={it} file={{ kind: it.kind }} /></div>
         <div className="rc-info">
           <div className="rc-title ellipsis">{it.title || `第 ${it.idx} ${it.kind === 'word' ? '节' : '页'}`}</div>
@@ -62,8 +77,14 @@ export default function RelatedRail({ slide, onPick, open: openProp, setOpen: se
         {!data && <div className="muted small pad">加载中…</div>}
         {data && (
           <>
+            {pinned && (
+              <div className="rr-sec rr-anchor">
+                <div className="rr-title">推荐来源</div>
+                <div className="rr-anchor-row"><span className="ellipsis">{anchor.title || `第 ${anchor.idx} ${data.kind === 'word' ? '节' : '页'}`}</span><button className="btn tiny" onClick={reanchor}>↻ 改为当前{data.kind === 'word' ? '节' : '页'}的推荐</button></div>
+              </div>
+            )}
             <div className="rr-sec">
-              <div className="rr-title">本{data.kind === 'word' ? '节' : '页'}标签</div>
+              <div className="rr-title">{pinned ? '推荐来源的标签' : `本${data.kind === 'word' ? '节' : '页'}标签`}</div>
               <div className="rr-tags">{data.tags.length ? data.tags.map((t) => <span key={t} className="tag">{t}</span>) : <span className="muted small">（内容较少，没有提取到标签）</span>}</div>
             </div>
             <div className="rr-sec">

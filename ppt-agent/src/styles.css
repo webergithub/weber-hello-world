@@ -2156,3 +2156,9 @@ tr.row-click { cursor: pointer; }
 .arch-svgbox .ad-layer:hover > rect:first-of-type { fill-opacity: .22 !important; }
 .arch-svgbox .ad-layer.sel > rect:first-of-type { stroke: var(--accent) !important; stroke-width: 2px !important; }
 .btn.arch-exp { white-space: nowrap; }
+
+/* v3.31.1 相关推荐：从推荐栏点开的页面保持原推荐列表 */
+.rel-card.cur { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent), var(--sh-sm); background: var(--accent-soft); }
+.rr-anchor-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rr-anchor-row > span { flex: 1; min-width: 0; }
+.rr-anchor-row .btn { white-space: nowrap; }

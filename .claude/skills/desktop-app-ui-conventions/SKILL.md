@@ -148,6 +148,7 @@ Each table must support:
 - **Every tag change is undoable**: record each change with a snapshot of what it touched, show an operation history (time, content, item count, state) and allow undo from the latest backwards; success toasts carry a "撤销 / 查看记录" jump.
 
 ## 4. Viewers and keyboard
+- **Recommendation rails keep their list while the user follows them**: clicking an item in a "related" rail shows it in place but does not recompute the rail — the list and its order stay those of the page the user started from (the current item highlighted, a small "推荐来源" header with "↻ 改为当前页的推荐"); "↩ 返回原来的页面" returns without reshuffling; only other navigation (page flip, file switch) refreshes the rail for the new page.
 
 - Full-page viewers support maximise, fullscreen and keyboard paging: ← → previous / next page, ↑ ↓ previous / next file, Home / End, Space to select, Esc to restore.
 - **All shortcuts are user-configurable** in settings (record a key, conflict warning, presets such as "↑ ↓ 翻页 · ← → 切换文件", reset). Shortcut hints in the UI are generated from the current key map; never hard-code keys in components.
