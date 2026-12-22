@@ -327,6 +327,7 @@ function chooseDataDirAtStartup(current) {
 }
 
 app.whenReady().then(async () => {
+  if (!logger) return; // 已有一个实例在运行：本进程正在退出，不能再打开数据库
   let dataDir = resolveDataDir();
   if (shouldAskDataDir()) {
     dataDir = await chooseDataDirAtStartup(dataDir);

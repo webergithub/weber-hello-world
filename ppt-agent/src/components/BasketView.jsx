@@ -86,7 +86,7 @@ export default function BasketView() {
       <div className="view-head">
         <div className="vh-title">🧺 导出篮 <span className="muted small">{items.length} 页</span></div>
         <div className="spacer" />
-        <RefreshBar />
+        <RefreshBar compact />
         <label className="muted small" htmlFor="bk-cur">加入到</label>
         <select id="bk-cur" className="input bk-cur" value={curGroup} onChange={(e) => app.basket.setCur(e.target.value)}>
           <option value="">📅 按加入日期自动归类</option>

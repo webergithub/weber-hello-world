@@ -470,7 +470,7 @@ export default function App() {
     notices: { badge: notices.filter((n) => !n.read).length || '' },
     basket: { badge: basket.length || '' },
     panorama: { badge: panoUnread || '', unread: true },
-    logs: { badge: jobsActive || '', badgeTitle: '进行中的异步任务', sub: [['log', '运行日志'], ['jobs', `异步任务${jobsActive ? `（${jobsActive}）` : ''}`]] },
+    logs: { badge: jobsActive || '', badgeTitle: '进行中的异步任务' },
     merge: { wip: true },
     plugins: { plugin: true }, // 插件位（v3.5）；v3.11 PPT_Agent：大模型解析入库
   };

@@ -128,7 +128,7 @@ export default function GenerateView({ state, setState }) {
         <div className="seg">{[['ai', '🤖 大模型生成'], ['match', '🧩 按页匹配（离线）']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => set({ mode: k, data: null, rows: null, made: null })}>{l}</button>)}</div>
         <button className={`btn small ${showHist ? 'primary' : 'ghost'}`} onClick={() => set({ showHist: !showHist })}>🕘 生成历史</button>
         <div className="spacer" />
-        <RefreshBar />
+        <RefreshBar compact />
         {mode === 'match' && <div className="gen-ctl" title="相似度不低于该值的页面归为同一组（横向展示）">
           <span>相似阈值</span>
           <input type="range" min="0.5" max="0.98" step="0.01" value={threshold} onChange={(e) => onThreshold(Number(e.target.value))} />
@@ -158,7 +158,7 @@ export default function GenerateView({ state, setState }) {
       {mode === 'ai' && !made && (
         <div className="deck-opts">
           <span className="muted small">PPT Skill</span>
-          <select className="input" value={(activeSkill && activeSkill.id) || ''} onChange={(e) => api.deckSetSkill(e.target.value).then(setSkills)}>{skills.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+          <select className="input" value={(activeSkill && activeSkill.id) || ''} onChange={(e) => api.deckSetSkill(e.target.value).then(sk.setData)}>{skills.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
           <button className="btn small ghost" onClick={() => setSkillMgr(true)}>⚙ 管理 Skill</button>
           <span className="muted small">页数</span>
           <input className="input split-par" type="number" min="0" max="60" value={pages || ''} placeholder="按 Skill" onChange={(e) => set({ pages: e.target.value })} />

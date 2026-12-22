@@ -2216,3 +2216,4 @@ tr.row-click { cursor: pointer; }
 .job-ops { display: inline-flex; gap: 6px; }
 .log-tabs { margin-left: 8px; }
 .pano-tr { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.view-head > .page-refresh { order: 99; } /* 每页都在标题栏最右 */
