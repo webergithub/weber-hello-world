@@ -224,16 +224,47 @@ export function parseSearchJson(json: any): { title: string; url: string; snippe
 }
 
 /** Extract result links from an HTML search page (fallback when the endpoint returns HTML). */
+/** Bing wraps result links as https://www.bing.com/ck/a?...&u=a1<base64url of the target>. */
+function unwrapHref(href: string): string {
+  const uddg = /[?&]uddg=([^&]+)/.exec(href)
+  if (uddg) return decodeURIComponent(uddg[1])
+  const ck = /\/ck\/a\?.*?[?&]u=a1([\w-]+)/.exec(href)
+  if (ck) { try { const u = Buffer.from(ck[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'); if (/^https?:\/\//.test(u)) return u } catch (_e) { /* keep the wrapped link */ } }
+  return href
+}
+const plain = (s: string) => s.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&ensp;|&#160;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&#(\d+);/g, (_m, n) => String.fromCodePoint(+n)).replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()
+
+/** RSS / Atom search results (e.g. `format=rss`): title, link, description per item. */
+export function parseSearchXml(xml: string): { title: string; url: string; snippet: string }[] {
+  const out: { title: string; url: string; snippet: string }[] = []
+  for (const m of xml.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+    const pick = (t: string) => { const x = new RegExp(`<${t}\\b[^>]*>([\\s\\S]*?)</${t}>`, 'i').exec(m[2]); return x ? plain(plain(x[1])) : '' }
+    const url = pick('link') || (/<link\b[^>]*href="([^"]+)"/i.exec(m[2]) || [])[1] || ''
+    if (!/^https?:\/\//.test(url)) continue
+    out.push({ title: pick('title') || url, url: unwrapHref(url.replace(/&amp;/g, '&')), snippet: (pick('description') || pick('summary') || pick('content')).slice(0, 400) })
+  }
+  return out
+}
+
 export function parseSearchHtml(html: string, base: string): { title: string; url: string; snippet: string }[] {
+  // Result blocks with a heading link and a paragraph (Bing b_algo and similar) carry snippets; prefer them over bare links.
+  const cards: { title: string; url: string; snippet: string }[] = []
+  for (const b of html.split(/<li\b[^>]*class="[^"]*\bb_algo\b[^"]*"[^>]*>/i).slice(1)) {
+    const h = /<h2\b[^>]*>\s*<a\b[^>]*href\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(b)
+    if (!h) continue
+    const url = unwrapHref(h[1].replace(/&amp;/g, '&'))
+    if (!/^https?:\/\//.test(url) || cards.some((c) => c.url === url)) continue
+    const p = /<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(b.slice(h.index))
+    cards.push({ title: plain(h[2]), url, snippet: p ? plain(p[1]).slice(0, 400) : '' })
+  }
+  if (cards.length) return cards.slice(0, 12)
   const out: { title: string; url: string; snippet: string }[] = []
   const seen = new Set<string>()
   const re = /<a\b[^>]*href\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
   let m: RegExpExecArray | null
   const baseHost = (() => { try { return new URL(base).hostname } catch (_e) { return '' } })()
   while ((m = re.exec(html)) && out.length < 12) {
-    let href = m[1].replace(/&amp;/g, '&')
-    const uddg = /[?&]uddg=([^&]+)/.exec(href)
-    if (uddg) href = decodeURIComponent(uddg[1])
+    const href = unwrapHref(m[1].replace(/&amp;/g, '&'))
     let u: URL
     try { u = new URL(href, base) } catch (_e) { continue }
     if (!/^https?:$/.test(u.protocol) || u.hostname === baseHost) continue
@@ -259,7 +290,7 @@ export function webSearchTool(opts: WebOptions): AgentTool {
       opts.onLog?.(`web_search ${q}`)
       const r = await fetchText(target, { ...opts, maxRedirects: 3 }, ctx.signal)
       let items: { title: string; url: string; snippet: string }[] = []
-      try { items = parseSearchJson(JSON.parse(r.content)) } catch (_notJson) { items = r.kind === 'html' ? parseSearchHtml(r.content, r.url) : [] }
+      try { items = parseSearchJson(JSON.parse(r.content)) } catch (_notJson) { items = /<(rss|feed)\b/i.test(r.content.slice(0, 2000)) ? parseSearchXml(r.content) : r.kind === 'html' ? parseSearchHtml(r.content, r.url) : [] }
       items = items.slice(0, Math.max(1, Math.min(20, args.limit || 8)))
       if (!items.length) return { content: `${EXTERNAL_WEB_CONTENT_NOTICE}\nNo results for "${q}".`, meta: { query: q, results: [] } }
       return { content: `${EXTERNAL_WEB_CONTENT_NOTICE}\n` + items.map((x, i) => `${i + 1}. ${x.title}\n   ${x.url}${x.snippet ? `\n   ${x.snippet}` : ''}`).join('\n'), meta: { query: q, results: items } }

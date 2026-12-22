@@ -17529,7 +17529,51 @@ function parseSearchJson(json) {
 	return out;
 }
 /** Extract result links from an HTML search page (fallback when the endpoint returns HTML). */
+/** Bing wraps result links as https://www.bing.com/ck/a?...&u=a1<base64url of the target>. */
+function unwrapHref(href) {
+	const uddg = /[?&]uddg=([^&]+)/.exec(href);
+	if (uddg) return decodeURIComponent(uddg[1]);
+	const ck = /\/ck\/a\?.*?[?&]u=a1([\w-]+)/.exec(href);
+	if (ck) try {
+		const u = Buffer.from(ck[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+		if (/^https?:\/\//.test(u)) return u;
+	} catch (_e) {}
+	return href;
+}
+const plain = (s) => s.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/<[^>]+>/g, " ").replace(/&nbsp;|&ensp;|&#160;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#0?39;|&apos;/g, "'").replace(/&#(\d+);/g, (_m, n) => String.fromCodePoint(+n)).replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+/** RSS / Atom search results (e.g. `format=rss`): title, link, description per item. */
+function parseSearchXml(xml) {
+	const out = [];
+	for (const m of xml.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+		const pick = (t) => {
+			const x = new RegExp(`<${t}\\b[^>]*>([\\s\\S]*?)</${t}>`, "i").exec(m[2]);
+			return x ? plain(plain(x[1])) : "";
+		};
+		const url = pick("link") || (/<link\b[^>]*href="([^"]+)"/i.exec(m[2]) || [])[1] || "";
+		if (!/^https?:\/\//.test(url)) continue;
+		out.push({
+			title: pick("title") || url,
+			url: unwrapHref(url.replace(/&amp;/g, "&")),
+			snippet: (pick("description") || pick("summary") || pick("content")).slice(0, 400)
+		});
+	}
+	return out;
+}
 function parseSearchHtml(html, base) {
+	const cards = [];
+	for (const b of html.split(/<li\b[^>]*class="[^"]*\bb_algo\b[^"]*"[^>]*>/i).slice(1)) {
+		const h = /<h2\b[^>]*>\s*<a\b[^>]*href\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(b);
+		if (!h) continue;
+		const url = unwrapHref(h[1].replace(/&amp;/g, "&"));
+		if (!/^https?:\/\//.test(url) || cards.some((c) => c.url === url)) continue;
+		const p = /<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(b.slice(h.index));
+		cards.push({
+			title: plain(h[2]),
+			url,
+			snippet: p ? plain(p[1]).slice(0, 400) : ""
+		});
+	}
+	if (cards.length) return cards.slice(0, 12);
 	const out = [];
 	const seen = /* @__PURE__ */ new Set();
 	const re = /<a\b[^>]*href\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
@@ -17542,9 +17586,7 @@ function parseSearchHtml(html, base) {
 		}
 	})();
 	while ((m = re.exec(html)) && out.length < 12) {
-		let href = m[1].replace(/&amp;/g, "&");
-		const uddg = /[?&]uddg=([^&]+)/.exec(href);
-		if (uddg) href = decodeURIComponent(uddg[1]);
+		const href = unwrapHref(m[1].replace(/&amp;/g, "&"));
 		let u;
 		try {
 			u = new URL(href, base);
@@ -17600,7 +17642,7 @@ function webSearchTool(opts) {
 			try {
 				items = parseSearchJson(JSON.parse(r.content));
 			} catch (_notJson) {
-				items = r.kind === "html" ? parseSearchHtml(r.content, r.url) : [];
+				items = /<(rss|feed)\b/i.test(r.content.slice(0, 2e3)) ? parseSearchXml(r.content) : r.kind === "html" ? parseSearchHtml(r.content, r.url) : [];
 			}
 			items = items.slice(0, Math.max(1, Math.min(20, args.limit || 8)));
 			if (!items.length) return {
@@ -17628,6 +17670,7 @@ exports.exceedsConversionDepth = exceedsConversionDepth;
 exports.htmlToMarkdown = htmlToMarkdown;
 exports.parseSearchHtml = parseSearchHtml;
 exports.parseSearchJson = parseSearchJson;
+exports.parseSearchXml = parseSearchXml;
 exports.runAgent = runAgent;
 exports.toTodoList = toTodoList;
 exports.todoTool = todoTool;

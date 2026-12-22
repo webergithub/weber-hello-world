@@ -15,6 +15,7 @@ const { ZipWriter } = require('./zipwriter');
 const { openZip } = require('./zip');
 const pv = require('./pptvisual');
 const pc = require('./pptchart');
+const pf = require('./pptfill');
 
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -171,13 +172,60 @@ function chartDataText(xml) {
   return rows.join('\n').trim();
 }
 
-/** 模板分析：给 Agent 的 template_info 与界面使用。 */
-async function analyzeTemplate(file, { maxSlides = 60 } = {}) {
+/** v3.35 某个版式下的颜色解析（主题色 + 亮度调整）与占位符默认样式（颜色 / 字号 / 位置），给提示词识别与按模板填充用 */
+async function styleCtx(pkg, layoutPart, cache = new Map()) {
+  if (cache.has(layoutPart)) return cache.get(layoutPart);
+  let lx = '', mx = '', tx = '';
+  try {
+    lx = layoutPart && pkg.has(layoutPart) ? await pkg.text(layoutPart) : '';
+    const m = layoutPart ? (await pkg.rels(layoutPart)).find((r) => /\/slideMaster$/.test(r.type)) : null;
+    if (m && pkg.has(m.abs)) { mx = await pkg.text(m.abs); const th = (await pkg.rels(m.abs)).find((r) => /\/theme$/.test(r.type)); if (th && pkg.has(th.abs)) tx = await pkg.text(th.abs); }
+  } catch { /* 缺部件时只认直接写的颜色 */ }
+  const map = attrs((/<p:clrMap\b[^>]*>/.exec(mx) || [''])[0]);
+  const ov = /<p:clrMapOvr>\s*<a:overrideClrMapping\b[^>]*>/.exec(lx); if (ov) Object.assign(map, attrs(ov[0]));
+  const scheme = (n) => { const m = new RegExp(`<a:${n}>\\s*<a:(?:srgbClr val="([0-9A-Fa-f]{6})"|sysClr\\b[^>]*lastClr="([0-9A-Fa-f]{6})")`).exec(tx); return m ? (m[1] || m[2]) : null; };
+  const NAMED = { blue: '0000FF', dkBlue: '00008B', darkBlue: '00008B', navy: '000080', royalBlue: '4169E1', dodgerBlue: '1E90FF', black: '000000', white: 'FFFFFF', red: 'FF0000' };
+  const resolve = (frag) => {
+    const f = String(frag || '');
+    let m = /<a:srgbClr val="([0-9A-Fa-f]{6})"/.exec(f), hex = m ? m[1] : null;
+    if (!hex && (m = /<a:sysClr\b[^>]*lastClr="([0-9A-Fa-f]{6})"/.exec(f))) hex = m[1];
+    if (!hex && (m = /<a:schemeClr val="(\w+)"/.exec(f))) hex = scheme(map[m[1]] || m[1]);
+    if (!hex && (m = /<a:prstClr val="(\w+)"/.exec(f))) hex = NAMED[m[1]] || null;
+    if (!hex) return null;
+    const mod = (/<a:lumMod val="(\d+)"/.exec(f) || [])[1], off = (/<a:lumOff val="(\d+)"/.exec(f) || [])[1];
+    if (!mod && !off) return hex.toUpperCase();
+    // 亮度调整按比例近似：够判断色相与深浅
+    const k = mod ? mod / 100000 : 1, o = off ? off / 100000 : 0;
+    return [0, 2, 4].map((i) => Math.max(0, Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * k + 255 * o))).toString(16).padStart(2, '0')).join('').toUpperCase();
+  };
+  const phs = [lx, mx].map((x) => (x.match(SP_RE) || []).map((sp) => ({ ph: phOf(sp), sp })).filter((x2) => x2.ph));
+  const style = (ph) => {
+    const out = { color: null, sz: null, box: null };
+    const title = isTitlePh(ph);
+    const take = (l1) => { if (!l1) return; const d = (/<a:defRPr\b[^>]*\/>|<a:defRPr\b[^>]*>[\s\S]*?<\/a:defRPr>/.exec(l1) || [''])[0]; const c = pf.solidIn(d); if (!out.color && c) out.color = resolve(c); const sz = attrs((/<a:defRPr\b[^>]*>/.exec(d) || [''])[0]).sz; if (!out.sz && sz) out.sz = +sz / 100; };
+    phs.forEach((list, k) => {
+      const hit = (!k && ph.idx != null && list.find((x) => x.ph.idx === ph.idx)) || list.find((x) => (title ? isTitlePh(x.ph) : x.ph.type === ph.type)) || (!title && list.find((x) => x.ph.type === 'body' || x.ph.type === 'obj'));
+      if (!hit) return;
+      if (!out.box) out.box = xfrmOf(hit.sp);
+      take((/<a:lvl1pPr\b[\s\S]*?<\/a:lvl1pPr>/.exec((/<a:lstStyle>[\s\S]*?<\/a:lstStyle>/.exec(hit.sp) || [''])[0]) || [''])[0]);
+    });
+    const st = (new RegExp(`<p:${title ? 'titleStyle' : 'bodyStyle'}>[\\s\\S]*?</p:${title ? 'titleStyle' : 'bodyStyle'}>`).exec(mx) || [''])[0];
+    take((/<a:lvl1pPr\b[\s\S]*?<\/a:lvl1pPr>/.exec(st) || [''])[0]);
+    return out;
+  };
+  const ctx = { resolve, style, text: scheme(map.tx1 || 'dk1'), size: pkg.size };
+  cache.set(layoutPart, ctx);
+  return ctx;
+}
+
+/** 模板分析：给 Agent 的 template_info 与界面使用。marks 见 pptfill.scanSlides（用户在 original.md 中确认过的提示词） */
+async function analyzeTemplate(file, { maxSlides = 60, marks = null } = {}) {
   const zip = await openZip(file);
   try {
     const pkg = await new Pkg(zip).init();
     const layouts = await readLayouts(pkg);
     const slides = [];
+    const scan = [], ctxs = new Map();
     for (let i = 0; i < pkg.slides.length; i++) {
       if (i >= maxSlides) break;
       const part = pkg.slides[i];
@@ -193,6 +241,7 @@ async function analyzeTemplate(file, { maxSlides = 60 } = {}) {
         const rowsT = (gf.match(/<a:tr\b[\s\S]*?<\/a:tr>/g) || []).map((tr) => (tr.match(/<a:tc\b[\s\S]*?<\/a:tc>/g) || []).map((tc) => unesc([...tc.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((m) => m[1]).join(''))).join(' | '));
         shapes.push({ id: a.id ? String(a.id) : null, name: a.name || '表格', ph: null, idx: null, text: rowsT.join('\n').trim(), table: true });
       }
+      const chartsT = [];
       // 图表的数据（v3.32）：缓存值按“类别 | 系列…”逐行给出，拆解 / 撰写 / 检查都能看到原图表的数字
       for (const gf of xml.match(/<p:graphicFrame\b[\s\S]*?<\/p:graphicFrame>/g) || []) {
         const rid = (/<c:chart\b[^>]*\br:id="([^"]+)"/.exec(gf) || [])[1];
@@ -200,9 +249,10 @@ async function analyzeTemplate(file, { maxSlides = 60 } = {}) {
         if (!cr || !pkg.has(cr.abs)) continue;
         const a = attrs((/<p:cNvPr\b[^>]*>/.exec(gf) || [''])[0]);
         const text = chartDataText(await pkg.text(cr.abs));
-        if (text) shapes.push({ id: a.id ? String(a.id) : null, name: a.name || '图表', ph: null, idx: null, text, table: true, chart: true });
+        if (text) { shapes.push({ id: a.id ? String(a.id) : null, name: a.name || '图表', ph: null, idx: null, text, table: true, chart: true }); chartsT.push({ id: a.id, name: a.name || '图表', text }); }
       }
       const notesRel = rels.find((r) => r.type === RT.notesSlide);
+      scan.push({ no: i + 1, xml, notesXml: notesRel && pkg.has(notesRel.abs) ? await pkg.text(notesRel.abs) : '', ctx: await styleCtx(pkg, lay ? lay.abs : null, ctxs), charts: chartsT });
       let notes = '';
       if (notesRel && pkg.has(notesRel.abs)) {
         const nx = await pkg.text(notesRel.abs);
@@ -212,8 +262,11 @@ async function analyzeTemplate(file, { maxSlides = 60 } = {}) {
       const pics = (xml.match(/<p:pic\b/g) || []).length, charts = (xml.match(/\/chart"/g) || []).length, tables = (xml.match(/<a:tbl>/g) || []).length;
       slides.push({ no: i + 1, layout: lay ? (layouts.find((l) => l.part === lay.abs) || {}).no || null : null, title: titleShape ? titleShape.text : (shapes[0] ? shapes[0].text.split('\n')[0] : ''), shapes: shapes.map(({ hasText, ...s }) => s), notes, pics, charts, tables });
     }
+    // v3.35 蓝色提示词 / 案例内容 / 可填充的槽位
+    const found = pf.scanSlides(scan, { marks });
+    for (const s of slides) { const f = found.get(s.no) || {}; Object.assign(s, { prompts: f.prompts || [], slots: f.slots || [], labels: f.labels || [], caseText: f.caseText || '', promptKeys: f.keys || [] }); }
     return {
-      file, name: path.basename(file), size: pkg.size, slideCount: pkg.slides.length, masters: pkg.masters.length,
+      file, name: path.basename(file), size: pkg.size, promptCount: slides.reduce((n, s) => n + s.prompts.length, 0), promptPages: slides.filter((s) => s.prompts.length).length, slideCount: pkg.slides.length, masters: pkg.masters.length,
       layouts: layouts.map((l) => ({ no: l.no, type: l.type, name: l.name, kind: Object.keys(LAYOUT_KINDS).find((k) => LAYOUT_KINDS[k][0] === l.type) || null, placeholders: l.placeholders.map((p) => ({ type: p.type, idx: p.idx, name: p.name })) })),
       slides,
     };
@@ -229,6 +282,7 @@ function describeTemplate(info, { maxSlides = 40, maxChars = 12000 } = {}) {
     for (const s of info.slides.slice(0, maxSlides)) {
       lines.push(`  第 ${s.no} 页（版式 ${s.layout ?? '-'}${s.pics ? `，图片 ${s.pics}` : ''}${s.charts ? `，图表 ${s.charts}` : ''}${s.tables ? `，表格 ${s.tables}` : ''}）：${s.title || '(无标题)'}`);
       for (const sh of s.shapes.slice(0, 12)) lines.push(`     - 形状 id=${sh.id}${sh.ph ? ` [${sh.ph}]` : ''}：${sh.text.replace(/\n/g, ' / ').slice(0, 120)}`);
+      for (const p of (s.prompts || []).slice(0, 12)) lines.push(`     - 🔵 提示词${p.label ? `（${p.label}）` : ''}：${p.text.replace(/\n/g, ' ').slice(0, 160)}`);
       if (s.notes) lines.push(`     备注：${s.notes.replace(/\n/g, ' ').slice(0, 160)}`);
     }
   }
@@ -594,7 +648,7 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
     const layoutsUsed = new Map();
     const design = opts.design !== false && !(spec && spec.design === false);
     const visuals = [];
-    const tones = new Map();
+    const tones = new Map(), fctx = new Map();
     let sectionNo = 0;
     // v3.33 视觉风格（opts.style = pptstyle.styleOf 的结果）：整份统一字号——先按正文字号试排，有任何一页放不下就整份改用小字号
     const style = design && opts.style ? opts.style : null;
@@ -625,18 +679,36 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
       if (s.from != null && s.from !== '') {
         const src = pkg.slides[+s.from - 1];
         if (!src || !pkg.has(src)) throw new Error(`第 ${i + 1} 页：模板没有第 ${s.from} 页`);
-        const r0 = slideFromCopy(await pkg.text(src), s);
+        const srels = await pkg.rels(src);
+        let r0;
+        const charts = [];
+        if (s.fill) {
+          // v3.35 按模板填充：替换提示词与案例内容，图表换成新数据
+          const lay = srels.find((r) => r.type === RT.slideLayout);
+          const sc = await styleCtx(pkg, lay ? lay.abs : null, fctx);
+          r0 = pf.fillSlide(await pkg.text(src), s, { ...sc, prompts: new Set(s.promptKeys || []),
+            chart: (id, nm, data, box) => { const h = data.series.length === 1 && data.type === 'bar' ? data.series[0].values.indexOf(Math.max(...data.series[0].values)) : null; charts.push({ data, xml: pc.chartXml(data, { colors: ['accent1', 'accent2', 'accent3', 'accent4'].map((c) => `<a:schemeClr val="${c}"/>`), hi: h, hiColor: '<a:schemeClr val="accent1"><a:lumMod val="75000"/></a:schemeClr>', tx: '<a:schemeClr val="tx1"/>', muted: '<a:schemeClr val="tx1"><a:lumMod val="65000"/><a:lumOff val="35000"/></a:schemeClr>', line: '<a:schemeClr val="bg1"><a:lumMod val="85000"/></a:schemeClr>', sz: 12 }) }); return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${esc(nm || '图表')}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${box.x}" y="${box.y}"/><a:ext cx="${box.cx}" cy="${box.cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="@chart${charts.length - 1}@"/></a:graphicData></a:graphic></p:graphicFrame>`; },
+            table: (id, t, box) => tableFrame(id, t, box) });
+        } else r0 = slideFromCopy(await pkg.text(src), s);
         xml = r0.xml;
         r0.warn.forEach((w) => warnings.push(`第 ${i + 1} 页：${w}`));
         rels = [];
-        for (const r of await pkg.rels(src)) {
+        for (const [k, c] of charts.entries()) {
+          let n = k + 1; while (srels.some((r) => r.id === `rIdF${n}`) || rels.some((r) => r.id === `rIdF${n}`)) n++;
+          const cn = alloc('ppt/charts/chart.xml'), en = alloc('ppt/embeddings/Microsoft_Excel_Sheet.xlsx');
+          parts.set(en, { data: pc.workbook(c.data), ct: CT_XLSX });
+          parts.set(cn, { data: c.xml, ct: CT_CHART, rels: [{ id: 'rId1', type: `${NS_R}/package`, target: relTarget(cn, en) }] });
+          rels.push({ id: `rIdF${n}`, type: `${NS_R}/chart`, target: relTarget(name, cn) });
+          xml = xml.replace(`@chart${k}@`, `rIdF${n}`);
+        }
+        for (const r of srels) {
           if (r.external) { rels.push(r); continue; }
-          if (DROP_REL.test(r.type)) continue;
+          if (DROP_REL.test(r.type) || (r0.dropRids || []).includes(r.id)) continue;
           const t = await importPart(r.abs, SHAREABLE.test(r.abs) ? null : i);
           if (t) rels.push({ ...r, target: relTarget(name, t) });
         }
         layoutsUsed.set(`复用第 ${s.from} 页`, (layoutsUsed.get(`复用第 ${s.from} 页`) || 0) + 1);
-        visuals.push('copy');
+        visuals.push(s.fill ? 'fill' : 'copy');
       } else {
         let layout = chooseLayout(layouts, s.layout);
         let r0;
