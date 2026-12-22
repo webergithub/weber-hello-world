@@ -317,7 +317,7 @@ async function repairLayout(file, before, outPath, { pages = null, shorten = nul
       for (const b of blocks) { const base = d.olds.get(b.key) || {}; const c = check(b, base); if (!c) continue; const fl = floorOf(b, c.word); plan.set(b, { k: fitScale(b, base, fl) || fl, own: true, r: note({ part, d, b, c }) }); }
       if (!plan.size) continue;
       for (const [b, p] of [...plan]) if (!b.rows && b.role !== 'title') { const s = mainSz(b); for (const o of blocks) if (o !== b && !o.rows && o.sig === b.sig && o.kind === b.kind && mainSz(o) === s) { const q = plan.get(o); if (!q) plan.set(o, { k: p.k }); else q.k = Math.min(q.k, p.k); } }
-      for (const [b, p] of plan) { const s = mainSz(b); applyScale(b, p.k); d.dirty = true; shrunk++; if (p.r) p.r.fix.push(`字号 ${+s.toFixed(1)}→${+(s * p.k).toFixed(1)}`); }
+      for (const [b, p] of plan) { const s = mainSz(b); applyScale(b, p.k); d.dirty = true; shrunk++; if (p.r) p.r.fix.push(`字号 ${+s.toFixed(1)}→${Math.floor(s * p.k * 2) / 2}`); }
     }
     // ③ 随文字伸缩的文本框：把高度改成实际需要的（PowerPoint 打开时不会自己重算）；不换行的文字同样把宽度改成实际需要的
     for (const part of list) { const d = docs.get(part); if (d.type !== 'slide') continue; for (const b of d.read()) {

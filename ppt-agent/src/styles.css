@@ -2287,6 +2287,7 @@ tr.row-click { cursor: pointer; }
 .pp-viewer-body.solo { grid-template-columns: 1fr; }
 .pp-viewer-slides { min-width: 0; overflow: auto; padding: 14px; display: grid; gap: 14px; align-content: center; justify-items: center; }
 .pp-viewer-slides > div { width: 100%; max-width: calc((94vh - 110px) * 16 / 9); }
+.pp-viewer-slides .slide-box, .pp-new .slide-box, .pp-pair .slide-box { outline: 1px solid var(--line); }
 .pp-viewer-slides.both { grid-template-columns: 1fr 1fr; }
 .pp-viewer-text { overflow-y: auto; padding: 12px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 9px; user-select: text; }
 .pp-pairline { border-bottom: 1px solid var(--line); padding-bottom: 7px; } .pp-pairline .tag { margin-left: 6px; }

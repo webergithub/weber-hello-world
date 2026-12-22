@@ -249,8 +249,8 @@ export default function PptProcView() {
     const seq = s.seq.filter((x) => picked.has(`${x.path}|${x.no}`));
     put({ busy: true, state: {}, job: null, prog: { i: 0, n: out.mode === 'merge' ? 1 : items.length } });
     try {
-      const r = await api.procRun({ items, seq: seq.length === picked.size ? seq : [], translate: set.ops.translate ? { to: trTo, notes: tr.notes, terms: tr.terms, fresh: !tr.reuse, fix: tr.fix } : null, convert: set.ops.convert ? { direction: set.direction } : null, font: set.ops.font ? set.font : null,
-        out: { mode: out.mode, keep: out.keep, dir: out.mode === 'each' && out.where === 'dir' ? out.dir : '', file, library: !!out.lib[out.mode] } });
+      const r = await quietly(() => api.procRun({ items, seq: seq.length === picked.size ? seq : [], translate: set.ops.translate ? { to: trTo, notes: tr.notes, terms: tr.terms, fresh: !tr.reuse, fix: tr.fix } : null, convert: set.ops.convert ? { direction: set.direction } : null, font: set.ops.font ? set.font : null,
+        out: { mode: out.mode, keep: out.keep, dir: out.mode === 'each' && out.where === 'dir' ? out.dir : '', file, library: !!out.lib[out.mode] } }));
       const done = r.rows.filter((x) => x.path);
       hist.reload();
       const res = done.filter((x) => x.historyId);

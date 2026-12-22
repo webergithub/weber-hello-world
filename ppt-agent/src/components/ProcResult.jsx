@@ -39,8 +39,6 @@ export function Thumb({ path, no, rev = '', shot = '' }) {
 }
 
 
-const LSV = 'ppta.pptproc.res';
-const readTab = () => { try { return localStorage.getItem(LSV) || 'new'; } catch { return 'new'; } };
 const DIR_LABEL = { toLight: '白底', toDark: '黑底' };
 const STATE = { short: '已精简', left: '未译出' };
 const issueText = (x) => `${x.kind}：${x.why}${x.fix.length ? ` → ${x.fix.join('，')}` : ''}${x.left ? '（仍放不下）' : ''}`;
@@ -90,13 +88,12 @@ export default function ProcResult({ id, ids = [], names = {}, onPick, onBack })
   const app = useApp();
   const [r, setR] = useState(null);
   const [err, setErr] = useState('');
-  const [tab, setTab0] = useState(readTab);
+  const [tab, setTab] = useState('new');
   const [pairs, setPairs] = useState([]);
   const [at, setAt] = useState(null);
   const [both, setBoth] = useState(false);
-  const setTab = (t) => { setTab0(t); try { localStorage.setItem(LSV, t); } catch { /* ignore */ } };
   const load = () => api.convertHistoryResult(id).then(setR).catch((e) => setErr(e.message));
-  useEffect(() => { setR(null); setErr(''); setPairs([]); setAt(null); load(); api.procPairs(id).then(setPairs).catch(() => {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setR(null); setErr(''); setTab('new'); setPairs([]); setAt(null); load(); api.procPairs(id).then(setPairs).catch(() => {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => on('pptProc', (d) => { if (d.shots === id) quietly(load); }), [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const issues = (r && r.layout && r.layout.issues) || [];
   const all = useMemo(() => {

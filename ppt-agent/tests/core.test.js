@@ -3078,6 +3078,97 @@ test('工作模式参考附件（v3.36）：案例单独成页 / 另附案例与
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close && svc.close(); }
 });
 
+test('PPT 翻译（v3.38）：文本框 / 表格 / 图表 / SmartArt / 讲解词写回原位并保留格式，排版检查精简与缩小字号，译文复用', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const { openZip } = require('../electron/core/zip');
+  const { ZipWriter } = require('../electron/core/zipwriter');
+  const { encode, skip, langOf, parseTerms } = require('../electron/core/ppttrans');
+  const { repairLayout } = require('../electron/core/pptlayout');
+  const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
+  const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+  // 混合格式：标记往返，加粗 / 颜色 / 页码域各归各位
+  const para = (x) => new DOMParser().parseFromString(`<a:p xmlns:a="${A}">${x}</a:p>`, 'text/xml').documentElement;
+  const p = para('<a:r><a:rPr lang="zh-CN" b="1"/><a:t>统一</a:t></a:r><a:r><a:rPr b="1" lang="en-US"/><a:t>调度：</a:t></a:r><a:r><a:rPr lang="zh-CN"/><a:t>全场资源</a:t></a:r><a:fld id="{1}" type="slidenum"><a:t>3</a:t></a:fld><a:endParaRPr/>');
+  const e = encode(p);
+  assert.strictEqual(e.text, '<r1>统一调度：</r1><r2>全场资源</r2><f1/>');
+  e.write('<r2>All resources: </r2><r1>unified</r1>', langOf('en'));
+  const xml = new XMLSerializer().serializeToString(p);
+  assert.match(xml, /<a:rPr lang="en-US"\/><a:t>All resources: <\/a:t>.*<a:rPr lang="en-US" b="1"\/><a:t>unified<\/a:t>.*<a:fld[^>]*>.*<a:endParaRPr\/>/);
+  const pj = para('<a:r><a:t>平台</a:t></a:r>'); encode(pj).write('プラットフォーム', langOf('ja')); assert.match(new XMLSerializer().serializeToString(pj), /typeface="Yu Gothic"/);
+  assert.ok(skip('2024', langOf('en'), 'zh') && skip('A-CDM', langOf('en'), 'zh') && skip('Service Level', langOf('en'), 'zh') && !skip('Service Level', langOf('ja'), 'zh') && !skip('航班', langOf('en'), 'zh'));
+  assert.deepStrictEqual(parseTerms('近机位 = contact stand\n坏行\n过站→turnaround'), [['近机位', 'contact stand'], ['过站', 'turnaround']]);
+  assert.strictEqual(langOf('荷兰/文').name, '荷兰文'); assert.throws(() => langOf(' '), /目标语言/);
+
+  // 样例：给第 1 页加一张 SmartArt（数据 + 图形）与讲解词
+  const dir = path.join(tmp, 'trans'); fs.mkdirSync(dir, { recursive: true });
+  const f = path.join(dir, '方案.pptx');
+  const z0 = await openZip(path.join(__dirname, 'fixtures', 'tpl-insight.pptx'));
+  const rels = await z0.text('ppt/slides/_rels/slide1.xml.rels'), types = await z0.text('[Content_Types].xml');
+  const D = 'http://schemas.microsoft.com/office/drawing/2008/diagram', DM = 'http://schemas.openxmlformats.org/drawingml/2006/diagram';
+  const body = '<a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0"/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="1400"/><a:t>统一汇聚机场空管航司三方运行数据并形成时间线</a:t></a:r></a:p>';
+  const add = {
+    'ppt/diagrams/drawing1.xml': `<dsp:drawing xmlns:dsp="${D}" xmlns:a="${A}"><dsp:spTree><dsp:sp modelId="{A}"><dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1905000" cy="762000"/></a:xfrm></dsp:spPr><dsp:txBody>${body}</dsp:txBody></dsp:sp></dsp:spTree></dsp:drawing>`,
+    'ppt/diagrams/data1.xml': `<dgm:dataModel xmlns:dgm="${DM}" xmlns:a="${A}"><dgm:ptLst><dgm:pt modelId="{A}"><dgm:t>${body}</dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>`,
+  };
+  const zw = new ZipWriter(f);
+  for (const n of z0.names().filter((x) => !x.endsWith('/'))) {
+    let b = await z0.buffer(n);
+    if (n === '[Content_Types].xml') b = Buffer.from(types.replace('</Types>', '<Override PartName="/ppt/diagrams/drawing1.xml" ContentType="application/vnd.ms-office.drawingml.diagramDrawing+xml"/><Override PartName="/ppt/diagrams/data1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml"/></Types>'));
+    if (n === 'ppt/slides/_rels/slide1.xml.rels') b = Buffer.from(rels.replace('</Relationships>', '<Relationship Id="rId91" Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing" Target="../diagrams/drawing1.xml"/><Relationship Id="rId92" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/></Relationships>'));
+    zw.addBuffer(n, b);
+  }
+  for (const [n, x] of Object.entries(add)) zw.addBuffer(n, Buffer.from(x));
+  zw.finish(); z0.close();
+  const before = fs.readFileSync(f);
+
+  const svc = new AgentService(path.join(tmp, 'data-trans')); svc.setConfig({ thumbnails: 'off' });
+  const fake = process.env.PPTA_FAKE_LLM;
+  try {
+    delete process.env.PPTA_FAKE_LLM;
+    await assert.rejects(svc.proc.run({ items: [{ path: f }], translate: { to: 'en' }, out: { dir } }), /大模型|API|配置|启用/);
+    assert.ok(!fs.existsSync(path.join(dir, '方案_英文.pptx')), '大模型不可用时不留半成品');
+    process.env.PPTA_FAKE_LLM = '1';
+    let calls = []; const req = svc.ai.require.bind(svc.ai); svc.ai.require = (t, i, o) => { calls.push([t, i]); return req(t, i, o); };
+    const r = (await svc.proc.run({ items: [{ path: f }], translate: { to: 'en', terms: '机场 = AIRPORT' }, out: { dir } })).rows[0];
+    assert.strictEqual(path.basename(r.path), '方案_英文.pptx');
+    assert.deepStrictEqual([r.ops, r.translate.name, r.translate.left], [['translate'], '英文', 0]);
+    assert.ok(calls.some(([t]) => t === 'pptShorten'), '放不下的请大模型精简');
+    const read = async (file, n) => { const z = await openZip(file); try { return await z.text(n); } finally { z.close(); } };
+    const han = /[\u3400-\u9fff]/;
+    const txt = (x) => [...x.matchAll(/<a:t>([^<]*)<\/a:t>/g)].map((m) => m[1]).join('|');
+    const z = await openZip(r.path);
+    try {
+      for (const n of z.names().filter((x) => /^ppt\/(slides\/slide|diagrams\/(drawing|data))\d+\.xml$/.test(x))) assert.ok(!han.test(txt(await z.text(n))), `${n} 全部译完`);
+      const ch = await z.text(z.names().find((x) => /^ppt\/charts\/chart\d+\.xml$/.test(x))); assert.ok(!han.test(txt(ch) + [...ch.matchAll(/<c:v>([^<]*)</g)].map((m) => m[1]).join('')), '图表标题与系列名也译');
+      const dr = await z.text('ppt/diagrams/drawing1.xml'), da = await z.text('ppt/diagrams/data1.xml');
+      assert.strictEqual(txt(dr), txt(da), 'SmartArt 的图形与数据一致'); assert.match(txt(dr), /AIRPORT|\w+/);
+    } finally { z.close(); }
+    const iss = r.layout.issues;
+    assert.ok(iss.some((x) => x.fix.includes('精简表达')) && iss.some((x) => x.fix.some((y) => /^字号/.test(y))) && iss.some((x) => x.kind === 'SmartArt'), JSON.stringify(iss));
+    assert.strictEqual(r.layout.left, 0);
+    const again = await repairLayout(r.path, f, path.join(dir, 'again.pptx')); assert.strictEqual(again.issues.length, 0, '修正后的文件复查没有问题');
+    const pairs = svc.proc.pairs(r.historyId); assert.ok(pairs.some((x) => x.kind === '表格') && pairs.some((x) => x.kind === '图表') && pairs.some((x) => x.kind === 'SmartArt') && pairs.some((x) => x.state === 'short' && x.long.length > x.dst.length));
+    const h1 = svc.convertHistory()[0]; assert.deepStrictEqual([h1.lang, h1.overflow, h1.ops], ['英文', 0, ['translate']]);
+    // 只译第 2 页 + 转黑底：其他页不动；以前译过的句子不再请求
+    calls = [];
+    const r2 = (await svc.proc.run({ items: [{ path: f, pages: [2] }], translate: { to: 'en', terms: '机场 = AIRPORT' }, convert: { direction: 'toDark' }, out: { dir } })).rows[0];
+    assert.strictEqual(path.basename(r2.path), '方案_英文_黑底.pptx'); assert.ok(!calls.some(([t]) => t === 'pptTranslate'), '沿用以前的译文');
+    const s = (n) => read(r2.path, `ppt/slides/slide${n}.xml`); assert.ok(!han.test(txt(await s(2))) && han.test(txt(await s(3))) && r2.themes[1] === 'dark' && r2.themes[2] === 'light');
+    // 讲解词：勾选时才译
+    const nf = path.join(dir, '讲解.pptx'); fs.copyFileSync(P('机场运营', '航班过站保障Turnaround_白底.pptx'), nf);
+    const notesOf = async (file) => { const q = await openZip(file); try { let t = ''; for (const n of q.names().filter((x) => /notesSlides\/notesSlide\d+\.xml$/.test(x))) t += txt(await q.text(n)); return t; } finally { q.close(); } };
+    assert.ok(han.test(await notesOf(nf)));
+    const n1 = (await svc.proc.run({ items: [{ path: nf }], translate: { to: 'en' }, out: { dir } })).rows[0]; assert.strictEqual(await notesOf(n1.path), await notesOf(nf));
+    const n2 = (await svc.proc.run({ items: [{ path: nf }], translate: { to: 'en', notes: true }, out: { dir } })).rows[0]; assert.ok(!han.test(await notesOf(n2.path))); assert.ok(svc.proc.pairs(n2.historyId).some((x) => x.kind === '讲解词'));
+    // 缺译：大模型漏掉的条目保留原文并列出
+    svc.ai.require = async (t, i, o) => { const x = JSON.parse(await req(t, i, o).then((q) => (typeof q === 'string' ? q : q.text))); if (t === 'pptTranslate') delete x.t['1']; return JSON.stringify(x); };
+    const r3 = (await svc.proc.run({ items: [{ path: f, pages: [2] }], translate: { to: 'de', fix: false }, out: { dir } })).rows[0];
+    assert.ok(r3.translate.left >= 1 && r3.layout === null && svc.proc.pairs(r3.historyId).some((x) => x.state === 'left'));
+    assert.ok(fs.readFileSync(f).equals(before), '原文件不变');
+    svc.convertHistoryDelete([r.historyId]); assert.strictEqual(svc.proc.pairs(r.historyId).length, 0);
+  } finally { if (fake === undefined) delete process.env.PPTA_FAKE_LLM; else process.env.PPTA_FAKE_LLM = fake; svc.close && svc.close(); }
+});
+
 test('PPT 处理（v3.35）：按页黑白底互转 + 四类字体，保留未选页面 / 合并导出 / 历史，原文件不变', async () => {
   const { AgentService } = require('../electron/core/service');
   const { analyzeFonts, pageTexts, unifyFonts } = require('../electron/core/fontunify');
