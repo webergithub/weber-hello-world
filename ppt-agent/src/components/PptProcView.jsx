@@ -175,7 +175,7 @@ function History({ hist }) {
   return (
     <div className="tab-body pad flex-col">
       <DataTable id="procHistory" columns={cols} rows={rows} rowKey={(h) => h.id} defaultSort={{ k: 'at', d: -1 }} empty="还没有处理记录" selectable selected={sel} onSelect={setSel}
-        actions={<button className="btn small" disabled={!sel.size} onClick={async () => { if (!confirm(`删除 ${sel.size} 条处理记录？（移到回收站，可还原；生成的文件不受影响）`)) return; await api.convertHistoryDelete([...sel]); setSel(new Set()); hist.reload(); }}>删除记录</button>} />
+        actions={<button className="btn small" disabled={!sel.size} onClick={async () => { if (!confirm(`删除 ${sel.size} 条处理记录？（移到回收站，可还原；生成的文件不受影响）`)) return; await api.convertHistoryDelete([...sel]); if (S.res && S.res.ids.some((x) => sel.has(x))) { const ids = S.res.ids.filter((x) => !sel.has(x)); put({ res: ids.length ? { ...S.res, ids, id: ids[0] } : null }); } setSel(new Set()); hist.reload(); }}>删除记录</button>} />
     </div>
   );
 }
@@ -256,10 +256,10 @@ export default function PptProcView() {
       const res = done.filter((x) => x.historyId);
       if (res.length) put({ view: 'res', res: { id: res[0].historyId, ids: res.map((x) => x.historyId), names: Object.fromEntries(res.map((x) => [x.historyId, x.name])) } });
       app.toast(`PPT 处理完成：${done.length === 1 ? done[0].name : `${r.ok} 份`}${r.failed ? `，失败 ${r.failed} 份` : ''}`, r.failed ? 'error' : 'info', { cat: 'PPT 处理', ...(done[0] ? { label: '在资源管理器中显示', link: { type: 'reveal', path: done[0].path } } : {}) });
-    } catch (e) { app.toast(e.message, 'error', { cat: 'PPT 处理' }); } finally { put({ busy: false, prog: null, job: null }); }
+    } catch (e) { if (S.job && S.job.status === 'stopping') app.toast('已中止 PPT 处理', 'info', { cat: 'PPT 处理' }); else app.toast(e.message, 'error', { cat: 'PPT 处理' }); } finally { put({ busy: false, prog: null, job: null }); }
   };
 
-  const jobAct = (a) => { const st = { pause: 'paused', resume: 'running', stop: 'stopping' }[a]; api.jobsAct([S.job.id], a).then(() => { if (S.job) put({ job: { ...S.job, status: st } }); }).catch((e) => app.toast(e.message, 'error', { cat: 'PPT 处理' })); };
+  const jobAct = (a) => { const st = { pause: 'paused', resume: 'running', stop: 'stopping' }[a]; if (a === 'stop') put({ job: { ...S.job, status: st } }); api.jobsAct([S.job.id], a).then(() => { if (S.job) put({ job: { ...S.job, status: st } }); }).catch((e) => app.toast(e.message, 'error', { cat: 'PPT 处理' })); };
   const sources = (big) => (
     <>
       <button className={`btn ${big ? 'primary' : 'small'}`} onClick={() => upload(false)}>📁 上传 PPT…</button>

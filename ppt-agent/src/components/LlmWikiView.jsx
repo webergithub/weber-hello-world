@@ -380,7 +380,8 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
             <div className="qa-turn">
               <div className="qa-q"><CopyBtn title="复制问题" text={asking.q} /><div className="qa-bubble">{asking.q}</div></div>
               <div className="qa-a qa-thinking"><span className="qa-avatar">⚗</span>{!asking.paused && <span className="spin" />}<span>{asking.paused ? '⏸ 已暂停' : `${asking.step}…`}</span><span className="muted small">{Math.round(activeMs(asking, now) / 1000)} 秒</span><div className="spacer" />
-                <RunCtl job={asking} onPause={() => api.wikiAskAct('pause').then(setAsking)} onResume={() => api.wikiAskAct('resume').then(setAsking)} onStop={() => api.wikiAskAct('stop').then(setAsking)} /></div>
+                {/* 状态只按 wikiAsk 事件更新：接口返回值是停下之前的，晚到会盖掉“已暂停” */}
+                <RunCtl job={asking} onPause={() => api.wikiAskAct('pause')} onResume={() => api.wikiAskAct('resume')} onStop={() => api.wikiAskAct('stop')} /></div>
             </div>
           )}
         </div>
