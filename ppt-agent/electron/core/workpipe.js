@@ -21,12 +21,13 @@ const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } 
 const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const one = (s, n) => clip(String(s ?? '').replace(/\s+/g, ' ').trim(), n);
 const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || '新PPT';
-const DOC = { original: 'original.md', plan: 'plan.md', content: 'content.md' };
+const DOC = { original: 'original.md', plan: 'plan.md', research: '资料.md', content: 'content.md' };
+const wi = require('./workinsight');
 const crypto = require('crypto');
 const { slideToMd } = require('./markdown');
 const pv = require('./pptvisual');
 const UPLOAD_DIR = '上传';
-const STAGE_LABEL = { analyze: '拆解', plan: '计划', write: '撰写', content: '内容', build: '生成', done: '完成' };
+const STAGE_LABEL = { analyze: '拆解', plan: '计划', research: '检索', write: '撰写', content: '内容', build: '生成', done: '完成' };
 const CHUNK = 10;
 const stamp = () => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
 
@@ -55,10 +56,22 @@ const WRITE_SYSTEM = (o) => `你是“PPT智能体”的 PPT 撰写专家，正�
 - bullets：确实需要连续论述时再用，3~5 条，每条一句完整的话、长短接近。
 不确定时写 auto，程序按要点的写法自动选择；同一份 PPT 中相邻页面尽量换用不同的版面。`;
 
+// v3.35 模板提示词页的写法（追加在 WRITE_SYSTEM 后面）
+const INSIGHT_SYSTEM = (o) => `
+
+# 按模板写洞察报告（本页适用，优先于上面的默认写法）
+这份 PPT 是用一份模板为“${o.subject || '新的洞察对象'}”写洞察报告：模板里有提示词（要查什么、写什么）和案例内容（写给别的对象的范例）。
+1. 逐条回答提示词：每条都要有明确的判断和支撑它的事实（数字、时间、名称）；提示词要求的格式、条数、字数照做。
+2. 案例只学写法：模仿它的标题句式、段落结构、量化口径和详略；案例中的对象名、数字、客户、日期一律不得出现。
+3. 事实与数字只能来自“本页资料”或你用工具查到的内容，写完一个事实就在后面标 [S页-序号]；同一指标多个来源不一致时取更新、更权威的。推断要写明“据此判断 / 预计”。标着“没有提到洞察对象”的资料是企业做过的同类项目，只能写成对标、可借鉴的做法或建议的依据，不能写成洞察对象的现状。资料不够先用工具补查一两次，还没有就写“待补充：缺什么”，不要用常识编数字。
+4. 标题写本页的结论（≤ 30 字，尽量带数字或关键变化），保留模板标题的编号；正文从“所以呢”出发，不罗列。
+${o.fill ? '5. 本页在模板原页上填充：用 write_page 的 fill 交稿，每个槽位都要写；文本槽用 lines（一条一段，下级前加两个空格），表格 / 图表槽用 table；不要写 bullets / cases / table；字数不超过每个槽位的上限（超出会挤成很小的字）；不要重复栏目名，不要写 markdown 符号。' : '5. 用 bullets / table 等交稿，并在 answers 中按提示词编号给出一句话回答（≤ 40 字），用来核对有没有漏答。'}
+6. 交稿后程序会校验（漏填、提示词残留、案例名字或数字残留、数字没有出处、超长）；被退回时按提示改好再交一次。`;
+
 const WRITE_PAGE = {
   name: 'write_page',
   description: 'Submit the finished content of THIS page (call once, at the end). bullets / cases: strings, two leading spaces per sub-level, or {text, level}.',
-  inputSchema: { type: 'object', additionalProperties: false, required: ['title', 'bullets', 'notes'], properties: {
+  inputSchema: { type: 'object', additionalProperties: false, required: ['title', 'notes'], properties: {
     title: { type: 'string', description: 'Page title written the way the deck method asks (default: a conclusion, ≤ 25 characters)' },
     subtitle: { type: 'string', description: 'Cover: the full name / hook. Content pages: one-sentence summary shown under the title (≤ 40 characters) when the deck style asks for it' },
     layout: { type: 'string', description: 'title | section | content | twoContent | comparison | titleOnly | end (default: the planned layout)' },
@@ -67,6 +80,8 @@ const WRITE_PAGE = {
     bullets2: { type: 'array', items: {}, description: 'visual = compare: the second column (each column starts with a short heading, details as sub-items)' },
     cases: { type: 'array', items: {}, description: 'Case items (one top-level item per case, sub-items for challenge / solution / result)' },
     table: { type: 'object', properties: { header: { type: 'array', items: { type: 'string' } }, rows: { type: 'array', items: { type: 'array', items: { type: 'string' } } } } },
+    fill: { type: 'array', description: 'Template pages only: content for every slot of the original page. {slot:"4", lines:["text","  sub item"]} or {slot:"6", table:{header:[],rows:[[]]}}', items: { type: 'object', properties: { slot: { type: 'string' }, lines: { type: 'array', items: {} }, table: { type: 'object', properties: { header: { type: 'array', items: { type: 'string' } }, rows: { type: 'array', items: { type: 'array', items: { type: 'string' } } } } } } } },
+    answers: { type: 'array', description: 'Template prompts answered on this page (only when fill is not used): {no, answer}', items: { type: 'object', properties: { no: { type: 'integer' }, answer: { type: 'string' } } } },
     notes: { type: 'string', description: 'Speaker notes, 150-300 characters' },
     sources: { type: 'array', items: { type: 'string' }, description: 'Evidence: wiki slugs, library file + page, URLs' },
   } },
@@ -102,6 +117,7 @@ const methods = {
   /** 三种文档统一解析：{ pages, warnings } */
   parseDoc(kind, text) {
     if (kind === 'original') return wp.parseOriginalMd(text);
+    if (kind === 'research') return wi.parseResearchMd(text);
     if (kind === 'plan') { const x = wp.parsePlanMd(text); return { pages: x.plan.pages, warnings: x.warnings }; }
     const x = wp.parseContentMd(text); return { pages: x.content.pages, warnings: x.warnings };
   },
@@ -154,6 +170,24 @@ const methods = {
     while (this.upCache.size > 4) this.upCache.delete(this.upCache.keys().next().value);
     return p;
   },
+  /** 模板分析（v3.35）：有 original.md 时按其中的 🔵 标记识别提示词；按 路径 + 修改时间 + 标记 缓存 */
+  async tplInfo(file, r = null) {
+    const orig = r ? wp.parseOriginalMd(this.readDoc(r, 'original')) : null;
+    const marks = orig ? wi.marksOf(orig) : null;
+    const st = fs.statSync(file);
+    const k = `${path.resolve(file)}|${st.mtimeMs}|${st.size}|${marks ? crypto.createHash('sha1').update(orig.pages.map((p) => p.no + p.body).join('\n')).digest('hex') : ''}`;
+    if (!this.tplCache) this.tplCache = new Map();
+    if (!this.tplCache.has(k)) { const p = pb.analyzeTemplate(file, { maxSlides: 300, marks }); this.tplCache.set(k, p); p.catch(() => this.tplCache.delete(k)); while (this.tplCache.size > 4) this.tplCache.delete(this.tplCache.keys().next().value); }
+    return this.tplCache.get(k);
+  },
+  /** 新建工作时预览：识别到的提示词（按页）与案例页 */
+  async templatePrompts({ file, runId } = {}) {
+    const r = runId ? this.row(runId) : null;
+    if (r) file = this.tplPath(r);
+    if (!file || !fs.existsSync(file)) throw new Error('找不到文件');
+    const info = await this.tplInfo(file, r);
+    return { count: info.promptCount, pages: info.promptPages, total: info.slideCount, slides: info.slides.filter((s) => s.prompts.length || s.caseText).map((s) => ({ no: s.no, title: s.title, prompts: s.prompts.map((p) => ({ label: p.label, text: p.text })), hasCase: !!s.caseText })) };
+  },
   /** 页面列表：{ runId } 用会话中的副本，{ path } 用新建工作时选的文件 */
   async uploadSlides({ runId, file } = {}) {
     let r = null;
@@ -180,7 +214,8 @@ const methods = {
     const file = this.ensureUpload(r) || this.tplPath(r);
     const x = await this.parseUpload(file);
     const want = Array.isArray(nos) && nos.length ? new Set(nos.map(Number)) : null;
-    const pages = x.slides.filter((sl) => !want || want.has(sl.index)).map((sl) => ({ no: sl.index, md: sl.md }));
+    const tpl = await this.tplInfo(file); // v3.35 识别到的蓝色提示词加 🔵 标记
+    const pages = x.slides.filter((sl) => !want || want.has(sl.index)).map((sl) => ({ no: sl.index, md: wi.markPrompts(sl.md, (tpl.slides.find((s) => s.no === sl.index) || {}).prompts) }));
     if (!pages.length) throw new Error('请至少选择一页');
     const text = wp.originalToMd({ name: x.name, source: r.upload || x.file, total: x.slides.length, pages });
     this.writeDoc(r, 'original', text, { backup: true });
@@ -296,7 +331,7 @@ const methods = {
     let versions = [];
     try { versions = fs.readdirSync(hd).filter((n) => n.startsWith(`${kind}_`)).sort().reverse().map((n) => ({ name: n, path: path.join(hd, n) })); } catch { /* 没有历史版本 */ }
     let mtime = null; try { mtime = fs.statSync(f).mtimeMs; } catch { /* 还没有 */ }
-    const pages = parsed.pages.map((p) => ({ no: p.no, title: p.title, layout: p.layout, section: p.section }));
+    const pages = parsed.pages.map((p) => ({ no: p.no, title: p.title, layout: p.layout, section: p.section, ...(p.items ? { items: p.items.length, gaps: p.gaps.length } : {}), ...((p.prompts || []).length ? { prompts: p.prompts.length } : {}) }));
     return { kind, text, path: f, exists: !!text, mtime, warnings: text ? parsed.warnings : [], pages, versions };
   },
   docSave(runId, kind, text) {
@@ -385,12 +420,19 @@ const methods = {
     if (!this.readDoc(r, 'original').trim()) { try { await this.makeOriginal(runId, null); } catch (e) { this.svc.log.warn(`[工作] #${r.id} 生成 original.md 失败：${e.message}`); } }
     return this.runJob(runId, 'analyze', `拆解上传的 PPT《${r.template_name}》：框架、每页重心与要求、案例`, async (ctx, job) => {
       const ai = this.svc.ai;
-      let info = await pb.analyzeTemplate(tplFile, { maxSlides: 300 });
+      const raw = await this.tplInfo(tplFile, r);
+      let info = raw;
       // v3.27 original.md（所选页面、可能改过的文字）为拆解的依据
       const orig = wp.parseOriginalMd(this.readDoc(r, 'original'));
       if (orig.pages.length) {
         info = wp.applyOriginal(info, orig);
         ctx.push({ type: 'stage', stage: 'analyze', text: `按 original.md 拆解：${orig.pages.length} 页（原第 ${orig.pages.map((p) => p.no).join('、')} 页）` });
+      }
+      // v3.35 蓝色提示词：每页的提示词、只作参考的案例页（不进入新报告）
+      const insight = this.insightPlan(info);
+      if (insight) {
+        ctx.push({ type: 'stage', stage: 'analyze', text: `识别到 ${insight.prompts} 条提示词（${insight.pages} 页）${insight.dropped.length ? `；第 ${insight.dropped.join('、')} 页是案例，只作写法参考` : ''}`, detail: info.slides.filter((s) => s.prompts.length).map((s) => `第 ${s.no} 页｜${s.title}\n${s.prompts.map((p) => `  🔵 ${p.label ? `〔${p.label}〕` : ''}${p.text}`).join('\n')}`).join('\n') });
+        info = insight.info;
       }
       const topic = String(r.prompt || '').split(/\r?\n/).find((x) => x.trim()) || r.title;
       const requirement = this.requirementOf(r.id);
@@ -398,10 +440,13 @@ const methods = {
       // v3.26 整体方法：plan.md 里改过的优先，其次新建时的选择，auto 时先按主题选、大模型可用时再由它在整理框架时确认
       const prevPlan = wp.parsePlanMd(this.readDoc(r, 'plan')).plan;
       const auto = !(prevPlan.methods || []).length && (!r.method || r.method === 'auto');
-      let M = this.runMethods(r, `${topic}\n${requirement}`, prevPlan.methods);
+      let M = this.runMethods(r, `${topic}\n${requirement}`, (prevPlan.methods || []).length ? prevPlan.methods : insight && auto ? [pm.BASE, 'insight-report'] : prevPlan.methods);
       ctx.push({ type: 'stage', stage: 'analyze', text: `整体方法：${M.names.map((n) => M.titles[n]).join(' + ')}${auto ? '（自动选择）' : ''}` });
       const methodText = () => M.skills.map((x) => `## ${M.titles[x.name]}\n${x.body}`).join('\n\n');
       let hint = wp.heuristicDecompose(info, { topic, requirement, methods: M.names, methodTitles: M.titles });
+      let subject = insight ? prevPlan.subject || wi.guessSubject(requirement) : '';
+      let caseSubjects = insight ? ((prevPlan.caseSubjects || []).length ? prevPlan.caseSubjects : wi.guessCaseSubjects(raw, subject)) : [];
+      if (insight) hint.pages = hint.pages.map((p) => { const s = info.slides.find((x) => x.no === p.no) || {}; const base = { ...p, prompts: (s.prompts || []).map((x) => ({ label: x.label || '', text: x.text })), casePages: s.casePages || [], cases: [], pattern: '' }; return { ...base, asks: s.prompts && s.prompts.length ? [] : (s.slots || []).length ? ['按案例的结构改写成洞察对象的内容，找不到依据的写“待补充”'] : [], focus: s.prompts && s.prompts.length ? one(s.prompts.map((x) => x.text).join('；'), 80) : p.focus, queries: wi.heuristicQueries(base, subject) }; });
       const eng = ai.engine();
       let pages = hint.pages; let framework = { title: hint.title, storyline: hint.storyline, sections: hint.sections }; let model = '';
       if (info.slides.length >= 2 && eng.ok) {
@@ -418,11 +463,13 @@ const methods = {
           const t1 = Date.now();
           let got = null;
           try {
-            const res = await ai.require('workDecompose', { topic, requirement, method: methodText(), fileName: info.name, from, to, total: info.slideCount, slides: ch.map((s) => wp.slideBrief(info, s)).join('\n\n'), hint: hp }, { signal: job.abort.signal, timeoutMs: 300000 });
+            const res = await ai.require(insight ? 'workInsight' : 'workDecompose', { subject: prevPlan.subject || (k ? subject : ''), guess: subject, caseSubjects, today: new Date().toISOString().slice(0, 10), topic, requirement, method: methodText(), fileName: info.name, from, to, total: info.slideCount, slides: ch.map((s) => wp.slideBrief(info, s)).join('\n\n'), hint: hp }, { signal: job.abort.signal, timeoutMs: 300000 });
             model = res.model;
             const j = ai.parseJson(res.text);
             got = j && Array.isArray(j.pages) ? j.pages : null;
             if (!got) throw new Error('大模型返回的不是 JSON');
+            if (insight && !prevPlan.subject && j.subject) subject = one(j.subject, 60);
+            if (insight && Array.isArray(j.caseSubjects) && !(prevPlan.caseSubjects || []).length) caseSubjects = [...new Set([...caseSubjects, ...j.caseSubjects.map((x) => one(x, 40))])].filter((x) => x.length >= 2 && !wi.flat(subject).includes(wi.flat(x))).slice(0, 8);
           } catch (e) {
             if (job.cancel) throw new Error('已中止');
             ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: `第 ${from}~${to} 页拆解失败，改用离线拆解：${one(e.message, 200)}` });
@@ -433,7 +480,8 @@ const methods = {
             return {
               no: h.no, title: one(g.title || h.title, 60), section: one(g.section || h.section, 40), layout: wp.normLayout(g.layout || h.layout), rhythm: wp.normRhythm(g.rhythm) || h.rhythm, ref: h.ref || h.no, focus: one(g.focus || h.focus, 300),
               asks: arr(g.asks).map((x) => one(x, 300)).filter(Boolean).slice(0, 8).concat(arr(g.asks).length ? [] : h.asks),
-              cases: got ? arr(g.cases).map((c) => (typeof c === 'string' ? { name: one(c, 80), use: '' } : { name: one(c.name, 80), use: one(c.use, 120) })).filter((c) => c.name) : h.cases,
+              ...(insight ? { prompts: h.prompts, casePages: h.casePages, pattern: one(g.pattern || '', 400), queries: g.queries ? { internal: arr(g.queries.internal).map((x) => one(x, 120)).filter(Boolean).slice(0, 6), external: arr(g.queries.external).map((x) => one(x, 120)).filter(Boolean).slice(0, 6) } : h.queries } : {}),
+              cases: insight ? [] : got ? arr(g.cases).map((c) => (typeof c === 'string' ? { name: one(c, 80), use: '' } : { name: one(c.name, 80), use: one(c.use, 120) })).filter((c) => c.name) : h.cases,
             };
           });
           pages.push(...merged);
@@ -454,8 +502,8 @@ const methods = {
           const rh = Array.isArray(j.rhythm) ? j.rhythm : [];
           for (const x of rh) { const p = pages.find((q) => q.no === Number(x && x.no)); if (p && x.rhythm) p.rhythm = wp.normRhythm(x.rhythm); }
           const addAsk = (no, a) => { const p = pages.find((q) => q.no === no); if (p && a && !p.asks.includes(a)) p.asks.unshift(one(a, 300)); };
-          if (j.coverHook && pages.length) addAsk(pages[0].no, `封面钩子：${j.coverHook}`);
-          if (j.closing && pages.length > 1) addAsk(pages[pages.length - 1].no, `结尾收束：${j.closing}`);
+          if (!insight && j.coverHook && pages.length) addAsk(pages[0].no, `封面钩子：${j.coverHook}`);
+          if (!insight && j.closing && pages.length > 1) addAsk(pages[pages.length - 1].no, `结尾收束：${j.closing}`);
           const secs = (Array.isArray(j.sections) ? j.sections : []).map((s) => ({ name: one(s.name, 40), from: Number(s.from) || null, to: Number(s.to) || Number(s.from) || null, goal: one(s.goal, 200) })).filter((s) => s.name);
           framework = { title: one(j.title || hint.title, 60), storyline: String(j.storyline || '').trim() || hint.storyline, sections: secs.length ? secs : wp.frameworkOf(pages) };
           for (const p of pages) { const s = framework.sections.find((x) => x.from && p.no >= x.from && p.no <= (x.to || x.from)); if (s) p.section = s.name; }
@@ -468,11 +516,22 @@ const methods = {
       } else if (!eng.ok) ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: `大模型不可用（${eng.reason}），按原 PPT 的结构离线拆解` });
       else ctx.push({ type: 'stage', stage: 'analyze', text: '上传的是空模板（没有页面），给出通用框架，请按需要修改 plan.md' });
       const hm = pm.methodHints(M.names);
-      const plan = { ...framework, topic, requirement, source: `${info.name}（共 ${info.slideCount} 页）`, methods: M.names, methodTitles: M.titles, reading: hint.reading || hm.reading, contract: hint.contract || { audience: '', purpose: hm.purpose, outcome: '', message: one(topic, 120), context: '', afterlife: '' }, pages };
+      const plan = { ...framework, topic, requirement, source: `${info.name}（共 ${info.slideCount} 页）`, methods: M.names, methodTitles: M.titles, subject, caseSubjects, reading: hint.reading || hm.reading, contract: hint.contract || { audience: '', purpose: hm.purpose, outcome: '', message: one(topic, 120), context: '', afterlife: '' }, pages };
       this.writeDoc(r, 'plan', wp.planToMd(plan), { backup: true });
-      const answer = `已生成 plan.md：${pages.length} 页、${plan.sections.length} 个章节、${pages.reduce((n, p) => n + p.cases.length, 0)} 个案例。请检查修改后点“确认计划，开始撰写”。`;
+      const nq = (k) => pages.reduce((n, p) => n + ((p.queries && p.queries[k]) || []).length, 0);
+      const answer = insight ? `已生成 plan.md：洞察对象“${subject}”，${pages.length} 页、${insight.prompts} 条提示词，检索词内部 ${nq('internal')} 条、外部 ${nq('external')} 条。请检查修改后点“确认计划，检索并撰写”。` : `已生成 plan.md：${pages.length} 页、${plan.sections.length} 个章节、${pages.reduce((n, p) => n + p.cases.length, 0)} 个案例。请检查修改后点“确认计划，开始撰写”。`;
       return { status: 'review', stage: 'plan', reason: 'completed', answer, model };
     });
+  },
+  /** 有提示词的模板 → 去掉只作参考的案例页、重新编号；没有提示词返回 null */
+  insightPlan(info) {
+    const list = info.slides || [];
+    const prompts = list.reduce((n, s) => n + (s.prompts || []).length, 0);
+    if (!prompts) return null;
+    const pair = wi.pairCasePages(list);
+    const dropped = new Set([...pair.values()].flat());
+    const slides = list.filter((s) => !dropped.has(s.no)).map((s, i) => ({ ...s, no: i + 1, ref: s.ref || s.no, casePages: (pair.get(s.no) || []).map((n) => { const c = list.find((x) => x.no === n); return c.ref || c.no; }) }));
+    return { prompts, pages: slides.filter((s) => s.prompts.length).length, dropped: [...dropped].map((n) => { const c = list.find((x) => x.no === n); return c.ref || c.no; }), info: { ...info, slides } };
   },
   /** 用户要求 = 第一次的要求 + 每次补充 */
   requirementOf(runId) {
@@ -492,33 +551,40 @@ const methods = {
     if (!plan.pages.length) throw new Error(warnings[0] || 'plan.md 中没有页面');
     const curText = this.readDoc(r, 'content');
     const cur = wp.parseContentMd(curText).content;
-    const has = (no) => cur.pages.some((p) => p.no === no && (p.bullets.length || p.cases.length || p.table || p.subtitle || p.notes));
+    const has = (no) => cur.pages.some((p) => p.no === no && (p.bullets.length || p.cases.length || p.table || p.subtitle || p.notes || p.visual === 'fill'));
     const only = Array.isArray(opts.pages) && opts.pages.length ? new Set(opts.pages.map(Number)) : null;
-    const targets = plan.pages.filter((p) => (only ? only.has(p.no) : opts.redo || !has(p.no)));
+    let targets = plan.pages.filter((p) => (only ? only.has(p.no) : opts.redo || !has(p.no)));
     if (!targets.length) throw new Error('所有页面都已写好；要重写请选择“全部重写”或单页重写');
     const extra = String(opts.extra || '').trim();
-    const label = only ? `重写第 ${[...only].join('、')} 页${extra ? `：${one(extra, 40)}` : ''}` : `逐页撰写 ${targets.length} 页（共 ${plan.pages.length} 页）`;
+    const insight = plan.pages.some((p) => this.needResearch(p));
+    // 摘要 / 目录 / 结论页要引用其他页的内容，放到最后写
+    if (insight) targets = [...targets.filter((p) => !wi.isLate(p)), ...targets.filter((p) => wi.isLate(p))];
+    const have = insight ? this.research(r).byPage : new Map();
+    const todo = insight ? targets.filter((p) => this.needResearch(p) && this.toSearch(p) && !have.has(p.no)) : [];
+    const label = only ? `重写第 ${[...only].join('、')} 页${extra ? `：${one(extra, 40)}` : ''}` : `${todo.length ? `检索 ${todo.length} 页资料，再` : ''}逐页撰写 ${targets.length} 页（共 ${plan.pages.length} 页）`;
     return this.runJob(runId, 'write', label, async (ctx, job) => {
       let text = curText;
       if (opts.redo && !only) { this.backupDoc(r, 'content'); text = ''; }
       if (!text.trim()) text = `# ${plan.title || r.title}\n`;
       else if (plan.title) text = text.replace(/^#\s+.*$/m, `# ${plan.title}`);
-      const tpl = (() => { let p = null; return () => (p = p || pb.analyzeTemplate(this.tplPath(r), { maxSlides: 300 })); })();
+      const tpl = () => this.tplInfo(this.tplPath(r), r);
+      const all0 = targets.length + todo.length;
+      if (todo.length) await this.collect(r, plan, todo, { ctx, job, base: 0, total: all0 });
       const orig = new Map(wp.parseOriginalMd(this.readDoc(r, 'original')).pages.map((p) => [p.no, p]));
       let model = ''; let ok = 0; const failed = [];
       for (let i = 0; i < targets.length; i++) {
         if (!(await job.h.gate()) || job.cancel) break;
         const pg = targets[i];
-        this.progress(job, i, targets.length, `撰写第 ${pg.no} 页（${i + 1}/${targets.length}）：${one(pg.title, 30)}`);
+        this.progress(job, todo.length + i, all0, `撰写第 ${pg.no} 页（${i + 1}/${targets.length}）：${one(pg.title, 30)}`);
         const t1 = Date.now();
         ctx.push({ type: 'page-start', no: pg.no, title: pg.title });
         try {
-          const res = await this.writePage(r, plan, pg, { ctx, job, tpl, extra, orig: pg.ref ? orig.get(pg.ref) : null });
+          const res = await this.writePage(r, plan, pg, { ctx, job, tpl, extra, orig: pg.ref ? orig.get(pg.ref) : null, ...(insight ? { insight: true, written: wp.parseContentMd(text).content.pages.filter((p) => p.no !== pg.no) } : {}) });
           if (res.model) model = res.model;
           text = wp.replacePageBlock(text, res.page);
           this.writeDoc(r, 'content', text);
           ok++;
-          ctx.push({ type: 'page', no: pg.no, title: res.page.title, ok: true, ms: Date.now() - t1, skills: res.skills, sources: res.page.sources.length, bullets: res.page.bullets.length + res.page.cases.length });
+          ctx.push({ type: 'page', no: pg.no, title: res.page.title, ok: true, ms: Date.now() - t1, skills: res.skills, sources: res.page.sources.length, bullets: res.page.bullets.length + res.page.cases.length, ...(res.page.fill && res.page.fill.length ? { slots: res.page.fill.length } : {}), ...(res.issues && res.issues.length ? { issues: res.issues.map((x) => x.text) } : {}), ...(res.auto ? { auto: true } : {}) });
         } catch (e) {
           if (job.cancel) break;
           failed.push(pg.no);
@@ -527,7 +593,7 @@ const methods = {
         }
         ctx.save();
       }
-      this.progress(job, ok + failed.length, targets.length);
+      this.progress(job, todo.length + ok + failed.length, all0);
       const all = wp.parseContentMd(text).content.pages.length;
       const answer = `${job.cancel ? '已中止：' : ''}已写好 ${ok} 页${failed.length ? `，第 ${failed.join('、')} 页失败（可单页重写）` : ''}；content.md 共 ${all} 页。${job.cancel ? '再次点“开始撰写”会接着写未完成的页。' : '请检查修改 content.md 后点“生成 PPT”。'}`;
       if (!ok && failed.length) return { status: 'failed', stage: 'write', reason: 'error', error: `${failed.length} 页撰写失败`, answer, model };
@@ -536,8 +602,21 @@ const methods = {
   },
 
   /** 写一页：skill 目录 + 查资料工具 + write_page（最后交稿） */
-  async writePage(r, plan, pg, { ctx, job, tpl, extra, orig = null }) {
+  async writePage(r, plan, pg, { ctx, job, tpl, extra, orig = null, insight = false, written: donePages = [] }) {
     const c = this.cfg();
+    // v3.35 按模板提示词写：槽位、资料、案例写法、前面各页摘要
+    let B = null; let fillMode = false; const seen = []; let rejects = 0; let issues = [];
+    if (insight) {
+      const info = await tpl();
+      const src = info.slides.find((s) => s.no === pg.ref);
+      fillMode = !this.runStyle(this.row(r.id)) && !!src;
+      B = this.insightBrief(r, plan, pg, { info, fillMode, res: this.research(r), done: donePages, late: wi.isLate(pg) });
+      if (fillMode && !(pg.prompts || []).length && !B.slots.length && !pg.asks.length) { // 结束页等固定页面：原样保留
+        const page = { no: pg.no, title: src.title ? pg.title : '', subtitle: '', layout: pg.layout, visual: 'fill', ref: pg.ref, section: pg.section, fill: [], bullets: [], cases: [], table: null, notes: '', sources: [] };
+        return { page, skills: [], model: '', auto: true, issues: [] };
+      }
+    }
+    const checkCtx = () => ({ slots: B.slots, prompts: pg.prompts || [], evidence: `${B.evidence}\n${seen.join('\n')}`, requirement: `${plan.topic || ''}\n${plan.requirement || ''}\n${extra || ''}\n${pg.asks.join('\n')}`, caseText: B.cases, caseSubjects: plan.caseSubjects || [], subject: plan.subject, fillMode });
     const store = this.workSkills();
     const catalog = store.modelCatalog();
     const sources = { wiki: new Map(), files: new Map(), web: new Map() };
@@ -552,20 +631,33 @@ const methods = {
         loaded.push(s.name);
         return { content: sk.renderSkillContent(s), meta: { name: s.name, title: (s.metadata && s.metadata.title) || s.name } };
       } }),
-      ...this.researchTools(r.id, { tpl, sources }),
+      ...this.researchTools(r.id, { tpl, sources, skipFile: insight ? r.template_name : '' }).map((t) => (!insight || t.name === 'read_slides' ? t : { ...t, execute: async (a, x) => { const o = await t.execute(a, x); seen.push(typeof o === 'string' ? o : String((o && o.content) || '')); return o; } })),
       T({ ...WRITE_PAGE, execute: async (a) => {
-        written = wp.pageFromTool(a, pg);
-        return { content: `已收到第 ${pg.no} 页：${written.title}（要点 ${written.bullets.length} 条${written.cases.length ? `、案例 ${written.cases.length} 条` : ''}${written.table ? '、表格' : ''}）`, meta: { no: pg.no } };
+        const next = wp.pageFromTool(a, pg);
+        if (insight) {
+          const ids = wi.takeCites(next);
+          for (const f of next.fill || []) { const s = B.slots.find((x) => x.id === f.slot); if (s) f.label = s.label || (s.kind === 'table' ? '表格' : s.kind === 'chart' ? '图表' : ''); }
+          next.sources = wi.expandSources(next.sources, ids, [...B.items, ...B.others]);
+          const found = wi.pageIssues(next, { ...checkCtx(), answers: Array.isArray(a.answers) ? a.answers : [] });
+          if (fillMode && !(next.fill || []).length) found.unshift({ level: 'error', code: 'fill', text: '本页要在模板原页上填充，请用 fill 按槽位交稿' });
+          issues = found; written = next;
+          if (found.length && rejects < 2) { rejects++; return { content: `第 ${pg.no} 页需要修改（第 ${rejects} 次退回），改好后再次调用 write_page 交完整的一页：\n${found.map((x, i) => `${i + 1}. ${x.text}`).join('\n')}`, isError: true, meta: { no: pg.no, issues: found.map((x) => x.text) } }; }
+        }
+        written = next;
+        return { content: `已收到第 ${pg.no} 页：${written.title}（要点 ${written.bullets.length} 条${written.cases.length ? `、案例 ${written.cases.length} 条` : ''}${written.table ? '、表格' : ''}${(written.fill || []).length ? `、槽位 ${written.fill.length} 个` : ''}）`, meta: { no: pg.no } };
       } }),
     ];
     const look = this.runStyle(r); // v3.33 视觉风格：写法要求与整体方法一起放在最前面
     const M = this.runMethods(r, `${plan.topic || ''}\n${plan.requirement || ''}`, plan.methods);
     const idx = plan.pages.indexOf(pg);
+    // 提示词页自动带上“提示词作答 / 案例仿写”技能（不靠大模型自己加载）
+    const auto = insight && (pg.prompts || []).length ? ['prompt-answering', ...(B.cases ? ['case-imitation'] : [])].map((n) => store.load(n)).filter(Boolean) : [];
+    for (const x of auto) loaded.push(x.name);
     const near = (k) => { const p = plan.pages[idx + k]; return p ? `第 ${p.no} 页｜${p.title}${p.focus ? `（${one(p.focus, 50)}）` : ''}` : '（无）'; };
     const ct = plan.contract ? wp.CONTRACT.filter(([k]) => plan.contract[k]).map(([k, lb]) => `- ${lb}：${plan.contract[k]}`) : [];
     const user = [
-      ...M.skills.map((x) => sk.renderSkillContent(x)), ...(look ? [sk.renderSkillContent(look.skill)] : []), '',
-      sk.renderCatalog(catalog), '',
+      ...M.skills.map((x) => sk.renderSkillContent(x)), ...(look ? [sk.renderSkillContent(look.skill)] : []), ...auto.map((x) => sk.renderSkillContent(x)), '',
+      sk.renderCatalog(catalog.filter((x) => !auto.some((y) => y.name === x.name))), '',
       `# 新 PPT：${plan.title || r.title}`, `主题：${plan.topic || r.prompt}`, `用户要求：${plan.requirement || this.requirementOf(r.id)}`, '',
       ...(M.names.length ? [`整体方法：${M.names.map((n) => M.titles[n]).join(' + ')}（见上面的 <skill_content>）`] : []),
       ...(look ? [`视觉风格：${look.style.title}（见 <skill_content name="${look.style.name}">；字数、摘要与版面的写法以它为准）`] : []),
@@ -578,13 +670,14 @@ const methods = {
       '- 撰写要求：', ...(pg.asks.length ? pg.asks.map((a, i) => `  ${i + 1}. ${a}`) : ['  （按重心写）']),
       `- 案例：${pg.cases.length ? pg.cases.map((x) => `${x.name}${x.use ? `（${x.use}）` : ''}`).join('；') : '无'}`,
       pg.ref ? `- 参考：上传 PPT 的第 ${pg.ref} 页（可用 read_slides from=${pg.ref} to=${pg.ref} 阅读）` : '',
-      orig && (orig.body || orig.notes) ? `\n# 参考页的原始内容（original.md，用户可能修改过，以此为准）\n${clip(orig.body, 2500)}${orig.notes ? `\n讲解词：${clip(orig.notes, 800)}` : ''}` : '',
+      B ? `\n${B.text}` : '',
+      !B && orig && (orig.body || orig.notes) ? `\n# 参考页的原始内容（original.md，用户可能修改过，以此为准）\n${clip(orig.body, 2500)}${orig.notes ? `\n讲解词：${clip(orig.notes, 800)}` : ''}` : '',
       extra ? `\n# 补充要求\n${extra}` : '',
     ].filter((x) => x !== '').join('\n');
-    const fake = this.fakeWriteStep.bind(this, { pg });
+    const fake = this.fakeWriteStep.bind(this, { pg, B, fillMode });
     let model = '';
     const res = await agent.runAgent({
-      system: WRITE_SYSTEM({ web: c.allowWeb }), messages: [{ role: 'user', text: user }], tools, maxSteps: 10, signal: job.abort.signal, finalTools: ['write_page'],
+      system: WRITE_SYSTEM({ web: c.allowWeb }) + (insight ? INSIGHT_SYSTEM({ subject: plan.subject, fill: fillMode && B.slots.length }) : ''), messages: [{ role: 'user', text: user }], tools, maxSteps: insight ? 14 : 10, signal: job.abort.signal, finalTools: ['write_page'], stopTools: ['write_page'],
       step: async ({ system, messages, tools: specs, signal, onDelta }) => {
         const x = await this.svc.ai.agentStep({ system, messages, tools: specs, signal, onDelta, timeoutMs: 300000, label: `工作模式·撰写第 ${pg.no} 页`, fakeStep: fake });
         if (!x.ok) throw Object.assign(new Error(x.error || '大模型请求失败'), { code: x.code });
@@ -607,8 +700,9 @@ const methods = {
     if (res.reason === 'error') throw new Error(res.error || '撰写失败');
     if (!written) throw new Error(`大模型没有交稿（${res.reason}）`);
     // 大模型没写 sources 时，用本页实际查到的资料补上
+    if (written.visual === 'fill' && !written.ref) written.ref = pg.ref;
     if (!written.sources.length) written.sources = [...[...sources.wiki].map(([slug, t]) => `Wiki：${t}（${slug}）`), ...[...sources.files].map(([, n]) => `资料库：${n}`), ...[...sources.web].map(([u]) => `网页：${u}`)].slice(0, 8);
-    return { page: written, skills: loaded, model };
+    return { page: written, skills: loaded, model, issues };
   },
 
   // ---------- ④ 生成 PPT 并检查 ----------
@@ -622,23 +716,32 @@ const methods = {
     if (!fs.existsSync(tplFile)) throw new Error(`找不到上传的文件：${r.template}`);
     return this.runJob(runId, 'build', `按 content.md 生成 PPT（${content.pages.length} 页）并检查`, async (ctx, job) => {
       const outputs = J(this.row(runId).outputs, []);
-      const info = await pb.analyzeTemplate(tplFile, { maxSlides: 1 });
+      const info = await this.tplInfo(tplFile, r);
       const design = this.cfg().design !== false;
       const look = this.runStyle(this.row(runId));
-      const spec = wp.contentToSpec(content, info, { design });
+      const pl = wp.parsePlanMd(this.readDoc(r, 'plan')).plan;
+      const insight = pl.pages.some((p) => this.needResearch(p));
+      const rename = insight && pl.subject ? (pl.caseSubjects || []).filter((x) => x.length >= 3).sort((a, b) => b.length - a.length).map((x) => [x, pl.subject]) : [];
+      const spec = wp.contentToSpec(content, info, { design, keep: !look, rename });
       const ver = outputs.length + 1;
       const dir = this.runDir(r);
       const out = pb.uniquePath(path.join(dir, `${safeName(content.title || r.title)}${ver > 1 ? `_v${ver}` : ''}.pptx`));
       this.progress(job, 0, 2, '生成 PPT');
       const b = await pb.buildDeck(tplFile, spec, out, { log: this.svc.log, design, ...(look ? { style: look.style } : {}) });
       const vs = new Map(); for (const v of b.visuals || []) vs.set(v, (vs.get(v) || 0) + 1);
-      const vText = design ? `；版面 ${[...vs].map(([k, n]) => `${pv.VISUAL_NAMES[k] || { cover: '封面', section: '章节', end: '结束', copy: '复用原页', plain: '占位符' }[k] || k}×${n}`).join('、')}` : '';
+      const vText = design ? `；版面 ${[...vs].map(([k, n]) => `${pv.VISUAL_NAMES[k] || { cover: '封面', section: '章节', end: '结束', copy: '复用原页', fill: '模板原页填充', plain: '占位符' }[k] || k}×${n}`).join('、')}` : '';
       ctx.push({ type: 'stage', stage: 'build', text: `已生成第 ${ver} 版：${path.basename(out)}（${b.slides} 页；${look ? `视觉风格 ${look.style.title}，正文 ${b.bodySize} 磅` : `版式 ${b.layoutsUsed.map((x) => `${x.name}×${x.n}`).join('、')}`}${vText}）`, detail: [...(b.info || []), ...(look ? look.style.warnings : []), ...b.warnings].join('\n') });
       if (!(await job.h.gate()) || job.cancel) throw new Error('已中止');
       this.progress(job, 1, 2, '检查生成结果');
       const ol = await pb.outline(out);
-      const pl = wp.parsePlanMd(this.readDoc(r, 'plan')).plan;
-      const chk = wp.checkDeck(ol, content, { methods: pl.methods, methodTitles: pl.methodTitles, plan: pl, visuals: b.visuals, style: look && look.style });
+      let ins = null;
+      if (insight) {
+        const res = this.research(r).byPage; const planOf = new Map(pl.pages.map((p) => [p.no, p])); const srcOf = (pg) => { const p = planOf.get(pg.no) || {}; return info.slides.find((s) => s.no === (p.ref || pg.ref)) || {}; };
+        const everything = [...res.values()].flatMap((p) => p.items).map((x) => `${x.title}\n${x.text}`).join('\n');
+        ins = { subject: pl.subject, caseSubjects: pl.caseSubjects, requirement: `${pl.topic}\n${pl.requirement}`, prompts: new Map(pl.pages.map((p) => [p.no, p.prompts])), caseText: (pg) => srcOf(pg).caseText || '', wantWeb: pl.pages.some((p) => p.queries.external.length), web: [...res.values()].some((p) => p.items.some((x) => x.kind === '外部')),
+          evidence: (pg) => { const p = planOf.get(pg.no); return (p && wi.isLate(p) ? everything + '\n' + content.pages.filter((x) => x.no !== pg.no).map((x) => wi.digest(x, 3000)).join('\n') : ((res.get(pg.no) || { items: [] }).items).map((x) => `${x.title}\n${x.text}`).join('\n')) + '\n' + (pg.sources || []).join('\n'); } };
+      }
+      const chk = wp.checkDeck(ol, content, { methods: pl.methods, methodTitles: pl.methodTitles, plan: pl, visuals: b.visuals, style: look && look.style, keep: !look, insight: ins });
       fs.writeFileSync(path.join(dir, '检查报告.md'), wp.checkMd(chk, path.basename(out)), 'utf8');
       const o = { path: out, title: content.title, slides: b.slides, size: b.size, at: Date.now(), warnings: b.warnings, layouts: b.layoutsUsed, version: ver, style: look ? look.style.title : '', check: { errors: chk.errors, warns: chk.warns } };
       outputs.push(o);
@@ -667,12 +770,18 @@ const methods = {
     const r = this.row(runId);
     if (!r || r.mode !== 'pipeline') return;
     const f = path.join(this.runDir(r), '工作记录.md');
-    const L = ['', '## 分步生成', '', `- 当前步骤：${STAGE_LABEL[r.stage] || r.stage || '-'}`, `- 工作计划：plan.md`, `- 内容：content.md`, `- 检查报告：检查报告.md`, ''];
+    const L = ['', '## 分步生成', '', `- 当前步骤：${STAGE_LABEL[r.stage] || r.stage || '-'}`, `- 工作计划：plan.md`, ...(fs.existsSync(this.docFile(r, 'research')) ? ['- 检索到的资料：资料.md'] : []), `- 内容：content.md`, `- 检查报告：检查报告.md`, ''];
     try { fs.appendFileSync(f, L.join('\n'), 'utf8'); } catch { /* 忽略 */ }
   },
 
   /** 撰写的测试替身：加载技能 + 检索 → 资料库 → 交稿 */
-  async fakeWriteStep({ pg }, { messages }) {
+  async fakeWriteStep({ pg, B = null, fillMode = false }, { messages }) {
+    if (B && fillMode && B.slots.length) { // 测试替身：第一次故意留提示词原文（应被退回），第二次用资料填满每个槽位
+      const k = messages.filter((m) => m.role === 'assistant').length;
+      const cite = (i) => { const x = B.items[i % Math.max(1, B.items.length)]; return x ? `${one(String(x.text).split('\n')[0].replace(/^- /, ''), 40)} [${x.id}]` : '待补充：缺少资料'; };
+      const fill = B.slots.map((s, i) => (s.kind === 'table' ? { slot: s.id, table: { header: s.header, rows: s.rows.map((r) => r.map((c, j) => (j ? cite(i + j) : c))) } } : s.kind === 'chart' ? { slot: s.id, table: { header: ['年份', '数值（万人次）'], rows: [['2023', '11'], ['2024', '12']] } } : { slot: s.id, lines: k === 0 && s.prompts && s.prompts[0] ? [s.prompts[0]] : s.kind === 'label' ? [one(pg.title, 20)] : ((s.leads || []).filter(Boolean).length ? s.leads.map((l) => `${l}${cite(i)}`) : [cite(i), '  ' + cite(i + 1)]) }));
+      return { text: '', toolCalls: [{ id: `fake-${Date.now()}-${k}`, name: 'write_page', arguments: JSON.stringify({ title: pg.title, fill, notes: `这一页讲“${pg.title}”。`, sources: [] }) }] };
+    }
     const n = messages.filter((m) => m.role === 'assistant').length;
     const call = (name, args) => ({ id: `fake-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name, arguments: JSON.stringify(args) });
     const skill = pg.cases.length ? 'case-story' : ['title', 'section', 'end', 'titleOnly'].includes(pg.layout) ? 'opening-closing' : 'page-insight-writing';
@@ -688,4 +797,5 @@ const methods = {
 const TOOL_LABEL2 = { skill: '加载写作技能', write_page: '交稿', read_slides: '阅读原页', wiki_search: '检索 Wiki', wiki_read: '阅读 Wiki 页面', library_search: '检索资料库页面', web_search: '联网搜索', web_fetch: '读取网页' };
 
 const clip1 = (t) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
+Object.assign(methods, require('./workresearch').methods);
 module.exports = { methods, STAGE_LABEL, TOOL_LABEL2, DOC };

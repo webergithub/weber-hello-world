@@ -1634,7 +1634,7 @@ test('启动不自动处理 + 词条设置（v3.21）：错过的定时扫描 / 
     assert.ok(cfg.glossary.custom.length === 1 && cfg.glossary.edits[tobt]);
     const r2 = svc.glossaryApply();
     assert.ok(r2.started && !svc.glossaryList().dirty);
-  } finally { svc.close && svc.close(); glossary.configure(null); }
+  } finally { svc.close(); glossary.configure(null); }
 });
 
 test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两种协议）、Harness Agent 循环、按模板生成 PPT、项目归类、联网工具的 URL 策略', async () => {
@@ -2069,6 +2069,107 @@ test('导出 Markdown（v3.26）：所选文件 / 页面合并为一份、每个
   } finally { svc.close(); }
 });
 
+test('按模板提示词写洞察报告（v3.35）：识别蓝色提示词 → 内外部检索写 资料.md → 逐槽位作答并校验 → 在模板原页上填充', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const wp = require('../electron/core/workplan'), wi = require('../electron/core/workinsight'), pb = require('../electron/core/pptbuild'), pf = require('../electron/core/pptfill');
+  // 颜色：常用提示蓝 / 主题蓝；深红、灰、黑不是
+  assert.deepStrictEqual(['0000FF', '0070C0', '4472C4', '9B1C1C', '262D3A', '808080', '00B050'].map(pf.blueOf), ['bright', 'bright', 'bright', '', '', '', '']);
+  const src = path.join(__dirname, 'fixtures', 'tpl-insight.pptx');
+  const info = await pb.analyzeTemplate(src);
+  assert.deepStrictEqual([info.promptCount, info.promptPages], [24, 7]);
+  const s3 = info.slides[2];
+  assert.ok(s3.prompts.some((p) => p.label === '旅客吞吐量 · 最新值') && s3.slots.find((x) => x.label === '战略定位').example.includes('海湾国际机场'), '栏目名、提示词、案例内容分开');
+  assert.deepStrictEqual(s3.slots.find((x) => x.label === '近三年关键变化').leads, ['航线网络：', '基础设施：']);
+  assert.ok(info.slides[5].slots.filter((x) => x.kind === 'case').length === 3 && info.slides[3].slots.some((x) => x.kind === 'chart'));
+  for (const f of ['tpl-corp.pptx', 'tpl-bar.pptx']) assert.strictEqual((await pb.analyzeTemplate(path.join(__dirname, 'fixtures', f))).promptCount, 0, '没有提示词的模板不误判');
+  // 检索词 / 对象 / 数字出处
+  assert.strictEqual(wi.promptQuery({ text: '请搜索官网与年报，说明该机场的定位、所有权与运营主体，以及战略目标' }), '定位、所有权与运营主体');
+  assert.strictEqual(wi.guessSubject('生成一份新加坡樟宜机场的数字化洞察报告，面向销售'), '新加坡樟宜机场');
+  assert.deepStrictEqual(wi.guessCaseSubjects(info, '樟宜机场'), ['海湾国际机场（示例）', '海湾国际机场']);
+  assert.ok(wi.hasNumber('6980', '旅客 69.8 million') && !wi.hasNumber('6980', '旅客 4200 万'));
+  const iss = wi.pageIssues({ title: '海湾国际机场概况', fill: [{ slot: '4', lines: [{ text: '年旅客 4200 万人次', level: 0 }] }] }, { slots: s3.slots, prompts: s3.prompts, evidence: '旅客 6980 万', caseText: s3.caseText + '4200', caseSubjects: ['海湾国际机场'], subject: '樟宜机场', fillMode: true });
+  assert.deepStrictEqual(iss.filter((x) => x.level === 'error').map((x) => x.code), ['case', 'slot', 'casenum']);
+  const cp = { title: '客流 6980 万 [S3-1]', fill: [{ slot: '4', lines: [{ text: '恢复到 104%（S3-2、S3-3）。', level: 0 }] }], notes: '' };
+  assert.deepStrictEqual([wi.takeCites(cp), cp.title, cp.fill[0].lines[0].text], [['S3-1', 'S3-2', 'S3-3'], '客流 6980 万', '恢复到 104%。']);
+  // 资料.md 往返
+  const rm = wi.researchToMd({ title: 't', subject: 's', pages: [{ no: 3, title: 'x', items: [{ id: 'S3-1', kind: '内部', title: '《a》第 1 页', ref: '资料库《a》第 1 页', query: 'q', text: '第一行\n第二行' }], gaps: ['缺少投资额'] }] });
+  const back = wi.parseResearchMd(rm);
+  assert.deepStrictEqual([back.pages[0].items[0].text, back.pages[0].gaps, back.pages[0].items[0].ref], ['第一行\n第二行', ['缺少投资额'], '资料库《a》第 1 页']);
+  // 必应结果页：还原跳转链接、取摘要
+  const loop = require('../electron/core/agent-model/agent-loop.cjs');
+  const enc = 'a1' + Buffer.from('https://example.org/annual-report').toString('base64url');
+  const serp = `<ol><li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=1&amp;u=${enc}&amp;ntb=1">樟宜机场 年报</a></h2><p>樟宜机场 2025 财年旅客吞吐量 6980 万人次</p></li></ol>`;
+  assert.deepStrictEqual(loop.parseSearchHtml(serp, 'https://cn.bing.com/search'), [{ title: '樟宜机场 年报', url: 'https://example.org/annual-report', snippet: '樟宜机场 2025 财年旅客吞吐量 6980 万人次' }]);
+
+  const tpl = path.join(tmp, 'v335', '洞察模板.pptx');
+  fs.mkdirSync(path.dirname(tpl), { recursive: true });
+  fs.copyFileSync(src, tpl);
+  const svc = new AgentService(path.join(tmp, 'data-v335'));
+  svc.setConfig({ thumbnails: 'off' });
+  process.env.PPTA_FAKE_LLM = '1';
+  const next = () => new Promise((res) => { const f = (e) => { if (e.ev.type === 'finish') { svc.off('work', f); res(e); } }; svc.on('work', f); });
+  try {
+    const lib = path.join(tmp, 'v335-lib'); fs.mkdirSync(lib, { recursive: true });
+    fs.copyFileSync(P('机场运营', 'A-CDM机场协同决策介绍.pptx'), path.join(lib, 'A-CDM机场协同决策介绍.pptx'));
+    fs.copyFileSync(src, path.join(lib, '洞察模板.pptx')); // 模板自己也在资料库里：不能当成资料
+    const tid = svc.addTask(lib);
+    svc.startTask(tid); await new Promise((res) => { const k = setInterval(() => { if (['done', 'failed'].includes(svc.store.getTask(tid).status)) { clearInterval(k); res(); } }, 50); });
+    const pv = await svc.work.templatePrompts({ file: tpl });
+    assert.deepStrictEqual([pv.count, pv.pages, pv.total], [24, 7, 8]);
+    const urls = [];
+    svc.ai.llm.fetchImpl = async (u) => { urls.push(String(u)); const html = /search/.test(u) ? serp : '<html><body><p>樟宜机场 2025 财年旅客吞吐量 6980 万人次，同比增长 3.1%，A-CDM 建设情况良好，定位为亚洲枢纽。</p></body></html>'; return new Response(html, { headers: { 'content-type': 'text/html' } }); };
+    svc.setConfig({ wikiWork: { allowWeb: true, searchUrl: 'https://search.example.com/search?q={q}' } });
+    let fin = next();
+    const { runId } = await svc.workStart({ prompt: '生成一份新加坡樟宜机场的数字化洞察报告', template: tpl });
+    let e = await fin;
+    assert.strictEqual(e.run.stage, 'plan', e.run.error);
+    assert.strictEqual(e.run.style, 'template', '带提示词的模板默认在原页上填充');
+    const od = svc.work.doc(runId, 'original').text;
+    assert.ok(/- 🔵 请搜索官网|🔵 请搜索官网/.test(od) && /\| 旅客吞吐量 \| 🔵 请填写最近一年数据/.test(od), 'original.md 标出提示词');
+    let plan = wp.parsePlanMd(svc.work.doc(runId, 'plan').text).plan;
+    assert.deepStrictEqual([plan.subject, plan.caseSubjects, plan.methods], ['新加坡樟宜机场', ['海湾国际机场（示例）', '海湾国际机场'], ['ppt-master', 'insight-report']]);
+    assert.ok(plan.pages[2].prompts.length === 10 && plan.pages[4].queries.external.some((q) => /A-CDM/.test(q)));
+    // 检索 + 撰写
+    fin = next(); await svc.work.pipeWrite(runId); e = await fin;
+    assert.strictEqual(e.run.stage, 'content', e.run.error || '');
+    const rd = svc.work.doc(runId, 'research');
+    if (process.env.DBG335) { fs.cpSync(svc.dataDir + '/work', process.env.DBG335, { recursive: true }); console.log(e.run.feed.filter((x) => x.type === 'research' || x.type === 'page' || x.type === 'stage').map((x) => `${x.type} ${x.no || ''} ${x.ms || ''} ${x.text || ''} ${x.detail || ''}`).join('\n').slice(0, 5000)); }
+    assert.ok(/内部 · .*A-CDM/.test(rd.text) && /外部 · 樟宜机场 年报/.test(rd.text) && !/洞察模板/.test(rd.text), '内外部资料都有，且不含模板自身');
+    assert.ok(urls.some((u) => /annual-report/.test(u)) && urls.filter((u) => /annual-report/.test(u)).length === 1, '网页只读取一次');
+    const feed = e.run.feed;
+    assert.ok(feed.some((x) => x.type === 'tool' && x.name === 'write_page' && x.ok === false && /还留着提示词原文/.test(x.content)), '残留提示词时退回修改');
+    const order = feed.filter((x) => x.type === 'page').map((x) => x.no);
+    assert.ok(order.indexOf(2) > order.indexOf(7) && order.indexOf(1) > order.indexOf(7), `摘要页与封面最后写：${order}`);
+    const c = wp.parseContentMd(svc.work.doc(runId, 'content').text).content;
+    assert.ok(c.pages[2].visual === 'fill' && c.pages[2].ref === 3 && c.pages[2].fill.length === 4 && c.pages[2].sources.some((x) => /^\[S3-\d+\]/.test(x)));
+    // 手工补充的资料重新检索后保留
+    svc.work.docSave(runId, 'research', rd.text.replace(/(## 第 3 页[^\n]*\n)/, '$1\n### [S3-99] 补充 · 访谈\n客户说 2026 年启动 T5\n'));
+    fin = next(); await svc.work.pipeResearch(runId, { pages: [3] }); e = await fin;
+    assert.ok(/补充 · 访谈/.test(svc.work.doc(runId, 'research').text) && e.run.stage === 'content');
+    // 生成
+    fin = next(); await svc.work.pipeBuild(runId); e = await fin;
+    assert.strictEqual(e.run.stage, 'done', e.run.error);
+    const o = e.run.outputs[0];
+    const out = await pb.analyzeTemplate(o.path);
+    const txt = JSON.stringify(out.slides.map((s) => s.shapes.map((x) => x.text)));
+    assert.strictEqual(out.slides.length, 8);
+    assert.strictEqual(out.promptCount, 0, '成品里没有提示词：' + JSON.stringify(out.slides.flatMap((s) => s.prompts)).slice(0, 300));
+    assert.ok(!/海湾国际机场/.test(txt) && !/请搜索|请填写|请收集/.test(txt), '没有提示词原文与案例对象名');
+    assert.ok(/战略定位/.test(txt) && /航线网络：/.test(txt) && /谢谢/.test(txt), '栏目名与固定页保留');
+    assert.ok(!e.run.checks.items.some((x) => x.level === 'error' && /提示词|案例对象/.test(x.text)));
+    assert.ok(!(await pb.analyzeTemplate(o.path)).slides[3].shapes.some((x) => /4040|4200/.test(x.text || '')), '案例图表的数据已替换');
+    assert.ok(fs.readFileSync(tpl).equals(fs.readFileSync(src)), '模板原文件不变');
+    // 换成 hwppt 风格：同一份内容按风格重新排版
+    svc.work.setStyle(runId, 'hwppt');
+    fin = next(); await svc.work.pipeBuild(runId); e = await fin;
+    assert.ok(e.run.stage === 'done' && e.run.outputs[1].slides === 8 && !/海湾/.test(JSON.stringify(await pb.outline(e.run.outputs[1].path))), e.run.error);
+    // 去掉 original.md 中的 🔵 → 不再当作提示词
+    svc.work.docSave(runId, 'original', svc.work.doc(runId, 'original').text.replace('🔵 请搜索官网', '请搜索官网'));
+    const i2 = await svc.work.tplInfo(svc.work.tplPath(svc.work.row(runId)), svc.work.row(runId));
+    assert.strictEqual(i2.promptCount, 23);
+  } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
+});
+
 test('工作模式上传与原始内容（v3.27）：上传的 PPT 保存到会话、按所选页面生成 original.md（可编辑）、拆解与撰写以它为准', async () => {
   const { AgentService } = require('../electron/core/service');
   const wp = require('../electron/core/workplan');
@@ -2392,7 +2493,7 @@ test('全景图（v3.29 / v3.30 业务与技术架构）：主题词 → 检索�
     assert.ok(svc.pano.get(offId).dims.length === 10, '还原后可读取');
   } finally {
     if (fake === undefined) delete process.env.PPTA_FAKE_LLM; else process.env.PPTA_FAKE_LLM = fake;
-    svc.close && svc.close();
+    svc.close();
   }
 });
 

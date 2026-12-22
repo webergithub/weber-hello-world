@@ -37,6 +37,7 @@ const SYSTEM = (o) => `你是“PPT智能体”的工作模式 Agent。用户上
 - 每页一个主题；标题简短（≤ 20 字）；要点 3~6 条、每条 ≤ 40 字，可用下一级要点补充细节；需要对比数据时用 table。
 - layout 用模板的版式（类别 title / section / content / twoContent / comparison / titleOnly / end，或版式序号）；模板原有页面有设计好的封面 / 结束页时，可用 from=页码 复用并替换文字。
 - 只写有依据的内容，不要编造数字、客户名、日期；依据写进该页的 notes（讲解词），注明来源。
+- 模板中带 🔵 的文字是提示词（要查什么、写什么）：按它检索并作答，用 from=页码 + set 把答案写回原来的形状；成品中不得保留提示词，也不得保留案例对象的名字与数字。
 - 页数按用户要求；未说明时 8~15 页；语言与用户的要求一致。
 ${o.skill ? `\n# PPT Skill（结构与风格规则，用户当前选用的“${o.skill.name}”）\n${clip(o.skill.body, 5000)}\n` : ''}${o.look ? `\n# 视觉风格（生成程序按它画版面，写内容时遵守其中的写法要求；页面一律用 layout，不要用 from 复用原页，以保持整份一致）\n${clip(o.look.body, 5000)}\n` : ''}`;
 
@@ -165,7 +166,9 @@ class WorkAgent {
       const title = one(prompt.split(/\r?\n/)[0], 40);
       const mode = opts.mode === 'agent' ? 'agent' : 'pipeline';
       const method = mode === 'pipeline' ? String(opts.method || 'auto').slice(0, 200) : null; // v3.26 整体方法：auto | 方法名（可用 + 连接多个）
-      const style = this.checkStyle(opts.style || this.cfg().style); // v3.33 视觉风格
+      // v3.35 模板带蓝色提示词且没有指定风格：默认在模板原页上填充（跟随模板）
+      let auto = ''; if (!opts.style) { try { if ((await this.tplInfo(template)).promptCount) auto = 'template'; } catch { /* 解析失败按默认 */ } }
+      const style = this.checkStyle(opts.style || auto || this.cfg().style); // v3.33 视觉风格
       const info = this.db.prepare("INSERT INTO work_runs(project_id, title, prompt, template, template_name, status, todos, feed, messages, turns, outputs, mode, stage, method, style, created, updated) VALUES (?, ?, ?, ?, ?, 'running', '[]', '[]', '[]', '[]', '[]', ?, ?, ?, ?, ?, ?)").run(pid, title, prompt, template, path.basename(template), mode, mode === 'pipeline' ? 'analyze' : null, method, style, now, now);
       const id = Number(info.lastInsertRowid);
       const dir = path.join(this.root, `${id}_${safeName(title)}`);
@@ -311,7 +314,7 @@ class WorkAgent {
   }
 
   /** 查资料的工具（工作模式与分步生成的逐页撰写共用）：read_slides / wiki_search / wiki_read / library_search（+ 允许联网时 web_fetch / web_search） */
-  researchTools(runId, { tpl, sources }) {
+  researchTools(runId, { tpl, sources, skipFile = '' }) {
     const T = agent.defineTool;
     const c = this.cfg();
     const tools = [
@@ -342,8 +345,9 @@ class WorkAgent {
           const r = await this.svc.searchQuery(a.query, { slideLimit: 60, record: false, useLlm: false });
           if (ctx.signal.aborted) throw new Error('cancelled');
           const all = [...(r.slides.light || []), ...(r.slides.dark || []), ...(r.slides.word || []), ...(r.slides.pdf || [])].sort((x, y) => (y.score || 0) - (x.score || 0));
-          const ids = all.slice(0, Math.max(1, Math.min(20, a.limit || 10))).map((x) => x.id);
-          const sl = this.svc.store.getSlides(ids, true);
+          const lim = Math.max(1, Math.min(20, a.limit || 10));
+          const ids = all.slice(0, lim + (skipFile ? 20 : 0)).map((x) => x.id);
+          const sl = this.svc.store.getSlides(ids, true).filter((s) => !skipFile || (this.svc.store.getFile(s.file_id) || {}).name !== skipFile).slice(0, lim); // 模板本身不是资料
           const files = new Map();
           const fileOf = (id) => { if (!files.has(id)) files.set(id, this.svc.store.getFile(id) || {}); return files.get(id); };
           const out = sl.map((s) => { const f = fileOf(s.file_id); sources.files.set(f.id, f.name); return `- 《${f.name}》第 ${s.idx} 页｜${one(s.title, 50) || '（无标题）'}\n  ${one(s.text, 400)}${s.notes ? `\n  讲解词：${one(s.notes, 300)}` : ''}`; });

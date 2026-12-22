@@ -118,7 +118,7 @@ function rawSlide(s, ctx) {
   return { shapes, tables, notes };
 }
 /**
- * marks = Map(页码 → Set(归一化文字))：original.md 中用户确认 / 修改过的提示词（有这一页时以它为准）。
+ * marks = Map(页码 → { on, off })：original.md 中带 / 不带 🔵 的文字（归一化）。
  * list = [{ no, xml, notesXml, ctx, charts: [{ id, name, text, box }] }] → Map(no → { prompts, caseText, slots, labels, pics })
  * 先统计整份文件里每种蓝色的用法：多数像提示语的颜色才算“提示词颜色”，把蓝色当设计用色的模板不会被误判。
  */
@@ -144,11 +144,11 @@ function scanSlides(list, { marks = null } = {}) {
     const t = p.text;
     p.prompt = false;
     if (!t) return;
-    if (marks && marks.has(w.no) && !w.notes) {
-      const set = marks.get(w.no), b = p.blue;
-      p.prompt = set.has(flat(t)) || !!(b && b.text.length > 3 && set.has(flat(b.text)));
-      if (p.prompt) { p.lead = b && b.ratio < 0.98 && b.lead && b.lead.length <= 24 ? b.lead : ''; p.ptext = t; }
-      return;
+    if (marks && marks.has(w.no) && !w.notes && !w.title) {
+      // 用户在 original.md 中加上 / 去掉了 🔵：以它为准；文字对不上的（改过措辞）仍用自动识别
+      const mk = marks.get(w.no), b = p.blue, f = flat(t), bf = b && b.text.length > 3 ? flat(b.text) : '';
+      if (mk.on.has(f) || (bf && mk.on.has(bf))) { p.prompt = true; p.lead = b && b.ratio < 0.98 && b.lead && b.lead.length <= 24 ? b.lead : ''; p.ptext = p.lead || !b || b.ratio > 0.7 ? t : b.text; return; }
+      if (mk.off.has(f)) return;
     }
     if (MARK.test(t)) { p.prompt = true; p.ptext = t; return; }
     const b = p.blue;
@@ -241,7 +241,7 @@ function plainRun(paras, base, resolve) {
   const ex = paras.filter((p) => !p.prompt).flatMap((p) => p.runs).filter((r) => r.text.trim() && !blueOf(r.color));
   const src = ex.find((r) => !r.b) || runs.find((r) => blueOf(r.color)) || runs[0] || { rPr: '' };
   let x = noBlue(src.rPr || '<a:rPr lang="zh-CN" altLang="en-US" dirty="0"/>', resolve).replace(/<a:hlinkClick\b[^>]*\/>|<a:hlinkClick\b[^>]*>[\s\S]*?<\/a:hlinkClick>/g, '');
-  x = rPrSet(rPrSet(rPrSet(x, 'i', null), 'u', null), 'b', src.b && !ex.length && !blueOf(src.color) ? '1' : null);
+  x = rPrSet(rPrSet(rPrSet(x, 'i', null), 'u', null), 'b', (ex.length ? ex.every((r) => r.b) : src.b && !blueOf(src.color)) ? '1' : null);
   if (!solidIn(x) && blueOf(base.color)) x = /\/>$/.test(x) && !/<\/a:rPr>$/.test(x) ? x.replace(/\/>$/, '><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:rPr>') : x.replace(/(<a:rPr\b[^>]*>)((?:<a:ln\b[\s\S]*?<\/a:ln>)?)/, '$1$2<a:solidFill><a:schemeClr val="tx1"/></a:solidFill>');
   return x;
 }
@@ -370,7 +370,7 @@ const noteBox = (id, name, box, text) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" na
  */
 function fillSlide(xml, s, ctx0) {
   const warn = [], dropRids = [];
-  const isPrompt = (p) => MARK.test(p.text) || (!!p.text && ctx0.prompts.has(flat(p.text)));
+  const isPrompt = (p) => !!p.text && ctx0.prompts.has(flat(p.text));
   const ctx = { ...ctx0, isPrompt, mark: (ps) => { for (const p of ps) { p.prompt = isPrompt(p); if (p.prompt) { const b = bluePart(p); p.ptext = p.text; p.lead = b && b.ratio < 0.98 && b.lead && b.lead.length <= 24 ? b.lead : ''; } } return ps; } };
   const byId = new Map((s.fill || []).map((f) => [String(f.slot), f]));
   const hasSub = s.subtitle != null && String(s.subtitle).trim();
@@ -400,6 +400,7 @@ function fillSlide(xml, s, ctx0) {
     warn.push('图表没有数据，已写“待补充”');
     return noteBox(id, name || '图表', box, '待补充：图表数据');
   });
+  for (const [from, to] of ctx0.rename || []) if (from && to) xml = xml.split(esc(from)).join(esc(to));
   return { xml, warn, dropRids };
 }
 /** 整个形状换成给定的文字（标题 / 副标题），保留原格式 */

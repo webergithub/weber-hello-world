@@ -13,7 +13,7 @@ const path = require('path');
 const runner = require('./plugins/scriptRunner');
 const { PptAgentLlm } = require('./ppt_agent/llm');
 
-const TASKS = { summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', convertRules: '转换规则', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合', workDecompose: '工作模式·拆解上传的 PPT', workFramework: '工作模式·整理 PPT 框架', panoKeywords: '全景图·理解主题', panoBuild: '全景图·整理', panoTranslate: '全景图·翻译', panoArch: '全景图·业务与技术架构' };
+const TASKS = { summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', convertRules: '转换规则', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合', workDecompose: '工作模式·拆解上传的 PPT', workFramework: '工作模式·整理 PPT 框架', workInsight: '工作模式·分析提示词与案例', workGap: '工作模式·检查资料缺口', panoKeywords: '全景图·理解主题', panoBuild: '全景图·整理', panoTranslate: '全景图·翻译', panoArch: '全景图·业务与技术架构' };
 const isFake = () => process.env.PPTA_FAKE_LLM === '1';
 
 // v3.20：引擎选择、按任务调用、require / 测试替身都在通用模块 agent-model 的 TaskGateway 中；这里只补充 PPT智能体 自己的
@@ -143,6 +143,17 @@ const PROMPTS = {
     maxTokens: 3500,
     user: (i) => `# 新 PPT 的主题\n${i.topic}\n\n# 用户要求\n${String(i.requirement || '').slice(0, 3000)}${i.method ? `\n\n# 整体方法\n${String(i.method).slice(0, 8000)}` : ''}${(i.modes || []).length ? `\n\n# 可选的叙事方法（选一个写进 method）\n${i.modes.map((m) => `- ${m.name}（${m.title}）：${m.description}${m.whenToUse ? `；适用：${m.whenToUse}` : ''}`).join('\n')}` : ''}\n\n# 逐页拆解（页码｜章节｜版式｜标题｜重心）\n${(i.pages || []).map((p) => `${p.no}｜${p.section || ''}｜${p.layout || ''}｜${p.title || ''}｜${p.focus || ''}`).join('\n').slice(0, 20000)}`,
   },
+  // v3.35 按模板提示词写洞察报告：① 读懂蓝色提示词与案例 → 洞察对象、检索词、仿写要点 ② 看资料够不够，给出补充检索词
+  workInsight: {
+    system: '你是行业洞察分析师。用户上传了一份洞察报告的 PPT 模板：带 🔵 的文字是提示词（作者用蓝色写的“这里要查什么、写什么”），其余文字是固定的栏目名，或者以某个对象为例写好的案例内容。要用同一套模板为新的洞察对象写一份报告。请先读懂，再为每一页安排检索与写法。\n要求：\n1. subject = 新的洞察对象（从用户要求中取，写全称）；caseSubjects = 模板案例写的是哪个对象（全称与文中出现的简称 / 英文名；没有案例给空数组）。\n2. 每一页给出：title（为新对象写的标题建议，保留原标题的编号与句式，还不知道结论时写要回答的问题，不要沿用案例的结论或数字）；section；layout（title / section / content / twoContent / comparison / titleOnly / end）；focus（这一页要得出什么判断，≤ 60 字）。\n3. queries：把这一页的提示词变成检索词，每条是可以直接拿去搜索的短语（对象名 + 指标 / 系统 / 事件 + 年份，不要整句提示词，不要“请说明”之类的词）。internal 给企业知识库与资料库（2~5 条，含同义词、系统缩写）；external 给互联网搜索引擎（2~5 条，写官方名称；对象在国外时至少一半用英文，指向年报、官网、新闻稿、招标公告）。只要求归纳前后文的提示词（如“概括各页结论”）不需要检索，给空数组。\n4. pattern：案例内容的写法拆成可照做的规则（≤ 100 字：标题怎么下判断、先写什么后写什么、每段几句、用了哪些量化口径、表格每列填到什么粒度），不要写案例里的事实。没有案例写空字符串。\n每页都要输出，no 用“第 N 页”中的 N。只输出 JSON：{"subject":"","caseSubjects":[""],"pages":[{"no":1,"title":"","section":"","layout":"content","focus":"","queries":{"internal":[""],"external":[""]},"pattern":""}]}',
+    maxTokens: 7000,
+    user: (i) => `# 用户要求\n${String(i.requirement || i.topic || '').slice(0, 3000)}\n\n# 今天的日期\n${i.today}\n${i.subject ? `\n# 已确定的洞察对象\n${i.subject}\n` : ''}\n# 模板《${i.fileName}》第 ${i.from}~${i.to} 页（共 ${i.total} 页）\n${String(i.slides || '').slice(0, 30000)}`,
+  },
+  workGap: {
+    system: '你是行业洞察分析师，正在为一页洞察报告核对资料是否够用。逐条看提示词：已有资料能不能回答（要有具体的事实或数字，并且说的是同一个对象）。不能回答的写进 missing（提示词编号 + 缺什么，≤ 40 字），并给出换一种问法的检索词（和用过的不同：换同义词、上位词、英文、官方文件名、年份、系统缩写）。资料已经够用时 missing 给空数组、queries 给空数组。最多 3 条 internal、3 条 external。只输出 JSON：{"missing":[""],"queries":{"internal":[""],"external":[""]}}',
+    maxTokens: 1200,
+    user: (i) => `# 洞察对象\n${i.subject}\n\n# 这一页\n${i.title}\n\n# 提示词\n${(i.prompts || []).map((p, k) => `${k + 1}. ${p.label ? `〔${p.label}〕` : ''}${p.text}`).join('\n')}\n\n# 用过的检索词\n${(i.used || []).join('\n')}\n\n# 已有资料\n${String(i.evidence || '（没有）').slice(0, 16000)}`,
+  },
   // v3.29 全景图：① 主题的中英文名与检索关键词 ② 只依据带编号的资料整理成按维度的全景图（每条注明来源，没有资料的维度留空）③ 翻译（只译缺的节点）
   panoKeywords: { system: '你是资料检索助手。用户给出一个主题词（中文或英文），给出它的中文名、英文名，以及用于检索企业资料库的中英文关键词与同义词（8~16 个：子领域、关键技术、产品类别、常见缩写）。只输出 JSON：{"zh":"中文名","en":"English name","keywords":["关键词"]}', maxTokens: 800, user: (i) => `主题：${i.topic}` },
   panoBuild: {
@@ -191,6 +202,8 @@ function fakeRun(task, input) {
     return JSON.stringify({ sections, notes: sections.map((x) => x.text).join('\n'), sources: (input.sources || []).slice(0, 1).map((x) => x.slug) });
   }
   if (task === 'workDecompose') return JSON.stringify({ pages: input.hint || [] });
+  if (task === 'workInsight') return JSON.stringify({ subject: input.subject || input.guess || '', caseSubjects: input.caseSubjects || [], pages: (input.hint || []).map((p) => ({ ...p, pattern: '先下判断，再用一个数字证明（测试）' })) });
+  if (task === 'workGap') return JSON.stringify({ missing: (input.prompts || []).length > 3 && !input.evidence ? ['1 缺少数据'] : [], queries: { internal: [], external: [] } });
   if (task === 'workFramework') {
     const pages = input.pages || [];
     const modes = input.modes || [];

@@ -81,6 +81,8 @@ function planToMd(p) {
   if (p.source) L.push(`- 来源：${p.source}`);
   if ((p.methods || []).length) L.push(`- 方法：${p.methods.map((n) => (p.methodTitles && p.methodTitles[n] ? `${n}（${p.methodTitles[n]}）` : n)).join(' + ')}`);
   if (p.reading) L.push(`- 阅读模式：${p.reading}`);
+  if (p.subject) L.push(`- 洞察对象：${one(p.subject, 100)}`);
+  if ((p.caseSubjects || []).length) L.push(`- 案例对象：${p.caseSubjects.join('、')}`);
   if (p.contract) {
     L.push('', '## 〇、沟通契约', '');
     for (const [k, label] of CONTRACT) L.push(`- ${label}：${one(p.contract[k] || '', 300)}`);
@@ -98,6 +100,12 @@ function planToMd(p) {
     L.push(`- 重心：${one(pg.focus, 400)}`);
     L.push('- 要求：');
     (pg.asks || []).forEach((a, i) => L.push(`  ${i + 1}. ${one(a, 400)}`));
+    // v3.35 模板提示词页：提示词（逐条作答）、检索词（内部 / 外部）、只作参考的案例页、仿写要点
+    if ((pg.prompts || []).length) { L.push('- 提示词：'); pg.prompts.forEach((a, i) => L.push(`  ${i + 1}. ${a.label && !a.text.startsWith(a.label) ? `〔${a.label}〕` : ''}${one(a.text, 400)}`)); }
+    const q = pg.queries;
+    if (q && ((q.internal || []).length || (q.external || []).length)) { L.push('- 检索：'); for (const x of q.internal || []) L.push(`  - 内部：${one(x, 160)}`); for (const x of q.external || []) L.push(`  - 外部：${one(x, 160)}`); }
+    if ((pg.casePages || []).length) L.push(`- 案例页：原第 ${pg.casePages.join('、')} 页`);
+    if (pg.pattern) L.push(`- 仿写：${one(pg.pattern, 400)}`);
     L.push('');
   }
   L.push('## 三、每页对应的案例', '', '| 页 | 案例 | 用法 |', '| --- | --- | --- |');
@@ -109,17 +117,19 @@ function planToMd(p) {
 function parsePlanMd(md) {
   const lines = String(md || '').replace(/^﻿/, '').replace(/\r\n/g, '\n').split('\n');
   const warnings = [];
-  const p = { title: '', topic: '', requirement: '', source: '', methods: [], reading: '', contract: null, storyline: '', sections: [], pages: [] };
+  const p = { title: '', topic: '', requirement: '', source: '', methods: [], reading: '', subject: '', caseSubjects: [], contract: null, storyline: '', sections: [], pages: [] };
   const { pre, list } = blocks(lines, /^##\s+(?!#)(.*)$/);
   for (const l of pre) {
     const t = l.match(/^#\s+(?:工作计划[：:]\s*)?(.*)$/); if (t && !p.title) { p.title = t[1].trim(); continue; }
-    const kv = l.match(/^\s*[-*]\s*(主题|要求|来源|方法|阅读模式)\s*[：:]\s*(.*)$/);
+    const kv = l.match(/^\s*[-*]\s*(主题|要求|来源|方法|阅读模式|洞察对象|案例对象)\s*[：:]\s*(.*)$/);
     if (!kv) continue;
     if (kv[1] === '方法') {
       p.methodTitles = {};
       for (const x of kv[2].split(/\s*[+＋]\s*|\s*[,，、]\s*/)) { const m = x.trim().match(/^([^（(]+?)\s*(?:[（(](.*)[)）])?$/); if (!m) continue; p.methods.push(m[1].trim()); if (m[2]) p.methodTitles[m[1].trim()] = m[2].trim(); }
     }
     else if (kv[1] === '阅读模式') p.reading = normReading(kv[2]);
+    else if (kv[1] === '洞察对象') p.subject = kv[2].trim();
+    else if (kv[1] === '案例对象') p.caseSubjects = kv[2].split(/\s*[、；;]\s*/).map((x) => x.trim()).filter((x) => x && !/^无$/.test(x));
     else p[{ 主题: 'topic', 要求: 'requirement', 来源: 'source' }[kv[1]]] = kv[2].trim();
   }
   const sec = (re) => list.find((b) => re.test(b.m[1]));
@@ -142,14 +152,14 @@ function parsePlanMd(md) {
   const pb = blocks(pagesSec.lines, PAGE_RE);
   const seen = new Set();
   for (const b of pb.list) {
-    const pg = { no: +b.m[1], title: (b.m[2] || '').trim(), section: '', layout: '', rhythm: '', ref: null, focus: '', asks: [], cases: [] };
+    const pg = { no: +b.m[1], title: (b.m[2] || '').trim(), section: '', layout: '', rhythm: '', ref: null, focus: '', asks: [], cases: [], prompts: [], queries: { internal: [], external: [] }, casePages: [], pattern: '' };
     if (seen.has(pg.no)) warnings.push(`第 ${pg.no} 页出现了两次，按出现顺序都保留`);
     seen.add(pg.no);
-    let inAsk = false;
+    let inAsk = false, inP = false, inQ = false;
     for (const l of b.lines) {
-      const kv = l.match(/^[-*]\s*(章节|版式|节奏|参考|重心|要求|标题)\s*[：:]\s*(.*)$/);
+      const kv = l.match(/^[-*]\s*(章节|版式|节奏|参考|重心|要求|标题|提示词|检索|案例页|仿写)\s*[：:]\s*(.*)$/);
       if (kv) {
-        inAsk = kv[1] === '要求';
+        inAsk = kv[1] === '要求'; inP = kv[1] === '提示词'; inQ = kv[1] === '检索';
         const v = kv[2].trim();
         if (kv[1] === '章节') pg.section = v;
         else if (kv[1] === '版式') pg.layout = normLayout(v);
@@ -157,12 +167,18 @@ function parsePlanMd(md) {
         else if (kv[1] === '参考') { const n = v.match(/\d+/); pg.ref = n ? +n[0] : null; }
         else if (kv[1] === '重心') pg.focus = v;
         else if (kv[1] === '标题') pg.title = v;
+        else if (kv[1] === '案例页') pg.casePages = (v.match(/\d+/g) || []).map(Number);
+        else if (kv[1] === '仿写') pg.pattern = v;
+        else if (inP) { if (v) pg.prompts.push({ label: '', text: v }); }
+        else if (inQ) { if (v) pg.queries.internal.push(v); }
         else if (v) pg.asks.push(...v.split(/[；;]\s*/).filter(Boolean));
         continue;
       }
+      if (inP && l.trim()) { const it = parseList([l]); if (it.length) { const m = /^〔([^〕]*)〕\s*(.*)$/.exec(it[0].text); pg.prompts.push(m ? { label: m[1], text: m[2] } : { label: '', text: it[0].text }); } continue; }
+      if (inQ && l.trim()) { const it = parseList([l]); if (it.length) { const m = /^(内部|外部|资料库|联网|网络)\s*[：:]\s*(.*)$/.exec(it[0].text); const v = (m ? m[2] : it[0].text).trim(); if (v) pg.queries[m && /外部|联网|网络/.test(m[1]) ? 'external' : 'internal'].push(v); } continue; }
       if (inAsk && l.trim()) { const it = parseList([l]); if (it.length) pg.asks.push(it[0].text); }
     }
-    if (!pg.focus && !pg.asks.length) warnings.push(`第 ${pg.no} 页没有写重心与要求`);
+    if (!pg.focus && !pg.asks.length && !pg.prompts.length) warnings.push(`第 ${pg.no} 页没有写重心与要求`);
     p.pages.push(pg);
   }
   const cs = sec(/案例/);
@@ -190,10 +206,13 @@ function parsePlanMd(md) {
 function pageToMd(pg) {
   const L = [`## 第 ${pg.no} 页｜${pg.title || ''}`];
   if (pg.layout) L.push(`- 版式：${layoutText(pg.layout)}`);
-  if (pg.visual || !['title', 'section', 'end'].includes(pg.layout || 'content')) L.push(`- 呈现：${visualText(pg.visual || 'auto')}`);
+  if (pg.visual || !['title', 'section', 'end'].includes(pg.layout || 'content')) L.push(`- 呈现：${pg.visual === 'fill' ? '原页（fill）' : visualText(pg.visual || 'auto')}`);
+  if (pg.visual === 'fill' && pg.ref) L.push(`- 参考：原第 ${pg.ref} 页`);
   if (pg.section) L.push(`- 章节：${pg.section}`);
   if (pg.subtitle) L.push(`- 副标题：${one(pg.subtitle, 300)}`);
   L.push('');
+  // v3.35 按模板填充：每个槽位一段（[编号] 对应模板页中的文本框 / 表格 / 图表，编号不要改）
+  if ((pg.fill || []).length) { L.push('### 填充', ''); for (const f of pg.fill) L.push(`#### [${f.slot}]${f.label ? ` ${one(f.label, 60)}` : ''}`, f.table ? tableMd({ header: (f.table.header || []).length ? f.table.header : (f.table.rows[0] || []).map((_, i) => `列${i + 1}`), rows: f.table.rows }) : listMd(f.lines), ''); }
   if ((pg.bullets || []).length) L.push('### 要点', listMd(pg.bullets), '');
   if ((pg.cases || []).length) L.push('### 案例', listMd(pg.cases), '');
   if (pg.table && (pg.table.header || []).length) L.push('### 表格', tableMd(pg.table), '');
@@ -204,18 +223,20 @@ function pageToMd(pg) {
 function contentToMd(c) { return [`# ${c.title || '新 PPT'}`, '', ...(c.pages || []).map(pageToMd)].join('\n'); }
 
 function parsePage(m, lines) {
-  const pg = { no: +m[1], title: (m[2] || '').trim(), subtitle: '', layout: '', visual: '', section: '', bullets: [], cases: [], table: null, notes: '', sources: [] };
+  const pg = { no: +m[1], title: (m[2] || '').trim(), subtitle: '', layout: '', visual: '', section: '', bullets: [], cases: [], table: null, notes: '', sources: [], ref: null, fill: [] };
   const { pre, list } = blocks(lines, /^###\s+(.*)$/);
   for (const l of pre) {
-    const kv = l.match(/^[-*]\s*(版式|呈现|章节|副标题|标题)\s*[：:]\s*(.*)$/);
+    const kv = l.match(/^[-*]\s*(版式|呈现|参考|章节|副标题|标题)\s*[：:]\s*(.*)$/);
     if (!kv) continue;
     const v = kv[2].trim();
-    if (kv[1] === '版式') pg.layout = normLayout(v); else if (kv[1] === '呈现') { const x = normVisual(v); pg.visual = x === 'auto' ? '' : x; } else if (kv[1] === '章节') pg.section = v; else if (kv[1] === '副标题') pg.subtitle = v; else pg.title = v;
+    if (kv[1] === '版式') pg.layout = normLayout(v); else if (kv[1] === '参考') { const n = v.match(/\d+/); pg.ref = n ? +n[0] : null; } else if (kv[1] === '呈现' && /原页|fill/i.test(v)) pg.visual = 'fill'; else if (kv[1] === '呈现') { const x = normVisual(v); pg.visual = x === 'auto' ? '' : x; } else if (kv[1] === '章节') pg.section = v; else if (kv[1] === '副标题') pg.subtitle = v; else pg.title = v;
   }
   for (const b of list) {
     const h = b.m[1].trim();
     const body = b.lines;
-    if (/要点|正文|内容/.test(h)) pg.bullets = parseList(body);
+    if (/^填充/.test(h)) {
+      for (const f of blocks(body, /^####\s*\[([\w.]+)\]\s*(.*)$/).list) { const t = parseTable(f.lines); pg.fill.push(t ? { slot: f.m[1], label: f.m[2].trim(), table: t } : { slot: f.m[1], label: f.m[2].trim(), lines: parseList(f.lines) }); }
+    } else if (/要点|正文|内容/.test(h)) pg.bullets = parseList(body);
     else if (/案例/.test(h)) pg.cases = parseList(body);
     else if (/表格/.test(h)) pg.table = parseTable(body);
     else if (/讲解|备注/.test(h)) pg.notes = body.join('\n').trim();
@@ -231,7 +252,7 @@ function parseContentMd(md) {
   const c = { title: t ? t[1].trim() : '', pages: list.map((b) => parsePage(b.m, b.lines)) };
   for (const pg of c.pages) {
     if (!pg.title) warnings.push(`第 ${pg.no} 页没有标题`);
-    if (!['title', 'section', 'end', 'titleOnly', 'blank'].includes(pg.layout) && !pg.bullets.length && !pg.cases.length && !pg.table) warnings.push(`第 ${pg.no} 页没有要点、案例或表格`);
+    if (!['title', 'section', 'end', 'titleOnly', 'blank'].includes(pg.layout) && !pg.bullets.length && !pg.cases.length && !pg.table && pg.visual !== 'fill') warnings.push(`第 ${pg.no} 页没有要点、案例或表格`);
   }
   if (!c.pages.length) warnings.push('没有找到任何页面（每页以“## 第 N 页｜标题”开头）');
   return { content: c, warnings };
@@ -328,7 +349,30 @@ function twoColumnLayout(info) {
   const l = (info.layouts || []).find((x) => (LAYOUT_KINDS.twoContent || []).includes(x.type)) || (info.layouts || []).find((x) => x.placeholders.filter((p) => BODY_PH.has(p.type)).length >= 2);
   return l || null;
 }
+/** v3.35 “原页”呈现的页换成别的视觉风格时：槽位内容 → 要点 / 表格 */
+function unfill(pg) {
+  if (!(pg.fill || []).length) return { ...pg, visual: '' };
+  const bullets = [...(pg.bullets || [])]; let table = pg.table; let chart = false;
+  for (const f of pg.fill) {
+    if (f.table) { if (!table) { table = f.table; chart = f.kind === 'chart' || !!require('./pptchart').chartOf(f.table); } else for (const r of f.table.rows) bullets.push({ text: r.filter(Boolean).join('；'), level: 0 }); continue; }
+    if (f.label && f.lines.length > 1) bullets.push({ text: f.label.replace(/[：:]$/, ''), level: 0 }, ...f.lines.map((x) => ({ text: x.text, level: Math.min(4, x.level + 1) })));
+    else bullets.push(...f.lines.map((x, i) => ({ text: f.label && !i ? `${f.label.replace(/[：:]$/, '')}：${x.text}` : x.text, level: x.level })));
+  }
+  return { ...pg, visual: chart ? 'chart' : '', bullets, table, fill: [] };
+}
 function contentToSpec(c, info, opts = {}) {
+  // opts.keep = 沿用模板设计：“原页”呈现的页直接在模板原页上填充；rename = 案例对象名 → 新对象名
+  const fillOf = (pg) => {
+    if (pg.visual !== 'fill') return null;
+    const src = opts.keep && pg.ref ? (info.slides || []).find((s) => s.no === pg.ref) : null;
+    if (!src) return null;
+    return { from: pg.ref, title: pg.title || '', ...(pg.subtitle ? { subtitle: pg.subtitle } : {}), ...(pg.section ? { section: pg.section } : {}), fill: pg.fill || [], promptKeys: src.promptKeys || [], rename: opts.rename || [], notes: [String(pg.notes || '').trim(), (pg.sources || []).length ? `依据：\n${pg.sources.map((x) => `- ${x}`).join('\n')}` : ''].filter(Boolean).join('\n\n') };
+  };
+  const fills = (c.pages || []).map(fillOf);
+  if (fills.some(Boolean) || (c.pages || []).some((pg) => pg.visual === 'fill')) {
+    const rest = contentToSpec({ ...c, pages: c.pages.map((pg) => (pg.visual === 'fill' ? unfill(pg) : pg)) }, info, { ...opts, keep: false });
+    return { ...rest, slides: rest.slides.map((s, i) => fills[i] || s) };
+  }
   if (opts.design !== false) {
     // v3.31 版面组件：要点 / 案例 / 表格原样交给 pptvisual，由“呈现”或内容自动决定版面
     const slides = (c.pages || []).map((pg) => {
@@ -398,6 +442,7 @@ function checkDeck(outline, c, opts = {}) {
   outline.forEach((s, i) => {
     const pg = pages[i] || {};
     const no = s.no;
+    if (pg.visual === 'fill' && opts.keep) { if (pg.notes && !String(s.notes || '').trim()) add('warn', no, '讲解词没有写入（模板没有备注母版）'); return; }
     if (pg.title && norm(s.title) !== norm(pg.title)) add('warn', no, `标题与内容不一致：应为“${one(pg.title, 40)}”，实际“${one(s.title, 40)}”（模板版式可能没有标题占位符）`);
     if (!s.title) add('warn', no, '没有标题');
     const k = norm(s.title); if (k) dup.set(k, [...(dup.get(k) || []), no]);
@@ -421,9 +466,27 @@ function checkDeck(outline, c, opts = {}) {
   const plainN = bodyIdx.filter((i) => vis[i] === 'bullets').length;
   if (bodyIdx.length >= 4 && plainN / bodyIdx.length > 0.6) add('info', null, `${bodyIdx.length} 个正文页中有 ${plainN} 页是文字列表：可在 content.md 的“- 呈现：”中选卡片 / 数字 / 流程 / 时间线 / 分层，或按对应写法改写要点`);
   for (let i = 1; i < bodyIdx.length - 1; i++) { const a = vis[bodyIdx[i - 1]], b = vis[bodyIdx[i]], c = vis[bodyIdx[i + 1]]; if (a === b && b === c && a !== 'bullets' && bodyIdx[i + 1] - bodyIdx[i - 1] === 2) { add('info', pages[bodyIdx[i]].no, `连续 3 页都是“${(VNAMES[a] || a)}”版面，可换一种呈现`); break; } }
+  if (opts.insight) insightChecks(outline, pages, opts.insight, add);
   methodChecks(pages, opts, add);
   if (opts.style) require('./pptstyle').styleChecks(pages, opts.style, add);
   return { ok: !items.some((x) => x.level === 'error'), errors: items.filter((x) => x.level === 'error').length, warns: items.filter((x) => x.level === 'warn').length, items, titles };
+}
+/** v3.35 洞察报告检查：提示词 / 案例对象残留、数字出处、待补充、外部资料。ins = { prompts: Map(序号 → [提示词]), caseSubjects, subject, evidence: (页) → 文字, requirement, caseText: (页) → 文字, web } */
+function insightChecks(outline, pages, ins, add) {
+  const wi = require('./workinsight');
+  let gaps = 0; const gapPages = [];
+  outline.forEach((s, i) => {
+    const pg = pages[i]; if (!pg) return;
+    const text = `${s.title || ''}\n${s.text || ''}`, f = wi.flat(text);
+    const left = (ins.prompts.get(pg.no) || []).filter((p) => wi.flat(p.text).length >= 6 && f.includes(wi.flat(p.text)));
+    if (left.length) add('error', s.no, `页面上还留着 ${left.length} 条提示词：“${one(left[0].text, 40)}”`);
+    const cs = (ins.caseSubjects || []).find((x) => f.includes(wi.flat(x)) && !wi.flat(ins.subject).includes(wi.flat(x)));
+    if (cs) add('error', s.no, `页面上还有案例对象的名字“${cs}”`);
+    for (const x of wi.pageIssues(pg, { prompts: [], evidence: ins.evidence(pg), requirement: ins.requirement, caseText: ins.caseText(pg), subject: ins.subject })) if (/^(casenum|number)$/.test(x.code)) add(x.code === 'casenum' ? 'error' : 'warn', s.no, x.text.replace(/。请.*$/, ''));
+    const n = (text.match(/待补充/g) || []).length; if (n) { gaps += n; gapPages.push(s.no); }
+  });
+  if (gaps) add('info', null, `“待补充”${gaps} 处（第 ${gapPages.join('、')} 页）：资料中没有找到，可在 资料.md 中补充后单页重写`);
+  if (ins.wantWeb && !ins.web) add('info', null, '本次没有外部资料：在“工作模式设置”中允许联网并填写搜索地址后，可重新检索');
 }
 // v3.26 按整体方法检查（PPT Master：封面钩子、结尾收束、事实溯源、页面节奏；金字塔 / 咨询 / 断言—证据：标题写结论）
 const TOPIC_TITLE = /^(.{0,6})(介绍|概述|概况|简介|背景|现状|情况|方案|总结|小结|分析|规划|计划|目录|议程|问题|挑战|思路|架构|能力|优势|价值|案例|展望)$/;
@@ -443,7 +506,7 @@ function methodChecks(pages, opts, add) {
     if (pages.length > 1 && END_RE.test(String(last.title || '').trim()) && !last.subtitle && !(last.bullets || []).length) add('info', last.no, `结尾只有致谢：建议写要带走的结论或行动号召（${tag('ppt-master')}）`);
     for (const pg of pages) {
       const txt = [(pg.bullets || []).concat(pg.cases || []).map((x) => x.text).join(' '), pg.table ? JSON.stringify(pg.table) : ''].join(' ');
-      if (NUM_RE.test(txt) && !(pg.sources || []).length && !/示意|预测|目标|假设|待补充/.test(txt)) add('warn', pg.no, `有数字但没有写依据：外部数字要写出处，示意数字要标“示意”（${tag('ppt-master')}）`);
+      if (!opts.insight && NUM_RE.test(txt) && !(pg.sources || []).length && !/示意|预测|目标|假设|待补充/.test(txt)) add('warn', pg.no, `有数字但没有写依据：外部数字要写出处，示意数字要标“示意”（${tag('ppt-master')}）`);
     }
     let run = [];
     const flush = () => { if (run.length >= 6) add('info', run[0], `第 ${run[0]}–${run[run.length - 1]} 页连续 ${run.length} 页信息密集，可考虑插入章节页 / 留白页或合并（${tag('ppt-master')}：页面节奏）`); run = []; };
@@ -479,8 +542,15 @@ function pageFromTool(a, planPage) {
   const b2 = items(a.bullets2);
   const bl = items(a.bullets).concat(b2);
   const vis = normVisual(a.visual || planPage.visual || '') || (b2.length ? 'compare' : '');
-  return { no: planPage.no, title: one(a.title || planPage.title, 60), subtitle: one(a.subtitle || '', 200), layout: normLayout(a.layout || planPage.layout || 'content'), visual: vis === 'auto' ? '' : vis, section: one(a.section || planPage.section || '', 40), bullets: bl, cases: items(a.cases), table: t, notes: String(a.notes || '').trim().slice(0, 3000), sources: (Array.isArray(a.sources) ? a.sources : a.sources ? [a.sources] : []).map((x) => one(x, 200)).filter(Boolean).slice(0, 12) };
+  const fill = (Array.isArray(a.fill) ? a.fill : []).map((f) => {
+    if (!f || f.slot == null) return null;
+    const ft = f.table && Array.isArray(f.table.rows) ? { header: (Array.isArray(f.table.header) ? f.table.header : []).map((x) => one(x, 60)), rows: f.table.rows.slice(0, 20).map((r) => (Array.isArray(r) ? r : [r]).map((x) => one(x, 300))) } : null;
+    return { slot: String(f.slot).replace(/^\[|\]$/g, ''), label: '', ...(ft && ft.rows.length ? { table: ft } : { lines: items(f.lines != null ? f.lines : f.text) }) };
+  }).filter((f) => f && (f.table || f.lines.length));
+  if (fill.length) return { no: planPage.no, title: one(a.title || planPage.title, 80), subtitle: one(a.subtitle || '', 200), layout: normLayout(a.layout || planPage.layout || 'content'), visual: 'fill', ref: planPage.ref, section: one(planPage.section || '', 40), fill, bullets: [], cases: [], table: null, notes: String(a.notes || '').trim().slice(0, 3000), sources: srcOf(a) };
+  return { no: planPage.no, title: one(a.title || planPage.title, 60), subtitle: one(a.subtitle || '', 200), layout: normLayout(a.layout || planPage.layout || 'content'), visual: vis === 'auto' ? '' : vis, section: one(a.section || planPage.section || '', 40), bullets: bl, cases: items(a.cases), table: t, notes: String(a.notes || '').trim().slice(0, 3000), sources: srcOf(a) };
 }
+const srcOf = (a) => (Array.isArray(a.sources) ? a.sources : a.sources ? [a.sources] : []).map((x) => one(x, 200)).filter(Boolean).slice(0, 12);
 
 // ---------- v3.27 original.md：上传 PPT 中所选页面的文字（可编辑），拆解与撰写以它为准 ----------
 const ORIG_HEAD_RE = /^##\s*第\s*(\d+)\s*[页节](?:[：:]\s*(.*))?\s*$/;

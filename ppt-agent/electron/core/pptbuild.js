@@ -218,7 +218,7 @@ async function styleCtx(pkg, layoutPart, cache = new Map()) {
   return ctx;
 }
 
-/** 模板分析：给 Agent 的 template_info 与界面使用。marks 见 pptfill.scanSlides（用户在 original.md 中确认过的提示词） */
+/** 模板分析：给 Agent 的 template_info 与界面使用。marks 见 pptfill.scanSlides（original.md 中的 🔵 标记） */
 async function analyzeTemplate(file, { maxSlides = 60, marks = null } = {}) {
   const zip = await openZip(file);
   try {
@@ -686,7 +686,7 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
           // v3.35 按模板填充：替换提示词与案例内容，图表换成新数据
           const lay = srels.find((r) => r.type === RT.slideLayout);
           const sc = await styleCtx(pkg, lay ? lay.abs : null, fctx);
-          r0 = pf.fillSlide(await pkg.text(src), s, { ...sc, prompts: new Set(s.promptKeys || []),
+          r0 = pf.fillSlide(await pkg.text(src), s, { ...sc, prompts: new Set(s.promptKeys || []), rename: s.rename || [],
             chart: (id, nm, data, box) => { const h = data.series.length === 1 && data.type === 'bar' ? data.series[0].values.indexOf(Math.max(...data.series[0].values)) : null; charts.push({ data, xml: pc.chartXml(data, { colors: ['accent1', 'accent2', 'accent3', 'accent4'].map((c) => `<a:schemeClr val="${c}"/>`), hi: h, hiColor: '<a:schemeClr val="accent1"><a:lumMod val="75000"/></a:schemeClr>', tx: '<a:schemeClr val="tx1"/>', muted: '<a:schemeClr val="tx1"><a:lumMod val="65000"/><a:lumOff val="35000"/></a:schemeClr>', line: '<a:schemeClr val="bg1"><a:lumMod val="85000"/></a:schemeClr>', sz: 12 }) }); return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${esc(nm || '图表')}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${box.x}" y="${box.y}"/><a:ext cx="${box.cx}" cy="${box.cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="@chart${charts.length - 1}@"/></a:graphicData></a:graphic></p:graphicFrame>`; },
             table: (id, t, box) => tableFrame(id, t, box) });
         } else r0 = slideFromCopy(await pkg.text(src), s);
