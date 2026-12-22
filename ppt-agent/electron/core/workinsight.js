@@ -70,8 +70,19 @@ function guessCaseSubjects(info, subject) {
   const cands = [first.title, ...(first.labels || []).map((x) => x.text)].map(cleanName).filter((x) => x.length >= 3 && x.length <= 30);
   const out = [];
   for (const c of cands) for (const v of [c, c.replace(/[（(][^）)]*[)）]/g, '').trim()]) if (v.length >= 3 && all.split(v).length > 2 && !out.includes(v) && !flat(subject).includes(flat(v))) out.push(v);
-  return out.slice(0, 4);
+  // 案例单独成页的模板：案例页标题里、对应的提示词页没有的那一段（【案例】客户概况：滨海机场 → 滨海机场）
+  const list = info.slides || [];
+  for (const [no, cs] of pairCasePages(list)) {
+    const own = flat((list.find((x) => x.no === no) || {}).title);
+    for (const n of cs) for (const seg of String((list.find((x) => x.no === n) || {}).title || '').split(/[：:｜|（()）【】\[\]〔〕—–·,，]|\s-\s/)) {
+      const v = cleanName(seg); // 标题里出现过的名称：要像机构名，或在别处也出现
+      if (v.length < 3 || v.length > 30 || own.includes(flat(v)) || flat(subject).includes(flat(v)) || out.includes(v)) continue;
+      if (ORG.test(v) || all.split(v).length > 2) out.push(v);
+    }
+  }
+  return out.slice(0, 6);
 }
+const ORG = /(?:机场|集团|公司|银行|医院|大学|学院|学校|地铁|铁路|航空|港口?|电网|电力|能源|保险|证券|政府|管委会|委员会|研究院|中心|局|厅|部|市|省|区|县|园区|airport|group|bank|inc|ltd|corp)$/i;
 
 // ---------- 检索词 ----------
 const VERBS = '请|需要?|此处|这里|应当?|先|再|并|然后|可以?|检索|搜索|查找|查询|收集|搜集|调研|统计|填写|填入|列出|列举|说明|描述|分析|介绍|概括|总结|归纳|提炼|梳理|对比|比较|判断|给出|注明|补充|写出|写清|整理|用一句话';
@@ -81,24 +92,38 @@ const NO_SEARCH = /后面各页|前面各页|各页的结论|全文|本报告|�
 /** 提示词 → 检索短语（去掉“请…说明…”之类的动作词） */
 function promptQuery(p) {
   const t = String(p.text || p).replace(/^\s*[【\[（(]?\s*(?:提示词?|填写说明|要求)\s*[】\])）]?\s*[：:]?\s*/, '');
-  if (NO_SEARCH.test(t)) return '';
+  if (NO_SEARCH.test(t) || JUDGE.test(t) || /[（(][^）)]*(?:填写|填入|填)[^）)]*[）)]/.test(t)) return ''; // 判断与句中填空：用同页其他资料作答
   const m = /^([^：:]{2,12})[：:]\s*(.+)$/.exec(t);
   const body = m ? m[2] : t;
   const parts = body.replace(/根据[^，,]*[，,]|结合[^，,]*[，,]/g, '').replace(JUNK, ' ').split(/[，,；;。！!？?\n]/).map((x) => x.replace(LEAD, '').replace(/^(?:该|此|本|其)(?:机场|公司|企业|客户|对象|城市|国家|单位)?的?/, '').replace(/\s+/g, ' ').trim()).filter((x) => x.length >= 3);
   if (parts.length > 1 && /^.{0,6}(?:官网|年报|公告|网站|资料库)/.test(parts[0])) parts.shift(); // “请搜索官网与年报，说明…”：前半句是去哪里查
-  const q = one((parts[0] || '').replace(/^(?:与|和)?洞察对象(?:最)?(?:相似|相近|类似|同类)的?\s*\d*\s*个?/, '同类').replace(/^\d+\s*(?:个|条|项|~\s*\d+\s*条?)\s*/, ''), 28).replace(/…$/, '');
+  const q = one((parts[0] || '').replace(/^(?:与|和)?洞察对象(?:最)?(?:相似|相近|类似|同类)的?\s*\d*\s*个?/, '同类').replace(/^\d+\s*(?:个|条|项|~\s*\d+\s*条?)\s*/, ''), 28).replace(/…$/, '').replace(/^的/, '');
   const lab = (p.label || (m && m[1]) || '').split(/\s*·\s*/).filter((x) => x && !/^(最新值|同比|来源|正文|标题|小结|近期|中期|远期)/.test(x)).slice(0, 1).join(' ');
   const s = [q.length < 6 || /最近|数据|名称|情况/.test(q) ? lab : '', q].filter(Boolean).join(' ').trim();
   return /^(同比增速|供应商名称与合同时间|数据|填写)$/.test(s) ? '' : s;
 }
+const JUDGE = /^\s*(?:请)?(?:判断|评估|给出|用)?\s*高\s*[\/、]\s*中\s*[\/、]\s*低|^\s*(?:请)?说明理由/; // 要自己下的判断，搜不到
+const GENERIC_CELL = /^(?:最近|供应商名称|数据|名称|时间|招标)/;
+const JUDGE_COL = /判断|优先级|来源|出处|同比|理由|评级/;
 /** 大模型不可用时：每页最多 4 条内部、3 条外部 */
 function heuristicQueries(pg, subject) {
   if (isLate(pg)) return { internal: [], external: [] }; // 摘要 / 封面 / 目录：用其他页的资料与结论
   const qs = [];
-  for (const p of pg.prompts || []) { const q = promptQuery(p); if (q && !qs.some((x) => flat(x).includes(flat(q)) || flat(q).includes(flat(x)))) qs.push(q); }
+  // v3.36 表格里的提示词（标签“行 · 列”）：一行查一次，检索词 = 行名 + 要填的列名
+  const rowsOf = new Map(); const rest = [];
+  for (const p of pg.prompts || []) {
+    const m = /^(.+?) · (.+)$/.exec(p.label || ''); if (!m) { rest.push(p); continue; }
+    if (!rowsOf.has(m[1])) rowsOf.set(m[1], []);
+    if (JUDGE_COL.test(m[2]) || JUDGE.test(p.text)) continue;
+    const q = promptQuery({ text: p.text }); // 格子里写明了查什么就用它，否则用列名
+    rowsOf.get(m[1]).push(q.length >= 6 && !GENERIC_CELL.test(q) ? q : /最新值|数值|数据/.test(m[2]) ? '' : m[2]);
+  }
+  const tq = [...rowsOf].filter(([, cols]) => cols.length).map(([row, cols]) => one(`${row} ${[...new Set(cols)].filter(Boolean).slice(0, 2).join(' ')}`.trim(), 60));
+  for (const p of rest) { const q = promptQuery(p); if (q && !qs.some((x) => flat(x).includes(flat(q)) || flat(q).includes(flat(x)))) qs.push(q); }
+  qs.push(...tq);
   if (!qs.length && (pg.prompts || []).some((p) => !NO_SEARCH.test(p.text))) qs.push(String(pg.title || '').replace(/^[一二三四五六七八九十\d]+[、.．]\s*/, '').split(/[：:]/)[0]);
   const withS = (q) => (subject && !flat(q).includes(flat(subject)) ? `${subject} ${q}` : q);
-  return { internal: qs.slice(0, 4).map(withS), external: qs.slice(0, 3).map(withS) };
+  return { internal: qs.slice(0, 5).map(withS), external: qs.slice(0, 4).map(withS) };
 }
 /** 后面写（要引用前面各页结论）的页：封面、目录、摘要、结论、总结 */
 const LATE = /摘要|概要|总览|核心(?:洞察|观点|结论)|关键(?:结论|发现)|目录|总结|小结与|结语|executive summary|key takeaways|agenda/i;
@@ -108,6 +133,12 @@ const isLate = (pg) => pg.layout === 'title' || LATE.test(pg.title || '') || (pg
 const EX = /示例|样例|范例|样张|填写参考|参考样式|example|sample/i;
 const grams = (s) => { const t = flat(String(s).replace(/[（(].*?[)）]|示例|样例|范例|案例|模板|填写/g, '')).replace(/[^\p{L}\p{N}]/gu, ''); const o = new Set(); for (let i = 0; i < t.length - 1; i++) o.add(t.slice(i, i + 2)); return o; };
 const sim = (a, b) => { const x = grams(a), y = grams(b); if (!x.size || !y.size) return 0; let n = 0; for (const g of x) if (y.has(g)) n++; return n / Math.min(x.size, y.size); };
+/** 标题里明确写了“这是案例 / 示例”：【案例】…、案例：…、…（案例）；“标杆案例：…”是正常的栏目，不算 */
+const CASE_MARK = /^\s*[【\[（(〔]\s*(?:参考)?(?:案例|示例|样例|范例|参考)[^】\]）)〕]{0,6}[】\]）)〕]|^\s*(?:参考)?(?:案例|示例|样例|范例)\s*\d*\s*[：:｜|-]|[【\[（(〔](?:参考)?(?:案例|示例|样例|范例)[】\]）)〕]\s*$/;
+const isCaseTitle = (t) => EX.test(t || '') || CASE_MARK.test(t || '');
+/** 栏目名：文字框的固定栏目名 + 表头 + 短标签；同一套栏目名 = 同一页的案例版 */
+const labelsOf = (s) => new Set([...(s.slots || []).flatMap((x) => [x.label, ...(x.kind === 'table' ? x.header || [] : [])]), ...(s.labels || []).map((x) => x.text)].map((x) => flat(x).replace(/[：:]$/, '')).filter((x) => x.length >= 2 && x.length <= 18 && x !== flat(s.title)));
+const sameLabels = (a, b) => { const x = labelsOf(a), y = labelsOf(b); let n = 0; for (const v of y) if (x.has(v)) n++; return n >= 2 ? n / Math.min(x.size, y.size) : 0; };
 /** → Map(提示词页的页码 → [案例页页码])；案例页只作参考，不进入新报告 */
 function pairCasePages(slides) {
   const pages = slides.filter((s) => (s.prompts || []).length);
@@ -115,13 +146,18 @@ function pairCasePages(slides) {
   if (!pages.length) return out;
   for (const s of slides) {
     if ((s.prompts || []).length || String(s.caseText || '').length < 30) continue;
-    const best = pages.map((p) => ({ p, v: sim(p.title, s.title) })).sort((a, b) => b.v - a.v || Math.abs(a.p.no - s.no) - Math.abs(b.p.no - s.no))[0];
+    const best = pages.map((p) => { const t = sim(p.title, s.title), l = sameLabels(p, s); return { p, t, v: Math.max(t, l >= 0.6 ? 0.6 + l * 0.4 : 0) }; }).sort((a, b) => b.v - a.v || b.t - a.t || Math.abs(a.p.no - s.no) - Math.abs(b.p.no - s.no))[0];
     const prev = [...pages].reverse().find((p) => p.no < s.no);
-    const to = best && best.v >= 0.6 ? best.p : EX.test(s.title || '') ? (best && best.v >= 0.3 ? best.p : prev) : null;
+    const to = best && best.v >= 0.6 ? best.p : isCaseTitle(s.title) ? (best && best.v >= 0.3 ? best.p : prev) : null;
     if (to) out.set(to.no, [...(out.get(to.no) || []), s.no]);
   }
   return out;
 }
+
+/** 两页有多像（0–1）：栏目名相同优先，其次标题相近 */
+const pageLike = (a, b) => { const l = sameLabels(a, b); return Math.max(sim(a.title, b.title), l >= 0.6 ? 0.6 + l * 0.4 : 0); };
+/** 从文件名里取对象名（滨海机场数字化洞察报告.pptx → 滨海机场），取不到像机构名的返回空 */
+const nameSubject = (file, subject = '') => { const v = cleanName(String(file).replace(/\.[^.]+$/, '').replace(/^[【\[（(]?(?:参考)?(?:案例|示例|样例|范例|参考)[】\]）)]?[\s_：:—-]*/, '').split(/[_\s—]/)[0]); return v.length >= 3 && v.length <= 30 && ORG.test(v) && !flat(subject).includes(flat(v)) ? v : ''; };
 
 // ---------- 资料.md ----------
 const R_PAGE = /^##\s*第\s*(\d+)\s*页\s*(?:[｜|:：]\s*(.*))?$/;
@@ -307,4 +343,4 @@ function expandSources(list, ids, items) {
 /** 写好的一页 → 给后面页面看的摘要 */
 const digest = (pg, n = 500) => one(`${pg.title}：${partsOf(pg).filter((x) => x.where !== '标题').map((x) => `${/^(要点|案例|表格|副标题)$/.test(x.where) ? '' : `${x.where}—`}${x.lines.filter(Boolean).join('；')}`).join('。')}`, n);
 
-module.exports = { PB, markPrompts, readMarks, marksOf, guessSubject, guessCaseSubjects, promptQuery, heuristicQueries, isLate, pairCasePages, researchToMd, researchPageMd, parseResearchMd, replaceResearch, evidenceText, terms, score, passages, numbersIn, hasNumber, pageIssues, partsOf, takeCites, expandSources, digest, flat, one };
+module.exports = { PB, markPrompts, readMarks, marksOf, guessSubject, guessCaseSubjects, promptQuery, heuristicQueries, isLate, pairCasePages, pageLike, nameSubject, researchToMd, researchPageMd, parseResearchMd, replaceResearch, evidenceText, terms, score, passages, numbersIn, hasNumber, pageIssues, partsOf, takeCites, expandSources, digest, flat, one };

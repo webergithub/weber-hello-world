@@ -1780,6 +1780,12 @@ tr.row-click { cursor: pointer; }
 .wk-new { flex: 1; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 28px 20px; }
 .wk-new-card { width: min(760px, 100%); display: flex; flex-direction: column; gap: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg, 12px); padding: 20px 24px; box-shadow: var(--sh-sm); }
 .wk-new-t { font-size: 17px; font-weight: 600; margin-bottom: 4px; }
+.wk-refs { display: flex; flex-direction: column; gap: 6px; }
+.wk-ref { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg2); min-width: 0; flex-wrap: wrap; }
+.wk-ref.bad { border-color: var(--danger); }
+.wk-ref-n { flex: 1 1 140px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-ref-ops { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.seg.tiny button { padding: 1px 8px; font-size: 12px; }
 .wk-step { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .wk-no { width: 20px; height: 20px; border-radius: 50%; background: rgb(var(--m-smart)); color: #fff; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; }
 .wk-drop { display: flex; gap: 8px; padding: 18px; border: 1px dashed var(--line); border-radius: 10px; justify-content: center; background: var(--bg2); }

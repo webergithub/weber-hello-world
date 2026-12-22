@@ -21,7 +21,7 @@ const FEED_CONTENT_MAX = 30000;
 const DEFAULTS = { allowWeb: false, searchUrl: '', maxSteps: 24, design: true, style: 'hwppt' }; // v3.33 style：默认的视觉风格技能（template = 沿用上传模板的设计）
 const TOOL_LABEL = {
   todo_write: '更新计划', template_info: '分析模板', read_slides: '读取上传文档', wiki_search: '检索 Wiki', wiki_read: '阅读 Wiki 页面',
-  library_search: '检索资料库页面', web_search: '联网搜索', web_fetch: '读取网页', create_deck: '生成 PPT', read_output: '检查生成结果',
+  attachment_search: '查阅参考附件', library_search: '检索资料库页面', web_search: '联网搜索', web_fetch: '读取网页', create_deck: '生成 PPT', read_output: '检查生成结果',
 };
 
 const SYSTEM = (o) => `你是“PPT智能体”的工作模式 Agent。用户上传了一份 PPT 文档或模板，并给出要求；你的任务是根据企业 LLMWiki 知识库、已解析的 PPT 资料库${o.web ? '和互联网公开信息' : ''}收集信息，按模板生成一份新的 PPT。
@@ -70,7 +70,7 @@ class WorkAgent {
       usage TEXT, model TEXT, dir TEXT, created INTEGER, updated INTEGER)`);
     // v3.25 分步生成：mode = pipeline（拆解 → plan.md → 逐页撰写 → content.md → 生成 PPT）| agent（v3.22 的一次性生成）；stage = 当前步骤；checks = 最近一次生成检查
     const cols = new Set(this.db.prepare('PRAGMA table_info(work_runs)').all().map((c) => c.name));
-    for (const [c, t] of [['mode', "TEXT DEFAULT 'agent'"], ['stage', 'TEXT'], ['checks', 'TEXT'], ['method', 'TEXT'], ['upload', 'TEXT'], ['upload_src', 'TEXT'], ['style', 'TEXT']]) if (!cols.has(c)) this.db.exec(`ALTER TABLE work_runs ADD COLUMN ${c} ${t}`);
+    for (const [c, t] of [['mode', "TEXT DEFAULT 'agent'"], ['stage', 'TEXT'], ['checks', 'TEXT'], ['method', 'TEXT'], ['upload', 'TEXT'], ['upload_src', 'TEXT'], ['style', 'TEXT'], ['refs', 'TEXT']]) if (!cols.has(c)) this.db.exec(`ALTER TABLE work_runs ADD COLUMN ${c} ${t}`);
     // 上次异常退出时还在运行的记录
     this.db.prepare("UPDATE work_runs SET status = 'stopped', reason = 'interrupted' WHERE status = 'running'").run();
     this.inited = true;
@@ -81,7 +81,7 @@ class WorkAgent {
   view(r, full = false) {
     if (!r) return null;
     const v = { id: r.id, project_id: r.project_id || 1, title: r.title, prompt: r.prompt, template: r.template, template_name: r.template_name, status: r.status, reason: r.reason, error: r.error,
-      answer: r.answer || '', outputs: J(r.outputs, []), todos: J(r.todos, []), steps: r.steps || 0, ms: r.ms || 0, usage: J(r.usage, null), model: r.model || '', dir: r.dir, created: r.created, updated: r.updated,
+      answer: r.answer || '', outputs: J(r.outputs, []), todos: J(r.todos, []), steps: r.steps || 0, ms: r.ms || 0, usage: J(r.usage, null), model: r.model || '', dir: r.dir, refs: J(r.refs, []), created: r.created, updated: r.updated,
       turns: J(r.turns, []), running: !!(this.job && this.job.runId === r.id), mode: r.mode || 'agent', stage: r.stage || null, checks: J(r.checks, null), method: r.method || null, upload: r.upload || null, style: r.style || 'template' };
     if (full) v.feed = J(r.feed, []);
     return v;
@@ -178,6 +178,7 @@ class WorkAgent {
       this.svc.wiki.touchProject(pid);
       // v3.27 上传的 PPT 保存到会话（工作文件夹“上传/”），之后都用这份副本；分步生成时按所选页面生成 original.md
       try { this.ensureUpload(r); } catch (e) { this.svc.log.warn(`[工作] #${id} 保存上传的文件失败：${e.message}`); }
+      if (Array.isArray(opts.refs) && opts.refs.length) { const x = await this.refAdd(id, opts.refs); if (x.bad.length) this.svc.emit('notice', { kind: 'warn', cat: 'LLMWiki 工作', msg: `参考附件未加入：${x.bad.join('；')}` }); r = this.row(id); }
       if (mode === 'pipeline') {
         try { await this.makeOriginal(id, Array.isArray(opts.pages) ? opts.pages : null); } catch (e) { this.svc.log.warn(`[工作] #${id} 生成 original.md 失败：${e.message}`); }
         return this.pipeStart(id, prompt);
@@ -259,7 +260,7 @@ class WorkAgent {
     // ----- 对话：追问时把较早的工具结果压缩，控制上下文 -----
     let messages = J(r0.messages, []);
     if (followUp) messages = messages.map((m) => (m.toolResults ? { ...m, toolResults: m.toolResults.map((x) => ({ ...x, content: clip(x.content, 1500) })) } : m));
-    const userText = followUp ? prompt : `${prompt}\n\n（上传的文件：${path.basename(template)}）`;
+    const userText = followUp ? prompt : `${prompt}\n\n（上传的文件：${path.basename(template)}）${this.refList(r).length ? `\n（参考附件，用 attachment_search 查阅：${this.refList(r).map((x) => `${x.name}〔${x.use === 'case' ? '案例，只学写法' : '资料'}〕`).join('、')}）` : ''}`;
     messages.push({ role: 'user', text: userText });
     const system = SYSTEM({ web: c.allowWeb, skill, look: look && look.skill });
     let deltaBuf = '', deltaStep = 0, deltaTimer = null;
@@ -324,6 +325,15 @@ class WorkAgent {
           const txt = i.slides.filter((s) => s.no >= from && s.no <= to).map((s) => `## 第 ${s.no} 页 ${s.title || ''}\n${s.shapes.filter((x) => x.text && x.text !== s.title).map((x) => x.text).join('\n')}${s.notes ? `\n讲解词：${s.notes}` : ''}`).join('\n\n');
           return { content: txt || '（这几页没有文字）', meta: { from, to } };
         } }),
+      ...(this.refList(this.row(runId)).length ? [T({ name: 'attachment_search', description: 'Search the reference attachments the user added to this job (annual reports, plans, interviews, example reports). Check them first. Attachments marked 案例 are examples about someone else: learn structure and wording only, never use their names or numbers as facts.', inputSchema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string' }, limit: { type: 'integer', description: 'Max passages (default 6)' } } },
+        execute: async (a) => {
+          const r = this.row(runId), n = Math.max(1, Math.min(12, a.limit || 6));
+          const list = await this.searchRefs(r, a.query, '', { limit: n });
+          const cs = skipFile ? [] : await this.searchRefs(r, a.query, '', { use: 'case', limit: 3 }); // 按模板写时案例已直接放进提示，不当资料给
+          for (const x of list) if (sources.files) sources.files.set(x.ref, x.ref);
+          if (!list.length && !cs.length) return { content: `参考附件中没有与“${a.query}”相关的内容（附件：${this.refList(r).map((x) => x.name).join('、')}）`, meta: { n: 0 } };
+          return { content: [...list.map((x) => `### ${x.title}\n${x.text}`), ...cs.map((x) => `### 〔案例，只学写法〕${x.title}\n${x.text}`)].join('\n\n'), meta: { n: list.length + cs.length } };
+        } })] : []),
       T({ name: 'wiki_search', description: 'Search the enterprise LLMWiki (refined knowledge from parsed documents). Returns page slugs, titles, one-line summaries and key points. Read details with wiki_read.', inputSchema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string' }, limit: { type: 'integer', description: 'Max results (default 8)' } } },
         execute: async (a) => {
           const list = await this.svc.wiki.retrieve(a.query, Math.max(1, Math.min(20, a.limit || 8)));
@@ -375,7 +385,7 @@ class WorkAgent {
     if (sources && (sources.wiki.size || sources.files.size || sources.web.size)) {
       L.push('## 本次查阅的资料', '');
       for (const [slug, t] of sources.wiki) L.push(`- Wiki：${t}（${slug}）`);
-      for (const [, n] of sources.files) L.push(`- 资料库：${n}`);
+      for (const [, n] of sources.files) L.push(/^附件《/.test(n) ? `- ${n}` : `- 资料库：${n}`);
       for (const [u] of sources.web) L.push(`- 网页：${u}`);
       L.push('');
     }

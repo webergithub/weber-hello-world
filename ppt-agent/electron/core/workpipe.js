@@ -442,10 +442,12 @@ const methods = {
       const auto = !(prevPlan.methods || []).length && (!r.method || r.method === 'auto');
       let M = this.runMethods(r, `${topic}\n${requirement}`, (prevPlan.methods || []).length ? prevPlan.methods : insight && auto ? [pm.BASE, 'insight-report'] : prevPlan.methods);
       ctx.push({ type: 'stage', stage: 'analyze', text: `整体方法：${M.names.map((n) => M.titles[n]).join(' + ')}${auto ? '（自动选择）' : ''}` });
+      for (const t of await this.refNotes(r)) ctx.push({ type: 'stage', stage: 'analyze', text: t });
       const methodText = () => M.skills.map((x) => `## ${M.titles[x.name]}\n${x.body}`).join('\n\n');
       let hint = wp.heuristicDecompose(info, { topic, requirement, methods: M.names, methodTitles: M.titles });
       let subject = insight ? prevPlan.subject || wi.guessSubject(requirement) : '';
       let caseSubjects = insight ? ((prevPlan.caseSubjects || []).length ? prevPlan.caseSubjects : wi.guessCaseSubjects(raw, subject)) : [];
+      if (insight) for (const v of await this.refSubjects(r, subject)) if (!caseSubjects.includes(v)) caseSubjects = [...caseSubjects, v]; // v3.36 案例附件写的对象
       if (insight) hint.pages = hint.pages.map((p) => { const s = info.slides.find((x) => x.no === p.no) || {}; const base = { ...p, prompts: (s.prompts || []).map((x) => ({ label: x.label || '', text: x.text })), casePages: s.casePages || [], cases: [], pattern: '', title: (subject && s.title ? caseSubjects.reduce((t, c) => t.split(c).join(subject), s.title) : '') || p.title }; return { ...base, asks: s.prompts && s.prompts.length ? [] : (s.slots || []).length ? ['按案例的结构改写成洞察对象的内容，找不到依据的写“待补充”'] : [], focus: s.prompts && s.prompts.length ? one(s.prompts.map((x) => x.text).join('；'), 80) : p.focus, queries: wi.heuristicQueries(base, subject) }; });
       const eng = ai.engine();
       let pages = hint.pages; let framework = { title: hint.title, storyline: hint.storyline, sections: hint.sections }; let model = '';
@@ -501,6 +503,7 @@ const methods = {
           if (j.contract && typeof j.contract === 'object') hint.contract = Object.fromEntries(wp.CONTRACT.map(([k]) => [k, one(j.contract[k] || (hint.contract && hint.contract[k]) || '', 300)]));
           const rh = Array.isArray(j.rhythm) ? j.rhythm : [];
           for (const x of rh) { const p = pages.find((q) => q.no === Number(x && x.no)); if (p && x.rhythm) p.rhythm = wp.normRhythm(x.rhythm); }
+          if (insight) for (const p of pages) if ((p.prompts || []).length && !['title', 'section', 'end'].includes(p.layout)) p.rhythm = '信息页'; // 要逐条作答的页不会是留白页
           const addAsk = (no, a) => { const p = pages.find((q) => q.no === no); if (p && a && !p.asks.includes(a)) p.asks.unshift(one(a, 300)); };
           if (!insight && j.coverHook && pages.length) addAsk(pages[0].no, `封面钩子：${j.coverHook}`);
           if (!insight && j.closing && pages.length > 1) addAsk(pages[pages.length - 1].no, `结尾收束：${j.closing}`);
@@ -548,6 +551,7 @@ const methods = {
     const eng = this.engineInfo();
     if (!eng.ok) throw new Error(`逐页撰写需要大模型：${eng.reason}`);
     const { plan, warnings } = wp.parsePlanMd(this.readDoc(r, 'plan'));
+    if (this.isInsightPlan(plan)) plan.caseSubjects = await this.allCaseSubjects(r, plan); // 计划之后再加的案例附件也算
     if (!plan.pages.length) throw new Error(warnings[0] || 'plan.md 中没有页面');
     const curText = this.readDoc(r, 'content');
     const cur = wp.parseContentMd(curText).content;
@@ -610,7 +614,8 @@ const methods = {
       const info = await tpl();
       const src = info.slides.find((s) => s.no === pg.ref);
       fillMode = !this.runStyle(this.row(r.id)) && !!src;
-      B = this.insightBrief(r, plan, pg, { info, fillMode, res: this.research(r), done: donePages, late: wi.isLate(pg) });
+      const extraCase = src ? await this.refCases(r, src) : ''; // v3.36 案例附件中与本页对应的页
+      B = this.insightBrief(r, plan, pg, { info, fillMode, res: this.research(r), done: donePages, late: wi.isLate(pg), extraCase });
       if (fillMode && !(pg.prompts || []).length && !B.slots.length && !pg.asks.length) { // 结束页等固定页面：原样保留
         const page = { no: pg.no, title: src.title ? pg.title : '', subtitle: '', layout: pg.layout, visual: 'fill', ref: pg.ref, section: pg.section, fill: [], bullets: [], cases: [], table: null, notes: '', sources: [] };
         return { page, skills: [], model: '', auto: true, issues: [] };
@@ -670,6 +675,7 @@ const methods = {
       '- 撰写要求：', ...(pg.asks.length ? pg.asks.map((a, i) => `  ${i + 1}. ${a}`) : ['  （按重心写）']),
       `- 案例：${pg.cases.length ? pg.cases.map((x) => `${x.name}${x.use ? `（${x.use}）` : ''}`).join('；') : '无'}`,
       pg.ref ? `- 参考：上传 PPT 的第 ${pg.ref} 页（可用 read_slides from=${pg.ref} to=${pg.ref} 阅读）` : '',
+      this.refList(r).length ? `- 参考附件：${this.refList(r).map((x) => `${x.name}〔${x.use === 'case' ? '案例，只学写法' : '资料'}〕`).join('、')}（可用 attachment_search 查阅）` : '',
       B ? `\n${B.text}` : '',
       !B && orig && (orig.body || orig.notes) ? `\n# 参考页的原始内容（original.md，用户可能修改过，以此为准）\n${clip(orig.body, 2500)}${orig.notes ? `\n讲解词：${clip(orig.notes, 800)}` : ''}` : '',
       extra ? `\n# 补充要求\n${extra}` : '',
@@ -701,7 +707,7 @@ const methods = {
     if (!written) throw new Error(`大模型没有交稿（${res.reason}）`);
     // 大模型没写 sources 时，用本页实际查到的资料补上
     if (written.visual === 'fill' && !written.ref) written.ref = pg.ref;
-    if (!written.sources.length) written.sources = [...[...sources.wiki].map(([slug, t]) => `Wiki：${t}（${slug}）`), ...[...sources.files].map(([, n]) => `资料库：${n}`), ...[...sources.web].map(([u]) => `网页：${u}`)].slice(0, 8);
+    if (!written.sources.length) written.sources = [...[...sources.wiki].map(([slug, t]) => `Wiki：${t}（${slug}）`), ...[...sources.files].map(([, n]) => (/^附件《/.test(n) ? n : `资料库：${n}`)), ...[...sources.web].map(([u]) => `网页：${u}`)].slice(0, 8);
     return { page: written, skills: loaded, model, issues };
   },
 
@@ -720,6 +726,7 @@ const methods = {
       const design = this.cfg().design !== false;
       const look = this.runStyle(this.row(runId));
       const pl = wp.parsePlanMd(this.readDoc(r, 'plan')).plan;
+      if (this.isInsightPlan(pl)) pl.caseSubjects = await this.allCaseSubjects(r, pl);
       const insight = pl.pages.some((p) => this.needResearch(p));
       const rename = insight && pl.subject ? (pl.caseSubjects || []).filter((x) => x.length >= 3).sort((a, b) => b.length - a.length).map((x) => [x, pl.subject]) : [];
       const spec = wp.contentToSpec(content, info, { design, keep: !look, rename });
@@ -794,8 +801,9 @@ const methods = {
   },
 };
 
-const TOOL_LABEL2 = { skill: '加载写作技能', write_page: '交稿', read_slides: '阅读原页', wiki_search: '检索 Wiki', wiki_read: '阅读 Wiki 页面', library_search: '检索资料库页面', web_search: '联网搜索', web_fetch: '读取网页' };
+const TOOL_LABEL2 = { attachment_search: '查阅参考附件', skill: '加载写作技能', write_page: '交稿', read_slides: '阅读原页', wiki_search: '检索 Wiki', wiki_read: '阅读 Wiki 页面', library_search: '检索资料库页面', web_search: '联网搜索', web_fetch: '读取网页' };
 
 const clip1 = (t) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
 Object.assign(methods, require('./workresearch').methods);
+Object.assign(methods, require('./workrefs').methods);
 module.exports = { methods, STAGE_LABEL, TOOL_LABEL2, DOC };

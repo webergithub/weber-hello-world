@@ -65,8 +65,12 @@ function bluePart(p) {
   if (!total || !bl.length) return null;
   const chars = bl.reduce((n, r) => n + r.text.trim().length, 0);
   const k = p.runs.indexOf(bl[0]);
-  const lead = p.runs.slice(0, k).map((r) => r.text).join('').trim();
-  return { hex: String(bl[0].color).toUpperCase(), tone: blueOf(bl[0].color), chars, ratio: chars / total, lead, text: bl.map((r) => r.text).join('').trim() };
+  let lead = p.runs.slice(0, k).map((r) => r.text).join('').trim();
+  // v3.36 句中填空（“优先从〔蓝色〕切入，联合集成商。”）：蓝色后面还有正文时整句重写，只保留冒号前的栏目名
+  const tail = p.runs.slice(p.runs.indexOf(bl[bl.length - 1]) + 1).map((r) => r.text).join('').replace(/[\s，。；、,.;:：）)]/g, '');
+  const inline = tail.length >= 2;
+  if (inline) lead = (/^.{2,20}?[：:]/.exec(lead) || [''])[0];
+  return { hex: String(bl[0].color).toUpperCase(), tone: blueOf(bl[0].color), chars, ratio: chars / total, lead, inline, text: bl.map((r) => r.text).join('').trim() };
 }
 
 // ---------- 扫描 ----------
@@ -147,7 +151,7 @@ function scanSlides(list, { marks = null } = {}) {
     if (marks && marks.has(w.no) && !w.notes && !w.title) {
       // 用户在 original.md 中加上 / 去掉了 🔵：以它为准；文字对不上的（改过措辞）仍用自动识别
       const mk = marks.get(w.no), b = p.blue, f = flat(t), bf = b && b.text.length > 3 ? flat(b.text) : '';
-      if (mk.on.has(f) || (bf && mk.on.has(bf))) { p.prompt = true; p.lead = b && b.ratio < 0.98 && b.lead && b.lead.length <= 24 ? b.lead : ''; p.ptext = p.lead || !b || b.ratio > 0.7 ? t : b.text; return; }
+      if (mk.on.has(f) || (bf && mk.on.has(bf))) { p.prompt = true; p.lead = b && b.ratio < 0.98 && b.lead && b.lead.length <= 24 ? b.lead : ''; p.ptext = p.lead || !b || b.inline || b.ratio > 0.7 ? t : b.text; return; }
       if (mk.off.has(f)) return;
     }
     if (MARK.test(t)) { p.prompt = true; p.ptext = t; return; }
@@ -158,7 +162,7 @@ function scanSlides(list, { marks = null } = {}) {
     if (w.title ? STRONG.test(b.text) : (accepted.has(b.hex) && !label) || STRONG.test(b.text) && b.text.length >= 6) {
       p.prompt = true;
       p.lead = b.ratio < 0.98 && b.lead && b.lead.length <= 24 ? b.lead : '';
-      p.ptext = p.lead || b.ratio > 0.7 ? t : b.text;
+      p.ptext = p.lead || b.inline || b.ratio > 0.7 ? t : b.text; p.inline = b.inline;
     }
   });
   const out = new Map();
@@ -205,7 +209,7 @@ function classify(r, s) {
       const id = segs.length > 1 ? `${sh.id}.${k + 1}` : String(sh.id);
       const ex = g.example.map((p) => `${'  '.repeat(p.level)}${p.text}`).join('\n');
       const share = segs.length > 1 ? Math.max(0.15, chars([...g.prompts, ...g.example]) / total) : 1;
-      const slot = { id, kind: 'text', label: g.label, name: sh.name, leads: g.prompts.map((p) => p.lead || ''), prompts: g.prompts.map((p) => p.ptext), example: ex, max: capacity(sh.base.box, sz, share) };
+      const slot = { id, kind: 'text', label: g.label, name: sh.name, leads: g.prompts.map((p) => p.lead || ''), prompts: g.prompts.map((p) => p.ptext), ...(g.prompts.some((p) => p.inline) ? { inline: true } : {}), example: ex, max: capacity(sh.base.box, sz, share) };
       if (g.prompts.length) { slots.push(slot); for (const p of g.prompts) prompts.push({ text: p.ptext, label: p.lead ? '' : g.label, where: '正文', slot: id }); if (ex) cases.push((g.label ? `${g.label}：` : '') + ex); }
       else if (chars(g.example) >= 24 || (g.example.length >= 3 && chars(g.example) >= 16)) { slots.push({ ...slot, kind: 'case' }); cases.push((g.label ? `${g.label}：` : '') + ex); }
       else if (chars(sh.paras)) labels.push({ id, text: sh.paras.map((p) => p.text).filter(Boolean).join(' '), max: slot.max });
@@ -336,7 +340,7 @@ function fillShape(sp, byId, ctx, warn) {
 const fits = (out, box) => fitSize(out.map((o) => ({ text: (o.lead ? o.lead.text : '') + o.text, indent: 1 + (o.level || 0), gap: 0.12 })), Math.max(box.cx - 180000, 100000), box.cy * 1.05, 9, 8.5) >= 9;
 
 /** 单元格写入文字：保留 tcPr 与对齐 / 字体，去掉蓝色 */
-function setCell(tc, text, ctx, sz, body0 = false) {
+function setCell(tc, text, ctx, sz, body0 = false, dflt = null) {
   if (/<a:tc\b[^>]*\/>$/.test(tc)) return tc;
   const paras = parseParas((/<a:txBody>([\s\S]*?)<\/a:txBody>/.exec(tc) || [])[1], { color: null }, ctx.resolve);
   const first = paras.find((p) => p.text) || paras[0] || { pPr: '', runs: [], xml: '' };
@@ -346,6 +350,7 @@ function setCell(tc, text, ctx, sz, body0 = false) {
   const back = (() => { const c = solidIn((/<a:tcPr\b[\s\S]*?<\/a:tcPr>/.exec(tc) || [''])[0].replace(/<a:ln[LRTB]?\b[\s\S]*?<\/a:ln[LRTB]?>/g, '')); return c && ctx.resolve(c); })();
   if (body0 && paras.some((p) => p.runs.some((r) => r.own && blueOf(r.color)))) rp = withBody(rp, null, ctx, back);
   if (sz) rp = rPrSet(rp, 'sz', Math.round(sz * 100));
+  else if (dflt && !/^<a:rPr\b[^>]*\bsz=/.test(rp)) rp = rPrSet(rp, 'sz', Math.round(dflt * 100)); // 空单元格没有字号（默认 18 磅）时与同表一致
   const body = String(text ?? '').split('\n').map((l) => (l.trim() ? paraXml(l.trim(), first.pPr, rp) : `<a:p>${first.pPr || ''}</a:p>`)).join('');
   const bp = (/<a:bodyPr\b[^>]*\/>|<a:bodyPr\b[^>]*>[\s\S]*?<\/a:bodyPr>/.exec(tc) || ['<a:bodyPr/>'])[0];
   return tc.replace(/<a:txBody>[\s\S]*?<\/a:txBody>/, () => `<a:txBody>${bp}<a:lstStyle/>${body}</a:txBody>`);
@@ -359,9 +364,11 @@ function fillTable(gf, it, ctx, warn) {
   const grid = [...((/<a:tblGrid>[\s\S]*?<\/a:tblGrid>/.exec(gf) || [''])[0]).matchAll(/<a:gridCol\b[^>]*\bw="(\d+)"/g)].map((m) => +m[1]);
   const box = boxOf(gf);
   const data = want ? want.rows.map((r) => (Array.isArray(r) ? r : [r]).map((x) => String(x ?? '').replace(/<br\s*\/?>/gi, '\n').trim())) : [];
+  const bodySz = rows.slice(1).flatMap((r) => r.flatMap((c) => c.paras.flatMap((p) => p.runs.filter((x) => x.text.trim()).map((x) => x.sz)))).filter(Boolean);
+  const cellSz = bodySz.length ? Math.min(...bodySz) : null; // 正文单元格已写明的字号
   let out;
   // 提示词单元格没有给内容时写“待补充”
-  const clean = (tr, row) => { let k = -1; return tr.replace(TC_RE, (tc) => { k++; const c = row[k]; return c && c.paras.some((p) => ctx.isPrompt(p)) ? setCell(tc, '待补充', ctx, null, true) : tc; }); };
+  const clean = (tr, row) => { let k = -1; return tr.replace(TC_RE, (tc) => { k++; const c = row[k]; return c && c.paras.some((p) => ctx.isPrompt(p)) ? setCell(tc, '待补充', ctx, null, true, cellSz) : tc; }); };
   if (!want || !data.length) { out = trs.map((tr, i) => clean(tr, rows[i])); warn.push('表格没有内容，提示词处已写“待补充”'); } else {
     const all = [rows[0].map((c) => c.text), ...data];
     const szOf = (row) => { const v = row.flatMap((c) => c.paras.flatMap((p) => p.runs.map((r) => r.sz))).filter(Boolean); return v.length ? Math.min(...v) : 14; };
@@ -374,7 +381,7 @@ function fillTable(gf, it, ctx, warn) {
     let sz = sz0; while (sz > 9 && height(sz) > avail) sz -= 0.5;
     if (height(sz) > avail * 1.12) warn.push('表格内容偏多，可能超出页面，请检查');
     const use = sz < sz0 ? sz : null;
-    const setRow = (tr, vals, row, isHead) => { let k = -1; return tr.replace(TC_RE, (tc) => { k++; const c = row[k]; if (c && c.hidden) return tc; const v = vals[k]; if (isHead && (v == null || v === '' || (c && c.text === v))) return tc; return setCell(tc, v == null || v === '' ? (c && (c.paras.some((p) => ctx.isPrompt(p)) || !isHead) ? '待补充' : c ? c.text : '') : v, ctx, isHead ? null : use, !isHead); }); };
+    const setRow = (tr, vals, row, isHead) => { let k = -1; return tr.replace(TC_RE, (tc) => { k++; const c = row[k]; if (c && c.hidden) return tc; const v = vals[k]; if (isHead && (v == null || v === '' || (c && c.text === v))) return tc; return setCell(tc, v == null || v === '' ? (c && (c.paras.some((p) => ctx.isPrompt(p)) || !isHead) ? '待补充' : c ? c.text : '') : v, ctx, isHead ? null : use, !isHead, isHead ? null : cellSz); }); };
     const head = setRow(trs[0], (want.header || []).map(String), rows[0], true);
     if (merged) out = [head, ...trs.slice(1).map((tr, i) => (data[i] ? setRow(tr, data[i], rows[i + 1]) : clean(tr, rows[i + 1])))];
     else {

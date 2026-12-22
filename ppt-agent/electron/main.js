@@ -603,6 +603,9 @@ app.whenReady().then(async () => {
     workAnalyze: (id) => service.work.pipeAnalyze(id),
     workResearch: (id, o) => service.work.pipeResearch(id, o || {}),
     workTemplatePrompts: (o) => service.work.templatePrompts(o || {}),
+    workRefProbe: (o) => service.work.refProbe(o || {}),
+    workRefAdd: (id, files) => service.work.refAdd(id, files),
+    workRefSet: (id, src, p) => service.work.refSet(id, src, p || {}),
     workWrite: (id, o) => service.work.pipeWrite(id, o || {}),
     workBuild: (id, o) => service.work.pipeBuild(id, o || {}),
     workSkills: () => service.work.skillList(),
@@ -630,7 +633,7 @@ app.whenReady().then(async () => {
     workOpenDir: (id) => { const r = service.workRun(id); if (r && r.dir) shell.openPath(path.join(service.dataDir, r.dir)); },
     selectFiles: async (title, kind) => {
       // kind = 'docs'：PPT / Word / PDF 都可选（智能合成）；默认只选 PPT
-      const filters = kind === 'docs' ? [{ name: 'PPT / Word / PDF', extensions: ['pptx', 'pptm', 'ppsx', 'potx', 'ppt', 'docx', 'docm', 'doc', 'pdf'] }] : [{ name: 'PowerPoint', extensions: ['pptx', 'pptm', 'ppsx', 'potx', 'ppt'] }];
+      const filters = kind === 'refs' ? [{ name: 'PPT / Word / PDF / Markdown / 文本', extensions: ['pptx', 'pptm', 'potx', 'docx', 'pdf', 'md', 'markdown', 'txt'] }] : kind === 'docs' ? [{ name: 'PPT / Word / PDF', extensions: ['pptx', 'pptm', 'ppsx', 'potx', 'ppt', 'docx', 'docm', 'doc', 'pdf'] }] : [{ name: 'PowerPoint', extensions: ['pptx', 'pptm', 'ppsx', 'potx', 'ppt'] }];
       const r = await dialog.showOpenDialog(win, { title: title || '选择 PPT 文件', properties: ['openFile', 'multiSelections'], filters });
       return r.canceled ? [] : r.filePaths;
     },

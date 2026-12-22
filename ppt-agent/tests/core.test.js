@@ -3016,6 +3016,57 @@ test('视觉风格与技能编辑（v3.33）：内置 HW PPT；内置技能可�
   try { const x = await z.text('ppt/slides/slide3.xml'); assert.ok(x.includes('0B5CAD') && !x.includes('9B1C1C') && !x.includes('摘要框')); } finally { z.close(); }
 });
 
+test('工作模式参考附件（v3.36）：案例单独成页 / 另附案例与资料 → 只学写法、资料优先进 资料.md', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const wp = require('../electron/core/workplan'), wi = require('../electron/core/workinsight'), pb = require('../electron/core/pptbuild');
+  const F = (n) => path.join(__dirname, 'fixtures', 'insight', n);
+  const tpl = F('模板-客户洞察.pptx'), caseF = F('江北机场洞察.pptx'), dataF = F('白云年报摘录.docx');
+  const info = await pb.analyzeTemplate(tpl); // 没有标题占位符、提示词在组合里、主题色蓝、一段里半蓝半黑
+  assert.deepStrictEqual(info.slides.map((s) => s.prompts.length), [2, 4, 0, 6, 0]);
+  const s4x = info.slides[3].slots.find((x) => x.inline); assert.deepStrictEqual(s4x.leads, ['我们的切入点：'], '句中填空只保留栏目名，整句重写');
+  assert.deepStrictEqual([...wi.pairCasePages(info.slides)], [[2, [3]]], '【案例】页按栏目名与前一页配对');
+  assert.deepStrictEqual(wi.guessCaseSubjects(info, '白云机场'), ['滨海机场']);
+  assert.deepStrictEqual([wi.nameSubject('【案例】江北机场_数字化洞察报告.pptx'), wi.nameSubject('2024年报摘录.docx')], ['江北机场', '']);
+  // “标杆案例：…”是正常栏目，不当成案例页丢掉
+  assert.strictEqual(wi.pairCasePages([{ no: 1, title: '总体概况', prompts: [{ text: 'x' }], slots: [] }, { no: 2, title: '标杆案例：某机场 A-CDM 的做法', prompts: [], caseText: '一'.repeat(60), slots: [] }]).size, 0);
+  const svc = new AgentService(path.join(tmp, 'data-v336'));
+  svc.setConfig({ thumbnails: 'off' });
+  process.env.PPTA_FAKE_LLM = '1';
+  const next = () => new Promise((res) => { const f = (e) => { if (e.ev.type === 'finish') { svc.off('work', f); res(e); } }; svc.on('work', f); });
+  try {
+    const bad = path.join(tmp, '旧版.doc'); fs.writeFileSync(bad, 'x');
+    const pr = await svc.work.refProbe({ files: [caseF, dataF, bad], template: tpl });
+    assert.deepStrictEqual(pr.map((x) => x.use || !!x.error), ['case', 'data', true], '自动分辨案例 / 资料');
+    const txt = path.join(tmp, '访谈.txt'); fs.writeFileSync(txt, '信息部负责人访谈\n白云机场的 IT 预算由集团科技委员会审批，单项 200 万元以上必须公开招标，运行部提出需求。\n');
+    let fin = next();
+    const { runId } = await svc.workStart({ prompt: '生成一份白云机场的数字化洞察报告', template: tpl, refs: [{ path: caseF }, { path: dataF }] });
+    let e = await fin;
+    assert.strictEqual(e.run.stage, 'plan', e.run.error);
+    assert.deepStrictEqual(e.run.refs.map((x) => x.use), ['case', 'data']);
+    assert.ok(e.run.feed.some((x) => /江北机场洞察\.pptx》：案例，对应模板 .*第 4 页 ← 第 2 页/.test(x.text || '')), '过程记录说明附件怎么用');
+    assert.ok(e.run.refs.every((x) => fs.existsSync(path.join(svc.dataDir, x.rel)) && /参考/.test(x.rel)), '附件存进会话');
+    const add = await svc.work.refAdd(runId, [{ path: txt }, { path: bad }]);
+    assert.ok(add.refs.length === 3 && add.bad.length === 1);
+    const plan = wp.parsePlanMd(svc.work.doc(runId, 'plan').text).plan;
+    assert.ok(plan.pages[2].queries.internal.some((q) => /AODB 在位厂商 合同到期/.test(q)) && !plan.pages[2].queries.internal.some((q) => /理由|切入/.test(q)), '表格按行检索，判断题不检索');
+    assert.ok(plan.pages.length === 4 && plan.caseSubjects.includes('滨海机场') && plan.caseSubjects.some((x) => /江北/.test(x)), plan.caseSubjects.join());
+    const r = svc.work.row(runId), s4 = info.slides[3];
+    const cs = await svc.work.refCases(r, s4);
+    assert.ok(/甲科技/.test(cs) && !/4465/.test(cs), '竞争格局页对应到案例附件中表头相同的那一页');
+    fin = next(); svc.work.pipeWrite(runId, {}).catch(() => {}); e = await fin;
+    const res = svc.work.doc(runId, 'research').text;
+    assert.ok(/附件《白云年报摘录\.docx》/.test(res) && /7636\.9/.test(res) && /访谈\.txt/.test(res), '资料附件进 资料.md');
+    assert.ok(!/江北/.test(res), '案例附件不当资料');
+    fin = next(); svc.work.pipeBuild(runId, {}).catch(() => {}); e = await fin;
+    const out = e.run.outputs[e.run.outputs.length - 1].path;
+    const all = (await pb.outline(out)).map((x) => `${x.title}\n${x.text}`).join('\n');
+    { const z = await require('../electron/core/zip').openZip(out); let x = ''; for (let i = 1; i <= 4; i++) { const t = await z.text(`ppt/slides/slide${i}.xml`); if (/<a:tbl>/.test(t || '')) x = t; } z.close && z.close(); const rows = (x.match(/<a:tr\b[\s\S]*?<\/a:tr>/g) || []).slice(1).join(''); const szs = new Set((rows.match(/<a:rPr\b[^>]*>/g) || []).map((r) => (/\bsz="(\d+)"/.exec(r) || [])[1])); assert.deepStrictEqual([...szs].length, 1, `表格正文字号一致：${[...szs]}`); }
+    assert.ok(!/滨海机场|江北|甲科技|【案例】/.test(all), '成品不留案例对象');
+    assert.deepStrictEqual(svc.work.refSet(runId, txt, { remove: true }).refs.length, 2);
+    assert.strictEqual(svc.work.refSet(runId, dataF, { use: 'case' }).refs[1].use, 'case');
+  } finally { delete process.env.PPTA_FAKE_LLM; svc.close && svc.close(); }
+});
+
 test('PPT 处理（v3.35）：按页黑白底互转 + 四类字体，保留未选页面 / 合并导出 / 历史，原文件不变', async () => {
   const { AgentService } = require('../electron/core/service');
   const { analyzeFonts, pageTexts, unifyFonts } = require('../electron/core/fontunify');

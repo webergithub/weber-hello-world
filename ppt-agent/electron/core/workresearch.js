@@ -88,7 +88,13 @@ const methods = {
       const iq = uniq(qs.internal || []).filter((x) => !used.internal.includes(x)).slice(0, limitI);
       const eq = web ? uniq(qs.external || []).filter((x) => !used.external.includes(x)).slice(0, limitE) : [];
       used.internal.push(...iq); used.external.push(...eq);
-      for (const k of iq) { if (job.cancel) throw new Error('已中止'); for (const x of await this.searchInside(r, k, subject, cache, log)) add(x); }
+      const hasRefs = this.refList(r).some((x) => x.use === 'data'); let nR = 0;
+      for (const k of iq) {
+        if (job.cancel) throw new Error('已中止');
+        if (hasRefs) for (const x of await this.searchRefs(r, k, subject)) { add(x); nR++; } // v3.36 用户附上的资料
+        for (const x of await this.searchInside(r, k, subject, cache, log)) add(x);
+      }
+      if (hasRefs && iq.length) log.push(`参考附件：命中 ${nR} 处`);
       const lists = await Promise.all(eq.map((k) => this.searchOutside(r, k, subject, { cache, log, signal: job.abort.signal })));
       for (const l of lists) for (const x of l) add(x);
     };
@@ -189,9 +195,9 @@ const methods = {
   },
 
   /** 一页的撰写材料：槽位（容量 / 栏目名 / 案例写法）、资料、前面各页摘要 → 提示词文本与校验用的数据 */
-  insightBrief(r, plan, pg, { info, fillMode, res, done, late }) {
+  insightBrief(r, plan, pg, { info, fillMode, res, done, late, extraCase = '' }) {
     const src = info.slides.find((s) => s.no === (pg.ref || pg.no)) || { slots: [], labels: [], caseText: '', prompts: [] };
-    const cases = [src, ...(pg.casePages || []).map((n) => info.slides.find((s) => s.no === n)).filter(Boolean)].map((s) => s.caseText).filter(Boolean).join('\n\n');
+    const cases = [src, ...(pg.casePages || []).map((n) => info.slides.find((s) => s.no === n)).filter(Boolean)].map((s) => s.caseText).concat(extraCase).filter(Boolean).join('\n\n');
     const caseSubjects = plan.caseSubjects || [];
     // 写着案例对象名的固定文字（如封面标题）也要改写
     const labels = (src.labels || []).filter((x) => caseSubjects.some((c) => wi.flat(x.text).includes(wi.flat(c)))).map((x) => ({ id: x.id, kind: 'label', label: '', prompts: [], example: x.text, max: x.max, name: '固定文字' }));
@@ -212,12 +218,14 @@ const methods = {
         else {
           L.push(`[${s.id}] ${s.kind === 'label' ? '固定文字（含案例对象的名字，改成新对象）' : s.label ? `“${s.label}”下面的正文（栏目名会保留，不要重复写）` : s.name || '文本框'}，${cap(s)}`);
           const ld = (s.leads || []).filter(Boolean); if (ld.length) L.push(`    每项一条，以原来的栏目名开头：${ld.join('、')}`);
+          if (s.inline) L.push('    句中填空：把整句重新写完整（空填上，前后文字可保留也可改顺），不要只写空里的内容');
           for (const p of s.prompts || []) L.push(`    提示词：${one(p, 300)}`);
           if (s.example) L.push(`    ${s.kind === 'label' ? '原文' : '案例写法'}：${one(s.example, 500)}`);
         }
       }
     } else if (cases) L.push('', `# 案例内容（只学结构、句式与粒度，不抄事实）\n${cases.slice(0, 3000)}`);
     if (fillMode && (pg.casePages || []).length) { const t = pg.casePages.map((n) => (info.slides.find((s) => s.no === n) || {}).caseText).filter(Boolean).join('\n'); if (t) L.push('', `# 参考案例页（只学写法）\n${t.slice(0, 2500)}`); }
+    if (fillMode && extraCase) L.push('', `# 参考案例附件中对应的页（只学结构、句式与粒度，其中的名字与数字不得使用）\n${extraCase}`);
     if (page.items.length) L.push('', '# 本页资料（资料.md；事实与数字只能来自这里，引用处写 [编号]，程序会移到备注的依据中）', wi.evidenceText(page.items, 14000, plan.subject));
     else if (this.needResearch(pg) && !late) L.push('', '# 本页资料\n（没有检索到。先用 wiki_search / library_search 等工具再查；仍没有时写“待补充：缺什么”，不要编造）');
     if (page.gaps && page.gaps.length) L.push('', `# 已知还缺的资料\n${page.gaps.map((g) => `- ${g}`).join('\n')}`);

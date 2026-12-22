@@ -12,7 +12,7 @@ import { confirmWeb } from '../searchPresets';
 const NO_ROWS = [];
 
 // 会话内记住模式、项目与选中的工作；项目栏折叠记在 localStorage
-const MEMO = { mode: 'ask', projectId: 1, runId: null, file: '', prompt: '', workMode: 'pipeline', method: 'auto', style: null, allProjects: false, tab: {} };
+const MEMO = { mode: 'ask', projectId: 1, runId: null, file: '', prompt: '', refs: [], workMode: 'pipeline', method: 'auto', style: null, allProjects: false, tab: {} };
 const readLS = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
 const writeLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
 const fileName = (p) => String(p || '').split(/[\\/]/).pop();
@@ -157,7 +157,7 @@ function WorkPanel({ projectId, projects, onChanged }) {
   const remove = async (id) => { if (!confirm('把这条工作记录移到回收站？工作文件夹（上传的文件、生成的 PPT）一并移入，可在回收站还原。')) return; try { await api.workDeleteRuns([id]); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
   const move = async (id, p) => { setMoving(null); try { await api.wikiMoveToProject({ runs: [id], projectId: p }); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
   const start = async (o) => {
-    try { const r = await api.workStart({ ...o, projectId }); setRunId(r.runId); MEMO.prompt = ''; await loadRun(r.runId); loadRuns(); return true; } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); return false; }
+    try { const r = await api.workStart({ ...o, projectId }); setRunId(r.runId); MEMO.prompt = ''; MEMO.refs = []; await loadRun(r.runId); loadRuns(); return true; } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); return false; }
   };
   const groups = [];
   const projName = (id) => (projects.find((p) => p.id === (id || 1)) || { name: 'default' }).name;
@@ -214,6 +214,33 @@ function EngineTags({ st }) {
   );
 }
 
+/** v3.36 参考附件：除模板外再给几份文件——案例（只学写法）/ 资料（参加检索）。value = [{ path, name, use, unit, n, error }] */
+const REF_USE = [['data', '资料'], ['case', '案例']];
+export function RefFiles({ value, onAdd, onUse, onRemove, busy, disabled }) {
+  const [pick, setPick] = useState(false);
+  const choose = async () => { const ps = await api.selectFiles('选择参考附件', 'refs'); if (ps && ps.length) onAdd(ps); };
+  return (
+    <div className="wk-refs">
+      {value.map((f) => (
+        <div key={f.path} className={`wk-ref ${f.error ? 'bad' : ''}`}>
+          <span className="wk-ref-n" title={f.path}>{KIND_IC(f.name)} {f.name}</span>
+          {f.error ? <span className="danger small">{f.error}</span> : f.n ? <span className="muted small">{f.n} {f.unit || '页'}</span> : <span className="muted small">读取中…</span>}
+          {!f.error && f.use && <span className="seg tiny">{REF_USE.map(([k, l]) => <button key={k} disabled={disabled} className={f.use === k ? 'on' : ''} onClick={() => f.use !== k && onUse(f, k)}>{l}</button>)}</span>}
+          <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(f.path)}>📂</button>
+          <button className="icon-btn" title="移除" disabled={disabled} onClick={() => onRemove(f)}>✕</button>
+        </div>
+      ))}
+      <div className="wk-ref-ops">
+        <button className="btn tiny" disabled={disabled || busy} onClick={choose}>📁 添加文件…</button>
+        <button className="btn tiny ghost" disabled={disabled || busy} onClick={() => setPick(true)}>🗂 从资料库选择</button>
+        {busy && <span className="muted small">正在读取…</span>}
+      </div>
+      {pick && <LibraryPicker id="workRefPicker" title="🗂 从资料库选择参考附件" exclude={new Set(value.map((f) => f.path))} filter={(f) => /\.(pptx|potx|pptm|docx|pdf)$/i.test(f.path)} onClose={() => setPick(false)} onPick={(fs) => { setPick(false); onAdd((fs || []).map((f) => f.path || f)); }} />}
+    </div>
+  );
+}
+const KIND_IC = (n) => (/\.docx$/i.test(n) ? '📝' : /\.pdf$/i.test(n) ? '📕' : /\.(md|markdown|txt)$/i.test(n) ? '📄' : '📊');
+
 /** 新的工作：上传 PPT 文档 / 模板（本机文件或资料库）+ 要求 */
 function NewWork({ st, busy, onStart }) {
   const app = useApp();
@@ -236,7 +263,22 @@ function NewWork({ st, busy, onStart }) {
     api.workTemplateInfo(file).then(setInfo).catch((e) => setErr(e.message));
   }, [file]);
   const choose = async () => { const ps = await api.selectFiles('选择 PPT 文档或模板'); if (ps && ps[0]) setFile(ps[0]); };
-  const ok = file && info && prompt.trim() && st && st.engine && st.engine.ok && !busy;
+  // v3.36 参考附件
+  const [refs, setRefsS] = useState(MEMO.refs || []);
+  const setRefs = (fn) => setRefsS(() => { MEMO.refs = fn(MEMO.refs || []); return MEMO.refs; });
+  const [refBusy, setRefBusy] = useState(false);
+  const addRefs = async (ps) => {
+    const add = ps.filter((p) => !(MEMO.refs || []).some((x) => x.path === p) && p !== file);
+    if (!add.length) return;
+    setRefs((l) => [...l, ...add.map((p) => ({ path: p, name: fileName(p) }))]);
+    setRefBusy(true);
+    try { const got = await api.workRefProbe({ files: add, template: file || '' }); setRefs((l) => l.map((x) => got.find((g) => g.path === x.path) || x)); } catch (e) { setRefs((l) => l.map((x) => (add.includes(x.path) && !x.n ? { ...x, error: e.message } : x))); }
+    setRefBusy(false);
+  };
+  // 换模板后重新判断没有手工改过的附件是案例还是资料
+  useEffect(() => { const auto = (MEMO.refs || []).filter((x) => !x.error && !x.set && x.n); if (!file || !info || !auto.length) return; api.workRefProbe({ files: auto.map((x) => x.path), template: file }).then((got) => setRefs((l) => l.map((x) => (x.set ? x : got.find((g) => g.path === x.path) || x)))).catch(() => {}); }, [file, info]);
+  const goodRefs = refs.filter((x) => !x.error);
+  const ok = !refBusy && file && info && prompt.trim() && st && st.engine && st.engine.ok && !busy;
   const [wmode, setWmodeS] = useState(MEMO.workMode);
   const setWmode = (m) => { MEMO.workMode = m; setWmodeS(m); };
   const [method, setMethodS] = useState(MEMO.method);
@@ -253,7 +295,7 @@ function NewWork({ st, busy, onStart }) {
   const web = cfg || (st && st.config) || {};
   const toggleWeb = async (on) => { const p = on ? confirmWeb(web) : { allowWeb: false }; if (!p) return; try { setCfg(await api.workSetConfig(p)); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); } };
   const useStyle = style || (pr && pr.count ? 'template' : null);
-  const go = async () => { setSending(true); await onStart({ template: file, prompt, mode: wmode, method: wmode === 'pipeline' ? method : undefined, style: useStyle || undefined, pages: wmode === 'pipeline' && pages ? pages : undefined }); setSending(false); };
+  const go = async () => { setSending(true); await onStart({ template: file, prompt, refs: goodRefs.length ? goodRefs.map((x) => ({ path: x.path, use: x.use })) : undefined, mode: wmode, method: wmode === 'pipeline' ? method : undefined, style: useStyle || undefined, pages: wmode === 'pipeline' && pages ? pages : undefined }); setSending(false); };
   return (
     <div className="wk-new">
       <div className="wk-new-card">
@@ -280,14 +322,16 @@ function NewWork({ st, busy, onStart }) {
             <button className="icon-btn" title="换一个文件" onClick={() => setFile('')}>✕</button>
           </div>
         )}
-        <div className="wk-step"><span className="wk-no">2</span><b>要求</b></div>
+        <div className="wk-step"><span className="wk-no">2</span><b>参考附件</b><span className="muted small">可选</span></div>
+        <RefFiles value={refs} busy={refBusy} onAdd={addRefs} onUse={(f, use) => setRefs((l) => l.map((x) => (x.path === f.path ? { ...x, use, set: true } : x)))} onRemove={(f) => setRefs((l) => l.filter((x) => x.path !== f.path))} />
+        <div className="wk-step"><span className="wk-no">3</span><b>要求</b></div>
         <textarea className="input wk-prompt" rows={5} value={prompt} placeholder={pr && pr.count ? '例如：生成一份新加坡樟宜机场的数字化洞察报告，面向销售' : '例如：为某机场做一份 12 页左右的智慧机场建设方案汇报，重点讲 A-CDM 与行李系统'} onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && ok) go(); }} />
-        <div className="wk-step"><span className="wk-no">3</span><b>方式</b></div>
+        <div className="wk-step"><span className="wk-no">4</span><b>方式</b></div>
         <div className="seg wk-wmode">{[['pipeline', '🧭 分步生成'], ['agent', '⚡ 一次生成']].map(([k, l]) => <button key={k} className={wmode === k ? 'on' : ''} onClick={() => setWmode(k)}>{l}</button>)}</div>
-        {wmode === 'pipeline' && <><div className="wk-step"><span className="wk-no">4</span><b>方法</b></div><MethodPicker value={method} onChange={setMethod} /></>}
-        <div className="wk-step"><span className="wk-no">{wmode === 'pipeline' ? 5 : 4}</span><b>视觉风格</b></div><StylePicker value={useStyle} onChange={setStyle} onManage={(pick) => setSkillMgr({ pick })} />
-        <div className="wk-step"><span className="wk-no">{wmode === 'pipeline' ? 6 : 5}</span><b>检索范围</b></div>
+        {wmode === 'pipeline' && <><div className="wk-step"><span className="wk-no">5</span><b>方法</b></div><MethodPicker value={method} onChange={setMethod} /></>}
+        <div className="wk-step"><span className="wk-no">{wmode === 'pipeline' ? 6 : 5}</span><b>视觉风格</b></div><StylePicker value={useStyle} onChange={setStyle} onManage={(pick) => setSkillMgr({ pick })} />
+        <div className="wk-step"><span className="wk-no">{wmode === 'pipeline' ? 7 : 6}</span><b>检索范围</b></div>
         <div className="wk-scope"><label className="chk"><input type="checkbox" checked readOnly disabled /> 🏠 内部：Wiki + 资料库</label><label className="chk"><input type="checkbox" checked={!!web.allowWeb} onChange={(e) => toggleWeb(e.target.checked)} /> 🌐 外部：联网搜索</label>{web.allowWeb && <button className="btn tiny ghost" onClick={() => app.go({ type: 'settings', focus: 'wikiwork' })}>{web.searchUrl ? (() => { try { return new URL(web.searchUrl.replace('{q}', 'x')).host; } catch { return '搜索地址'; } })() : '填写搜索地址'}</button>}</div>
         <EngineTags st={st && { ...st, config: web }} />
         <div className="wk-actions">
@@ -299,6 +343,24 @@ function NewWork({ st, busy, onStart }) {
       {skillMgr && <WorkSkillManager pick={skillMgr.pick} onClose={() => setSkillMgr(null)} />}
       {pagePick && <UploadPagesDialog file={file} value={pages} onClose={() => setPagePick(false)} onOk={(nos, total) => { setPagePick(false); setPages(total && nos.length === total ? null : nos); }} />}
       {pick && <LibraryPicker id="workPicker" single title="🗂 从资料库选择 PPT 文档或模板" okLabel="使用这个文件" filter={(f) => /\.(pptx|potx|pptm)$/i.test(f.path)} onClose={() => setPick(false)} onPick={(fs) => { setPick(false); const f = fs && fs[0]; if (f) setFile(f.path || f); }} />}
+    </div>
+  );
+}
+
+/** 会话的参考附件：可随时增减、改用途，重新检索 / 撰写时生效 */
+function RunRefs({ run }) {
+  const app = useApp();
+  const [list, setList] = useState(run.refs || []);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setList(run.refs || []); }, [JSON.stringify(run.refs || [])]);
+  const act = async (fn) => { setBusy(true); try { const x = await fn(); setList(x.refs); if (x.bad && x.bad.length) app.toast(`未加入：${x.bad.join('；')}`, 'warn', { cat: 'LLMWiki 工作' }); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); } setBusy(false); };
+  return (
+    <div className="wk-card">
+      <div className="wk-card-h">📚 参考附件 {list.length ? <span className="muted small">{list.length} 份</span> : null}</div>
+      <RefFiles value={list.map((x) => ({ ...x, path: x.src }))} busy={busy} disabled={run.status === 'running'}
+        onAdd={(ps) => act(() => api.workRefAdd(run.id, ps.map((p) => ({ path: p }))))}
+        onUse={(f, use) => act(() => api.workRefSet(run.id, f.path, { use }))}
+        onRemove={(f) => act(() => api.workRefSet(run.id, f.path, { remove: true }))} />
     </div>
   );
 }
@@ -463,6 +525,7 @@ function RunSide({ run, job, onTab, onRun }) {
         <div className="wk-out-t" title={run.upload ? `已存入会话：${run.upload}\n原文件：${run.template}` : run.template}>{run.template_name}{run.upload && <span className="tag tiny ok">已存入会话</span>}</div>
         <div className="wk-out-ops"><button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => (run.upload ? api.workUploadSlides({ runId: run.id }).then((d) => api.showItem(d.path)) : api.showItem(run.template))}>📂</button><button className="btn tiny" onClick={() => (run.upload ? api.workUploadSlides({ runId: run.id }).then((d) => api.openPath(d.path)) : api.openPath(run.template))}>打开</button>{onTab && <button className="btn tiny ghost" onClick={() => onTab('original')}>📑 选页</button>}</div>
       </div>
+      <RunRefs run={run} />
     </aside>
   );
 }
