@@ -3137,6 +3137,41 @@ test('PPT 处理（v3.35）：按页黑白底互转 + 四类字体，保留未�
   } finally { svc.close(); }
 });
 
+test('暂停真实的流式请求（v3.37）：暂停断开连接，继续重新请求，工作模式与问答得到完整回答', async () => {
+  const http = require('http');
+  const { AgentService } = require('../electron/core/service');
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (f, ms = 15000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('等待超时'); await wait(20); } };
+  let n = 0, cut = 0; // 奇数次请求：只发一半就停住；偶数次：完整回答
+  const srv = http.createServer((req, res) => {
+    req.resume(); req.on('end', () => {
+      const k = ++n; const d = (c, fin) => `data: ${JSON.stringify({ choices: [{ delta: { content: c }, ...(fin ? { finish_reason: 'stop' } : {}) }] })}\n\n`;
+      res.writeHead(200, { 'content-type': 'text/event-stream' }); res.on('close', () => { if (!res.writableEnded) cut++; });
+      if (k % 2) res.write(d('说到一半')); else res.end(d('完整的回答', true) + 'data: [DONE]\n\n');
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const svc = new AgentService(path.join(tmp, 'data-v337b'));
+  svc.setConfig({ thumbnails: 'off' });
+  try {
+    svc.pptAgentSetConfig({ llm: { provider: 'custom', protocol: 'openai', baseURL: `http://127.0.0.1:${srv.address().port}/v1`, model: 'm', apiKey: 'sk-t' }, allowNetwork: true });
+    const evs = []; let fin = null; svc.on('work', (e) => { evs.push(e.ev); if (e.ev.type === 'finish') fin = e; });
+    const { runId } = await svc.workStart({ prompt: '问个问题', template: path.join(__dirname, 'fixtures/insight/模板-客户洞察.pptx'), mode: 'agent' });
+    await until(() => evs.some((e) => e.type === 'delta' && /说到一半/.test(e.text)));
+    svc.workPause(); await until(() => svc.workState().job.pausedAt); await until(() => cut === 1); await wait(200); assert.strictEqual(n, 1);
+    svc.workResume(); await until(() => n >= 2); await until(() => (svc.work.run(runId).feed || []).some((x) => x.text === '完整的回答') || evs.some((e) => e.type === 'feed' && e.item.text === '完整的回答'));
+    assert.ok(!evs.some((e) => e.type === 'feed' && /一半/.test(e.item.text || '')), '中断的半截回答不进过程'); assert.ok(evs.filter((e) => e.type === 'delta-reset').length >= 2);
+    if (!fin) svc.workCancel(); await until(() => fin);
+    // 问答
+    const lib = path.join(tmp, 'v337b-lib'); fs.mkdirSync(lib, { recursive: true }); fs.copyFileSync(path.join(__dirname, 'fixtures/insight/白云年报摘录.docx'), path.join(lib, '白云年报摘录.docx'));
+    const tid = svc.addTask(lib); svc.startTask(tid); await until(() => ['done', 'failed'].includes(svc.store.getTask(tid).status));
+    await svc.wikiIngest({ mode: 'all' }); await until(() => !svc.wiki.job); svc.setConfig({ llmwiki: { ...(svc.config.llmwiki || {}), useAi: true } });
+    if (n % 2) n++; const n0 = n, c0 = cut; const q = svc.wikiQuery('白云机场年报', {}); await until(() => n === n0 + 1); await wait(100);
+    svc.wikiAskAct('pause'); await until(() => cut === c0 + 1); await wait(150); assert.strictEqual(n, n0 + 1); svc.wikiAskAct('resume');
+    assert.strictEqual((await q).answer, '完整的回答'); assert.strictEqual(n, n0 + 2);
+  } finally { srv.closeAllConnections && srv.closeAllConnections(); srv.close(); svc.close(); }
+});
+
 test('问答与工作模式暂停（v3.37）：暂停立即中断请求、继续后重发、中止不留记录、暂停不计用时', async () => {
   const { pausable, track, Jobs } = require('../electron/core/jobs');
   const { AgentService } = require('../electron/core/service');

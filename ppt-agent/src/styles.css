@@ -2295,3 +2295,5 @@ tr.row-click { cursor: pointer; }
 .qa-thinking .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: busy-spin .8s linear infinite; display: inline-block; flex: none; }
 .qa-elsewhere { display: flex; align-items: center; gap: 8px; padding: 6px 16px; border-top: 1px solid var(--line); background: var(--bg); font-size: 13px; }
 .qa-elsewhere > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.wk-prog > .muted, .wk-run > .qa-head > .muted { white-space: nowrap; flex: none; }
+.wk-prog-bar { flex: 0 1 160px; min-width: 60px; }
