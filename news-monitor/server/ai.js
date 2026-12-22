@@ -41,8 +41,23 @@ const PANO_DOMAIN = defineDomain({
 });
 export const mockPanorama = (input) => mockPanoramaKit(input, PANO_DOMAIN);
 
+// AI 识别新动态: offline judgement for the test engine, and normalising one model result
+function mockClassify({ title, summary, text }) {
+  const all = `${title} ${summary} ${text}`.toLowerCase();
+  const has = (re) => re.test(all);
+  const aviation = has(/airline|airport|airways|航空|机场|航司|\bthy\b|fleet|aircraft|flight|lounge|航线/) ? (has(/airline|airport|航空公司|机场|航司|\bthy\b/) ? 'strong' : 'weak') : 'none';
+  const ict = has(/cloud|platform|system|software|network|digital|cyber|data|it\b|云|系统|平台|网络|数字化|数据/) ? 'strong' : 'none';
+  const ai = has(/\bai\b|artificial intelligence|machine learning|generative|人工智能|大模型|智能/) ? 'strong' : 'none';
+  const score = (aviation === 'strong' ? 50 : aviation === 'weak' ? 20 : 0) + (ict === 'strong' ? 30 : 0) + (ai === 'strong' ? 20 : 0);
+  return { aviation, ict, ai, score, category: ict === 'strong' ? '数字化转型' : aviation !== 'none' ? '机队与航线' : '其他', reason: `【模拟】航空${aviation}/ICT ${ict}/AI ${ai}` };
+}
+function normClassify(j) {
+  const lv = (v) => (['strong', 'weak', 'none'].includes(String(v).toLowerCase()) ? String(v).toLowerCase() : /强|high|yes|true/i.test(String(v)) ? 'strong' : /弱|low|partial/i.test(String(v)) ? 'weak' : 'none');
+  return { aviation: lv(j.aviation), ict: lv(j.ict), ai: lv(j.ai), score: Math.max(0, Math.min(100, Math.round(Number(j.score) || 0))), category: String(j.category || '').slice(0, 20), reason: String(j.reason || '').slice(0, 200) };
+}
+
 // ---------------- tasks ----------------
-const TASKS = {
+export const TASKS = {
   expandTerms: {
     system: '你是业界情报分析助手。用户给出一个监测对象的简称或关键词（可能是公司、品牌、产品、技术或事件），你需要识别它指代的实体、它所属的国家 / 地区，并给出用于新闻与网站监测的多语言跟踪词清单，以及与它有业务往来、值得一并监测的相关厂商。只输出 JSON。',
     user: ({ input, hint, languages = [], only = false, existing = [], manual = [] }) => `关键词：${input}${hint ? `\n补充说明：${hint}` : ''}
@@ -98,9 +113,11 @@ ${vendors.length ? `相关厂商（为每个厂商给出其新闻室 / 新闻稿
     mock: ({ title }) => `【模拟摘要】${title}`,
     parse: (t) => t.trim(),
   },
+  // one request judges up to 8 items (results keyed by id); a single item is a batch of one
   classifyUpdate: {
-    system: `你是航空业 ICT 情报分析员。判断一条“新动态”与以下三个方面的相关程度，只输出 JSON：
-{"aviation":"strong|weak|none","ict":"strong|weak|none","ai":"strong|weak|none","score":0-100,"category":"…","reason":"…"}
+    system: `你是航空业 ICT 情报分析员。逐条判断给出的每条“新动态”与以下三个方面的相关程度，只输出 JSON：
+{"results":[{"id":数字,"aviation":"strong|weak|none","ict":"strong|weak|none","ai":"strong|weak|none","score":0-100,"category":"…","reason":"…"}]}
+- 每条动态输出一个结果，id 必须与输入的 id 一致，不要遗漏。
 - aviation：与机场或航空公司（含其集团、子公司、联盟、地服、空管、机场运营方）本身的业务、运营、技术、投资、合作是否强相关。strong＝内容主体就是机场或航司；weak＝只是顺带提及；none＝无关。
 - ict：是否与机场 / 航司的 ICT 强相关：IT 系统、网络与通信、云与数据中心、旅客处理（值机、离港、行李、安检、自助设备）、运营与收益系统、数据平台、网络安全、数字化转型、ICT 供应商合同与合作等。
 - ai：是否涉及人工智能（机器学习、大模型、生成式 AI、计算机视觉、智能客服、预测与优化算法等）。
@@ -108,21 +125,15 @@ ${vendors.length ? `相关厂商（为每个厂商给出其新闻室 / 新闻稿
 - category：一个简短的中文类别，如“数字化转型”“旅客处理系统”“网络安全”“云与数据中心”“机队与航线”“财务与运营”“合作与采购”“其他”。
 - reason：一句中文理由（40 字以内），说明判断依据。
 只依据给出的内容，不要编造。`,
-    user: ({ topic, terms, title, source, kind, summary, text }) => `监测主题：${topic}${terms?.length ? `（跟踪词：${terms.slice(0, 12).join('、')}）` : ''}\n来源：${source}　类型：${kind}\n标题：${title}\n摘要：${(summary || '').slice(0, 800)}\n正文：\n${(text || '').slice(0, 4000)}`,
-    mock: ({ title, summary, text }) => {
-      const all = `${title} ${summary} ${text}`.toLowerCase();
-      const has = (re) => re.test(all);
-      const aviation = has(/airline|airport|airways|航空|机场|航司|\bthy\b|fleet|aircraft|flight|lounge|航线/) ? (has(/airline|airport|航空公司|机场|航司|\bthy\b/) ? 'strong' : 'weak') : 'none';
-      const ict = has(/cloud|platform|system|software|network|digital|cyber|data|it\b|云|系统|平台|网络|数字化|数据/) ? 'strong' : 'none';
-      const ai = has(/\bai\b|artificial intelligence|machine learning|generative|人工智能|大模型|智能/) ? 'strong' : 'none';
-      const score = (aviation === 'strong' ? 50 : aviation === 'weak' ? 20 : 0) + (ict === 'strong' ? 30 : 0) + (ai === 'strong' ? 20 : 0);
-      return { aviation, ict, ai, score, category: ict === 'strong' ? '数字化转型' : aviation !== 'none' ? '机队与航线' : '其他', reason: `【模拟】航空${aviation}/ICT ${ict}/AI ${ai}` };
-    },
+    user: ({ topic, terms, items }) => `监测主题：${topic}${terms?.length ? `（跟踪词：${terms.slice(0, 12).join('、')}）` : ''}\n共 ${items.length} 条动态：\n\n${items.map((i) => `### id=${i.id}\n来源：${i.source}　类型：${i.kind}\n标题：${i.title}\n摘要：${(i.summary || '').slice(0, 400)}\n正文：${(i.text || '').slice(0, items.length > 1 ? 1200 : 4000)}`).join('\n\n')}`,
+    mock: ({ items }) => ({ results: items.map((i) => ({ id: i.id, ...mockClassify(i) })) }),
     parse: (t) => {
-      const j = extractJson(t) || {}; const lv = (v) => (['strong', 'weak', 'none'].includes(String(v).toLowerCase()) ? String(v).toLowerCase() : /强|high|yes|true/i.test(String(v)) ? 'strong' : /弱|low|partial/i.test(String(v)) ? 'weak' : 'none');
-      return { aviation: lv(j.aviation), ict: lv(j.ict), ai: lv(j.ai), score: Math.max(0, Math.min(100, Math.round(Number(j.score) || 0))), category: String(j.category || '').slice(0, 20), reason: String(j.reason || '').slice(0, 200) };
+      const j = extractJson(t) || {};
+      const list = Array.isArray(j.results) ? j.results : Array.isArray(j) ? j : j.id != null ? [j] : [];
+      return list.map((x) => ({ id: Number(x.id), ...normClassify(x) })).filter((x) => x.id);
     },
   },
+
   panorama: panoramaTask(PANO_DOMAIN),
   panoramaTranslate: panoramaTranslateTask(),
   weeklyDigest: {
@@ -157,7 +168,9 @@ const LABELS = { expandTerms: '跟踪词解析', proposeSources: '监测范围�
 const DESCS = { expandTerms: '新建主题 / 跟踪词页的“AI 解析补全”', proposeSources: '监测范围页的“AI 生成/补充”', summarize: '每日检查发现的新内容', classifyUpdate: '逐条判断新动态是否与机场 / 航司、其 ICT、AI 强相关（检查后自动进行）', dailyDigest: '按天总结当天的新动态，生成每日要闻卡片（检查后自动更新当天）', weeklyDigest: '把所选主题、所选日期的每日要闻汇编成周要闻等', panorama: '根据基线资料与历次动态，为主题建档并勾勒业务领域与 ICT 技术领域全景图', panoramaTranslate: '全景图切换内容语言时，把全景图翻译成所选语言（只译文字，结构与来源不变）', summarizeSource: '建立基线后为每个来源生成小结' };
 
 // model failures are errors in the single log (with the provider's reason), other notices warnings
-const amLog = { info: (m) => log('info', 'model', m), warn: (m) => log(/失败/.test(m) ? 'error' : 'warn', 'model', m) };
+// routine per-request lines (“请求 …”, “…：完成”) go to the detail level: batch jobs make hundreds of them; failures stay visible
+const ROUTINE = /^\[模型连接\] 请求 |^\[AI\] [^：]*：完成（/;
+const amLog = { info: (m) => log(ROUTINE.test(m) ? 'debug' : 'info', 'model', m), warn: (m) => log(/失败/.test(m) ? 'error' : 'warn', 'model', m) };
 const getConfig = () => getSettings().ai || {};
 const saveConfig = (next) => setSection('ai', next);
 

@@ -353,7 +353,8 @@ export async function checkSource(src, ctx) {
       }
       const id = insertItem(src, { ...item, isBaseline: false, changeType: 'new' }, ctx);
       if (!id) continue;
-      const ai = await tryTask('summarize', { title: item.title, text: item.text || item.title, terms: item.matched }, { signal: ctx.signal, ctx: lctx });
+      // a search result is a title and a one-line snippet: nothing for the model to summarise (saves one call per result)
+      const ai = src.type === 'news_search' ? null : await tryTask('summarize', { title: item.title, text: item.text || item.title, terms: item.matched }, { signal: ctx.signal, ctx: lctx });
       run('UPDATE items SET summary = ?, summary_engine = ? WHERE id = ?', ai ? ai.result : extractiveSummary(item.title, item.text), ai ? ai.engine : 'extract', id);
       if (ai) ctx.feed('ai', `AI 摘要（${ai.ms} ms，${ai.tokens} tokens）`, url);
       await finishUpdate(src, id, url, cfg, ctx);

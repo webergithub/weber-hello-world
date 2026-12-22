@@ -144,10 +144,17 @@ test('AI 识别新动态: judged after the check, re-judge job, strong-only defa
   assert.equal(cloud.ai_relevant, 1); assert.equal(cloud.ai_ict, 'strong'); assert.ok(cloud.ai_reason && cloud.ai_score > 50);
   const t = await call('GET', `/api/topics/${topic.id}`);
   assert.equal(t.ai_pending, 0); assert.equal(t.ai_relevant_count, upd.filter((u) => u.ai_relevant === 1).length);
-  // re-judge everything as a background job
+  // re-judge everything as a background job — several items per model request
+  const judgeCalls = async () => (await call('GET', '/api/model/calls')).filter((c) => c.task === 'classifyUpdate').length;
+  const before = await judgeCalls();
   const st = await call('POST', '/api/classify', { topicId: topic.id, force: true });
   assert.equal(st.total, upd.length);
   for (let i = 0; i < 100 && (await call('GET', '/api/classify')).job; i++) await new Promise((ok) => setTimeout(ok, 100));
+  assert.ok(upd.length > 1 && await judgeCalls() - before === Math.ceil(upd.length / 8), `batched: ${upd.length} items, ${await judgeCalls() - before} requests`);
+  // a real model's batch answer is read by id; a single object still works
+  const { TASKS } = await import('../server/ai.js');
+  assert.deepEqual(TASKS.classifyUpdate.parse('{"results":[{"id":7,"aviation":"strong","ict":"weak","ai":"none","score":81,"category":"x","reason":"y"},{"id":"9","aviation":"强"}]}').map((r) => [r.id, r.aviation, r.score]), [[7, 'strong', 81], [9, 'strong', 0]]);
+  assert.equal(TASKS.classifyUpdate.parse('{"id":3,"aviation":"none"}')[0].id, 3);
   const again = await call('GET', `/api/items?topicId=${topic.id}&scope=updates`);
   assert.ok(again.every((u) => u.ai_checked_at >= by(u.title).ai_checked_at));
   const none = await call('POST', '/api/classify', { topicId: topic.id });

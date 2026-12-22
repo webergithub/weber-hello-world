@@ -13,27 +13,52 @@ export const ready = () => models.status(TASK);
 /** Strongly related = the item is mainly about an airport / airline (shown by default). */
 const relevantOf = (r) => (r.aviation === 'strong' ? 1 : 0);
 
-/** Judge one item; returns the stored judgement or null when the model gave no usable answer. */
-export async function classifyItem(id, { signal } = {}) {
-  const i = get('SELECT i.*, s.name source_name, t.name topic_name FROM items i JOIN sources s ON s.id = i.source_id JOIN topics t ON t.id = i.topic_id WHERE i.id = ?', id);
-  if (!i) return null;
-  const ai = await tryTask(TASK, { topic: i.topic_name, terms: termsOf(i.topic_id), title: i.title, source: i.source_name, kind: i.kind, summary: i.summary, text: i.diff_excerpt || i.text }, { signal, ctx: { topicId: i.topic_id, sourceId: i.source_id } });
-  if (!ai) return null;
-  const r = ai.result;
+const BATCH = 8;
+const store = (id, r, engine) => {
   run('UPDATE items SET ai_aviation = ?, ai_ict = ?, ai_ai = ?, ai_relevant = ?, ai_score = ?, ai_category = ?, ai_reason = ?, ai_engine = ?, ai_checked_at = ? WHERE id = ?',
-    r.aviation, r.ict, r.ai, relevantOf(r), r.score, r.category, r.reason, ai.engine || '', now(), id);
+    r.aviation, r.ict, r.ai, relevantOf(r), r.score, r.category, r.reason, engine || '', now(), id);
   return { ...r, relevant: relevantOf(r) };
+};
+const rowsOf = (ids) => ids.map((id) => get('SELECT i.*, s.name source_name, t.name topic_name FROM items i JOIN sources s ON s.id = i.source_id JOIN topics t ON t.id = i.topic_id WHERE i.id = ?', id)).filter(Boolean);
+const input = (i) => ({ id: i.id, title: i.title, source: i.source_name, kind: i.kind, summary: i.summary, text: i.diff_excerpt || i.text });
+
+/** Judge items of one topic in one request; returns Map(id → judgement) for the items the model answered. */
+async function classifyBatch(rows, { signal } = {}) {
+  const t = rows[0];
+  const ai = await tryTask(TASK, { topic: t.topic_name, terms: termsOf(t.topic_id), items: rows.map(input) }, { signal, ctx: { topicId: t.topic_id } });
+  const out = new Map(); if (!ai) return out;
+  const want = new Set(rows.map((r) => r.id));
+  for (const r of ai.result) if (want.has(r.id) && !out.has(r.id)) out.set(r.id, store(r.id, r, ai.engine));
+  return out;
 }
 
-/** Judge several items one by one; onItem is called after each. Stops at the first “model not ready” answer. */
+/** Judge one item; returns the stored judgement or null when the model gave no usable answer. */
+export async function classifyItem(id, { signal } = {}) {
+  const rows = rowsOf([id]); if (!rows.length) return null;
+  return (await classifyBatch(rows, { signal })).get(id) || null;
+}
+
+/**
+ * Judge several items, up to 8 per request (grouped by topic); an item the model left out of its batch is asked
+ * about on its own. onItem is called after each item. Stops when the model is not ready (switched off, no connection).
+ */
 export async function classifyMany(ids, { signal, onItem } = {}) {
   const st = { done: 0, ok: 0, failed: 0, relevant: 0 };
-  for (const id of ids) {
-    if (signal?.aborted) break;
-    const r = await classifyItem(id, { signal }).catch(() => null);
-    st.done++; if (r) { st.ok++; if (r.relevant) st.relevant++; } else st.failed++;
-    onItem?.(id, r, st);
-    if (!r && !ready().ready) break; // switched off / no connection: no point in trying the rest
+  const byTopic = new Map();
+  for (const r of rowsOf(ids)) byTopic.set(r.topic_id, [...(byTopic.get(r.topic_id) || []), r]);
+  const report = (id, r) => { st.done++; if (r) { st.ok++; if (r.relevant) st.relevant++; } else st.failed++; onItem?.(id, r, st); };
+  for (const rows of byTopic.values()) {
+    for (let i = 0; i < rows.length; i += BATCH) {
+      if (signal?.aborted) return st;
+      const part = rows.slice(i, i + BATCH);
+      const got = await classifyBatch(part, { signal }).catch(() => new Map());
+      for (const row of part) {
+        let r = got.get(row.id) || null;
+        if (!r && got.size && !signal?.aborted) r = await classifyItem(row.id, { signal }).catch(() => null); // left out of the batch
+        report(row.id, r);
+      }
+      if (!got.size && !ready().ready) return st; // switched off / no connection: no point in trying the rest
+    }
   }
   return st;
 }
@@ -71,7 +96,10 @@ export async function classifyRun(runId, ctx) {
   if (!ready().ready) return null;
   const ids = all('SELECT id FROM items WHERE run_id = ? AND is_baseline = 0 AND ai_relevant IS NULL ORDER BY id', runId).map((r) => r.id);
   if (!ids.length) return null;
-  return classifyMany(ids, { signal: ctx.signal, onItem: (id, r, s) => ctx.progress?.({ stage: 'AI 识别新动态', current: `${s.done}/${ids.length} ${get('SELECT title FROM items WHERE id = ?', id)?.title || ''}` }) });
+  log('info', 'classify', `AI 识别新动态：本次检查的 ${ids.length} 条（每次请求最多 ${BATCH} 条）`);
+  const st = await classifyMany(ids, { signal: ctx.signal, onItem: (id, r, s) => ctx.progress?.({ stage: 'AI 识别新动态', current: `${s.done}/${ids.length} ${get('SELECT title FROM items WHERE id = ?', id)?.title || ''}` }) });
+  log('info', 'classify', `AI 识别新动态完成：${st.ok} 条（强相关 ${st.relevant}），未识别 ${st.failed}`);
+  return st;
 }
 
 export const judgement = (r) => ({ aviation: r.ai_aviation, ict: r.ai_ict, ai: r.ai_ai, relevant: r.ai_relevant, score: r.ai_score, category: r.ai_category, reason: r.ai_reason, engine: r.ai_engine, at: r.ai_checked_at, matched: parseJson(r.matched_terms, []) });
