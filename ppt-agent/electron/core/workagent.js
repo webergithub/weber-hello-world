@@ -17,7 +17,7 @@ const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\r\n\t]+/g, ' ').rep
 
 // v3.25：工作过程完整保存（不再只留最近 600 条、工具结果不再截到 4000 字）
 const FEED_CONTENT_MAX = 30000;
-const DEFAULTS = { allowWeb: false, searchUrl: '', maxSteps: 24, design: true };
+const DEFAULTS = { allowWeb: false, searchUrl: '', maxSteps: 24, design: true, style: 'hwppt' }; // v3.33 style：默认的视觉风格技能（template = 沿用上传模板的设计）
 const TOOL_LABEL = {
   todo_write: '更新计划', template_info: '分析模板', read_slides: '读取上传文档', wiki_search: '检索 Wiki', wiki_read: '阅读 Wiki 页面',
   library_search: '检索资料库页面', web_search: '联网搜索', web_fetch: '读取网页', create_deck: '生成 PPT', read_output: '检查生成结果',
@@ -37,7 +37,7 @@ const SYSTEM = (o) => `你是“PPT智能体”的工作模式 Agent。用户上
 - layout 用模板的版式（类别 title / section / content / twoContent / comparison / titleOnly / end，或版式序号）；模板原有页面有设计好的封面 / 结束页时，可用 from=页码 复用并替换文字。
 - 只写有依据的内容，不要编造数字、客户名、日期；依据写进该页的 notes（讲解词），注明来源。
 - 页数按用户要求；未说明时 8~15 页；语言与用户的要求一致。
-${o.skill ? `\n# PPT Skill（结构与风格规则，用户当前选用的“${o.skill.name}”）\n${clip(o.skill.body, 5000)}\n` : ''}`;
+${o.skill ? `\n# PPT Skill（结构与风格规则，用户当前选用的“${o.skill.name}”）\n${clip(o.skill.body, 5000)}\n` : ''}${o.look ? `\n# 视觉风格（生成程序按它画版面，写内容时遵守其中的写法要求；页面一律用 layout，不要用 from 复用原页，以保持整份一致）\n${clip(o.look.body, 5000)}\n` : ''}`;
 
 class WorkAgent {
   constructor(service) { this.svc = service; this.job = null; this.inited = false; }
@@ -53,8 +53,9 @@ class WorkAgent {
     }
     if (patch.maxSteps !== undefined) c.maxSteps = Math.max(4, Math.min(60, Number(patch.maxSteps) || DEFAULTS.maxSteps));
     if (patch.design !== undefined) c.design = !!patch.design;
+    if (patch.style !== undefined) c.style = this.checkStyle(patch.style);
     this.svc.setConfig({ wikiWork: c });
-    this.svc.log.info(`[工作] 设置：联网搜集 ${c.allowWeb ? '开' : '关'}，最多 ${c.maxSteps} 步，版面组件 ${c.design ? '开' : '关'}${c.searchUrl ? `，搜索地址 ${(() => { try { return new URL(c.searchUrl.replace('{q}', 'x')).host; } catch { return ''; } })()}` : ''}`);
+    this.svc.log.info(`[工作] 设置：联网搜集 ${c.allowWeb ? '开' : '关'}，最多 ${c.maxSteps} 步，版面组件 ${c.design ? '开' : '关'}，视觉风格 ${c.style}${c.searchUrl ? `，搜索地址 ${(() => { try { return new URL(c.searchUrl.replace('{q}', 'x')).host; } catch { return ''; } })()}` : ''}`);
     return c;
   }
   get root() { return path.join(this.svc.dataDir, 'work'); }
@@ -67,7 +68,7 @@ class WorkAgent {
       usage TEXT, model TEXT, dir TEXT, created INTEGER, updated INTEGER)`);
     // v3.25 分步生成：mode = pipeline（拆解 → plan.md → 逐页撰写 → content.md → 生成 PPT）| agent（v3.22 的一次性生成）；stage = 当前步骤；checks = 最近一次生成检查
     const cols = new Set(this.db.prepare('PRAGMA table_info(work_runs)').all().map((c) => c.name));
-    for (const [c, t] of [['mode', "TEXT DEFAULT 'agent'"], ['stage', 'TEXT'], ['checks', 'TEXT'], ['method', 'TEXT'], ['upload', 'TEXT'], ['upload_src', 'TEXT']]) if (!cols.has(c)) this.db.exec(`ALTER TABLE work_runs ADD COLUMN ${c} ${t}`);
+    for (const [c, t] of [['mode', "TEXT DEFAULT 'agent'"], ['stage', 'TEXT'], ['checks', 'TEXT'], ['method', 'TEXT'], ['upload', 'TEXT'], ['upload_src', 'TEXT'], ['style', 'TEXT']]) if (!cols.has(c)) this.db.exec(`ALTER TABLE work_runs ADD COLUMN ${c} ${t}`);
     // 上次异常退出时还在运行的记录
     this.db.prepare("UPDATE work_runs SET status = 'stopped', reason = 'interrupted' WHERE status = 'running'").run();
     this.inited = true;
@@ -79,14 +80,14 @@ class WorkAgent {
     if (!r) return null;
     const v = { id: r.id, project_id: r.project_id || 1, title: r.title, prompt: r.prompt, template: r.template, template_name: r.template_name, status: r.status, reason: r.reason, error: r.error,
       answer: r.answer || '', outputs: J(r.outputs, []), todos: J(r.todos, []), steps: r.steps || 0, ms: r.ms || 0, usage: J(r.usage, null), model: r.model || '', dir: r.dir, created: r.created, updated: r.updated,
-      turns: J(r.turns, []), running: !!(this.job && this.job.runId === r.id), mode: r.mode || 'agent', stage: r.stage || null, checks: J(r.checks, null), method: r.method || null, upload: r.upload || null };
+      turns: J(r.turns, []), running: !!(this.job && this.job.runId === r.id), mode: r.mode || 'agent', stage: r.stage || null, checks: J(r.checks, null), method: r.method || null, upload: r.upload || null, style: r.style || 'template' };
     if (full) v.feed = J(r.feed, []);
     return v;
   }
   runs({ projectId = null, q = '' } = {}) {
     this.init();
     // v3.25：显示全部历史（不再截取最近 1000 条；行内不带 feed / messages）
-    const rows = this.db.prepare('SELECT id, project_id, title, prompt, template, template_name, status, reason, error, answer, outputs, todos, steps, ms, usage, model, dir, created, updated, turns, mode, stage, method FROM work_runs ORDER BY updated DESC').all();
+    const rows = this.db.prepare('SELECT id, project_id, title, prompt, template, template_name, status, reason, error, answer, outputs, todos, steps, ms, usage, model, dir, created, updated, turns, mode, stage, method, style FROM work_runs ORDER BY updated DESC').all();
     const k = String(q || '').trim().toLowerCase();
     const pid = projectId == null || projectId === '' ? null : Number(projectId);
     return rows.filter((r) => (pid == null || (r.project_id || 1) === pid) && (!k || `${r.title} ${r.prompt} ${r.answer}`.toLowerCase().includes(k))).map((r) => {
@@ -159,7 +160,8 @@ class WorkAgent {
       const title = one(prompt.split(/\r?\n/)[0], 40);
       const mode = opts.mode === 'agent' ? 'agent' : 'pipeline';
       const method = mode === 'pipeline' ? String(opts.method || 'auto').slice(0, 200) : null; // v3.26 整体方法：auto | 方法名（可用 + 连接多个）
-      const info = this.db.prepare("INSERT INTO work_runs(project_id, title, prompt, template, template_name, status, todos, feed, messages, turns, outputs, mode, stage, method, created, updated) VALUES (?, ?, ?, ?, ?, 'running', '[]', '[]', '[]', '[]', '[]', ?, ?, ?, ?, ?)").run(pid, title, prompt, template, path.basename(template), mode, mode === 'pipeline' ? 'analyze' : null, method, now, now);
+      const style = this.checkStyle(opts.style || this.cfg().style); // v3.33 视觉风格
+      const info = this.db.prepare("INSERT INTO work_runs(project_id, title, prompt, template, template_name, status, todos, feed, messages, turns, outputs, mode, stage, method, style, created, updated) VALUES (?, ?, ?, ?, ?, 'running', '[]', '[]', '[]', '[]', '[]', ?, ?, ?, ?, ?, ?)").run(pid, title, prompt, template, path.basename(template), mode, mode === 'pipeline' ? 'analyze' : null, method, style, now, now);
       const id = Number(info.lastInsertRowid);
       const dir = path.join(this.root, `${id}_${safeName(title)}`);
       fs.mkdirSync(dir, { recursive: true });
@@ -205,6 +207,7 @@ class WorkAgent {
     const tpl = async () => { if (!tplInfo) tplInfo = await pb.analyzeTemplate(template, { maxSlides: 120 }); return tplInfo; };
     const sources = { wiki: new Map(), files: new Map(), web: new Map() };
     const skill = (() => { try { return this.svc.deck.skill(); } catch { return null; } })();
+    const look = this.runStyle(r0); // v3.33 视觉风格
     // ----- 工具 -----
     const T = agent.defineTool;
     const tools = [
@@ -226,7 +229,7 @@ class WorkAgent {
         execute: async (a) => {
           const ver = outputs.length + 1;
           const out = pb.uniquePath(path.join(runDir, `${safeName(a.title)}${ver > 1 ? `_v${ver}` : ''}.pptx`));
-          const r = await pb.buildDeck(template, { title: a.title, slides: a.slides }, out, { log: this.svc.log });
+          const r = await pb.buildDeck(template, { title: a.title, slides: a.slides }, out, { log: this.svc.log, ...(look ? { style: look.style } : {}) });
           const o = { path: out, title: a.title, slides: r.slides, size: r.size, at: Date.now(), warnings: r.warnings, layouts: r.layoutsUsed, version: ver };
           outputs.push(o);
           this.save(runId, { outputs });
@@ -245,7 +248,7 @@ class WorkAgent {
     if (followUp) messages = messages.map((m) => (m.toolResults ? { ...m, toolResults: m.toolResults.map((x) => ({ ...x, content: clip(x.content, 1500) })) } : m));
     const userText = followUp ? prompt : `${prompt}\n\n（上传的文件：${path.basename(template)}）`;
     messages.push({ role: 'user', text: userText });
-    const system = SYSTEM({ web: c.allowWeb, skill });
+    const system = SYSTEM({ web: c.allowWeb, skill, look: look && look.skill });
     let deltaBuf = '', deltaStep = 0, deltaTimer = null;
     const flush = () => { if (deltaBuf) { this.emit({ type: 'delta', step: deltaStep, text: deltaBuf }); deltaBuf = ''; } deltaTimer = null; };
     const usage = J(r0.usage, null) || { inputTokens: 0, outputTokens: 0 };

@@ -4,9 +4,10 @@ import { useApp } from '../ctx';
 import { AskPanel, Md, useSideFold, FoldedSide } from './LlmWikiView';
 import { LibraryPicker } from './MergeView';
 import { Stepper, PipeActions, DocPanel, CheckPanel, PageProgress, SkillCard, MethodPicker, OriginalPanel, UploadPagesDialog, useDrafts, useFeedWindow, STAGES } from './WorkPipeline';
+import { StylePicker, WorkSkillManager } from './WorkSkills';
 
 // 会话内记住模式、项目与选中的工作；项目栏折叠记在 localStorage
-const MEMO = { mode: 'ask', projectId: 1, runId: null, file: '', prompt: '', workMode: 'pipeline', method: 'auto', allProjects: false, tab: {} };
+const MEMO = { mode: 'ask', projectId: 1, runId: null, file: '', prompt: '', workMode: 'pipeline', method: 'auto', style: null, allProjects: false, tab: {} };
 const readLS = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
 const writeLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } };
 const fileName = (p) => String(p || '').split(/[\\/]/).pop();
@@ -185,7 +186,7 @@ function WorkPanel({ projectId, projects, onChanged }) {
         </div>
       </aside>)}
       <section className="qa-main">
-        {!run ? <NewWork st={st} busy={busy} onStart={start} /> : <RunView run={run} job={job && job.runId === run.id ? job : null} otherBusy={busy && (!job || job.runId !== run.id)} delta={delta} onFollow={(prompt) => start({ runId: run.id, prompt })} />}
+        {!run ? <NewWork st={st} busy={busy} onStart={start} /> : <RunView run={run} job={job && job.runId === run.id ? job : null} otherBusy={busy && (!job || job.runId !== run.id)} delta={delta} onFollow={(prompt) => start({ runId: run.id, prompt })} onRun={(r) => r && setRun((x) => (x && x.id === r.id ? { ...x, style: r.style } : x))} />}
       </section>
     </div>
   );
@@ -232,7 +233,10 @@ function NewWork({ st, busy, onStart }) {
   const setWmode = (m) => { MEMO.workMode = m; setWmodeS(m); };
   const [method, setMethodS] = useState(MEMO.method);
   const setMethod = (m) => { MEMO.method = m; setMethodS(m); };
-  const go = async () => { setSending(true); await onStart({ template: file, prompt, mode: wmode, method: wmode === 'pipeline' ? method : undefined, pages: wmode === 'pipeline' && pages ? pages : undefined }); setSending(false); };
+  const [style, setStyleS] = useState(MEMO.style); // null = 默认风格
+  const setStyle = (s) => { MEMO.style = s; setStyleS(s); };
+  const [skillMgr, setSkillMgr] = useState(null);
+  const go = async () => { setSending(true); await onStart({ template: file, prompt, mode: wmode, method: wmode === 'pipeline' ? method : undefined, style: style || undefined, pages: wmode === 'pipeline' && pages ? pages : undefined }); setSending(false); };
   return (
     <div className="wk-new">
       <div className="wk-new-card">
@@ -263,6 +267,7 @@ function NewWork({ st, busy, onStart }) {
         <div className="wk-step"><span className="wk-no">3</span><b>方式</b></div>
         <div className="seg wk-wmode">{[['pipeline', '🧭 分步生成'], ['agent', '⚡ 一次生成']].map(([k, l]) => <button key={k} className={wmode === k ? 'on' : ''} onClick={() => setWmode(k)}>{l}</button>)}</div>
         {wmode === 'pipeline' && <><div className="wk-step"><span className="wk-no">4</span><b>方法</b></div><MethodPicker value={method} onChange={setMethod} /></>}
+        <div className="wk-step"><span className="wk-no">{wmode === 'pipeline' ? 5 : 4}</span><b>视觉风格</b></div><StylePicker value={style} onChange={setStyle} onManage={(pick) => setSkillMgr({ pick })} />
         <EngineTags st={st} />
         <div className="wk-actions">
           {busy && <span className="muted small">另一项工作正在进行</span>}
@@ -270,6 +275,7 @@ function NewWork({ st, busy, onStart }) {
           <button className="btn primary" disabled={!ok || sending} onClick={go}>{wmode === 'pipeline' ? '▶ 拆解并生成计划' : '▶ 开始工作'}</button>
         </div>
       </div>
+      {skillMgr && <WorkSkillManager pick={skillMgr.pick} onClose={() => setSkillMgr(null)} />}
       {pagePick && <UploadPagesDialog file={file} value={pages} onClose={() => setPagePick(false)} onOk={(nos, total) => { setPagePick(false); setPages(total && nos.length === total ? null : nos); }} />}
       {pick && <LibraryPicker id="workPicker" single title="🗂 从资料库选择 PPT 文档或模板" okLabel="使用这个文件" filter={(f) => /\.(pptx|potx|pptm)$/i.test(f.path)} onClose={() => setPick(false)} onPick={(fs) => { setPick(false); const f = fs && fs[0]; if (f) setFile(f.path || f); }} />}
     </div>
@@ -277,7 +283,7 @@ function NewWork({ st, busy, onStart }) {
 }
 
 /** 一次工作：进度、交互记录（工具调用默认折叠）、计划、生成结果、追问；分步生成（v3.25）另有步骤条与 plan.md / content.md / 检查页签 */
-function RunView({ run, job, otherBusy, delta, onFollow }) {
+function RunView({ run, job, otherBusy, delta, onFollow, onRun }) {
   const app = useApp();
   const pipe = run.mode === 'pipeline';
   const [input, setInput] = useState('');
@@ -346,7 +352,7 @@ function RunView({ run, job, otherBusy, delta, onFollow }) {
         {pipe && (tab === 'plan' || tab === 'content') && <DocPanel key={tab} run={run} kind={tab} job={job} otherBusy={otherBusy} rev={rev} drafts={drafts} setDraft={setDraft} />}
         {pipe && tab === 'check' && <CheckPanel run={run} />}
         {pipe && tab === 'original' && <OriginalPanel run={run} job={job} otherBusy={otherBusy} rev={rev} drafts={drafts} setDraft={setDraft} />}
-        <RunSide run={run} job={job} onTab={pipe ? setTab : null} />
+        <RunSide onRun={onRun} run={run} job={job} onTab={pipe ? setTab : null} />
       </div>
       <div className="qa-input">
         <textarea className="input" rows={2} value={input} disabled={!!job} placeholder={job ? '工作进行中…' : pipe ? '补充要求（Enter 发送，Shift + Enter 换行）' : '继续追问或修改（Enter 发送，Shift + Enter 换行）'} onChange={(e) => setInput(e.target.value)}
@@ -399,7 +405,7 @@ function FeedItem({ it }) {
 }
 const fmtArgs = (s) => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch { return s; } };
 
-function RunSide({ run, job, onTab }) {
+function RunSide({ run, job, onTab, onRun }) {
   const [outline, setOutline] = useState(null);
   const todos = run.todos || [];
   const outs = [...(run.outputs || [])].reverse();
@@ -407,7 +413,7 @@ function RunSide({ run, job, onTab }) {
   return (
     <aside className="wk-side">
       {run.mode === 'pipeline' && <PageProgress run={run} job={job} />}
-      {run.mode === 'pipeline' && <SkillCard methods={run.methods || []} />}
+      <SkillCard methods={run.methods || []} run={run} locked={!!job} onRun={onRun} />
       {run.mode !== 'pipeline' && <div className="wk-card">
         <div className="wk-card-h">📋 计划 {todos.length ? <span className="muted small">{done}/{todos.length}</span> : null}</div>
         {!todos.length && <div className="muted small">—</div>}
@@ -419,7 +425,7 @@ function RunSide({ run, job, onTab }) {
         {outs.map((o) => (
           <div key={o.path} className="wk-out">
             <div className="wk-out-t" title={o.path}><b>{fileName(o.path)}</b></div>
-            <div className="muted small">第 {o.version} 版 · {o.slides} 页 · {fmtTime(o.at)}{o.warnings && o.warnings.length ? ` · ⚠ ${o.warnings.length}` : ''}{o.check ? ` · 检查：${o.check.errors ? `错误 ${o.check.errors}、` : ''}提醒 ${o.check.warns}` : ''}</div>
+            <div className="muted small">第 {o.version} 版 · {o.slides} 页{o.style ? ` · ${o.style}` : ''} · {fmtTime(o.at)}{o.warnings && o.warnings.length ? ` · ⚠ ${o.warnings.length}` : ''}{o.check ? ` · 检查：${o.check.errors ? `错误 ${o.check.errors}、` : ''}提醒 ${o.check.warns}` : ''}</div>
             <div className="wk-out-ops">
               <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(o.path)}>📂</button>
               <button className="btn tiny" onClick={() => api.openPath(o.path)}>打开</button>

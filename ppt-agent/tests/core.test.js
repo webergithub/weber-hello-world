@@ -1464,7 +1464,12 @@ test('AI 智能生成（v3.18）：PPT Skill 管理与导入；大模型 + Wiki 
     // Skill：内置自动装载；新建 / 复制 / 设为当前 / 导入 .md 与 .skill / 删除；内置不能改
     let sk = svc.deckSkills();
     assert.ok(sk[0].id === 'builtin-report' && sk[0].builtin && sk[0].active && sk.every((x) => x.builtin), '内置：报告 + v3.26 的整体方法');
-    assert.throws(() => svc.deckSaveSkill({ id: 'builtin-report', name: 'x', body: 'y' }), /内置/);
+    // v3.33 内置可以修改（存为数据目录中的同 id 文件）并恢复；修改移到回收站
+    const ed = svc.deckSaveSkill({ id: 'builtin-report', name: '我改过的汇报', description: 'd', body: '# 改过' });
+    assert.ok(ed.builtin && ed.modified && ed.body === '# 改过' && svc.deckSkills().filter((x) => x.id === 'builtin-report').length === 1);
+    const back = svc.deckRestoreSkill('builtin-report');
+    assert.ok(!back.modified && back.body.includes('## 结构') && svc.trashList().some((x) => /修改过的内置 Skill/.test(x.title)));
+    assert.ok(sk.some((x) => x.id === 'builtin-hwppt'), 'HW PPT 也在智能生成中');
     const mine = svc.deckSaveSkill({ text: svc.deckSkillTemplate().replace('我的 PPT Skill', '培训课件') });
     assert.strictEqual(mine.name, '培训课件');
     const cp = svc.deckCopySkill('builtin-report');
@@ -2326,7 +2331,11 @@ test('讲解词生成（v3.24）：初稿与关键词（skill 工具选择讲解
     assert.ok(cs && cs.builtin && cs.category === '售前讲解' && cs.steps.join('>') === '客户痛点>我们的方案>效果与价值', '预置“方案 / 案例讲解”：痛点 → 方案 → 效果');
     assert.strictEqual(st0.defaultSkill, 'auto');
     const csText = svc.notesSkillGet('case-narration').text;
-    assert.throws(() => svc.notesSkillSave({ text: csText, category: 'x', orig: 'case-narration' }), /内置技能不能修改/);
+    // v3.33 内置讲解技能可以修改并恢复
+    const cm = svc.notesSkillSave({ text: csText.replace('客户痛点', '客户的难处'), category: '售前讲解', orig: 'case-narration' });
+    assert.ok(cm.builtin && cm.modified && cm.steps[0] === '客户的难处' && svc.notesGenState().skills.filter((s) => s.name === 'case-narration').length === 1);
+    assert.ok(!svc.notesSkillRestore('case-narration').modified && svc.notesSkillGet('case-narration').steps[0] === '客户痛点');
+    assert.throws(() => svc.notesSkillSave({ text: csText.replace('name: case-narration', 'name: other-name'), category: 'x', orig: 'case-narration' }), /标识/);
     assert.throws(() => svc.notesSkillSave({ text: csText, category: 'x' }), /内置技能的名字/);
     assert.throws(() => svc.notesSkillDelete('case-narration'), /内置技能不能删除/);
     const cp = svc.notesSkillCopy('case-narration');
@@ -2721,4 +2730,93 @@ test('工作模式 PPT 图表与企业模板（v3.32）：数据表画成原生�
     assert.ok(!/solidFill/.test(title(await z2.text('ppt/slides/slide2.xml')).split('<p:txBody>')[1]), '标题条内沿用模板颜色');
     assert.ok(/srgbClr val="1F2937"/.test(await z2.text('ppt/slides/slide6.xml')));
   } finally { z2.close(); }
+});
+
+test('视觉风格与技能编辑（v3.33）：内置 HW PPT；内置技能可修改 / 恢复；按风格参数画版面，三色三字号、来源在备注', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const ps = require('../electron/core/pptstyle'), wp = require('../electron/core/workplan'), pb = require('../electron/core/pptbuild');
+  const { openZip } = require('../electron/core/zip');
+  const D = path.join(tmp, 'v333-data');
+  const svc = new AgentService(D);
+  try {
+    const W = svc.work;
+    // 默认内置
+    let l = W.skillList();
+    const hw = l.skills.find((x) => x.name === 'hwppt');
+    assert.ok(hw && hw.builtin && hw.kind === 'style' && !hw.modelInvocable && l.defaultStyle === 'hwppt');
+    assert.deepStrictEqual([hw.style.primary, hw.style.fill, hw.style.titleSize, hw.style.bodySize, hw.style.fontZh, hw.style.summary], ['9B1C1C', 'EBEBEB', 24, 14, '微软雅黑', true]);
+    assert.deepStrictEqual(hw.style.warnings, []);
+    // 修改内置：名字锁定、颜色校验、覆盖生效、恢复后进回收站
+    const g = W.skillGet('hwppt');
+    assert.throws(() => W.skillSave({ text: g.text.replace('9B1C1C', 'red'), category: g.category, orig: 'hwppt' }), /不是 6 位十六进制颜色/);
+    assert.throws(() => W.skillSave({ text: g.text.replace('name: hwppt', 'name: hw2'), category: g.category, orig: 'hwppt' }), /标识/);
+    assert.throws(() => W.skillSave({ text: g.text, category: g.category }), /内置技能的名字/);
+    const m = W.skillSave({ text: g.text.replace('9B1C1C', '0B5CAD'), category: g.category, orig: 'hwppt' });
+    assert.ok(m.builtin && m.modified && m.style.primary === '0B5CAD' && fs.existsSync(m.path));
+    assert.strictEqual(W.skillList().skills.filter((x) => x.name === 'hwppt').length, 1);
+    assert.throws(() => W.skillDelete('hwppt'), /不能删除/);
+    // 覆盖文件写坏时仍用内置，并列出原因
+    const good = fs.readFileSync(m.path, 'utf8');
+    fs.writeFileSync(m.path, good.replace(/^description:.*$/m, 'description:'));
+    l = W.skillList();
+    assert.ok(l.bad.length === 1 && l.skills.find((x) => x.name === 'hwppt').style.primary === '9B1C1C');
+    fs.writeFileSync(m.path, good);
+    assert.strictEqual(W.skillRestore('hwppt').style.primary, '9B1C1C');
+    const tr = svc.trashList().find((x) => x.kind === 'workSkill');
+    assert.ok(tr && !fs.existsSync(m.path));
+    svc.trashRestore([tr.id]);
+    assert.strictEqual(W.skillGet('hwppt').style.primary, '0B5CAD', '还原修改');
+    W.skillRestore('hwppt');
+    // 复制 / 改名（默认设置跟着改）/ 删除；整体方法也可修改
+    const cp = W.skillCopy('hwppt');
+    svc.workSetConfig({ style: cp.name });
+    const rn = W.skillSave({ text: cp.text.replace(`name: ${cp.name}`, 'name: blue-style'), category: cp.category, orig: cp.name });
+    assert.ok(rn.name === 'blue-style' && W.cfg().style === 'blue-style' && !fs.existsSync(cp.path));
+    W.skillDelete('blue-style');
+    assert.strictEqual(W.cfg().style, 'hwppt');
+    assert.strictEqual(svc.workSetConfig({ style: 'template' }).style, 'template');
+    assert.strictEqual(svc.workSetConfig({ style: '不存在' }).style, 'hwppt');
+    const pm = W.skillGet('ppt-master');
+    assert.ok(W.skillSave({ text: `${pm.text}\n- 我加的一条`, category: pm.category, orig: 'ppt-master' }).modified && W.methodSkills().find((x) => x.name === 'ppt-master').body.includes('我加的一条'));
+    for (const k of ['style', 'method', 'page']) { const t = W.skillTemplate(k); assert.strictEqual(W.skillSave({ text: t.text, category: t.category }).kind, k); }
+    // 旧的工作记录（没有风格）沿用模板
+    assert.strictEqual(W.runStyle({ style: null }), null);
+    assert.strictEqual(W.runStyle({ style: 'hwppt' }).style.name, 'hwppt');
+  } finally { svc.close(); }
+
+  // 画版面：两份样例 × 两个模板（10 英寸与 13.3 英寸）
+  const st = ps.styleOf({ name: 'hwppt', metadata: {} });
+  const build = async (md, tpl, name, style = st) => {
+    const { content } = wp.parseContentMd(fs.readFileSync(path.join(__dirname, md), 'utf8'));
+    const f = path.join(__dirname, 'fixtures', tpl), out = path.join(tmp, name);
+    return { content, out, b: await pb.buildDeck(f, wp.contentToSpec(content, await pb.analyzeTemplate(f, { maxSlides: 1 })), out, { style }) };
+  };
+  for (const [md, tpl] of [['content-ops.md', 'tpl-corp.pptx'], ['content-acdm.md', 'tpl-bar.pptx']]) {
+    const { b, out, content } = await build(md, tpl, `v333-${tpl}`);
+    assert.strictEqual(b.bodySize, 14);
+    const z = await openZip(out);
+    try {
+      const pres = await z.text('ppt/presentation.xml'), [, W, H] = /<p:sldSz cx="(\d+)" cy="(\d+)"/.exec(pres).map(Number), K = Math.min(W / 9144000, H / 5143500);
+      for (let i = 1; i <= b.slides; i++) {
+        const x = await z.text(`ppt/slides/slide${i}.xml`);
+        assert.ok(/showMasterSp="0"/.test(x) && /<p:bg>/.test(x), '不带模板装饰');
+        for (const c of x.matchAll(/srgbClr val="(\w{6})"/g)) assert.ok(['9B1C1C', '111111', 'EBEBEB', 'BBBBBB', '888888', 'FFFFFF'].includes(c[1]), `第 ${i} 页出现其他颜色 ${c[1]}`);
+        assert.ok(!/schemeClr/.test(x), '不用主题色');
+        for (const c of x.matchAll(/<a:rPr[^>]* sz="(\d+)"[^>]*>(?:(?!<\/a:rPr>)[\s\S])*<\/a:rPr>/g)) assert.ok(/typeface="微软雅黑"/.test(c[0]) && +c[1] >= 1150 * K, `第 ${i} 页字号 ${c[1]}`);
+        for (const c of x.matchAll(/<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/g)) assert.ok(+c[1] >= 0 && +c[2] >= 0 && +c[1] + +c[3] <= W + 400 && +c[2] + +c[4] <= H + 400, `第 ${i} 页超出页面 ${c[0]}`);
+        assert.ok(!/依据：|https?:\/\/(?!schemas)/.test(x.replace(/<[^>]+>/g, '')), '来源不在页面上');
+      }
+    } finally { z.close(); }
+    const ol = await pb.outline(out);
+    const chk = wp.checkDeck(ol, content, { visuals: b.visuals, style: st });
+    assert.strictEqual(chk.errors, 0);
+    assert.ok(chk.items.some((x) => /没有摘要/.test(x.text)), '缺摘要时提醒，不代写');
+  }
+  // 放不下时整份改为 12 磅；跟随自定义颜色
+  const many = Array.from({ length: 6 }, (_, i) => ({ text: `第${i + 1}项：${'这是一段比较长的说明文字需要占用很多空间'.repeat(5)}`, level: 0 }));
+  const out = path.join(tmp, 'v333-over.pptx'), blue = ps.styleOf({ name: 'x', metadata: { primary: '0B5CAD', summary: 'off' } });
+  const b = await pb.buildDeck(path.join(__dirname, 'fixtures', 'tpl-bar.pptx'), { title: 't', slides: [{ layout: 'title', title: '封面' }, { layout: 'content', title: '文字很多', bullets: many }, { layout: 'content', title: '文字很少', bullets: [{ text: '一条', level: 0 }, { text: '两条', level: 0 }] }] }, out, { style: blue });
+  assert.strictEqual(b.bodySize, 12);
+  const z = await openZip(out);
+  try { const x = await z.text('ppt/slides/slide3.xml'); assert.ok(x.includes('0B5CAD') && !x.includes('9B1C1C') && !x.includes('摘要框')); } finally { z.close(); }
 });

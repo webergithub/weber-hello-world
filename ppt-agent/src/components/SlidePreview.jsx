@@ -61,6 +61,8 @@ const GEOM_CSS = {
   round: { borderRadius: '.8cqw' }, oval: { borderRadius: '50%', padding: 0 }, tri: { clipPath: 'polygon(0 0, 100% 100%, 0 100%)' }, tri3: { clipPath: 'polygon(50% 0, 100% 100%, 0 100%)' },
   chev: { clipPath: 'polygon(0 0, 90% 0, 100% 50%, 90% 100%, 0 100%, 10% 50%)' }, plate: { clipPath: 'polygon(0 0, 90% 0, 100% 50%, 90% 100%, 0 100%)' },
 };
+Object.assign(GEOM_CSS, { arrow: { clipPath: 'polygon(0 25%, 50% 25%, 50% 0, 100% 50%, 50% 100%, 50% 75%, 0 75%)' }, arrowd: { clipPath: 'polygon(25% 0, 75% 0, 75% 50%, 100% 50%, 50% 100%, 0 50%, 25% 50%)' } });
+const faceOf = (f) => (f ? `"${f}", "Microsoft YaHei", sans-serif` : undefined);
 const DEFAULT_SZ = { title: 32, ctrTitle: 40, subTitle: 22, body: 20 };
 
 // 柱形 / 条形 / 折线图的示意图（v3.32）：按图表缓存的数据画，不还原原图的样式
@@ -71,7 +73,8 @@ function ChartPreview({ it, ratio }) {
   const line = it.kind !== 'barChart';
   const lo = Math.min(...all), hi = Math.max(...all);
   const min = line && lo > 0 ? lo - (hi - lo) * 0.4 : Math.min(0, lo), span = (hi - min) || 1;
-  const fill = (k) => (k ? { fill: 'currentColor', opacity: [0, 0.4, 0.25, 0.15][k] } : { fill: 'var(--accent)' });
+  // 图表里写明的颜色优先（v3.33），没有时主题色 + 灰阶
+  const fill = (k, i) => { const s = S[k], c = s.hi && s.hi[0] === i ? s.hi[1] : s.c; return c ? { fill: `#${c}` } : k ? { fill: 'currentColor', opacity: [0, 0.4, 0.25, 0.15][k] } : { fill: 'var(--accent)' }; };
   const top = S.length > 1 ? 34 : 16, fs = 13;
   const legend = S.length > 1 && S.map((s, k) => <g key={k} transform={`translate(${W / 2 - S.length * 50 + k * 100},8)`}><rect width="10" height="10" {...fill(k)} /><text x="14" y="10" fontSize={fs} fill="currentColor">{s.n}</text></g>);
   const show = n * S.length <= 24;
@@ -79,15 +82,15 @@ function ChartPreview({ it, ratio }) {
   if (it.horiz) {
     const L = W * 0.2, bw = W - L - 50, rh = (H - top) / n, h = (rh * 0.7) / S.length;
     body = Array.from({ length: n }, (_, i) => <g key={i}><text x={L - 6} y={top + rh * (i + 0.5) + 4} fontSize={fs} textAnchor="end" fill="currentColor">{it.cats[i]}</text>
-      {S.map((s, k) => { const w = Math.max(0, ((s.v[i] - min) / span) * bw), y = top + rh * i + rh * 0.15 + k * h; return <g key={k}><rect x={L} y={y} width={w} height={h * 0.94} {...fill(k)} />{show && <text x={L + w + 4} y={y + h / 2 + 4} fontSize={fs} fill="currentColor">{s.v[i]}</text>}</g>; })}</g>);
+      {S.map((s, k) => { const w = Math.max(0, ((s.v[i] - min) / span) * bw), y = top + rh * i + rh * 0.15 + k * h; return <g key={k}><rect x={L} y={y} width={w} height={h * 0.94} {...fill(k, i)} />{show && <text x={L + w + 4} y={y + h / 2 + 4} fontSize={fs} fill="currentColor">{s.v[i]}</text>}</g>; })}</g>);
   } else {
     const B = H - 24, cw = (W - 20) / n, Y = (v) => B - ((v - min) / span) * (B - top - 14), X = (i) => 10 + cw * (i + 0.5);
     body = <>
       <line x1="10" x2={W - 10} y1={B} y2={B} stroke="currentColor" opacity=".3" />
       {it.cats.map((c, i) => <text key={i} x={X(i)} y={H - 7} fontSize={fs} textAnchor="middle" fill="currentColor">{c}</text>)}
       {S.map((s, k) => (line
-        ? <g key={k}><polyline points={s.v.map((v, i) => `${X(i)},${Y(v)}`).join(' ')} fill="none" stroke={k ? 'currentColor' : 'var(--accent)'} opacity={k ? 0.45 : 1} strokeWidth="3" />{s.v.map((v, i) => <circle key={i} cx={X(i)} cy={Y(v)} r="4" {...fill(k)} />)}</g>
-        : <g key={k}>{s.v.map((v, i) => { const w = (cw * 0.66) / S.length; return <rect key={i} x={X(i) - cw * 0.33 + k * w} y={Y(v)} width={w * 0.94} height={Math.max(0, B - Y(v))} {...fill(k)} />; })}</g>))}
+        ? <g key={k}><polyline points={s.v.map((v, i) => `${X(i)},${Y(v)}`).join(' ')} fill="none" stroke={s.c ? `#${s.c}` : k ? 'currentColor' : 'var(--accent)'} opacity={k && !s.c ? 0.45 : 1} strokeWidth="3" />{s.v.map((v, i) => <circle key={i} cx={X(i)} cy={Y(v)} r="4" {...fill(k)} />)}</g>
+        : <g key={k}>{s.v.map((v, i) => { const w = (cw * 0.66) / S.length; return <rect key={i} x={X(i) - cw * 0.33 + k * w} y={Y(v)} width={w * 0.94} height={Math.max(0, B - Y(v))} {...fill(k, i)} />; })}</g>))}
       {show && S.map((s, k) => <g key={`t${k}`}>{s.v.map((v, i) => <text key={i} x={line ? X(i) : X(i) - cw * 0.33 + (k + 0.47) * ((cw * 0.66) / S.length)} y={Y(v) - 8} fontSize={fs} textAnchor="middle" fill="currentColor">{v}</text>)}</g>)}
     </>;
   }
@@ -116,8 +119,8 @@ export function HtmlSlide({ layout }) {
         }
         if (it.t === 'table') {
           return (
-            <div key={i} className={`hs-item hs-table ${it.hf ? 'styled' : ''}`} style={{ ...pos, fontSize: fs(it.sz || 12), color: layout.textColor }}>
-              <table>{it.cw && <colgroup>{it.cw.map((c, k) => <col key={k} style={{ width: `${c}%` }} />)}</colgroup>}<tbody>{it.rows.map((r, k) => <tr key={k} style={k === 0 && it.hf ? { background: '#' + it.hf, color: '#' + (it.hc || 'fff'), fontWeight: 700 } : undefined}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table>
+            <div key={i} className={`hs-item hs-table ${it.bd ? 'grid' : it.hf ? 'styled' : ''}${it.lb ? ' lb' : ''}${it.lc ? ' lc' : ''}`} style={{ ...pos, fontSize: fs(it.sz || 12), color: layout.textColor, fontFamily: faceOf(it.ff), ...(it.bd ? { '--tb': `#${it.bd}` } : {}) }}>
+              <table>{it.cw && <colgroup>{it.cw.map((c, k) => <col key={k} style={{ width: `${c}%` }} />)}</colgroup>}<tbody>{(it.ml || it.rows).map((r, k) => <tr key={k} style={k === 0 && it.hf ? { background: '#' + it.hf, color: '#' + (it.hc || 'fff'), fontWeight: 700 } : undefined}>{r.map((c, j) => <td key={j}>{it.ml && c.includes('\n') ? c.split('\n').map((l, m) => <div key={m}>· {l}</div>) : c}</td>)}</tr>)}</tbody></table>
             </div>
           );
         }
@@ -132,7 +135,7 @@ export function HtmlSlide({ layout }) {
         const just = it.an ? { ctr: 'center', b: 'flex-end', t: 'flex-start' }[it.an] : it.fill || it.ph === 'ctrTitle' || it.ph === 'title' ? 'center' : 'flex-start';
         const center = it.ph === 'ctrTitle' || it.ph === 'subTitle' || it.ph === 'title';
         return (
-          <div key={i} className="hs-item hs-text" style={{ ...pos, ...clip, ...(it.fh && clip ? { transform: 'scaleX(-1)' } : null), ...(it.fl || !(it.paras || []).some((p) => p.text) ? { padding: 0, gap: 0 } : null), ...(it.fl ? { overflow: 'visible' } : null), background: it.fill ? '#' + it.fill + (it.a < 1 ? Math.round(it.a * 255).toString(16).padStart(2, '0') : '') : undefined, justifyContent: just }}>
+          <div key={i} className="hs-item hs-text" style={{ ...pos, ...clip, ...(it.fh && clip ? { transform: 'scaleX(-1)' } : null), ...(it.fl || !(it.paras || []).some((p) => p.text) ? { padding: 0, gap: 0 } : null), ...(it.fl ? { overflow: 'visible' } : null), background: it.fill ? '#' + it.fill + (it.a < 1 ? Math.round(it.a * 255).toString(16).padStart(2, '0') : '') : undefined, justifyContent: just, fontFamily: faceOf(it.ff), ...(it.ln ? { boxShadow: it.ld ? undefined : `inset 0 0 0 max(.6px, ${fs(it.lw)}) #${it.ln}`, border: it.ld ? `max(1px, ${fs(it.lw)}) dashed #${it.ln}` : undefined } : null) }}>
             {(it.paras || []).map((p, k) => (
               <div key={k} style={{ textAlign: { ctr: 'center', r: 'right', l: 'left' }[p.algn || it.pa] || (center && it.ph !== 'title' ? 'center' : 'left'), paddingLeft: `${(p.lvl || 0) * 4}%` }}>
                 {p.bullet && p.runs && p.runs.some((r) => r.text.trim()) ? <span className="hs-bullet">•</span> : null}

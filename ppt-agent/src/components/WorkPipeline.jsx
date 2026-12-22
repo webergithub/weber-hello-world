@@ -4,6 +4,7 @@ import { useApp } from '../ctx';
 import { Md } from './LlmWikiView';
 import DataTable from './DataTable';
 import SlidePreview from './SlidePreview';
+import { useWorkSkills, StyleSelect, WorkSkillManager } from './WorkSkills';
 import { useKeymap, comboOf, isTyping, keysLabel } from '../keymap';
 
 // v3.25 工作模式分步生成：步骤条、plan.md / content.md 编辑（编辑 / 预览 / 保存 / 历史版本 / 单页重写）、生成检查
@@ -184,13 +185,10 @@ export function PageProgress({ run, job }) {
   );
 }
 
-let SKILLS_CACHE = null;
-const loadSkills = () => (SKILLS_CACHE = SKILLS_CACHE || api.workSkills().catch(() => { SKILLS_CACHE = null; return { skills: [] }; }));
-
 /** v3.26 整体方法选择：自动（PPT Master + 按主题选叙事方法）或指定一种方法 */
 export function MethodPicker({ value, onChange }) {
-  const [list, setList] = useState(null);
-  useEffect(() => { loadSkills().then((r) => setList((r.skills || []).filter((s) => s.kind === 'method'))); }, []);
+  const st = useWorkSkills();
+  const list = st && st.skills.filter((s) => s.kind === 'method');
   const cur = (list || []).find((s) => s.name === value);
   return (
     <div className="wp-methods">
@@ -207,22 +205,26 @@ export function MethodPicker({ value, onChange }) {
   );
 }
 
-export function SkillCard({ methods = [] }) {
-  const [list, setList] = useState(null);
+export function SkillCard({ methods = [], run, locked, onRun }) {
+  const app = useApp();
+  const list = useWorkSkills();
   const [open, setOpen] = useState(false);
-  useEffect(() => { if (open && !list) loadSkills().then(setList); }, [open]);
+  const [mgr, setMgr] = useState(null); // { pick }
+  const setStyle = (v) => api.workSetStyle(run.id, v).then(onRun).catch((e) => app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }));
   const using = new Set(methods);
-  const groups = list ? [['整体方法', list.skills.filter((s) => s.kind === 'method')], ['页面写作', list.skills.filter((s) => s.kind !== 'method')]] : [];
+  const groups = list ? [['整体方法', list.skills.filter((s) => s.kind === 'method')], ['页面写作', list.skills.filter((s) => s.kind === 'page')]] : [];
   return (
     <div className="wk-card">
-      <div className="wk-card-h link" onClick={() => setOpen(!open)}>🧩 写作技能 <span className="muted small">{open ? '▾' : '▸'}</span><div className="spacer" /><button className="btn tiny ghost" title="技能文件夹" onClick={(e) => { e.stopPropagation(); api.workSkillsDir(); }}>📂</button></div>
+      <div className="wk-card-h link" onClick={() => setOpen(!open)}>🧩 写作技能 <span className="muted small">{open ? '▾' : '▸'}</span><div className="spacer" /><button className="btn tiny ghost ws-edit" onClick={(e) => { e.stopPropagation(); setMgr({ pick: run.style !== 'template' ? run.style : null }); }}>✎ 编辑</button></div>
+      <div className="row ws-style-row"><span className="muted small">🎨 视觉风格</span><StyleSelect value={run.style} disabled={locked} onChange={setStyle} /></div>
       {methods.length > 0 && <div className="wp-using">{methods.map((n) => <span key={n} className="tag tiny on">{(list && (list.skills.find((s) => s.name === n) || {}).title) || n}</span>)}</div>}
       {open && groups.map(([g, arr]) => arr.length > 0 && (
         <div key={g} className="wp-skill-group">
           <div className="muted small wp-skill-gh">{g}</div>
-          {arr.map((s) => <div key={s.name} className={`wp-skill${using.has(s.name) ? ' using' : ''}`} title={`${s.description}${s.source ? `\n来源：${s.source}${s.license ? `（${s.license}）` : ''}` : ''}`}><b>{s.title}</b> <code className="muted small">{s.name}</code>{using.has(s.name) && <span className="tag tiny on">使用中</span>}{s.kind !== 'method' && !s.modelInvocable && <span className="tag tiny">自动</span>}{!s.builtin && <span className="tag tiny ok">自定义</span>}</div>)}
+          {arr.map((s) => <div key={s.name} onClick={() => setMgr({ pick: s.name })} className={`wp-skill pick${using.has(s.name) ? ' using' : ''}`} title={`${s.description}${s.source ? `\n来源：${s.source}${s.license ? `（${s.license}）` : ''}` : ''}`}><b>{s.title}</b> <code className="muted small">{s.name}</code>{using.has(s.name) && <span className="tag tiny on">使用中</span>}{s.kind !== 'method' && !s.modelInvocable && <span className="tag tiny">自动</span>}{!s.builtin && <span className="tag tiny ok">自定义</span>}{s.modified && <span className="tag tiny warn">已修改</span>}</div>)}
         </div>
       ))}
+      {mgr && <WorkSkillManager pick={mgr.pick} onClose={() => setMgr(null)} />}
     </div>
   );
 }

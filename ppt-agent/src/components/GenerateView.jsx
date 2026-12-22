@@ -284,7 +284,7 @@ function DeckFeed({ deck }) {
   );
 }
 
-/** PPT Skill 管理（v3.18）：内置“通用汇报”自动装载；可新建、编辑、复制、导入（.md / .skill / .zip）、删除、设为当前 */
+/** PPT Skill 管理（v3.18）：内置“通用汇报”自动装载；可新建、编辑（内置的也可以，能恢复）、复制、导入（.md / .skill / .zip）、删除、设为当前 */
 function SkillManager({ onClose }) {
   const app = useApp();
   const [list, setList] = useState([]);
@@ -294,11 +294,11 @@ function SkillManager({ onClose }) {
   useEffect(() => { load(); }, []);
   const pick = (c) => { setCur(c); setForm({ name: c.name, description: c.description || '', body: c.body }); };
   const err = (e) => app.toast(e.message, 'error', { cat: '智能生成' });
-  const save = () => api.deckSaveSkill({ id: cur && !cur.builtin && !cur.isNew ? cur.id : undefined, ...form }).then((s) => { app.toast(`已保存 Skill：${s.name}`, 'info', { cat: '智能生成' }); load(s.id); }).catch(err);
+  const save = () => api.deckSaveSkill({ id: cur && !cur.isNew ? cur.id : undefined, ...form }).then((s) => { app.toast(`已保存 Skill：${s.name}`, 'info', { cat: '智能生成' }); load(s.id); }).catch(err);
   const changed = cur && form && (cur.isNew || form.name !== cur.name || form.description !== (cur.description || '') || form.body !== cur.body);
   const cols = [
     { key: 'name', label: 'Skill', render: (x) => <span>{x.active ? '✅ ' : ''}{x.name}</span> },
-    { key: 'builtin', label: '类型', className: 'nowrap', sort: (x) => (x.builtin ? 0 : 1), filterValue: (x) => (x.builtin ? '内置' : '自定义'), render: (x) => (x.builtin ? <span className="tag">内置</span> : '自定义') },
+    { key: 'builtin', label: '类型', className: 'nowrap', sort: (x) => (x.builtin ? 0 : 1), filterValue: (x) => (x.modified ? '内置（已修改）' : x.builtin ? '内置' : '自定义'), render: (x) => (x.modified ? <span className="tag warn">已修改</span> : x.builtin ? <span className="tag">内置</span> : '自定义') },
     { key: 'mtime', label: '修改时间', type: 'date', render: (x) => (x.mtime ? fmtTime(x.mtime) : '') },
   ];
   return (
@@ -312,15 +312,16 @@ function SkillManager({ onClose }) {
           <div className="skill-list"><DataTable id="deckSkills" columns={cols} rows={list} rowKey={(x) => x.id} onRowClick={pick} rowClass={(x) => (cur && x.id === cur.id ? 'row-sel' : '')} /></div>
           {form && (
             <div className="skill-edit">
-              <div className="row"><label>名称</label><input className="input grow" value={form.name} disabled={cur.builtin} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
-              <div className="row"><label>说明</label><input className="input grow" value={form.description} disabled={cur.builtin} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
-              <textarea className="input skill-text" value={form.body} readOnly={cur.builtin} spellCheck={false} onChange={(e) => setForm({ ...form, body: e.target.value })} />
+              <div className="row"><label>名称</label><input className="input grow" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+              <div className="row"><label>说明</label><input className="input grow" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></div>
+              <textarea className="input skill-text" value={form.body} spellCheck={false} onChange={(e) => setForm({ ...form, body: e.target.value })} />
               <div className="row">
-                {!cur.builtin && <button className="btn primary" disabled={!changed} onClick={save}>💾 保存</button>}
+                <button className="btn primary" disabled={!changed} onClick={save}>💾 保存</button>
                 {!cur.isNew && <button className="btn" disabled={cur.active} onClick={() => api.deckSetSkill(cur.id).then(() => { app.toast(`当前 Skill：${cur.name}`, 'info', { cat: '智能生成' }); load(cur.id); }).catch(err)}>{cur.active ? '✅ 当前使用' : '设为当前'}</button>}
                 {!cur.isNew && <button className="btn" onClick={() => api.deckCopySkill(cur.id).then((s) => load(s.id)).catch(err)}>⧉ 复制</button>}
                 {cur.path && <button className="btn ghost" title="在资源管理器中显示" onClick={() => api.showItem(cur.path)}>📂</button>}
                 <div className="spacer" />
+                {cur.modified && <button className="btn" onClick={() => confirm(`把「${cur.name}」恢复为内置的内容？你的修改会移到回收站（可还原）。`) && api.deckRestoreSkill(cur.id).then((s) => { app.toast(`已恢复内置 Skill：${s.name}`, 'info', { cat: '智能生成' }); load(s.id); }).catch(err)}>↺ 恢复内置</button>}
                 {!cur.builtin && !cur.isNew && <button className="btn ghost" onClick={() => confirm(`把 Skill「${cur.name}」移到回收站？`) && api.deckDeleteSkill(cur.id).then(() => load()).catch(err)}>🗑 删除</button>}
               </div>
             </div>

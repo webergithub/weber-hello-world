@@ -80,7 +80,7 @@ const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } 
 /** 技能正文中的讲解步骤：编号的二级标题（## 1. 客户痛点） */
 const stepsOf = (body) => [...String(body || '').matchAll(/^##\s*\d+\s*[.、．)）]\s*(.+?)\s*$/gm)].map((m) => m[1]).slice(0, 10);
 /** 界面用的技能摘要 */
-const view = (s) => ({ name: s.name, title: (s.metadata && s.metadata.title) || s.name, description: s.description, whenToUse: s.whenToUse, category: s.category, builtin: !!s.builtin, modelInvocable: s.modelInvocable, userInvocable: s.userInvocable, steps: stepsOf(s.body), minLen: Number(s.metadata && s.metadata.minLen) || null, maxLen: Number(s.metadata && s.metadata.maxLen) || null, tone: (s.metadata && s.metadata.tone) || '', path: s.path || null, mtime: s.mtime || null });
+const view = (s) => ({ name: s.name, title: (s.metadata && s.metadata.title) || s.name, description: s.description, whenToUse: s.whenToUse, category: s.category, builtin: !!s.builtin, modified: !!s.modified, modelInvocable: s.modelInvocable, userInvocable: s.userInvocable, steps: stepsOf(s.body), minLen: Number(s.metadata && s.metadata.minLen) || null, maxLen: Number(s.metadata && s.metadata.maxLen) || null, tone: (s.metadata && s.metadata.tone) || '', path: s.path || null, mtime: s.mtime || null });
 
 const DRAFT_SYSTEM = '你是资深售前讲解教练，正在为一页幻灯片准备讲解词。第一步：判断这一页适合哪个讲解技能，用 skill 工具按准确的名字加载它（对话里已经有 <skill_content> 时直接用它，不要再加载）。第二步：只依据页面内容写一段讲解初稿（100~250 字，口语化，不要编造），并提炼用于检索企业知识库的关键词 5~10 个（产品 / 方案名、客户或行业、业务问题、技术术语、指标；中英文都可以；不要“概述”“介绍”这类空词）。最后只输出 JSON：{"draft":"初稿","keywords":["关键词"],"skill":"采用的技能名"}';
 
@@ -144,6 +144,17 @@ class NotesGen {
     if (c.defaultSkill === name) this.svc.setConfig({ notesGen: { ...c, defaultSkill: 'auto' } });
     this.svc.log.info(`[讲解词] 删除技能 ${name}`);
     return this.state();
+  }
+  /** 恢复内置：把修改过的内容移到回收站，重新使用程序自带的版本 */
+  skillRestore(name) {
+    const s = this.skills.load(name);
+    if (!s || !s.builtin) throw new Error('只有内置技能可以恢复');
+    if (s.modified) {
+      this.svc.trash.put({ kind: 'notesSkill', title: `${view(s).title}（${s.name}，修改过的内置技能）`, detail: `分类：${s.category}`, files: [s.dir] });
+      this.skills.removeDir(s.dir);
+      this.svc.log.info(`[讲解词] 恢复内置技能 ${name}`);
+    }
+    return this.skillGet(name);
   }
   async skillImport(file, category) { const s = await this.skills.importFile(file, category); this.svc.log.info(`[讲解词] 导入技能 ${file} → ${s.category}/${s.name}`); return this.skillGet(s.name); }
 

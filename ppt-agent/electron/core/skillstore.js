@@ -7,7 +7,8 @@
 //     加载结果为 <skill_content name="…"><skill_instructions>正文</skill_instructions></skill_content>。
 //     用户直接指定的技能不经工具，直接把 <skill_content> 放进对话（与 DSH 中用户调用技能相同）。
 //   · disable-model-invocation: true 的技能不进模型目录、模型不能加载（用户仍可直接指定）；user-invocable: false 的不在界面上供用户选择。
-// 内置技能写在代码里（provider = builtin，不可修改 / 删除，可复制为自己的技能）。
+// 内置技能写在代码里（provider = builtin）。v3.33 起可以修改：修改后的内容存为 <root>/<分类>/<同名>/SKILL.md，
+//   加载时覆盖代码中的那一份（builtin: true, modified: true）；名字不能改（改名请复制），删掉覆盖文件 = 恢复内置。
 const fs = require('fs');
 const path = require('path');
 
@@ -127,7 +128,7 @@ class SkillStore {
     this.builtin = builtin.map((b) => { const s = toSkill(parseSkillMd(b.text), { category: b.category, provider: 'builtin', builtin: true, dir: null, path: null }); if (s.error) throw new Error(`内置技能有误：${s.error}`); return s; });
   }
 
-  /** 扫描：内置 + <root>/<分类>/<name>/SKILL.md；同名时内置优先（自定义技能不能与内置重名） */
+  /** 扫描：内置 + <root>/<分类>/<name>/SKILL.md；与内置同名的文件 = 用户修改过的内置技能（写错时仍用原来的内置并列入 bad） */
   scan() {
     const out = [...this.builtin]; const bad = [];
     const seen = new Set(out.map((s) => s.name));
@@ -141,6 +142,10 @@ class SkillStore {
         if (!fs.existsSync(file)) continue;
         let s;
         try { const st = fs.statSync(file); s = toSkill(parseSkillMd(fs.readFileSync(file, 'utf8')), { category: cat, provider: 'filesystem', builtin: false, dir: path.dirname(file), path: file, mtime: Math.round(st.mtimeMs) }); } catch (e) { s = { error: e.message }; }
+        if (!s.error) {
+          const i = out.findIndex((x) => x.name === s.name && x.builtin && !x.modified);
+          if (i >= 0) { out[i] = { ...s, builtin: true, modified: true }; continue; }
+        }
         if (!s.error && seen.has(s.name)) s = { error: `与已有技能「${s.name}」重名` };
         if (s.error) { bad.push({ path: file, category: cat, error: s.error }); if (this.log) this.log.warn(`[技能] 跳过 ${file}：${s.error}`); continue; }
         seen.add(s.name); out.push(s);
@@ -158,16 +163,17 @@ class SkillStore {
     if (forModel && !s.modelInvocable) return null;
     return s;
   }
-  categories() { const set = new Set(this.list().filter((s) => !s.builtin).map((s) => s.category)); try { for (const d of fs.readdirSync(this.root, { withFileTypes: true })) if (d.isDirectory() && !d.name.startsWith('.')) set.add(d.name); } catch { /* ignore */ } return [...set].sort(); }
+  categories() { const set = new Set(this.list().filter((s) => !s.builtin || s.modified).map((s) => s.category)); try { for (const d of fs.readdirSync(this.root, { withFileTypes: true })) if (d.isDirectory() && !d.name.startsWith('.')) set.add(d.name); } catch { /* ignore */ } return [...set].sort(); }
 
-  /** 保存：text = 完整 SKILL.md；category = 分类；orig = 修改前的名字（改名 / 换分类时删除旧的文件夹） */
+  isBuiltin(name) { return this.builtin.some((b) => b.name === name); }
+  /** 保存：text = 完整 SKILL.md；category = 分类；orig = 修改前的名字（改名 / 换分类时删除旧的文件夹）；orig 为内置技能时存为覆盖文件 */
   save({ text, category, orig = null }) {
     const s = toSkill(parseSkillMd(text));
     if (s.error) throw new Error(s.error);
     if (!String(s.body || '').trim()) throw new Error('技能正文不能为空');
     const all = this.list();
-    if (this.builtin.some((b) => b.name === orig)) throw new Error('内置技能不能修改，请先复制为自己的技能');
-    if (this.builtin.some((b) => b.name === s.name)) throw new Error(`「${s.name}」是内置技能的名字，请换一个`);
+    if (this.isBuiltin(orig) && s.name !== orig) throw new Error(`内置技能的标识「${orig}」不能改，需要另外一个请先复制`);
+    if (this.isBuiltin(s.name) && orig !== s.name) throw new Error(`「${s.name}」是内置技能的名字，请换一个`);
     if (s.name !== orig && all.some((x) => x.name === s.name)) throw new Error(`已经有名为「${s.name}」的技能`);
     const cat = safeCat(category);
     const dir = path.join(this.root, cat, s.name);
@@ -175,7 +181,7 @@ class SkillStore {
     const tmp = path.join(dir, `.SKILL.md.${process.pid}.tmp`);
     fs.writeFileSync(tmp, skillMd(s), 'utf8');
     fs.renameSync(tmp, path.join(dir, 'SKILL.md'));
-    const old = orig && all.find((x) => x.name === orig && !x.builtin);
+    const old = orig && all.find((x) => x.name === orig && x.dir);
     if (old && old.dir && path.resolve(old.dir) !== path.resolve(dir)) this.removeDir(old.dir);
     return this.load(s.name);
   }
@@ -190,8 +196,8 @@ class SkillStore {
   remove(name) {
     const s = this.list().find((x) => x.name === name);
     if (!s) throw new Error('技能不存在');
-    if (s.builtin) throw new Error('内置技能不能删除');
-    this.removeDir(s.dir);
+    if (!s.dir) throw new Error('内置技能不能删除');
+    this.removeDir(s.dir); // 修改过的内置技能：删掉修改 = 恢复内置
   }
   /** 复制（内置或自定义）为新的自定义技能：名字加 -copy、-copy-2… */
   copy(name, category) {
@@ -202,7 +208,7 @@ class SkillStore {
     while (names.has(n)) n = `${s.name}-copy-${k++}`.slice(0, 64);
     const meta = { ...(s.metadata || {}) };
     if (meta.title) meta.title = `${meta.title}（副本）`;
-    return this.save({ text: skillMd({ ...s, name: n, metadata: meta }), category: category || (s.builtin ? '我的技能' : s.category) });
+    return this.save({ text: skillMd({ ...s, name: n, metadata: meta }), category: category || (s.builtin ? (s.metadata && s.metadata.kind === 'style' ? '视觉风格' : '我的技能') : s.category) });
   }
   /** 导入 .md（SKILL.md）或 .skill / .zip（其中的 SKILL.md）；重名时自动加后缀 */
   async importFile(file, category) {

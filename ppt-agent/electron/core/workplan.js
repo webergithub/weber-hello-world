@@ -422,6 +422,7 @@ function checkDeck(outline, c, opts = {}) {
   if (bodyIdx.length >= 4 && plainN / bodyIdx.length > 0.6) add('info', null, `${bodyIdx.length} 个正文页中有 ${plainN} 页是文字列表：可在 content.md 的“- 呈现：”中选卡片 / 数字 / 流程 / 时间线 / 分层，或按对应写法改写要点`);
   for (let i = 1; i < bodyIdx.length - 1; i++) { const a = vis[bodyIdx[i - 1]], b = vis[bodyIdx[i]], c = vis[bodyIdx[i + 1]]; if (a === b && b === c && a !== 'bullets' && bodyIdx[i + 1] - bodyIdx[i - 1] === 2) { add('info', pages[bodyIdx[i]].no, `连续 3 页都是“${(VNAMES[a] || a)}”版面，可换一种呈现`); break; } }
   methodChecks(pages, opts, add);
+  if (opts.style) require('./pptstyle').styleChecks(pages, opts.style, add);
   return { ok: !items.some((x) => x.level === 'error'), errors: items.filter((x) => x.level === 'error').length, warns: items.filter((x) => x.level === 'warn').length, items, titles };
 }
 // v3.26 按整体方法检查（PPT Master：封面钩子、结尾收束、事实溯源、页面节奏；金字塔 / 咨询 / 断言—证据：标题写结论）

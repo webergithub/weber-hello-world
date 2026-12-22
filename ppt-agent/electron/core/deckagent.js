@@ -43,6 +43,14 @@ const BUILTIN = [{
   }
 }
 
+// v3.33 HW PPT 风格：智能生成只挑选原有页面（不重画版面），这里用它的结构与写法要求；按这个风格重新绘制版面用“LLMWiki 问答与工作 → 工作”
+{
+  const sk = require('./skillstore');
+  const p = sk.parseSkillMd(require('./pptstyle').BUILTIN_STYLE_SKILLS[0].text);
+  const cut = (n) => (p.body.match(new RegExp(`## ${n}\\. [\\s\\S]*?(?=\\n## |$)`)) || [''])[0].trim();
+  BUILTIN.push({ id: 'builtin-hwppt', builtin: true, name: `${p.metadata.title}（内置）`, description: '标题写结论、每页一句摘要、数据优先用图表、来源写备注；智能生成按它挑选原有页面，不改页面外观', body: `# ${p.metadata.title}\n\n${[1, 2, 3, 4].map(cut).join('\n\n')}\n\n## 用于挑选页面时\n- 每页只选一个结论；优先选有图表、关键数字、分层图、时间轴、对比表的页面，少选整页文字的页面。\n- 整份尽量选同一底色（白底优先）、配色接近的页面；同一内容有白底 / 黑底两个版本时选白底。\n- 找不到合适页面的章节，在 purpose 中写明缺什么内容，slide 留空。\n` });
+}
+
 const SKILL_TEMPLATE = `---
 name: 我的 PPT Skill
 description: 一句话说明这个 Skill 适合生成什么样的 PPT
@@ -79,13 +87,17 @@ class DeckAgent {
 
   // ---------- PPT Skill ----------
   skills() {
-    const out = BUILTIN.map((s) => ({ ...s, path: null }));
+    const out = BUILTIN.map((s) => ({ ...s, path: null, modified: false }));
     let names = [];
     try { names = fs.readdirSync(this.dir); } catch { /* 还没有自定义 Skill */ }
     for (const id of names.sort()) {
       const f = path.join(this.dir, id, 'SKILL.md');
       if (!fs.existsSync(f)) continue;
-      try { const p = parseSkill(fs.readFileSync(f, 'utf8')); const st = fs.statSync(f); out.push({ id, builtin: false, name: p.name || id, description: p.description, body: p.body, path: f, mtime: Math.round(st.mtimeMs) }); } catch { /* ignore */ }
+      try { const p = parseSkill(fs.readFileSync(f, 'utf8')); const st = fs.statSync(f); const mtime = Math.round(st.mtimeMs);
+        // v3.33 与内置 id 相同的文件 = 用户修改过的内置 Skill（正文为空时仍用内置）
+        const bi = out.findIndex((x) => x.id === id && x.builtin);
+        if (bi >= 0) { if (p.body) out[bi] = { ...out[bi], modified: true, name: p.name || out[bi].name, description: p.description, body: p.body, path: f, mtime }; continue; }
+        out.push({ id, builtin: false, name: p.name || id, description: p.description, body: p.body, path: f, mtime }); } catch { /* ignore */ }
     }
     const cur = this.cfg().skill;
     return out.map((s) => ({ ...s, active: s.id === cur }));
@@ -97,8 +109,9 @@ class DeckAgent {
     let p = s.text ? parseSkill(s.text) : { name: s.name, description: s.description, body: s.body };
     if (!String(p.name || '').trim()) throw new Error('请填写 Skill 名称');
     if (!String(p.body || '').trim()) throw new Error('Skill 内容不能为空');
-    if (s.id && BUILTIN.some((b) => b.id === s.id)) throw new Error('内置 Skill 不能修改，请先“复制”为自己的 Skill');
+    if (s.id && !this.skills().some((x) => x.id === s.id)) throw new Error('Skill 不存在');
     let id = s.id || safeId(p.name);
+    if (!s.id && BUILTIN.some((b) => b.id === id)) id = `${id}-2`;
     if (!s.id) { let k = 2; const base = id; while (fs.existsSync(path.join(this.dir, id))) id = `${base}-${k++}`; }
     fs.mkdirSync(path.join(this.dir, id), { recursive: true });
     fs.writeFileSync(path.join(this.dir, id, 'SKILL.md'), skillText({ name: p.name.trim(), description: String(p.description || '').trim(), body: p.body.trim() }), 'utf8');
@@ -113,6 +126,16 @@ class DeckAgent {
     this.svc.trash.put({ kind: 'deckSkill', title: s.name, detail: s.description || '', files: [path.join(this.dir, id)] });
     if (this.cfg().skill === id) this.svc.setConfig({ deck: { ...this.cfg(), skill: BUILTIN[0].id } });
     return this.skills();
+  }
+  /** 恢复内置：把修改过的内容移到回收站，重新使用程序自带的版本 */
+  restoreSkill(id) {
+    const s = this.skills().find((x) => x.id === id);
+    if (!s || !s.builtin) throw new Error('只有内置 Skill 可以恢复');
+    if (s.modified) {
+      this.svc.trash.put({ kind: 'deckSkill', title: `${s.name}（修改过的内置 Skill）`, detail: s.description || '', files: [path.join(this.dir, id)] });
+      this.svc.log.info(`[智能生成] 恢复内置 PPT Skill：${id}`);
+    }
+    return this.skills().find((x) => x.id === id);
   }
   /** 导入：.md（SKILL.md）或 .skill / .zip（其中的 SKILL.md） */
   async importSkill(file) {

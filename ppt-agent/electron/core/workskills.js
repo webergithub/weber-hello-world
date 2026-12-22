@@ -1,7 +1,7 @@
 'use strict';
 // v3.25 工作模式的内置撰写技能（DeepSeek Harness SKILL.md 约定，经 skillstore 的 <available_skills> 目录 + skill 工具按需加载）。
 // office-pptx-check 改写自 DSH office-pptx 技能的“Check and deliver”，由生成 PPT 这一步的代码执行（不进模型目录）。
-// 用户可在 数据目录/work-skills/<分类>/<name>/SKILL.md 放自己的技能（与内置不能重名），或复制内置技能修改。
+// 用户可在 数据目录/work-skills/<分类>/<name>/SKILL.md 放自己的技能，也可在“🧩 技能”中直接修改内置技能（v3.33，可恢复）。
 const BUILTIN_WORK_SKILLS = [
   {
     category: '页面写作',
@@ -180,5 +180,6 @@ metadata:
 
 // v3.26 整体方法（PPT Master 等）也放进工作技能库（分类“整体方法”，metadata.kind = method，不进逐页的模型目录）
 BUILTIN_WORK_SKILLS.push(...require('./pptmethods').BUILTIN_METHOD_SKILLS);
+BUILTIN_WORK_SKILLS.push(...require('./pptstyle').BUILTIN_STYLE_SKILLS); // v3.33 视觉风格（默认 HW PPT）
 
 module.exports = { BUILTIN_WORK_SKILLS };

@@ -218,7 +218,7 @@ function alphaOf(node) {
   const a = c && child(c, 'a:alpha');
   return a ? Math.max(0, Math.min(1, Number(a.attrs.val) / 100000)) : 1;
 }
-const GEOMS = { roundRect: 'round', ellipse: 'oval', chevron: 'chev', homePlate: 'plate', rtTriangle: 'tri', triangle: 'tri3', rightArrow: 'plate' };
+const GEOMS = { roundRect: 'round', ellipse: 'oval', chevron: 'chev', homePlate: 'plate', rtTriangle: 'tri', triangle: 'tri3', rightArrow: 'arrow', downArrow: 'arrowd' };
 /** 占位符没有写在页面上的文字样式：版式占位符 → 母版标题样式 */
 function phTextStyle(type, idx, layoutX, masterX, ctx) {
   const out = {};
@@ -305,7 +305,7 @@ function paragraphs(txBody, ctx, defaults) {
   return out;
 }
 
-async function chartInfo(pkg, part, rid) {
+async function chartInfo(pkg, part, rid, ctx) {
   const rel = await pkg.relById(part, rid);
   const x = rel && await pkg.xml(rel.abs);
   if (!x) return { title: '', series: [], categories: [] };
@@ -317,7 +317,11 @@ async function chartInfo(pkg, part, rid) {
     const name = tx ? findAll(tx, 'c:v').map(textOf).join('') : '';
     const vals = findAll(child(ser, 'c:val'), 'c:v').map(textOf);
     for (const v of findAll(child(ser, 'c:cat'), 'c:v')) categories.add(textOf(v));
-    series.push({ name, values: vals.slice(0, 50) });
+    // 预览用的颜色：系列颜色、单独标色的数据点（v3.33）
+    const sp = child(ser, 'c:spPr');
+    const color = ctx && sp ? colorFrom(child(sp, 'a:solidFill') || child(child(sp, 'a:ln'), 'a:solidFill'), ctx) : null;
+    const dp = ctx && findFirst(ser, 'c:dPt'), dc = dp && colorFrom(child(child(dp, 'c:spPr'), 'a:solidFill'), ctx);
+    series.push({ name, values: vals.slice(0, 50), ...(color ? { color } : {}), ...(dc ? { hi: [Number((child(dp, 'c:idx') || { attrs: {} }).attrs.val) || 0, dc] } : {}) });
   }
   const typeNode = findFirst(x, 'c:plotArea');
   const kind = typeNode ? (typeNode.children.find((c) => /Chart$/.test(c.tag)) || {}).tag : '';
@@ -327,7 +331,7 @@ async function chartInfo(pkg, part, rid) {
 /** 版式预览画图用的精简数据（最多 4 个系列 × 24 个点；不能画的返回空，界面显示占位） */
 function chartPreview(info) {
   if (!/^(bar|line|area)Chart$/.test(info.kind || '') || !info.series.length) return {};
-  const data = info.series.slice(0, 4).map((s) => ({ n: String(s.name || '').slice(0, 24), v: s.values.slice(0, 24).map(Number) }));
+  const data = info.series.slice(0, 4).map((s) => ({ n: String(s.name || '').slice(0, 24), v: s.values.slice(0, 24).map(Number), ...(s.color ? { c: s.color } : {}), ...(s.hi ? { hi: s.hi } : {}) }));
   if (!data[0].v.length || data.some((s) => s.v.some((v) => !Number.isFinite(v)))) return {};
   return { data, cats: info.categories.slice(0, 24).map((c) => String(c).slice(0, 16)), horiz: info.horiz };
 }
@@ -510,7 +514,11 @@ async function parseSlide(pkg, part, index, ctxBase, opts) {
       const st = ph ? phTextStyle(type, ph.attrs.idx || '', layoutX, masterX, ctx) : {};
       const anchor = (bodyPr && bodyPr.attrs.anchor) || st.anchor;
       const flush = bodyPr && bodyPr.attrs.lIns === '0';
-      items.push({ t: 'text', ...box, paras, fill: shapeFill, title: isTitle, ph: type, tb: isTextBox, ...(alpha < 1 ? { a: alpha } : {}), ...(geom ? { g: geom } : {}), ...(geom && xf && xf.attrs.flipH === '1' ? { fh: 1 } : {}), ...(anchor ? { an: anchor } : {}), ...(flush ? { fl: 1 } : {}), ...(st.color ? { pc: st.color } : {}), ...(st.sz ? { ps: st.sz } : {}), ...(st.algn ? { pa: st.algn } : {}) });
+      // v3.33 边框（只读取写在形状上的纯色线）与指定的字体
+      const ln = child(spPr, 'a:ln'), lc = ln && colorFrom(child(ln, 'a:solidFill'), ctx);
+      const dash = lc && child(ln, 'a:prstDash') && child(ln, 'a:prstDash').attrs.val !== 'solid';
+      const rp0 = findFirst(child(sp, 'p:txBody'), 'a:rPr'), ea = rp0 && (child(rp0, 'a:ea') || child(rp0, 'a:latin')), face = ea && ea.attrs.typeface;
+      items.push({ t: 'text', ...box, paras, fill: shapeFill, title: isTitle, ph: type, tb: isTextBox, ...(alpha < 1 ? { a: alpha } : {}), ...(geom ? { g: geom } : {}), ...(geom && xf && xf.attrs.flipH === '1' ? { fh: 1 } : {}), ...(anchor ? { an: anchor } : {}), ...(flush ? { fl: 1 } : {}), ...(lc ? { ln: lc, lw: Math.max(0.5, Number(ln.attrs.w || 9525) / 12700), ...(dash ? { ld: 1 } : {}) } : {}), ...(face && !face.startsWith('+') ? { ff: face } : {}), ...(st.color ? { pc: st.color } : {}), ...(st.sz ? { ps: st.sz } : {}), ...(st.algn ? { pa: st.algn } : {}) });
     }
     if (!text) return;
     if (isTitle && !slide.title) slide.title = text.replace(/\s*\n\s*/g, ' ');
@@ -566,12 +574,19 @@ async function parseSlide(pkg, part, index, ctxBase, opts) {
         const tr = findFirst(gd, 'a:tr'), tc = tr && child(tr, 'a:tc');
         const hf = tc && colorFrom(child(child(tc, 'a:tcPr'), 'a:solidFill'), ctx);
         const rp = tc && findFirst(tc, 'a:rPr');
+        // v3.33 没有表头行的表格、单元格边框颜色、第一列加粗 / 居中（预览与生成的样式一致）
+        const tp = findFirst(gd, 'a:tblPr'), noHead = tp && tp.attrs.firstRow === '0';
+        const bdn = tc && child(child(tc, 'a:tcPr'), 'a:lnL'), bd = bdn && colorFrom(child(bdn, 'a:solidFill'), ctx);
+        const trs = findAll(gd, 'a:tr'), t1 = trs[noHead ? 0 : 1] && child(trs[noHead ? 0 : 1], 'a:tc'), r1 = t1 && findFirst(t1, 'a:rPr'), p1 = t1 && findFirst(t1, 'a:pPr');
+        const ml = trs.map((r) => kids(r, 'a:tc').map((c) => findAll(c, 'a:p').map((p) => findAll(p, 'a:t').map(textOf).join('')).join('\n')));
+        const face = rp && child(rp, 'a:ea') && child(rp, 'a:ea').attrs.typeface;
+        const more = { ...(bd ? { bd } : {}), ...(bd && r1 && r1.attrs.b === '1' ? { lb: 1 } : {}), ...(bd && p1 && p1.attrs.algn === 'ctr' ? { lc: 1 } : {}), ...(bd && ml.some((r) => r.some((c) => c.includes('\n'))) ? { ml } : {}), ...(face && !face.startsWith('+') ? { ff: face } : {}) };
         const cols = findAll(gd, 'a:gridCol').map((c) => Number(c.attrs.w) || 0);
-        items.push({ t: 'table', ...box, rows, ...(hf ? { hf } : {}), ...(rp && colorFrom(child(rp, 'a:solidFill'), ctx) ? { hc: colorFrom(child(rp, 'a:solidFill'), ctx) } : {}), ...(rp && rp.attrs.sz ? { sz: Number(rp.attrs.sz) / 100 } : {}), ...(cols.length ? { cw: cols.map((c) => Math.round((c / (cols.reduce((a, b) => a + b, 0) || 1)) * 1000) / 10) } : {}) });
+        items.push({ t: 'table', ...box, rows, ...more, ...(hf && !noHead ? { hf } : {}), ...(rp && colorFrom(child(rp, 'a:solidFill'), ctx) ? { hc: colorFrom(child(rp, 'a:solidFill'), ctx) } : {}), ...(rp && rp.attrs.sz ? { sz: Number(rp.attrs.sz) / 100 } : {}), ...(cols.length ? { cw: cols.map((c) => Math.round((c / (cols.reduce((a, b) => a + b, 0) || 1)) * 1000) / 10) } : {}) });
       }
     } else if (uri.endsWith('/chart')) {
       const c = findFirst(gd, 'c:chart');
-      const info = c ? await chartInfo(pkg, cur, c.attrs['r:id']) : { title: '', series: [], categories: [] };
+      const info = c ? await chartInfo(pkg, cur, c.attrs['r:id'], ctx) : { title: '', series: [], categories: [] };
       slide.blocks.push({ kind: 'chart', chart: info, y: box ? box.y : 0 });
       if (box) items.push({ t: 'chart', ...box, title: info.title || info.series.map((s) => s.name).join(' / '), kind: info.kind, ...chartPreview(info) });
     } else if (uri.endsWith('/diagram')) {

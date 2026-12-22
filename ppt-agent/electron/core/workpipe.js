@@ -14,6 +14,7 @@ const wp = require('./workplan');
 const sk = require('./skillstore');
 const agent = require('./agent-model/agent-loop.cjs');
 const { BUILTIN_WORK_SKILLS } = require('./workskills');
+const ps = require('./pptstyle');
 const pm = require('./pptmethods');
 
 const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
@@ -59,7 +60,7 @@ const WRITE_PAGE = {
   description: 'Submit the finished content of THIS page (call once, at the end). bullets / cases: strings, two leading spaces per sub-level, or {text, level}.',
   inputSchema: { type: 'object', additionalProperties: false, required: ['title', 'bullets', 'notes'], properties: {
     title: { type: 'string', description: 'Page title written the way the deck method asks (default: a conclusion, ≤ 25 characters)' },
-    subtitle: { type: 'string' },
+    subtitle: { type: 'string', description: 'Cover: the full name / hook. Content pages: one-sentence summary shown under the title (≤ 40 characters) when the deck style asks for it' },
     layout: { type: 'string', description: 'title | section | content | twoContent | comparison | titleOnly | end (default: the planned layout)' },
     visual: { type: 'string', enum: ['auto', 'cards', 'kpi', 'flow', 'timeline', 'layers', 'agenda', 'compare', 'case', 'chart', 'table', 'statement', 'bullets'], description: 'How the page is drawn; write the bullets in the matching pattern (see system prompt). auto = decided from the bullets' },
     bullets: { type: 'array', items: {} },
@@ -190,9 +191,87 @@ const methods = {
     if (!this.skillStore) this.skillStore = new sk.SkillStore({ root: path.join(this.svc.dataDir, 'work-skills'), builtin: BUILTIN_WORK_SKILLS, log: this.svc.log });
     return this.skillStore;
   },
+  /** v3.33 本次使用的视觉风格：null = 沿用模板设计；技能已不存在时用默认风格 */
+  runStyle(r) {
+    const n = r && r.style;
+    if (!n || n === 'template' || this.cfg().design === false) return null;
+    const all = this.styleSkills();
+    const s = all.find((x) => x.name === n) || all.find((x) => x.name === ps.DEFAULT_STYLE);
+    return s ? { skill: s, style: ps.styleOf(s) } : null;
+  },
+  styleSkills() { return this.workSkills().list().filter((x) => x.metadata && x.metadata.kind === 'style'); },
+  checkStyle(v) {
+    const n = String(v || '').trim();
+    return n === 'template' || this.styleSkills().some((x) => x.name === n) ? n : ps.DEFAULT_STYLE;
+  },
+  setStyle(runId, style) {
+    const r = this.row(runId);
+    if (!r) throw new Error('工作记录不存在');
+    if (this.job && this.job.runId === r.id) throw new Error('正在处理这项工作，请等它结束或先中止');
+    this.save(r.id, { style: this.checkStyle(style) });
+    return this.run(r.id);
+  },
+  // ---------- 技能管理（v3.33）：查看 / 新建 / 修改（含内置）/ 复制 / 导入 / 删除 / 恢复内置 ----------
+  skillView(s) {
+    const m = s.metadata || {};
+    const kind = m.kind === 'method' || m.kind === 'style' ? m.kind : 'page';
+    return { name: s.name, title: m.title || s.name, description: s.description, whenToUse: s.whenToUse, category: s.category, builtin: !!s.builtin, modified: !!s.modified, modelInvocable: s.modelInvocable, path: s.path || null, mtime: s.mtime || null, kind, mode: m.mode || '', source: m.source || '', license: m.license || '', ...(kind === 'style' ? { style: ps.styleOf(s) } : {}) };
+  },
+  skillGet(name) { const s = this.workSkills().load(name); if (!s) throw new Error('技能不存在'); return { ...this.skillView(s), text: sk.skillMd(s), body: s.body, metadata: s.metadata, userInvocable: s.userInvocable }; },
+  skillTemplate(kind = 'page') {
+    const names = new Set(this.workSkills().list().map((x) => x.name));
+    const base = { method: 'my-method', style: 'my-style' }[kind] || 'my-page-skill';
+    let n = base; let k = 2;
+    while (names.has(n)) n = `${base}-${k++}`;
+    if (kind === 'style') { // 以默认风格为底稿
+      const s = this.workSkills().load(ps.DEFAULT_STYLE);
+      return { category: '视觉风格', text: sk.skillMd({ ...s, name: n, description: '我的视觉风格', metadata: { ...s.metadata, title: '我的风格' } }) };
+    }
+    const t = kind === 'method'
+      ? { category: '整体方法', title: '我的方法', description: '一句话说明这个方法怎样组织整份 PPT', body: '# 我的方法\n\n## 1. 结构\n- 整份 PPT 分哪几部分、顺序是什么。\n\n## 2. 每页怎么写\n- 标题写什么、正文放什么。\n\n## 3. 检查\n- 写完后核对什么。' }
+      : { category: '页面写作', title: '我的页面写作', description: '一句话说明适合写哪一类页面', body: '# 我的页面写作\n\n## 1. 先定结论\n- 标题写什么。\n\n## 2. 组织要点\n- 几条、每条怎么写。\n\n## 3. 依据\n- 只写有依据的内容。' };
+    return { category: t.category, text: sk.skillMd({ name: n, description: t.description, whenToUse: '', modelInvocable: kind !== 'method', metadata: { title: t.title, ...(kind === 'method' ? { kind } : {}) }, body: t.body }) };
+  },
+  skillSave({ text, fields, category, orig = null } = {}) {
+    const store = this.workSkills();
+    const next = sk.toSkill(sk.parseSkillMd(text != null ? text : sk.skillMd(fields || {})));
+    if (!next.error && next.metadata.kind === 'style') { const w = ps.styleOf(next).warnings; if (w.length) throw new Error(w[0].replace(/，已用.*$/, '')); }
+    const s = store.save({ text: text != null ? text : sk.skillMd(fields || {}), category, orig });
+    this.renameStyle(orig, s.name);
+    this.svc.log.info(`[工作] 保存技能 ${s.category}/${s.name}${s.builtin ? '（内置，已修改）' : ''}`);
+    return this.skillGet(s.name);
+  },
+  /** 风格技能改名后，默认设置与已有工作跟着改 */
+  renameStyle(orig, name) {
+    if (!orig || orig === name) return;
+    if (this.cfg().style === orig) this.svc.setConfig({ wikiWork: { ...this.cfg(), style: name } });
+    this.init(); this.db.prepare('UPDATE work_runs SET style = ? WHERE style = ?').run(name, orig);
+  },
+  skillCopy(name) { const s = this.workSkills().copy(name); this.svc.log.info(`[工作] 复制技能 ${name} → ${s.category}/${s.name}`); return this.skillGet(s.name); },
+  skillDelete(name) {
+    const s = this.workSkills().load(name);
+    if (!s) throw new Error('技能不存在');
+    if (s.builtin) throw new Error('内置技能不能删除');
+    this.svc.trash.put({ kind: 'workSkill', title: `${this.skillView(s).title}（${s.name}）`, detail: `分类：${s.category}`, files: [s.dir] });
+    this.workSkills().removeDir(s.dir);
+    if (this.cfg().style === name) this.svc.setConfig({ wikiWork: { ...this.cfg(), style: ps.DEFAULT_STYLE } });
+    this.svc.log.info(`[工作] 删除技能 ${name}`);
+    return this.skillList();
+  },
+  skillRestore(name) {
+    const s = this.workSkills().load(name);
+    if (!s || !s.builtin) throw new Error('只有内置技能可以恢复');
+    if (s.modified) {
+      this.svc.trash.put({ kind: 'workSkill', title: `${this.skillView(s).title}（${s.name}，修改过的内置技能）`, detail: `分类：${s.category}`, files: [s.dir] });
+      this.workSkills().removeDir(s.dir);
+      this.svc.log.info(`[工作] 恢复内置技能 ${name}`);
+    }
+    return this.skillGet(name);
+  },
+  async skillImport(file, category) { const s = await this.workSkills().importFile(file, category); this.svc.log.info(`[工作] 导入技能 ${file} → ${s.category}/${s.name}`); return this.skillGet(s.name); },
   skillList() {
     const { skills, bad } = this.workSkills().scan();
-    return { root: path.join(this.svc.dataDir, 'work-skills'), skills: skills.map((s) => ({ name: s.name, title: (s.metadata && s.metadata.title) || s.name, description: s.description, whenToUse: s.whenToUse, category: s.category, builtin: !!s.builtin, modelInvocable: s.modelInvocable, path: s.path || null, kind: (s.metadata && s.metadata.kind) || 'page', mode: (s.metadata && s.metadata.mode) || '', source: (s.metadata && s.metadata.source) || '', license: (s.metadata && s.metadata.license) || '' })), bad };
+    return { root: path.join(this.svc.dataDir, 'work-skills'), defaultStyle: this.checkStyle(this.cfg().style), categories: this.workSkills().categories(), skills: skills.map((s) => this.skillView(s)), bad };
   },
   /** v3.26 整体方法技能（metadata.kind = method：内置 PPT Master、金字塔原理等 + 用户自己的） */
   methodSkills() { return this.workSkills().list().filter((x) => x.metadata && x.metadata.kind === 'method'); },
@@ -475,15 +554,17 @@ const methods = {
         return { content: `已收到第 ${pg.no} 页：${written.title}（要点 ${written.bullets.length} 条${written.cases.length ? `、案例 ${written.cases.length} 条` : ''}${written.table ? '、表格' : ''}）`, meta: { no: pg.no } };
       } }),
     ];
+    const look = this.runStyle(r); // v3.33 视觉风格：写法要求与整体方法一起放在最前面
     const M = this.runMethods(r, `${plan.topic || ''}\n${plan.requirement || ''}`, plan.methods);
     const idx = plan.pages.indexOf(pg);
     const near = (k) => { const p = plan.pages[idx + k]; return p ? `第 ${p.no} 页｜${p.title}${p.focus ? `（${one(p.focus, 50)}）` : ''}` : '（无）'; };
     const ct = plan.contract ? wp.CONTRACT.filter(([k]) => plan.contract[k]).map(([k, lb]) => `- ${lb}：${plan.contract[k]}`) : [];
     const user = [
-      ...M.skills.map((x) => sk.renderSkillContent(x)), '',
+      ...M.skills.map((x) => sk.renderSkillContent(x)), ...(look ? [sk.renderSkillContent(look.skill)] : []), '',
       sk.renderCatalog(catalog), '',
       `# 新 PPT：${plan.title || r.title}`, `主题：${plan.topic || r.prompt}`, `用户要求：${plan.requirement || this.requirementOf(r.id)}`, '',
       ...(M.names.length ? [`整体方法：${M.names.map((n) => M.titles[n]).join(' + ')}（见上面的 <skill_content>）`] : []),
+      ...(look ? [`视觉风格：${look.style.title}（见 <skill_content name="${look.style.name}">；字数、摘要与版面的写法以它为准）`] : []),
       ...(plan.reading ? [`阅读模式：${plan.reading}`] : []),
       ...(ct.length ? ['', '# 沟通契约', ...ct] : []), '',
       '# 整体框架', plan.storyline || '', ...plan.sections.map((s, i) => `${i + 1}. ${s.name}${s.from ? `（第 ${s.from}${s.to && s.to !== s.from ? `–${s.to}` : ''} 页）` : ''}${s.goal ? `：${s.goal}` : ''}`), '',
@@ -539,22 +620,23 @@ const methods = {
       const outputs = J(this.row(runId).outputs, []);
       const info = await pb.analyzeTemplate(tplFile, { maxSlides: 1 });
       const design = this.cfg().design !== false;
+      const look = this.runStyle(this.row(runId));
       const spec = wp.contentToSpec(content, info, { design });
       const ver = outputs.length + 1;
       const dir = this.runDir(r);
       const out = pb.uniquePath(path.join(dir, `${safeName(content.title || r.title)}${ver > 1 ? `_v${ver}` : ''}.pptx`));
       this.progress(job, 0, 2, '生成 PPT');
-      const b = await pb.buildDeck(tplFile, spec, out, { log: this.svc.log, design });
+      const b = await pb.buildDeck(tplFile, spec, out, { log: this.svc.log, design, ...(look ? { style: look.style } : {}) });
       const vs = new Map(); for (const v of b.visuals || []) vs.set(v, (vs.get(v) || 0) + 1);
       const vText = design ? `；版面 ${[...vs].map(([k, n]) => `${pv.VISUAL_NAMES[k] || { cover: '封面', section: '章节', end: '结束', copy: '复用原页', plain: '占位符' }[k] || k}×${n}`).join('、')}` : '';
-      ctx.push({ type: 'stage', stage: 'build', text: `已生成第 ${ver} 版：${path.basename(out)}（${b.slides} 页；版式 ${b.layoutsUsed.map((x) => `${x.name}×${x.n}`).join('、')}${vText}）`, detail: b.warnings.length ? b.warnings.join('\n') : '' });
+      ctx.push({ type: 'stage', stage: 'build', text: `已生成第 ${ver} 版：${path.basename(out)}（${b.slides} 页；${look ? `视觉风格 ${look.style.title}，正文 ${b.bodySize} 磅` : `版式 ${b.layoutsUsed.map((x) => `${x.name}×${x.n}`).join('、')}`}${vText}）`, detail: [...(b.info || []), ...(look ? look.style.warnings : []), ...b.warnings].join('\n') });
       if (job.cancel) throw new Error('已中止');
       this.progress(job, 1, 2, '检查生成结果');
       const ol = await pb.outline(out);
       const pl = wp.parsePlanMd(this.readDoc(r, 'plan')).plan;
-      const chk = wp.checkDeck(ol, content, { methods: pl.methods, methodTitles: pl.methodTitles, plan: pl, visuals: b.visuals });
+      const chk = wp.checkDeck(ol, content, { methods: pl.methods, methodTitles: pl.methodTitles, plan: pl, visuals: b.visuals, style: look && look.style });
       fs.writeFileSync(path.join(dir, '检查报告.md'), wp.checkMd(chk, path.basename(out)), 'utf8');
-      const o = { path: out, title: content.title, slides: b.slides, size: b.size, at: Date.now(), warnings: b.warnings, layouts: b.layoutsUsed, version: ver, check: { errors: chk.errors, warns: chk.warns } };
+      const o = { path: out, title: content.title, slides: b.slides, size: b.size, at: Date.now(), warnings: b.warnings, layouts: b.layoutsUsed, version: ver, style: look ? look.style.title : '', check: { errors: chk.errors, warns: chk.warns } };
       outputs.push(o);
       this.emit({ type: 'output', output: o, runId });
       ctx.push({ type: 'check', ok: chk.ok, errors: chk.errors, warns: chk.warns, items: chk.items, titles: chk.titles, file: path.basename(out) });
