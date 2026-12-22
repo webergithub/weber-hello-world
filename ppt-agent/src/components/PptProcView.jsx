@@ -376,9 +376,8 @@ export default function PptProcView() {
                 const onn = pick.has(x.no), d = onn && set.ops.convert ? dirOf(x, ownDir(x.no), set.direction) : null, ch = Object.keys((s.roles[cur.path] || {})[x.no] || {}).length;
                 return (
                   <div key={x.no} className={`pp-card ${onn ? 'on' : ''}`} data-page={x.no} onClick={(e) => click(e, x.no)}>
-                    <input type="checkbox" checked={onn} readOnly tabIndex={-1} />
                     <Thumb path={cur.path} no={x.no} rev={cur.mtime} />
-                    <div className="small ellipsis" title={x.title}>{x.no}. {x.title || '（无标题）'}</div>
+                    <div className="pp-card-t small" title={x.title}><input type="checkbox" checked={onn} readOnly tabIndex={-1} /><span className="ellipsis">{x.no}. {x.title || '（无标题）'}</span></div>
                     <div className="pp-card-m" onClick={(e) => e.stopPropagation()}>
                       <span className={`tag theme-${x.theme}`}>{THEME_LABEL[x.theme]}</span>
                       {onn && set.ops.convert && <select className="input tiny" value={ownDir(x.no)} onChange={(e) => setDir(x.no, e.target.value)}><option value="">{d ? (d === 'toLight' ? '→ 白底' : '→ 黑底') : '不变'}</option><option value="toLight">转白底</option><option value="toDark">转黑底</option><option value="keep">保持</option></select>}

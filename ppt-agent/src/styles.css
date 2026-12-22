@@ -2246,7 +2246,7 @@ tr.row-click { cursor: pointer; }
 .pp-card { position: relative; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; min-width: 0; user-select: none; }
 .pp-card:hover { box-shadow: var(--sh-md); }
 .pp-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.pp-card > input { position: absolute; top: 10px; left: 10px; z-index: 2; pointer-events: none; }
+.pp-card-t { display: flex; align-items: center; gap: 6px; min-width: 0; } .pp-card-t input { flex: none; margin: 0; pointer-events: none; }
 .pp-card:not(.on) .pp-thumb { opacity: .6; }
 .pp-card-m { display: flex; align-items: center; gap: 4px; min-height: 24px; cursor: default; }
 .pp-card-m select { max-width: 76px; }

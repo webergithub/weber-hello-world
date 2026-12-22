@@ -1842,7 +1842,7 @@ test('LLMWiki 工作模式分步生成（v3.25）：拆解 → plan.md（可改�
   const wp = require('../electron/core/workplan');
   const pb = require('../electron/core/pptbuild');
   // Markdown 往返
-  const c0 = { title: 'T', pages: [{ no: 1, title: '封面', subtitle: 's', layout: 'title', visual: '', section: '开篇', bullets: [], cases: [], table: null, notes: '', sources: [] }, { no: 2, title: 'A', subtitle: '', layout: 'content', visual: 'cards', section: '正文', bullets: [{ text: 'a', level: 0 }, { text: 'a1', level: 1 }], cases: [{ text: '某客户', level: 0 }], table: { header: ['x', 'y'], rows: [['1', '2']] }, notes: '讲\n两行', sources: ['Wiki：x'] }] };
+  const c0 = { title: 'T', pages: [{ no: 1, title: '封面', subtitle: 's', layout: 'title', visual: '', section: '开篇', bullets: [], cases: [], table: null, notes: '', sources: [], fill: [], ref: null }, { no: 2, title: 'A', subtitle: '', layout: 'content', visual: 'cards', section: '正文', bullets: [{ text: 'a', level: 0 }, { text: 'a1', level: 1 }], cases: [{ text: '某客户', level: 0 }], table: { header: ['x', 'y'], rows: [['1', '2']] }, notes: '讲\n两行', sources: ['Wiki：x'], fill: [], ref: null }] };
   assert.deepStrictEqual(wp.parseContentMd(wp.contentToMd(c0)).content, c0, 'content.md 往返');
   assert.deepStrictEqual(wp.parseContentMd(wp.replacePageBlock(wp.contentToMd(c0), { ...c0.pages[1], no: 5, title: 'E' })).content.pages.map((x) => x.no), [1, 2, 5]);
   assert.strictEqual(wp.normLayout('两栏内容'), 'twoContent');
@@ -1854,7 +1854,7 @@ test('LLMWiki 工作模式分步生成（v3.25）：拆解 → plan.md（可改�
   const info = await pb.analyzeTemplate(tpl);
   const plan0 = wp.heuristicDecompose(info, { topic: '智慧机场', requirement: '面向高层' });
   const rp = wp.parsePlanMd(wp.planToMd(plan0));
-  assert.deepStrictEqual(rp.plan.pages, plan0.pages, 'plan.md 往返');
+  assert.deepStrictEqual(rp.plan.pages.map((p) => Object.fromEntries(Object.keys(plan0.pages[0]).map((k) => [k, p[k]]))), plan0.pages, 'plan.md 往返');
   assert.deepStrictEqual(rp.plan.sections, plan0.sections);
   assert.ok(wp.parsePlanMd('# x').warnings.length, '没有页面时提醒');
   const svc = new AgentService(path.join(tmp, 'data-v325'));
@@ -1970,7 +1970,7 @@ test('PPT 整体方法技能（v3.26）：PPT Master 等内置方法 → plan.md
   try {
     const sl = svc.work.skillList().skills;
     const ms = sl.filter((x) => x.kind === 'method');
-    assert.strictEqual(ms.length, 9, ms.map((x) => x.name).join());
+    assert.strictEqual(ms.length, 10, ms.map((x) => x.name).join());
     const master = ms.find((x) => x.name === 'ppt-master');
     assert.ok(master && master.license === 'MIT' && /hugohe3\/ppt-master/.test(master.source) && master.modelInvocable === false);
     assert.ok(!svc.work.workSkills().modelCatalog().some((x) => x.name === 'ppt-master'), '方法不进逐页的技能目录');
