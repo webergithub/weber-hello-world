@@ -115,6 +115,7 @@ function addColumn(table, col, decl) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${decl}`);
 }
 addColumn('topics', 'workspace', "TEXT DEFAULT ''");
+addColumn('sources', 'media_key', "TEXT DEFAULT ''"); // 重点媒体检索: media-catalog group key + query index (search rebuilt from current terms)
 addColumn('topics', 'languages', "TEXT DEFAULT '[]'");
 addColumn('topics', 'country', "TEXT DEFAULT ''");
 addColumn('topics', 'ws_linked', 'INTEGER DEFAULT 0');

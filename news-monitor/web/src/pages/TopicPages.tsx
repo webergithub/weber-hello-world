@@ -5,6 +5,7 @@ import { DataTable, Col } from '../components/DataTable';
 import { BackButton, Empty, Modal, PageHelp, SourceStatus, Stat, Switch } from '../components/ui';
 import { SITE_MAP_OK, LANG_NAME, LangSelect, LanguagePicker, SourceEditor, SourceSug, TermEditor, TermSug, VendorEditor, VendorSug, useAiCall, vendorTerms } from '../components/Suggest';
 import { SOURCE_TYPES, ago, fmtTime, KIND_LABEL } from '../lib/format';
+import { MediaCoverageDialog, useMediaCoverage } from '../components/MediaCoverage';
 
 export const useTopic = (id?: number) => { const { topics } = useApp(); return topics.find((t) => t.id === id); };
 
@@ -170,8 +171,9 @@ export function SourcesPage({ topicId }: { topicId: number }) {
   const { rows, load } = useList<Source>(`/api/topics/${topicId}/sources`);
   const [sug, setSug] = useState<SourceSug[] | null>(null); const [edit, setEdit] = useState<Source | null>(null);
   const ai = useAiCall();
+  const mc = useMediaCoverage(topicId); const [mediaOpen, setMediaOpen] = useState(false);
   useEvent('run.progress', () => load());
-  const reload = () => { load(); refreshTopics(); };
+  const reload = () => { load(); refreshTopics(); mc.reload(); };
   const openAi = async () => { setSug([]); const r = await ai.call<{ sources: SourceSug[] }>(`/api/topics/${topicId}/propose-sources`); if (r) setSug(r.sources.map((x) => ({ ...x, on: !x.exists }))); };
   const saveSug = async () => { const pick = (sug || []).filter((x) => x.on && !x.exists); const r = await POST<{ added: number }>(`/api/topics/${topicId}/sources`, { sources: pick }); toast('success', `已添加 ${r.added} 个监测源`, { topicId }); setSug(null); reload(); };
   const patch = async (id: number, body: Partial<Source>) => { await api('PATCH', `/api/sources/${id}`, body); load(); };
@@ -202,6 +204,7 @@ export function SourcesPage({ topicId }: { topicId: number }) {
       <div className="page-head"><BackButton /><h1>监测范围</h1><span className="sub">{t?.name}</span><span className="spacer" />
         <button className="btn" onClick={() => setSug([])}>＋ 手工添加</button>
         <button className="btn" onClick={openAi}>🤖 AI 生成/补充</button>
+        {mc.media && <button className={`btn ${mc.covered < mc.total ? 'warn-soft' : ''}`} onClick={() => setMediaOpen(true)} title="所属国家主流媒体、航空 / 机场与 ICT 行业媒体、国际通讯社的覆盖情况">📰 媒体覆盖 {mc.covered}/{mc.total}</button>}
         <button className="btn primary" onClick={() => runOn('baseline', rows.filter((r) => r.status !== 'ready' && r.enabled).map((r) => r.id))} disabled={!rows.some((r) => r.status !== 'ready' && r.enabled)}>建立基线</button>
       </div>
       <DataTable id="sources" rows={rows} columns={cols} rowKey={(r) => r.id} selectable onOpen={(r) => setEdit(r)}
@@ -211,6 +214,7 @@ export function SourcesPage({ topicId }: { topicId: number }) {
           <button className="btn xs" onClick={() => { runOn('check', sel.filter((r) => r.status === 'ready').map((r) => r.id)); clear(); }}>立即检查</button>
           <button className="btn xs danger" onClick={async () => { if (!(await confirm(`将 ${sel.length} 个监测源移入回收站？`, { danger: true }))) return; await POST('/api/sources/delete', { ids: sel.map((r) => r.id) }); toast('info', `${sel.length} 个监测源已移入回收站`, { target: { view: 'recycle' } }); clear(); reload(); }}>🗑 删除</button>
         </>} />
+      {mediaOpen && mc.media && <MediaCoverageDialog topicId={topicId} media={mc.media} onClose={() => setMediaOpen(false)} onDone={() => { reload(); }} />}
       {sug && (
         <Modal title="添加监测源" size="wide" onClose={() => setSug(null)} foot={<><button className="btn" onClick={() => setSug(null)}>取消</button><button className="btn primary" onClick={saveSug} disabled={!sug.some((x) => x.on && !x.exists)}>加入监测范围</button></>}>
           {ai.status && <div style={{ marginBottom: 10 }}>{ai.status}</div>}

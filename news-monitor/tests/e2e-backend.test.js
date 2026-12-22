@@ -49,6 +49,13 @@ test('propose sources includes news search; add fixture sources', async () => {
   const pr = await call('POST', `/api/topics/${topic.id}/propose-sources`, {});
   assert.ok(pr.sources.some((s) => s.type === 'news_search' && s.url.includes('Turkish%20Airlines')));
   assert.ok(pr.sources.some((s) => s.type === 'linkedin'));
+  // news searches ask for the last 7 days; the country's mainstream media, trade media and wires are searched by site
+  const q = (u) => decodeURIComponent(new URL(u).searchParams.get('q') || '');
+  assert.ok(pr.sources.filter((s) => s.type === 'news_search').every((s) => q(s.url).includes('when:7d')), 'recency window');
+  const tr = pr.sources.find((s) => s.media_key === 'nat:TR:0#0');
+  assert.ok(tr && q(tr.url).includes('site:hurriyet.com.tr') && /Türk Hava Yolları|THY/.test(q(tr.url)) && tr.lang === 'tr', JSON.stringify(tr));
+  assert.ok(pr.sources.some((s) => s.media_key?.startsWith('ind:aviation#') && q(s.url).includes('site:simpleflying.com')), 'aviation trade media');
+  assert.ok(pr.sources.some((s) => s.media_key === 'intl#0' && q(s.url).includes('site:reuters.com')), 'international wires');
   await call('POST', `/api/topics/${topic.id}/sources`, { sources: [
     { name: 'Fixture 官网', url: base + '/', type: 'official', site_map: true },
     { name: 'Fixture RSS', url: base + '/feed.xml', type: 'rss' },
@@ -301,7 +308,7 @@ test('languages, country and related vendors; per-language news search; manual t
   await call('POST', `/api/topics/${t.id}/terms`, { terms: ex.vendors.map((v) => ({ term: v.name, role: 'vendor', kind: v.category, note: v.relation, website: v.website, origin: 'ai' })) });
   await fetch(api + `/api/topics/${t.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ languages: ['zh', 'en', 'tr', 'fr', 'es', 'de'] }) });
   const pr = await call('POST', `/api/topics/${t.id}/propose-sources`, {});
-  const news = pr.sources.filter((x) => x.type === 'news_search');
+  const news = pr.sources.filter((x) => x.type === 'news_search' && !x.media_key);   // general searches (media searches checked elsewhere)
   assert.deepEqual(news.map((x) => x.lang), ['zh', 'en', 'tr', 'fr', 'es', 'de']);
   assert.ok(news.find((x) => x.lang === 'tr').url.includes('hl=tr') && decodeURIComponent(news.find((x) => x.lang === 'tr').url).includes('Türk Hava Yolları'));
   assert.ok(decodeURIComponent(news.find((x) => x.lang === 'en').url).includes('AJet'), 'manual term used in news search');
@@ -604,4 +611,32 @@ test('大模型快速配置: defaults, preset key stays on the server, save', as
   assert.equal(st.config.llm.model, 'glm-5.3-flash'); assert.equal(st.config.llm.hasApiKey, true); assert.equal(st.config.allowNetwork, true);
   assert.ok(!JSON.stringify(st).includes('sk-dummy'));
   llm.close(); delete process.env.NM_PRESET_FILE;
+});
+
+test('媒体覆盖: catalog groups for the country, add by site search, search follows the terms, 7-day window', async () => {
+  const m = await call('GET', `/api/topics/${topic.id}/media`);
+  assert.equal(m.code, 'TR'); assert.ok(m.catalogHasCountry);
+  const keys = m.groups.map((g) => g.key);
+  for (const k of ['nat:TR:0', 'nat:TR:1', 'ind:aviation', 'ind:airports', 'ind:ict', 'intl']) assert.ok(keys.includes(k), k);
+  assert.ok(m.groups.every((g) => !g.covered));
+  const r = await call('POST', `/api/topics/${topic.id}/media`, { keys: ['nat:TR:0', 'ind:aviation'], baseline: false });
+  assert.equal(r.added, 4, 'ten sites → two searches per group'); assert.equal(r.runId, null);
+  const again = await call('POST', `/api/topics/${topic.id}/media`, { keys: ['nat:TR:0'], baseline: false });
+  assert.equal(again.added, 0, 'no duplicates');
+  const m2 = await call('GET', `/api/topics/${topic.id}/media`);
+  assert.equal(m2.groups.find((g) => g.key === 'nat:TR:0').covered, 2);
+  const src = (await call('GET', `/api/topics/${topic.id}/sources`)).find((x) => x.name.startsWith('重点媒体 · 土耳其主流媒体'));
+  assert.equal(src.type, 'news_search'); assert.equal(src.category, '国家主流媒体');
+  // a term added later is searched too (the query is rebuilt from the current terms)
+  const { mediaUrlOf, freshNewsUrl, newsSearchUrl } = await import('../server/monitor.js');
+  const { get: dbGet } = await import('../server/db.js');
+  await call('POST', `/api/topics/${topic.id}/terms`, { terms: [{ term: 'Türk Hava Yolları Teknik', lang: 'tr' }] });
+  const u = decodeURIComponent(new URL(await mediaUrlOf(dbGet('SELECT * FROM sources WHERE id = ?', src.id))).searchParams.get('q'));
+  assert.ok(u.includes('Türk Hava Yolları Teknik') && u.includes('when:7d') && u.includes('site:aa.com.tr'), u);
+  // older searches without a time window are read with one; ones that have it are left alone
+  assert.equal(new URL(freshNewsUrl('https://news.google.com/rss/search?q=THY&hl=tr&gl=TR&ceid=TR:tr')).searchParams.get('q'), 'THY when:7d');
+  const w = newsSearchUrl(['A B', 'C'], 'en', { sites: ['x.com', 'y.com'], when: '1d' });
+  assert.equal(decodeURIComponent(new URL(w).searchParams.get('q')), '("A B" OR C) (site:x.com OR site:y.com) when:1d');
+  assert.equal(freshNewsUrl(w), w);
+  assert.equal(freshNewsUrl('https://example.com/feed.xml'), 'https://example.com/feed.xml');
 });

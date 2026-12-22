@@ -28,10 +28,59 @@ export const NEWS_LOCALE = {
   ko: ['ko', 'KR', 'KR:ko'], nl: ['nl', 'NL', 'NL:nl'], pl: ['pl', 'PL', 'PL:pl'], id: ['id', 'ID', 'ID:id'], ms: ['ms', 'MY', 'MY:ms'], th: ['th', 'TH', 'TH:th'],
   vi: ['vi', 'VN', 'VN:vi'], hi: ['hi', 'IN', 'IN:hi'], he: ['he', 'IL', 'IL:he'], el: ['el', 'GR', 'GR:el'], sv: ['sv', 'SE', 'SE:sv'], uk: ['uk', 'UA', 'UA:uk'],
 };
-export function newsSearchUrl(terms, lang = 'en') {
-  const q = terms.slice(0, 8).map((t) => (/\s/.test(t) ? `"${t}"` : t)).join(' OR ');
+export const NEWS_WINDOW = '7d'; // news searches ask for the last 7 days, so the newest reports are not crowded out by older “relevant” ones
+/** Google News RSS search: (term OR term …) [restricted to (site:a OR site:b …)] when:7d */
+export function newsSearchUrl(terms, lang = 'en', { sites = [], when = NEWS_WINDOW } = {}) {
+  const t = terms.slice(0, 8).map((x) => (/\s/.test(x) ? `"${x}"` : x));
+  let q = t.length > 1 ? `(${t.join(' OR ')})` : t[0] || '';
+  if (sites.length) q += ` (${sites.map((d) => `site:${d}`).join(' OR ')})`;
+  if (when) q += ` when:${when}`;
   const [hl, gl, ceid] = NEWS_LOCALE[lang] || NEWS_LOCALE.en;
   return `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=${hl}&gl=${gl}&ceid=${encodeURIComponent(ceid)}`;
+}
+/** Older Google News search sources (no time window) are read with the 7-day window too. */
+export function freshNewsUrl(url) {
+  try {
+    const u = new URL(url);
+    if (u.hostname !== 'news.google.com' || !u.pathname.startsWith('/rss/search')) return url;
+    const q = u.searchParams.get('q') || '';
+    if (/\bwhen:\d+[hdmy]\b/.test(q)) return url;
+    u.searchParams.set('q', `${q} when:${NEWS_WINDOW}`);
+    return u.toString();
+  } catch { return url; }
+}
+
+// ---------------------------------------------------------------- 重点媒体检索 (media-catalog groups)
+const CJK = /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/;
+/** The tracking terms to search a group of media in `lang`: that language's terms first, then Latin names / codes. */
+export function termsForLang(topicId, lang) {
+  const rows = all("SELECT term, lang FROM terms WHERE topic_id = ? AND enabled = 1 AND deleted_at IS NULL AND role != 'vendor' ORDER BY sort, id", topicId);
+  const own = rows.filter((r) => r.lang === lang).map((r) => r.term);
+  const latin = rows.filter((r) => !CJK.test(r.term) && r.term.length >= 3).map((r) => r.term);
+  const cjk = rows.filter((r) => CJK.test(r.term)).map((r) => r.term);
+  const pick = lang === 'zh' || lang === 'ja' || lang === 'ko' ? [...own, ...(own.length ? [] : cjk)] : [...own, ...latin];
+  return [...new Set(pick)].slice(0, 8);
+}
+const SITES_PER_QUERY = 5;
+/** Sources (news_search) for one media group: one search per ≤5 sites, built from the topic's current terms. */
+export function mediaSources(topicId, group) {
+  const terms = termsForLang(topicId, group.lang); if (!terms.length) return [];
+  const chunks = [];
+  for (let i = 0; i < group.sites.length; i += SITES_PER_QUERY) chunks.push(group.sites.slice(i, i + SITES_PER_QUERY));
+  return chunks.map((sites, n) => ({
+    name: `重点媒体 · ${group.label}${chunks.length > 1 ? `（${n + 1}/${chunks.length}）` : ''}`,
+    url: newsSearchUrl(terms, group.lang, { sites: sites.map((x) => x.domain) }),
+    type: 'news_search', category: group.category, lang: group.lang, media_key: `${group.key}#${n}`,
+    reason: `在 ${sites.map((x) => x.name).join('、')} 中检索跟踪词的最新报道`, keyword_filter: false, origin: 'auto',
+  }));
+}
+/** A media search is rebuilt from the current tracking terms each time it is read (terms added later are searched too). */
+export async function mediaUrlOf(src) {
+  if (!src.media_key) return null;
+  const { groupByKey } = await import('./media-catalog.js');
+  const [key, n] = src.media_key.split('#');
+  const group = groupByKey(key); if (!group) return null;
+  return mediaSources(src.topic_id, group)[Number(n) || 0]?.url || null;
 }
 
 const rel = (abs) => path.relative(DATA_DIR, abs).split(path.sep).join('/');
@@ -83,7 +132,7 @@ export async function baselineSource(src, ctx) {
   }
 
   const fetcher = createFetcher(cfg, ctx.signal);
-  const feedUrl = src.feed_url || (FEED_TYPES.has(src.type) ? src.url : '');
+  const feedUrl = (await mediaUrlOf(src)) || freshNewsUrl(src.feed_url || (FEED_TYPES.has(src.type) ? src.url : ''));
   const watch = [];
 
   if (feedUrl) {
@@ -216,8 +265,12 @@ export async function checkSource(src, ctx) {
   const stats = { checked: 0, newItems: 0, changed: 0, filtered: 0, errors: 0 };
   if (src.status !== 'ready') { ctx.feed('info', `尚未建立基线（${src.status}），跳过`, src.url); return { ...stats, skipped: true }; }
   const fetcher = createFetcher(cfg, ctx.signal);
-  const watch = parseJson(src.watch_urls, []);
+  let watch = parseJson(src.watch_urls, []);
   if (!watch.length) watch.push({ url: src.feed_url || src.url, kind: src.feed_url || FEED_TYPES.has(src.type) ? 'feed' : 'page' });
+  // media searches follow the current tracking terms; every Google News search reads the last 7 days
+  const media = await mediaUrlOf(src);
+  if (media) watch = [{ url: media, kind: 'feed' }];
+  watch = watch.map((w) => (w.kind === 'feed' ? { ...w, url: freshNewsUrl(w.url) } : w));
   // anything already collected by any source of this topic is not news again
   const known = new Set([...knownUrls(src.id), ...all('SELECT url FROM items WHERE topic_id = ?', src.topic_id).map((r) => r.url)]);
   const candidates = new Map(); // url -> {kind, title, published, summary, linkText}
@@ -260,8 +313,14 @@ export async function checkSource(src, ctx) {
     }
   }
 
-  const list = [...candidates.entries()].slice(0, 30);
-  if (list.length) ctx.feed('info', `发现 ${candidates.size} 个新地址${candidates.size > 30 ? '（本次处理前 30 个）' : ''}`, src.url);
+  // what to read first: links whose text already names a tracking term, then the newest; search results need no page
+  // download, so all of them are taken; filtered media sites get a larger budget than ordinary sites
+  const cap = src.type === 'news_search' ? 150 : src.keyword_filter ? 60 : 30;
+  const score = ([, m]) => (matchTerms(`${m.title || ''} ${m.linkText || ''}`, terms).length ? 2 : 0) + (m.published ? 1 : 0);
+  const list = [...candidates.entries()]
+    .map((e, i) => [e, i]).sort((a, b) => score(b[0]) - score(a[0]) || String(b[0][1].published || '').localeCompare(String(a[0][1].published || '')) || a[1] - b[1])
+    .map(([e]) => e).slice(0, cap);
+  if (list.length) ctx.feed('info', `发现 ${candidates.size} 个新地址${candidates.size > cap ? `（本次处理前 ${cap} 个，命中跟踪词的优先）` : ''}`, src.url);
   const fresh = [];
   for (const [url, meta] of list) {
     ctx.checkPause?.();

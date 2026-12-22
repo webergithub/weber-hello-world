@@ -19,8 +19,9 @@ import { exportDigests, parseDigests, FORMATS as DIGEST_FORMATS, detectFormat as
 import { candidates, inspect, runImport, missingFeatures } from './importer.js';
 import { ensureWorkspace, touchWorkspace, writeManifest, listWorkspace, importWorkspace, workspaceRoot, resolveRef, flushWorkspaces, migrateWorkspaces, wsDir } from './workspace.js';
 import { enqueue, pauseRun, resumeRun, cancelRun, listRuns, getRun, runFeed, recoverRuns } from './jobs.js';
-import { startScheduler, nextRunAt, scheduledSources } from './scheduler.js';
-import { newsSearchUrl, termsOf } from './monitor.js';
+import { startScheduler, nextRunAt, scheduledSources, nextNewsAt, newsSources } from './scheduler.js';
+import { newsSearchUrl, termsOf, mediaSources } from './monitor.js';
+import { mediaGroupsFor, groupByKey, countryCodeOf } from './media-catalog.js';
 import { screenshotStatus, closeBrowser } from './screenshot.js';
 import { normalizeUrl } from './crawler.js';
 
@@ -44,7 +45,7 @@ app.get('/api/state', wrap(() => ({
   settings: publicSettings(),
   ai: aiStatus(),
   screenshot: screenshotStatus(),
-  schedule: { next: nextRunAt(), sources: scheduledSources().length },
+  schedule: { next: nextRunAt(), sources: scheduledSources().length, nextNews: nextNewsAt(), newsSources: newsSources().length },
   unread: get('SELECT COUNT(*) n FROM notifications WHERE read = 0').n,
   settingsMigratedFrom: process.env.NM_SETTINGS_MIGRATED_FROM || null,
   settingsStatus: settingsStatus(),
@@ -197,11 +198,46 @@ app.post('/api/topics/:id/propose-sources', wrap(async (req) => {
     const own = ents.filter((x) => x.lang === lang).map((x) => x.term);
     const q = own.length ? own : lang === 'zh' ? ents.filter((x) => /[一-龥]/.test(x.term)).map((x) => x.term) : latin;
     if (!q.length) continue;
-    list.push({ name: `Google 新闻搜索（${LANG_NAMES[lang] || lang}）`, url: newsSearchUrl(q, lang), type: 'news_search', category: '新闻聚合', lang, reason: `按${LANG_NAMES[lang] || lang}跟踪词检索新闻`, keyword_filter: false, origin: 'auto' });
+    list.push({ name: `Google 新闻搜索（${LANG_NAMES[lang] || lang}）`, url: newsSearchUrl(q, lang), type: 'news_search', category: '新闻聚合', lang, reason: `按${LANG_NAMES[lang] || lang}跟踪词检索近 7 天新闻`, keyword_filter: false, origin: 'auto' });
   }
+  // 重点媒体检索: the country's mainstream media, aviation / airport / ICT trade media and international wires, searched
+  // by site — finds reports on any page of those sites, not only what their home pages show
+  for (const grp of mediaGroupsFor(countryCodeOf(t.country))) list.push(...mediaSources(t.id, grp));
   const existing = new Set(all('SELECT url FROM sources WHERE topic_id = ? AND deleted_at IS NULL', t.id).map((x) => x.url));
   log('info', 'ai', `监测范围建议：${list.length} 个（${engine}；语言 ${languages.join('/')}；手工词 ${manual.length} 个；相关厂商 ${vendors.length} 个）`, { topicId: t.id });
   return { sources: list.map((x) => ({ ...x, site_map: x.site_map ?? x.type === 'official', exists: existing.has(x.url) })), engine };
+}));
+// 媒体覆盖: which catalog media groups (national mainstream / trade / international) this topic already searches
+app.get('/api/topics/:id/media', wrap((req) => {
+  const t = get('SELECT * FROM topics WHERE id = ? AND deleted_at IS NULL', id(req)); if (!t) throw Object.assign(new Error('任务不存在'), { status: 404 });
+  const code = countryCodeOf(t.country);
+  const have = all("SELECT id, media_key, enabled, status FROM sources WHERE topic_id = ? AND deleted_at IS NULL AND media_key != ''", t.id);
+  const groups = mediaGroupsFor(code).map((g) => {
+    const queries = mediaSources(t.id, g);
+    const mine = have.filter((x) => x.media_key.split('#')[0] === g.key);
+    return { key: g.key, label: g.label, category: g.category, lang: g.lang, sites: g.sites, queries: queries.length, terms: queries.length ? null : '没有该语言的跟踪词', covered: mine.length, sourceIds: mine.map((x) => x.id) };
+  });
+  return { country: t.country || '', code, catalogHasCountry: groups.some((g) => g.key.startsWith('nat:')), groups,
+    general: all("SELECT COUNT(*) n FROM sources WHERE topic_id = ? AND deleted_at IS NULL AND type = 'news_search' AND media_key = ''", t.id)[0].n };
+}));
+app.post('/api/topics/:id/media', wrap((req) => {
+  const t = get('SELECT * FROM topics WHERE id = ? AND deleted_at IS NULL', id(req)); if (!t) throw Object.assign(new Error('任务不存在'), { status: 404 });
+  const have = new Set(all("SELECT media_key FROM sources WHERE topic_id = ? AND deleted_at IS NULL AND media_key != ''", t.id).map((x) => x.media_key));
+  const ids = [];
+  tx(() => {
+    for (const key of req.body.keys || []) {
+      const g = groupByKey(String(key)); if (!g) continue;
+      for (const x of mediaSources(t.id, g)) {
+        if (have.has(x.media_key)) continue;
+        ids.push(Number(run('INSERT INTO sources(topic_id, name, url, type, category, origin, reason, keyword_filter, site_map, media_key, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+          t.id, x.name, x.url, x.type, x.category, 'auto', x.reason, 0, 0, x.media_key, now()).lastInsertRowid));
+      }
+    }
+  });
+  log('info', 'sources', `媒体覆盖：新增 ${ids.length} 个重点媒体检索`, { topicId: t.id });
+  touchWorkspace(t.id); emit('sources.changed', { topicId: t.id });
+  const runRow = ids.length && req.body.baseline !== false ? enqueue({ type: 'baseline', sourceIds: ids, topicId: t.id }) : null;
+  return { added: ids.length, sourceIds: ids, runId: runRow?.id || null };
 }));
 app.post('/api/topics/:id/sources', wrap((req) => {
   const tid = id(req); let added = 0;
@@ -209,8 +245,8 @@ app.post('/api/topics/:id/sources', wrap((req) => {
   tx(() => {
     for (const x of req.body.sources || []) {
       const url = normalizeUrl(String(x.url || '').trim(), undefined); if (!url || existing.has(url)) continue; existing.add(url);
-      run('INSERT INTO sources(topic_id, name, url, type, category, feed_url, origin, reason, keyword_filter, site_map, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-        tid, x.name || new URL(url).hostname, url, x.type || 'website', x.category || '', x.feed_url || '', x.origin || 'manual', x.reason || '', x.keyword_filter ? 1 : 0, x.site_map ? 1 : 0, now());
+      run('INSERT INTO sources(topic_id, name, url, type, category, feed_url, origin, reason, keyword_filter, site_map, media_key, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+        tid, x.name || new URL(url).hostname, url, x.type || 'website', x.category || '', x.feed_url || '', x.origin || 'manual', x.reason || '', x.keyword_filter ? 1 : 0, x.site_map ? 1 : 0, x.media_key || '', now());
       added++;
     }
   });

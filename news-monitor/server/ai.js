@@ -81,8 +81,8 @@ ${manual.length ? `用户手工补充的词（请理解其含义，并给出这�
 跟踪词：${terms.join('、')}
 ${manual.length ? `其中用户手工补充的跟踪词（务必覆盖，为它们找到对应的官方或权威来源）：${manual.join('、')}` : ''}
 ${vendors.length ? `相关厂商（为每个厂商给出其新闻室 / 新闻稿页面）：${vendors.map((v) => `${v.term}${v.note ? `（${v.note}）` : ''}${v.website ? ` ${v.website}` : ''}`).join('；')}` : ''}
-请列出监测范围（15~30 个来源），输出 JSON：{"sources":[{"name":"来源名称","url":"https://...","type":"official|newsroom|linkedin|facebook|x|youtube|news|vendor|regulator|rss|other","category":"官方|官方社媒|行业媒体|ICT 供应商|合作伙伴|监管机构|其他","lang":"该来源的主要语言代码","reason":"为什么要跟踪","keyword_filter":true|false}]}
-要求：包含官网与官网新闻 / 投资者关系页、官方 LinkedIn/Facebook/X 账号、各监测语言的主要行业媒体与本地媒体、上面每个相关厂商的新闻页。官方来源 keyword_filter=false；厂商、媒体等非官方来源 keyword_filter=true（只在内容提到跟踪词时才通知）。`,
+请列出监测范围（20~40 个来源），输出 JSON：{"sources":[{"name":"来源名称","url":"https://...","type":"official|newsroom|linkedin|facebook|x|youtube|news|vendor|regulator|rss|other","category":"官方|官方社媒|国家主流媒体|行业媒体|ICT 供应商|合作伙伴|监管机构|其他","lang":"该来源的主要语言代码","reason":"为什么要跟踪","keyword_filter":true|false}]}
+要求：包含官网与官网新闻 / 投资者关系页、官方 LinkedIn/Facebook/X 账号、上面每个相关厂商的新闻页；并且必须包含：①所属国家的全国性主流新闻媒体与通讯社（至少 5 个，以本地语言为主，给出其新闻 / 经济 / 交通栏目页）；②该行业的国际与本地专业媒体（航空公司 / 机场、旅游、ICT，至少 5 个）；③主管部门 / 监管机构的新闻页。type 用 news，category 分别写“国家主流媒体”“行业媒体”“监管机构”。官方来源 keyword_filter=false；厂商、媒体等非官方来源 keyword_filter=true（只在内容提到跟踪词时才通知）。`,
     mock: ({ vendors = [] }) => ({ sources: [
       { name: '土耳其航空官网', url: 'https://www.turkishairlines.com/', type: 'official', category: '官方', lang: 'en', reason: '官方公告', keyword_filter: false },
       { name: 'Turkish Airlines 投资者关系', url: 'https://investor.turkishairlines.com/', type: 'newsroom', category: '官方', lang: 'en', reason: '财报与公告', keyword_filter: false },

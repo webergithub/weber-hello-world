@@ -427,3 +427,13 @@ label.check { display: inline-flex; gap: 6px; align-items: center; cursor: point
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .quick-card { background: linear-gradient(100deg, #4a3a10, #5c4512); color: #ffe7a6; border-color: #b8860b; } :root:not([data-theme="light"]) .quick-card .small { color: #e8cf8a; } }
 .quick-form .field { grid-template-columns: 80px 1fr; }
 .quick-form .input { width: 100%; }
+
+/* ---------- 📰 媒体覆盖 ---------- */
+.media-groups { display: flex; flex-direction: column; gap: 8px; }
+.media-group { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: var(--r-card); padding: 10px 12px; cursor: pointer; }
+.media-group:hover { border-color: var(--brand); } .media-group.done { background: var(--subtle); cursor: default; }
+.media-group input { margin-top: 3px; }
+.mg-body { flex: 1; min-width: 0; } .mg-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mg-sites { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: 12px; color: var(--text-2); }
+.mg-sites span::after { content: ' ·'; color: var(--text-3); } .mg-sites span:last-child::after { content: ''; }
+.btn.warn-soft { background: var(--warn-soft); border-color: var(--warn); }

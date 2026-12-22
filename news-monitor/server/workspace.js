@@ -159,7 +159,7 @@ export function writeManifest(topicId) {
   const uid = uidOf(topicId);
   for (const s of Object.values(SUB)) fs.mkdirSync(path.join(ws, s), { recursive: true });
   const terms = all('SELECT term, lang, kind, origin, note, enabled, sort, role, website FROM terms WHERE topic_id = ? AND deleted_at IS NULL ORDER BY sort, id', topicId);
-  const sources = all('SELECT id, name, url, type, category, feed_url, origin, reason, enabled, keyword_filter, site_map, max_pages, max_depth, status, status_note, watch_urls, summary, baseline_at, last_checked FROM sources WHERE topic_id = ? AND deleted_at IS NULL ORDER BY id', topicId)
+  const sources = all('SELECT id, name, url, type, category, feed_url, origin, reason, enabled, keyword_filter, site_map, media_key, max_pages, max_depth, status, status_note, watch_urls, summary, baseline_at, last_checked FROM sources WHERE topic_id = ? AND deleted_at IS NULL ORDER BY id', topicId)
     .map((s) => ({ ...s, watch_urls: parseJson(s.watch_urls, []) }));
   const manifest = {
     app: 'NewsMonitor', appVersion: VERSION, format: FORMAT, savedAt: now(), uid,
@@ -326,6 +326,7 @@ export function importWorkspace(dir, { link = false } = {}) {
       const nid = Number(run(`INSERT INTO sources(topic_id, name, url, type, category, feed_url, origin, reason, enabled, keyword_filter, site_map, max_pages, max_depth, status, status_note, watch_urls, summary, baseline_at, last_checked, created_at)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, topicId, s.name, s.url, s.type || 'website', s.category || '', s.feed_url || '', s.origin || 'manual', s.reason || '', s.enabled ?? 1, s.keyword_filter ?? 0, s.site_map ?? 0, s.max_pages ?? null, s.max_depth ?? null,
         s.status === 'baselining' ? 'ready' : s.status || 'new', s.status_note || '', JSON.stringify(s.watch_urls || []), s.summary || '', s.baseline_at || null, s.last_checked || null, now()).lastInsertRowid);
+      if (s.media_key) run('UPDATE sources SET media_key = ? WHERE id = ?', s.media_key, nid);
       idMap.set(s.id, nid);
     }
     const itemsFile = path.join(abs, SUB.data, 'items.jsonl');

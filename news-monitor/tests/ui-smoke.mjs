@@ -168,6 +168,12 @@ try {
   await page.locator('.scoped .sb-item', { hasText: '监测范围' }).click();
   await page.locator('tr.clickable').first().waitFor();
   await shot('10-sources');
+  // 📰 媒体覆盖: national mainstream / trade / international media groups for the task's country
+  await page.getByRole('button', { name: /媒体覆盖/ }).click();
+  await page.locator('.media-group', { hasText: '土耳其主流媒体' }).waitFor();
+  if ((await page.locator('.media-group').count()) < 5) throw new Error('media groups missing');
+  await shot('10a-media-coverage');
+  await page.getByRole('button', { name: '关闭' }).click();
   await page.locator('.scoped .sb-item', { hasText: '基线资料库' }).click();
   await page.locator('.src-row').nth(1).click();
   await page.locator('tr.clickable').first().waitFor();

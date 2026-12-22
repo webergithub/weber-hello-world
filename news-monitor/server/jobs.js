@@ -158,6 +158,8 @@ async function execute(id) {
     : `新内容 ${stats.newItems || 0}，页面更新 ${stats.changed || 0}${stats.aiJudged ? `，AI 识别强相关 ${stats.aiRelevant || 0} 条` : ''}`;
   // keep the task workspace current: manifest, generated files, and a report of what this check found
   const topicIds = [...new Set(r.source_ids.map((sid) => get('SELECT topic_id FROM sources WHERE id = ?', sid)?.topic_id).filter(Boolean))];
-  for (const tid of topicIds) { touchWorkspace(tid); if (r.type === 'check') try { writeUpdateReport(tid, id); } catch (e) { log('warn', 'workspace', `写入新动态报告失败：${e.message}`, { topicId: tid }); } }
-  notify({ category: label, level: stats.errors ? 'warn' : 'info', topicId: r.topic_id, message: `${topic ? `【${topic.name}】` : ''}${label}完成：${detail}${stats.errors ? `，错误 ${stats.errors}` : ''}`, target: { view: 'run', runId: id, topicId: r.topic_id } });
+  // the every-N-hours news searches stay quiet when they found nothing (no report, no notification)
+  const quiet = r.trigger === 'news' && !stats.newItems && !stats.changed;
+  for (const tid of topicIds) { touchWorkspace(tid); if (r.type === 'check' && !quiet) try { writeUpdateReport(tid, id); } catch (e) { log('warn', 'workspace', `写入新动态报告失败：${e.message}`, { topicId: tid }); } }
+  if (!quiet) notify({ category: r.trigger === 'news' ? '新闻检索' : label, level: stats.errors ? 'warn' : 'info', topicId: r.topic_id, message: `${topic ? `【${topic.name}】` : ''}${r.trigger === 'news' ? '新闻检索' : label}完成：${detail}${stats.errors ? `，错误 ${stats.errors}` : ''}`, target: { view: 'run', runId: id, topicId: r.topic_id } });
 }
