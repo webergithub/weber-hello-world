@@ -75,7 +75,10 @@ const ALL = {
     const w = await open(); await w.keyboard.press('Enter'); await w.waitForFunction('WORLD.at===1'); await w.evaluate('WORLD.go(3),WORLD.R.getContext().getExtension("WEBGL_lose_context").loseContext()'); await w.waitForFunction('window.LITE&&LITE.ready', null, { timeout: 15000 }).catch(() => {}); t('半路丢了画面，接着用简单版放同一章', await w.evaluate('!!window.LITE&&LITE.slides[LITE.i].k==="ages"')); await w.keyboard.press('ArrowRight'); t('还能继续往下走', await w.evaluate('LITE.slides[LITE.i].k==="home"'));
   },
   async auto() {
-    const t = T('自动降档'), own = await chromium.launch({ args: ARGS }), c = await (all.push(own), own).newContext({ viewport: { width: 1280, height: 720 } }), p = await c.newPage(); await p.goto(URL0); await p.waitForFunction('window.WORLD&&WORLD.ready', null, { timeout: 60000 }); const a = await p.evaluate('WORLD.level()'); await p.waitForFunction('WORLD.level()==="low"', null, { timeout: 60000 }).catch(() => {}); t(`画得慢就自己降画质（${a} → ${await p.evaluate('WORLD.level()')}）`, await p.evaluate('WORLD.level()==="low"'));
+    /* two machines: the one this runs on, and one held to about one frame a second */
+    const t = T('自动降档'), run = async (name, slow) => { const own = await chromium.launch({ args: ARGS }); all.push(own); const p = await own.newPage({ viewport: { width: 1280, height: 720 } }); if (slow) await p.addInitScript(() => { const f = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = c => setTimeout(() => f(c), 850); });
+      await p.goto(URL0); await p.waitForFunction('window.WORLD&&WORLD.level', null, { timeout: 60000 }); const a = await p.evaluate('WORLD.level()'), t0 = Date.now(); await p.waitForFunction('WORLD.level()==="low"', null, { timeout: 45000, polling: 200 }).catch(() => {}); const z = await p.evaluate('WORLD.level()'), s = Math.round((Date.now() - t0) / 1000); t(`${name}：${a} → ${z}，用了 ${s} 秒`, a === 'high' && z === 'low'); await own.close(); };
+    await run('这台机器', false); await run('每秒约一帧的机器', true);
   }
 };
 (async () => {

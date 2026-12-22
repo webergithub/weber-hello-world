@@ -192,9 +192,9 @@ W.startGame = (mode, o = {}) => {
 W.endGame = () => { W.mode = null; if (S) S.stop(); Voice.stop(); W.camOn = false; box.hidden = true; UI.talk(null); };
 
 /* ---------- the clock ---------- */
-let last = 0, fps = { n: 0, t: 0, slow: 0 }, frame = 0; W.fps = 0; W.level = () => Q.level;
+let last = 0, fps = { n: 0, t: 0, slow: 0, age: 0 }, frame = 0; W.fps = 0; W.level = () => Q.level;
 function tick(now) {
-  requestAnimationFrame(tick); const real = Math.min(1, (now - last) / 1000 || 0.016); last = now; const dt = Math.min(real, 0.1); W.t += dt; clock.value = W.t; frame++;
+  requestAnimationFrame(tick); const gap = Math.max(0, (now - last) / 1000 || 0.016), real = Math.min(1, gap); last = now; const dt = Math.min(real, 0.1); W.t += dt; clock.value = W.t; frame++;
   const c = W.ch; if (!c) return;
   /* watch mode: the chapter says what comes next and how long to look first */
   if (W.mode === 'watch' && c.auto && !W.flying() && !W.hold) { if (W.autoT == null) W.autoT = c.auto(true) * pace; else if ((W.autoT -= real) <= 0) { W.autoT = null; const i = W.at; c.auto(false); W.refresh(); if (W.at === i && W.autoT == null) W.autoT = c.auto(true) * pace; } }
@@ -203,7 +203,7 @@ function tick(now) {
   moveFires(dt); W.party.step(dt); const a = W.arrowAt; W.arrow.visible = !!a && !W.flying() && W.mode !== 'watch'; if (a) { W.arrow.position.copy(a); W.arrow.position.y += Math.abs(Math.sin(W.t * 3.4)) * 0.28; W.arrow.rotation.y = Math.sin(W.t * 1.7) * 0.5; }
   if (Voice.on) { Voice.step(dt); UI.meter(Voice.level); }
   moveCamera(dt); R.render(scene, camera);
-  fps.n++; fps.t += real; if (fps.t > 1.5) { W.fps = fps.n / fps.t; fps.n = fps.t = 0; if (P.get('fps')) document.title = W.fps.toFixed(0) + ' fps ' + Q.level; if (!fixed && !document.hidden && frame > 90) { fps.slow = W.fps < (tv ? 27 : 38) ? fps.slow + 1 : 0; if (fps.slow >= 2) { fps.slow = 0; if (Q.level === 'high') { setQuality('mid'); applyQuality(); } else if (Q.level === 'mid') { setQuality('low'); applyQuality(); } else if (Q.dpr > 0.5) { Q.dpr -= 0.15; size(); R.setPixelRatio(Math.min(devicePixelRatio || 1, Q.dpr)); } } } }
+  fps.n++; fps.t += gap; if (!document.hidden) fps.age += gap; if (fps.t > 1.5) { W.fps = fps.n / fps.t; fps.n = fps.t = 0; if (P.get('fps')) document.title = W.fps.toFixed(0) + ' fps ' + Q.level; if (!fixed && !document.hidden && fps.age > 3) { /* by the clock, not by frames: the slower the machine, the sooner it needs help */ fps.slow = W.fps < (tv ? 27 : 38) ? fps.slow + 1 : 0; if (fps.slow >= 2) { fps.slow = 0; if (W.fps < 10 && Q.level !== 'low') { setQuality('low'); applyQuality(); } else if (Q.level === 'high') { setQuality('mid'); applyQuality(); } else if (Q.level === 'mid') { setQuality('low'); applyQuality(); } else if (Q.dpr > 0.5) { Q.dpr -= 0.15; size(); R.setPixelRatio(Math.min(devicePixelRatio || 1, Q.dpr)); } } } }
 }
 document.addEventListener('visibilitychange', () => { last = performance.now(); });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); setTimeout(() => { if (R.getContext().isContextLost()) { S && S.stop(); Voice.stop(); T.music.stop(); W.dead = true; document.getElementById('gl').hidden = true; window.TENUP3D_LITE && window.TENUP3D_LITE(); } }, 2500); });
