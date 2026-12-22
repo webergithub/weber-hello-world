@@ -501,7 +501,7 @@ async function parseSlide(pkg, part, index, ctxBase, opts) {
     const isTitle = type === 'title' || type === 'ctrTitle';
     const paras = paragraphs(child(sp, 'p:txBody'), ctx, { bullet: type === 'body' || (ph && !type) || (ph && type === 'obj') ? true : false });
     const fill = await fillInfo(pkg, cur, child(sp, 'p:spPr'), ctx);
-    const styleFill = !fill && findFirst(child(sp, 'p:style'), 'a:fillRef');
+    const styleFill = !fill && !child(child(sp, 'p:spPr'), 'a:noFill') && findFirst(child(sp, 'p:style'), 'a:fillRef');
     const shapeFill = fill ? fill.color : (styleFill && Number(styleFill.attrs.idx) > 0 ? colorFrom(styleFill, ctx) : null);
     const text = paras.map((p) => p.text).join('\n').trim();
     for (const p of paras) for (const r of p.runs) if (r.color && r.text.trim()) textColors.push({ c: r.color, w: r.text.length, onFill: !!shapeFill });

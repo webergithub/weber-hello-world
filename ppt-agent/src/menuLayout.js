@@ -13,8 +13,7 @@ export const MENU_ITEMS = {
   basket: { icon: '🧺', label: '导出篮' },
   mdexport: { icon: '📝', label: '导出 Markdown' },
   panorama: { icon: '🗺', label: '全景图' },
-  convert: { icon: '🌓', label: 'PPT 黑白底互转' },
-  fontunify: { icon: '🔤', label: '字体统一' },
+  pptproc: { icon: '🎛', label: 'PPT 处理' },
   generate: { icon: '✨', label: '智能生成' },
   merge: { icon: '🧬', label: '智能合成' },
   llmwiki: { icon: '⚗', label: 'LLMWiki 炼丹' },
@@ -30,11 +29,15 @@ export const MENU_COLORS = [['over', '绿'], ['smart', '紫'], ['maint', '橙'],
 export const DEFAULT_MENU = {
   groups: [
     { key: 'over', title: '总览分析', icon: '📊', color: 'over', items: ['search', 'analytics', 'alllib', 'monitor', 'groups', 'tags', 'notesreview'] },
-    { key: 'smart', title: '智能模块', icon: '🤖', color: 'smart', items: ['basket', 'mdexport', 'convert', 'fontunify', 'generate', 'merge', 'llmwiki', 'wikichat', 'panorama', 'plugins'] },
+    { key: 'smart', title: '智能模块', icon: '🤖', color: 'smart', items: ['basket', 'mdexport', 'pptproc', 'generate', 'merge', 'llmwiki', 'wikichat', 'panorama', 'plugins'] },
     { key: 'maint', title: '维护', icon: '🧰', color: 'maint', items: ['recycle', 'logs', 'notices'] },
   ],
   hidden: [],
 };
+
+// v3.35：黑白底互转、字体统一合并为“PPT 处理”。旧布局中的这两项换成新菜单项（位置沿用；两项都隐藏时才隐藏）
+const MERGED = { convert: 'pptproc', fontunify: 'pptproc' };
+const renamed = (k) => MERGED[k] || k;
 
 const clone = (m) => JSON.parse(JSON.stringify(m));
 
@@ -46,7 +49,7 @@ export function normalizeMenu(saved) {
   for (const g of saved.groups) {
     if (!g || !g.key || groups.some((x) => x.key === g.key)) continue;
     const def = DEFAULT_MENU.groups.find((d) => d.key === g.key);
-    const items = (Array.isArray(g.items) ? g.items : []).filter((k) => MENU_ITEMS[k] && !seen.has(k) && seen.add(k));
+    const items = (Array.isArray(g.items) ? g.items : []).map(renamed).filter((k) => MENU_ITEMS[k] && !seen.has(k) && seen.add(k));
     groups.push({ key: String(g.key), title: String(g.title || (def && def.title) || '分组').slice(0, 20), icon: String(g.icon || (def && def.icon) || '📁').slice(0, 4),
       color: MENU_COLORS.some(([c]) => c === g.color) ? g.color : (def ? def.color : 'over'), hidden: !!g.hidden, items });
   }
@@ -57,7 +60,8 @@ export function normalizeMenu(saved) {
     if (!g) { g = { ...clone(d), items: [] }; groups.push(g); }
     for (const k of miss) { seen.add(k); const at = d.items.indexOf(k); const after = d.items.slice(0, at).reverse().find((x) => g.items.includes(x)); g.items.splice(after ? g.items.indexOf(after) + 1 : 0, 0, k); }
   }
-  const hidden = (Array.isArray(saved.hidden) ? saved.hidden : []).filter((k) => MENU_ITEMS[k]);
+  const hid = Array.isArray(saved.hidden) ? saved.hidden : [];
+  const hidden = hid.filter((k) => !MERGED[k] || hid.includes('pptproc') || Object.keys(MERGED).every((x) => hid.includes(x))).map(renamed).filter((k) => MENU_ITEMS[k]);
   return { groups, hidden: [...new Set(hidden)] };
 }
 

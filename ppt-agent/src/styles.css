@@ -2224,3 +2224,54 @@ tr.row-click { cursor: pointer; }
 .wk-pdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin: 0 6px 1px 2px; }
 .wk-scope { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 2px 0 10px; }
 .ws-preset { flex: none !important; width: 170px !important; }
+
+/* v3.35 PPT 处理：文件 | 页面 | 设置 */
+.pp-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
+.pp-empty-ic { font-size: 44px; opacity: .7; }
+.pp-empty .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.pp-main { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr) 370px; gap: 12px; padding: 12px 16px; }
+.pp-files, .pp-pages, .pp-side { min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--sh-sm); overflow: hidden; }
+.pp-src { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px; border-bottom: 1px solid var(--line); }
+.pp-src .btn { padding-left: 4px; padding-right: 4px; }
+.pp-files-head, .pp-pages-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.pp-pages-head > b { min-width: 0; max-width: 45%; }
+.pp-file-list { flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.pp-file { padding: 7px 8px; border-radius: var(--radius); border: 1px solid transparent; cursor: pointer; }
+.pp-file:hover { background: var(--bg3); }
+.pp-file.on { background: var(--bg3); border-color: var(--accent); }
+.pp-file-n { font-weight: 600; }
+.pp-file-m { display: flex; align-items: center; gap: 4px; min-height: 22px; }
+.pp-file-m .danger-fg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-grid { flex: 1; overflow-y: auto; padding: 10px; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; align-content: start; }
+.pp-card { position: relative; border: 1px solid var(--line); border-radius: var(--radius); padding: 6px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; min-width: 0; user-select: none; }
+.pp-card:hover { box-shadow: var(--sh-md); }
+.pp-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.pp-card > input { position: absolute; top: 10px; left: 10px; z-index: 2; pointer-events: none; }
+.pp-card:not(.on) .pp-thumb { opacity: .6; }
+.pp-card-m { display: flex; align-items: center; gap: 4px; min-height: 24px; cursor: default; }
+.pp-card-m select { max-width: 76px; }
+.pp-thumb { display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--bg3); width: 100%; }
+.pp-side-body { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.pp-side section { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; display: flex; flex-direction: column; gap: 9px; }
+.pp-side section:not(.on) { background: var(--bg3); }
+.pp-op { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.pp-side .seg { align-self: flex-start; }
+.pp-side .row { display: flex; align-items: center; gap: 8px; }
+.pp-fonts { display: grid; grid-template-columns: 48px minmax(0, 1.2fr) minmax(0, 1.2fr) 62px; gap: 6px; align-items: center; }
+.pp-fonts label { color: var(--fg2); } .pp-fonts label.main { font-weight: 600; color: var(--fg); }
+.pp-fonts .input { width: 100%; min-width: 0; }
+.pp-fonts-sep { grid-column: 1 / -1; font-weight: 600; border-top: 1px dashed var(--line); padding-top: 7px; }
+.pp-usage summary { cursor: pointer; color: var(--fg2); font-size: 12px; }
+.pp-usage[open] summary { margin-bottom: 6px; }
+.pp-usage .btn { margin-top: 6px; }
+.pp-dir { flex: 1; min-width: 0; }
+.pp-run { padding: 10px; border-top: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+.pp-run .btn.primary { flex: 1; }
+.pp-result { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px; }
+.pp-res-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.pp-pairs { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 12px; }
+.pp-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); }
+.pp-pair > div { min-width: 0; } .pp-pair.bad { border-color: var(--danger); }
+.pp-roles-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; }
+.pp-roles-slide, .pp-roles-list { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pp-roles .input.changed { border-color: var(--accent); }

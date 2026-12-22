@@ -37,7 +37,7 @@ class PptProc {
     p = path.resolve(p);
     if (!fs.existsSync(p)) throw new Error(`文件不存在：${p}`);
     const st = fs.statSync(p);
-    const base = { path: p, name: path.basename(p), dir: path.dirname(p), size: st.size, mtime: Math.round(st.mtimeMs) };
+    const base = { path: p, real: this.real(p), name: path.basename(p), dir: path.dirname(p), size: st.size, mtime: Math.round(st.mtimeMs) };
     let f = this.store.fileByPath(p);
     if (f && f.status === 'duplicate' && f.dup_of) f = { ...(this.store.getFile(f.dup_of) || f), mtime: f.mtime };
     if (f && f.status === 'parsed' && same(f.mtime, st.mtimeMs)) {

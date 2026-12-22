@@ -276,7 +276,7 @@ export function UploadPages({ src, value, onChange, onInfo, actions = null }) {
 }
 
 /** 查看上传 PPT 的一页：左侧版面（内置渲染，含图片），右侧文字（Markdown）；翻页 / 选中 / 关闭用快捷键设置中的按键 */
-function UploadSlideViewer({ src, no, total, title, picked, onToggle, onNav, onClose }) {
+export function UploadSlideViewer({ src, no, total, title, picked, onToggle, onNav, onClose }) {
   const keys = useKeymap();
   const [d, setD] = useState(null);
   useEffect(() => { let off = false; setD(null); api.workUploadSlide({ ...src, no }).then((x) => { if (!off) setD(x); }).catch((e) => { if (!off) setD({ error: e.message }); }); return () => { off = true; }; }, [no]); // eslint-disable-line react-hooks/exhaustive-deps

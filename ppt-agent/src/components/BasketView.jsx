@@ -96,6 +96,7 @@ export default function BasketView() {
         <button className="btn ghost" disabled={!items.length} onClick={() => confirm('清空导出篮？') && clear()}>清空</button>
         <button className="btn" disabled={!scopeIds.length} onClick={() => app.exportSlides(scopeIds, 'md')}>⇩ 导出 Markdown{scopeTip}</button>
         <button className="btn" disabled={!scopeIds.length} onClick={() => app.go({ type: 'mdexport', slideIds: scopeIds, at: Date.now() })}>📝 按页导出 Markdown…</button>
+        <button className="btn" disabled={!scopeIds.length} onClick={() => app.go({ type: 'pptproc', slideIds: scopeIds, at: Date.now() })}>🎛 PPT 处理…</button>
         <button className="btn primary" disabled={!scopeIds.length} onClick={() => app.exportSlides(scopeIds, 'pptx')}>⇩ 导出为新 PPT{scopeTip}</button>
       </div>
       {naming && (

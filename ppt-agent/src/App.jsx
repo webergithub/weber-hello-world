@@ -13,10 +13,9 @@ import NotesReviewView from './components/NotesReviewView';
 import FeedbackDialog from './components/FeedbackDialog';
 import GroupsView from './components/GroupsView';
 import BasketView from './components/BasketView';
-import ConvertView from './components/ConvertView';
+import PptProcView from './components/PptProcView';
 import GenerateView from './components/GenerateView';
 import MergeView from './components/MergeView';
-import FontUnifyView from './components/FontUnifyView';
 import MdExportView from './components/MdExportView';
 import PanoramaView from './components/PanoramaView';
 import LlmWikiView from './components/LlmWikiView';
@@ -43,7 +42,7 @@ import { MENU_ITEMS, normalizeMenu } from './menuLayout';
 import { recall, remember } from './lastNums';
 
 const NOTICE_KEY = 'ppta.notices';
-const NOTICE_CATS = [[/任务|解析|扫描/, '解析任务'], [/搜索|检索/, '智能搜索'], [/导出/, '导出'], [/转换|黑底|白底/, '黑白底互转'], [/回收站|删除|还原/, '回收站'], [/设置|快捷键|主题|接口/, '设置']];
+const NOTICE_CATS = [[/任务|解析|扫描/, '解析任务'], [/搜索|检索/, '智能搜索'], [/导出/, '导出'], [/转换|黑底|白底/, 'PPT 处理'], [/回收站|删除|还原/, '回收站'], [/设置|快捷键|主题|接口/, '设置']];
 const noticeCat = (msg) => (NOTICE_CATS.find(([re]) => re.test(msg)) || [null, '其他'])[1];
 const BASKET_KEY = 'ppta.basket';
 const readBasket = () => { try { return JSON.parse(localStorage.getItem(BASKET_KEY) || '[]'); } catch { return []; } };
@@ -151,6 +150,7 @@ export default function App() {
     if (v && v.type === 'monitor' && v.taskId) { setCurTask(parentOf(v.taskId) || v.taskId); setViewState({ type: 'tmonitor', tab: v.tab === 'history' ? 'history' : 'live', back }); return; }
     if (v && v.type === 'task' && v.id) { const pid = parentOf(v.id); setCurTask(pid || v.id); setTaskMenu(true); setViewState({ type: 'task', back, ...(pid ? { sub: v.id } : {}) }); return; }
     if (v && v.type === 'library') { setViewState({ type: 'alllib' }); return; }
+    if (v && (v.type === 'convert' || v.type === 'fontunify')) { setViewState({ ...v, type: 'pptproc', op: v.type === 'convert' ? 'convert' : 'font' }); return; } // v3.35 合并前的跳转（旧通知等）
     setViewState(v);
   };
   // v3.25：启动时先显示上次的任务列表（侧栏 1 秒内出数字），接口返回后替换
@@ -635,14 +635,13 @@ const MainArea = React.memo(function MainArea({ jobsActive, view, curId, curName
           {view.type === 'basket' && <BasketView />}
           {view.type === 'mdexport' && <MdExportView />}
           {view.type === 'panorama' && <PanoramaView />}
-          {view.type === 'convert' && <ConvertView />}
+          {view.type === 'pptproc' && <PptProcView />}
           {view.type === 'analytics' && <AnalyticsView />}
           {view.type === 'recycle' && <RecycleView />}
           {view.type === 'notices' && <NoticesView />}
           {view.type === 'notesreview' && <NotesReviewView />}
           {view.type === 'generate' && <GenerateView state={genState} setState={setGenState} />}
           {view.type === 'merge' && <MergeView />}
-          {view.type === 'fontunify' && <FontUnifyView />}
           {view.type === 'llmwiki' && <LlmWikiView />}
           {view.type === 'wikichat' && <WikiChatView />}
           {view.type === 'tags' && <TagsView key={view.tab || 'tags'} />}
