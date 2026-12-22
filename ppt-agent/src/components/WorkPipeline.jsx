@@ -5,6 +5,7 @@ import { Md } from './LlmWikiView';
 import DataTable from './DataTable';
 import SlidePreview from './SlidePreview';
 import { useWorkSkills, StyleSelect, WorkSkillManager } from './WorkSkills';
+import { CopyBtn } from '../copy';
 import { useKeymap, comboOf, isTyping, keysLabel } from '../keymap';
 
 // v3.25 工作模式分步生成：步骤条、plan.md / content.md 编辑（编辑 / 预览 / 保存 / 历史版本 / 单页重写）、生成检查
@@ -100,6 +101,7 @@ export function DocPanel({ run, kind, job, otherBusy, rev, drafts, setDraft }) {
         <div className="spacer" />
         {draft != null && <button className="btn small ghost" onClick={() => setDraft(kind, null)}>↺ 放弃修改</button>}
         <button className="btn small" disabled={draft == null || locked} onClick={save}>💾 保存</button>
+        {text && <CopyBtn className="btn small ghost" title={`复制 ${DOC_NAME[kind]} 全文`} cat="LLMWiki 工作" text={text} />}
         {doc.exists && <button className="btn small ghost" title="在资源管理器中显示" onClick={() => api.showItem(doc.path)}>📂</button>}
         {doc.exists && <button className="btn small ghost" onClick={() => api.openPath(doc.path)}>外部打开</button>}
         {doc.versions.length > 0 && (
@@ -156,6 +158,7 @@ export function CheckPanel({ run }) {
         <span className={`tag ${c.warns ? 'warn' : ''}`}>提醒 {c.warns}</span>
         {last && <span className="muted small">{fileName(last.path)} · {last.slides} 页</span>}
         <div className="spacer" />
+        <CopyBtn className="btn small ghost" title="复制检查结果" cat="LLMWiki 工作" text={() => [...c.titles.map((t, i) => `${i + 1}. ${t || '（无标题）'}`), '', ...c.items.map((x) => `[${LEVEL[x.level][0]}]${x.no != null ? ` 第 ${x.no} 页` : ''} ${x.text}`)].join('\n')} />
         {last && <><button className="btn small ghost" title="在资源管理器中显示" onClick={() => api.showItem(last.path)}>📂</button><button className="btn small" onClick={() => api.openPath(last.path)}>打开 PPT</button></>}
       </div>
       <div className="wp-check-body">
@@ -180,7 +183,7 @@ export function PageProgress({ run, job }) {
       <div className="wk-card-h">📑 逐页撰写 <span className="muted small">{list.filter((x) => x.state === 'ok').length}/{list.length}</span></div>
       {list.map((p) => (
         <div key={p.no} className={`wp-pg ${p.state}`} title={p.error || (p.skills && p.skills.length ? `技能：${p.skills.join('、')}` : '')}>
-          <span>{p.state === 'ok' ? '✅' : p.state === 'bad' ? '⚠' : job ? '⏳' : '⏹'}</span><span className="wp-pg-no">{p.no}</span><span className="wp-pg-t">{p.title}</span>
+          <span>{p.state === 'ok' ? '✅' : p.state === 'bad' ? '⚠' : job ? (job.paused ? '⏸' : '⏳') : '⏹'}</span><span className="wp-pg-no">{p.no}</span><span className="wp-pg-t">{p.title}</span>
         </div>
       ))}
     </div>

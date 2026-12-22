@@ -90,7 +90,7 @@ const methods = {
       used.internal.push(...iq); used.external.push(...eq);
       const hasRefs = this.refList(r).some((x) => x.use === 'data'); let nR = 0;
       for (const k of iq) {
-        if (job.cancel) throw new Error('已中止');
+        if (!(await job.h.gate()) || job.cancel) throw new Error('已中止');
         if (hasRefs) for (const x of await this.searchRefs(r, k, subject)) { add(x); nR++; } // v3.36 用户附上的资料
         for (const x of await this.searchInside(r, k, subject, cache, log)) add(x);
       }
@@ -102,7 +102,7 @@ const methods = {
     // 缺口：大模型逐条核对提示词，换检索词补查一轮
     let gaps = [];
     if ((pg.prompts || []).length && used.internal.length + used.external.length) {
-      const ask = async () => { const res = await this.svc.ai.require('workGap', { subject, title: pg.title, prompts: pg.prompts, used: [...used.internal, ...used.external], evidence: wi.evidenceText(items.concat(keep), 14000, subject) }, { signal: job.abort.signal, timeoutMs: 120000 }); return this.svc.ai.parseJson(res.text) || {}; };
+      const ask = async () => { const res = await this.askAi(job, 'workGap', { subject, title: pg.title, prompts: pg.prompts, used: [...used.internal, ...used.external], evidence: wi.evidenceText(items.concat(keep), 14000, subject) }, 120000); return this.svc.ai.parseJson(res.text) || {}; };
       try {
         let j = await ask();
         const nq = { internal: arr(j.queries && j.queries.internal), external: arr(j.queries && j.queries.external) };

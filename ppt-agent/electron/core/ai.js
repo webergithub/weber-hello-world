@@ -37,6 +37,8 @@ class AiGateway extends am.TaskGateway {
     this.llm = llm;
     // 测试用：PPTA_FAKE_DELAY=毫秒 让测试替身翻译得像真实大模型一样慢，检查界面不等它
     const slow = isFake() && Number(process.env.PPTA_FAKE_DELAY);
+    const wait = (signal) => new Promise((r) => { const t = setTimeout(r, slow); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
+    if (slow) for (const k of ['run', 'agentStep']) { const f = this[k].bind(this); this[k] = async (a, b, o) => { const sg = (k === 'run' ? o : a || {}) || {}; if (k === 'agentStep' || /^(wikiQuery|work)/.test(a)) await wait(sg.signal); return sg.signal && sg.signal.aborted ? { ok: false, error: '已中止', aborted: true } : f(a, b, o); }; }
     if (slow) { const req = this.require.bind(this); this.require = async (task, ...a) => { if (task === 'panoTranslate') await new Promise((r) => setTimeout(r, slow)); return req(task, ...a); }; }
     this.register(Object.fromEntries(Object.entries(PROMPTS).map(([k, v]) => [k, { label: TASKS[k] || k, ...v }])));
   }
@@ -70,13 +72,17 @@ class AiGateway extends am.TaskGateway {
     return true;
   }
 
-  async runScript(task, input, { timeoutMs, onSpawn } = {}) {
+  async runScript(task, input, { timeoutMs, onSpawn, signal } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppta-ai-'));
     try {
       const inPath = path.join(dir, 'input.json'), outPath = path.join(dir, task === 'summarize' ? 'output.md' : 'output.json');
       fs.writeFileSync(inPath, JSON.stringify({ version: 1, task, ...input, output: outPath }), 'utf8');
       const vars = { input: inPath, output: outPath, file: (input.file && input.file.path) || '', md: (input.file && input.file.markdown) || '' };
-      const r = await runner.run(this.cfg(), vars, { timeoutMs, onSpawn });
+      const spawned = (child) => {
+        if (signal) signal.addEventListener('abort', () => { try { child.kill(); } catch { /* 已结束 */ } }, { once: true });
+        if (onSpawn) onSpawn(child);
+      };
+      const r = await runner.run(this.cfg(), vars, { timeoutMs, onSpawn: spawned });
       if (!r.ok) return { ok: false, error: r.error, aborted: r.code === null };
       const text = fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf8') : r.stdout;
       return text.trim() ? { ok: true, text } : { ok: false, error: '脚本没有输出结果' };

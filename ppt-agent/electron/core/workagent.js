@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const wi = require('./workinsight');
-const { track } = require('./jobs');
+const { track, pausable } = require('./jobs');
 const pb = require('./pptbuild');
 const agent = require('./agent-model/agent-loop.cjs');
 
@@ -127,7 +127,7 @@ class WorkAgent {
 
   state() {
     const j = this.job;
-    return { job: j ? { runId: j.runId, started: j.started, label: j.h && j.h.status === 'paused' ? `已暂停：${j.label}` : j.label, paused: !!(j.h && j.h.paused), step: j.step, maxSteps: j.maxSteps, cancelling: !!j.cancel, stage: j.stage || null, done: j.done || 0, total: j.total || 0, eta: j.eta || null } : null, config: this.cfg(), engine: this.engineInfo() };
+    return { job: j ? { runId: j.runId, started: j.started, label: j.label, paused: !!(j.h && j.h.paused), pausing: !!(j.h && j.h.status === 'pausing'), pausedMs: (j.h && j.h.pausedMs) || 0, pausedAt: (j.h && j.h.pausedAt) || 0, step: j.step, maxSteps: j.maxSteps, cancelling: !!j.cancel, stage: j.stage || null, done: j.done || 0, total: j.total || 0, eta: j.eta || null } : null, config: this.cfg(), engine: this.engineInfo() };
   }
   engineInfo() {
     const s = this.svc.ai.llm.status();
@@ -139,6 +139,9 @@ class WorkAgent {
     if (this.job && this.job.h && this.job.h.stop) this.job.h.stop(); else this.cancelNow();
     return this.state();
   }
+  /** 暂停（v3.37）：正在等的大模型请求立刻中断，继续后重新发出；检索、生成 PPT 等做完当前一步再停。resume 从停下的地方继续 */
+  pause() { if (this.job && this.job.h.pause()) this.svc.log.info(`[工作] #${this.job.runId} 暂停`); return this.state(); }
+  resume() { if (this.job && this.job.h.resume()) this.svc.log.info(`[工作] #${this.job.runId} 继续`); return this.state(); }
   cancelNow() {
     if (this.job && !this.job.cancel) { this.job.cancel = true; this.job.label = '正在中止…'; try { this.job.abort.abort(); } catch { /* ignore */ } this.svc.log.info(`[工作] 收到中止请求（#${this.job.runId}）`); this.emit({ type: 'state' }); }
     return this.state();
@@ -214,7 +217,7 @@ class WorkAgent {
   async loop(runId, prompt, followUp) {
     const r0 = this.row(runId);
     const c = this.cfg();
-    const t0 = Date.now();
+    const t0 = Date.now(); const jh = this.job.h; const took = () => Date.now() - t0 - jh.idleMs();
     const feed = J(r0.feed, []);
     const turns = J(r0.turns, []);
     turns.push({ prompt, at: t0 });
@@ -282,8 +285,8 @@ class WorkAgent {
       system, messages, tools, maxSteps: c.maxSteps, signal: this.job.abort.signal, finalTools: outputs.length ? undefined : ['create_deck'],
       step: async ({ system: sys, messages: ms, tools: specs, signal, onDelta }) => {
         this.job.h.update(this.job.step, null, this.job.label);
-        if (!(await this.job.h.gate())) return { ok: false, error: '已中止', aborted: true };
-        const r = await this.svc.ai.agentStep({ system: sys, messages: ms, tools: specs, signal, onDelta, timeoutMs: 300000, label: '工作模式', fakeStep: fake });
+        const r = await pausable(this.job.h, signal, (sg) => { this.emit({ type: 'delta-reset' }); return this.svc.ai.agentStep({ system: sys, messages: ms, tools: specs, signal: sg, onDelta: (x) => { if (!sg.aborted) onDelta(x); }, timeoutMs: 300000, label: '工作模式', fakeStep: fake }); });
+        if (r.aborted) return r;
         if (!r.ok) throw Object.assign(new Error(r.error || '大模型请求失败'), { code: r.code });
         return { text: r.text || '', toolCalls: r.toolCalls || [], usage: r.usage, ms: r.ms, model: r.model };
       },
@@ -311,12 +314,12 @@ class WorkAgent {
     let answer = res.text || '';
     if (reason === 'max-steps') answer = `${answer ? answer + '\n\n' : ''}（已达到最多 ${c.maxSteps} 步，自动结束${outputs.length ? '；已生成的 PPT 可以直接使用，或追问继续完善' : ''}）`;
     if (reason === 'cancelled') answer = `${answer ? answer + '\n\n' : ''}（已中止）`;
-    push({ type: 'finish', reason, error: res.error || null, text: answer, steps: res.steps, ms: Date.now() - t0 });
-    turns[turns.length - 1] = { ...turns[turns.length - 1], reason, steps: res.steps, ms: Date.now() - t0, answer: clip(answer, 4000), outputs: outputs.length };
+    push({ type: 'finish', reason, error: res.error || null, text: answer, steps: res.steps, ms: took() });
+    turns[turns.length - 1] = { ...turns[turns.length - 1], reason, steps: res.steps, ms: took(), answer: clip(answer, 4000), outputs: outputs.length };
     const prev = this.row(runId);
-    this.save(runId, { status, reason, error: res.error || null, answer, messages: res.messages || messages, feed, turns, todos, outputs, steps: (prev.steps || 0) + (res.steps || 0), ms: (prev.ms || 0) + (Date.now() - t0), usage, model });
+    this.save(runId, { status, reason, error: res.error || null, answer, messages: res.messages || messages, feed, turns, todos, outputs, steps: (prev.steps || 0) + (res.steps || 0), ms: (prev.ms || 0) + took(), usage, model });
     try { this.writeReport(runId, sources); } catch (e) { this.svc.log.warn(`[工作] 写工作记录失败：${e.message}`); }
-    this.svc.log[status === 'failed' ? 'warn' : 'info'](`[工作] #${runId} 结束：${{ completed: '完成', stopped: '完成', cancelled: '已中止', 'max-steps': '达到最多步数', error: '失败' }[reason] || reason}（${res.steps} 步，${((Date.now() - t0) / 1000).toFixed(1)} 秒${outputs.length ? `，生成 ${outputs.length} 版` : ''}）${res.error ? '：' + res.error : ''}`);
+    this.svc.log[status === 'failed' ? 'warn' : 'info'](`[工作] #${runId} 结束：${{ completed: '完成', stopped: '完成', cancelled: '已中止', 'max-steps': '达到最多步数', error: '失败' }[reason] || reason}（${res.steps} 步，${(took() / 1000).toFixed(1)} 秒${outputs.length ? `，生成 ${outputs.length} 版` : ''}）${res.error ? '：' + res.error : ''}`);
     const h = this.job.h;
     this.job = null;
     h.finish(status === 'stopped' ? 'stopped' : status === 'failed' ? 'failed' : 'done', { error: res.error || '', note: outputs.length ? `生成 ${outputs.length} 版 PPT` : '' });

@@ -199,6 +199,7 @@ class AgentService extends EventEmitter {
       return this.notesGenFile(a.fileId, { ...a.opts, ids: ids.length ? ids : a.opts.ids });
     } });
     J.register('work', { restart: (a, row) => { const id = Number((/^#(\d+)/.exec(row.title) || [])[1]); const w = this.work; return a.call === 'analyze' ? w.pipeAnalyze(id) : a.call === 'write' ? w.pipeWrite(id, a.opts || {}) : a.call === 'build' ? w.pipeBuild(id, {}) : w.start(a.opts); } });
+    J.register('wikiAsk', { restart: (a) => { this.wiki.query(a.q, a.opts || {}).catch((e) => this.log.warn(`[LLMWiki] 重新提问失败：${e.message}`)); } });
     J.register('library', { restart: () => this.rebuildAll() });
     J.register('mdExport', { restart: (a) => this.mdExport(a.items, a.opts) });
     J.register('convert', { restart: (a) => (a.call === 'slides' ? this.convertSlides(...a.a) : this.convertFile(...a.a)) });
@@ -1938,6 +1939,8 @@ class AgentService extends EventEmitter {
   wikiExplore() { return this.wiki.explore(); }
   wikiPage(slug) { return this.wiki.readPage(slug); }
   wikiQuery(q, opts) { return this.wiki.query(q, opts); }
+  wikiAskState() { return this.wiki.askState(); }
+  wikiAskAct(action) { return this.wiki.askAct(action); }
   wikiSaveQuery(id) { return this.wiki.saveQuery(id); }
   wikiQueries() { return this.wiki.queries(); }
   wikiThreads(opts) { return this.wiki.threads(opts || {}); }
@@ -1952,6 +1955,8 @@ class AgentService extends EventEmitter {
   workState() { return this.work.state(); }
   workStart(o) { return this.work.start(o || {}); }
   workCancel() { return this.work.cancel(); }
+  workPause() { return this.work.pause(); }
+  workResume() { return this.work.resume(); }
   workRuns(o) { return this.work.runs(o || {}); }
   workRun(id) { return this.work.run(id); }
   workDeleteRuns(ids) { return this.work.deleteRuns(ids || []); }

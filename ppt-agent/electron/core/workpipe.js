@@ -22,6 +22,7 @@ const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n
 const one = (s, n) => clip(String(s ?? '').replace(/\s+/g, ' ').trim(), n);
 const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || '新PPT';
 const DOC = { original: 'original.md', plan: 'plan.md', research: '资料.md', content: 'content.md' };
+const { pausable } = require('./jobs');
 const wi = require('./workinsight');
 const crypto = require('crypto');
 const { slideToMd } = require('./markdown');
@@ -380,7 +381,7 @@ const methods = {
       let out;
       try { out = await fn(ctx, this.job); } catch (e) { out = { status: this.job.cancel ? 'stopped' : 'failed', reason: this.job.cancel ? 'cancelled' : 'error', error: String(e.message || e), stage }; }
       if (this.job.cancel && out.status !== 'failed') out = { ...out, status: 'stopped', reason: 'cancelled' };
-      const ms = Date.now() - t0;
+      const ms = Date.now() - t0 - this.job.h.idleMs();
       const text = out.answer || (out.status === 'stopped' ? '（已中止）' : out.error ? `失败：${out.error}` : '');
       ctx.push({ type: 'stage-end', stage, ok: out.status !== 'failed', status: out.status, text, error: out.error || null, ms });
       const prev = this.row(runId);
@@ -396,11 +397,17 @@ const methods = {
     run().catch((e) => { this.svc.log.warn(`[工作] #${runId} 异常：${e.message}`); if (this.job && this.job.h) this.job.h.finish('failed', { error: e.message }); this.job = null; });
     return { runId };
   },
+  /** 一次大模型任务（可暂停：暂停中断请求，继续后重发） */
+  async askAi(job, task, input, timeoutMs) {
+    const r = await pausable(job.h, job.abort.signal, (signal) => this.svc.ai.require(task, input, { signal, timeoutMs }));
+    if (r.aborted) throw new Error('已中止');
+    return r;
+  },
   progress(job, done, total, label) {
     job.done = done; job.total = total; if (label) job.label = label;
     if (job.h) job.h.update(done, total, job.label);
-    const el = Date.now() - job.started;
-    job.eta = done > 0 && total > done ? { remainingMs: Math.round(el / done * (total - done)), at: Date.now() } : null;
+    const el = Date.now() - job.started - (job.h ? job.h.idleMs() : 0); // 不算暂停的时间
+    job.eta = done > 0 && total > done ? { remainingMs: Math.round(el / done * (total - done)), at: el } : null;
     this.emit({ type: 'state' });
   },
 
@@ -465,7 +472,7 @@ const methods = {
           const t1 = Date.now();
           let got = null;
           try {
-            const res = await ai.require(insight ? 'workInsight' : 'workDecompose', { subject: prevPlan.subject || (k ? subject : ''), guess: subject, caseSubjects, today: new Date().toISOString().slice(0, 10), topic, requirement, method: methodText(), fileName: info.name, from, to, total: info.slideCount, slides: ch.map((s) => wp.slideBrief(info, s)).join('\n\n'), hint: hp }, { signal: job.abort.signal, timeoutMs: 300000 });
+            const res = await this.askAi(job, insight ? 'workInsight' : 'workDecompose', { subject: prevPlan.subject || (k ? subject : ''), guess: subject, caseSubjects, today: new Date().toISOString().slice(0, 10), topic, requirement, method: methodText(), fileName: info.name, from, to, total: info.slideCount, slides: ch.map((s) => wp.slideBrief(info, s)).join('\n\n'), hint: hp }, 300000);
             model = res.model;
             const j = ai.parseJson(res.text);
             got = j && Array.isArray(j.pages) ? j.pages : null;
@@ -492,7 +499,7 @@ const methods = {
         this.progress(job, chunks.length, total, '整理 PPT 框架');
         try {
           const modes = auto ? this.methodSkills().filter((x) => x.name !== pm.BASE).map((x) => ({ name: x.name, title: (x.metadata && x.metadata.title) || x.name, description: x.description, whenToUse: x.whenToUse })) : [];
-          const res = await ai.require('workFramework', { topic, requirement, pages, method: methodText(), methods: M.names, modes }, { signal: job.abort.signal, timeoutMs: 180000 });
+          const res = await this.askAi(job, 'workFramework', { topic, requirement, pages, method: methodText(), methods: M.names, modes }, 180000);
           const j = ai.parseJson(res.text) || {};
           // 自动选择时以大模型选的叙事方法为准（必须是已有的方法）
           if (auto && j.method && this.methodSkills().some((x) => x.name === j.method) && !M.names.includes(j.method)) {
@@ -685,7 +692,8 @@ const methods = {
     const res = await agent.runAgent({
       system: WRITE_SYSTEM({ web: c.allowWeb }) + (insight ? INSIGHT_SYSTEM({ subject: plan.subject, fill: fillMode && B.slots.length }) : ''), messages: [{ role: 'user', text: user }], tools, maxSteps: insight ? 14 : 10, signal: job.abort.signal, finalTools: ['write_page'], stopTools: ['write_page'],
       step: async ({ system, messages, tools: specs, signal, onDelta }) => {
-        const x = await this.svc.ai.agentStep({ system, messages, tools: specs, signal, onDelta, timeoutMs: 300000, label: `工作模式·撰写第 ${pg.no} 页`, fakeStep: fake });
+        const x = await pausable(job.h, signal, (sg) => { this.emit({ type: 'delta-reset' }); return this.svc.ai.agentStep({ system, messages, tools: specs, signal: sg, onDelta: (d) => { if (!sg.aborted) onDelta(d); }, timeoutMs: 300000, label: `工作模式·撰写第 ${pg.no} 页`, fakeStep: fake }); });
+        if (x.aborted) return x;
         if (!x.ok) throw Object.assign(new Error(x.error || '大模型请求失败'), { code: x.code });
         if (x.model) model = x.model;
         return { text: x.text || '', toolCalls: x.toolCalls || [], usage: x.usage, ms: x.ms, model: x.model };

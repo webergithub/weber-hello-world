@@ -16,7 +16,7 @@ const ZH_COLL = new Intl.Collator('zh');
 const crypto = require('crypto');
 const glossary = require('./glossary');
 const { ticker } = require('./yieldy');
-const { track } = require('./jobs');
+const { track, pausable } = require('./jobs');
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS wiki_sources (
@@ -772,13 +772,36 @@ class LlmWiki {
 
   // ---------- 问答（query） ----------
   /** 先读总目录（数据表）挑选相关页面，再基于这些页面作答 */
-  async query(q, { save = false, limit = 8, threadId = null, projectId = null } = {}) {
+  /** 正在回答的问题（同一时间一个）：界面切走再回来仍能看到，并可暂停 / 继续 / 中止（v3.37） */
+  askState() {
+    const a = this.asking;
+    return a ? { id: a.id, q: a.q, threadId: a.threadId, projectId: a.projectId, started: a.started, step: a.step, paused: a.h.paused, pausing: a.h.status === 'pausing', cancelling: a.h.cancelled, pausedMs: a.h.pausedMs || 0, pausedAt: a.h.pausedAt || 0 } : null;
+  }
+  emitAsk(done = null) { this.svc.emit('wikiAsk', { ask: this.askState(), done }); }
+  askAct(action) { const a = this.asking; if (a && ['pause', 'resume', 'stop'].includes(action)) a.h[action](); return this.askState(); }
+  /** 提问；中止时返回 { cancelled: true, q }，不留记录 */
+  async query(q, opts = {}) {
+    const question = String(q || '').trim();
+    if (!question) throw new Error('请输入问题');
+    if (this.asking) throw new Error('上一个问题还在回答，请等待完成或先中止');
+    const abort = new AbortController();
+    const a = this.asking = { id: (this.askSeq = (this.askSeq || 0) + 1), q: question, threadId: opts.threadId || null, projectId: Number(opts.projectId) || 1, started: Date.now(), step: '查阅 Wiki' };
+    a.h = track(this.svc, 'wikiAsk', { title: clip(question, 80), args: { q: question, opts }, quiet: true, label: a.step, onStop: () => { abort.abort(); this.emitAsk(); }, onPause: () => this.emitAsk() });
+    this.emitAsk();
+    let done = { cancelled: true, q: question };
+    try {
+      const r = await this.answer(question, opts, { h: a.h, signal: abort.signal, step: (x) => { a.step = x; a.h.update(null, null, x); this.emitAsk(); } });
+      if (r) done = { threadId: r.thread_id, q: question };
+      a.h.finish(r ? 'done' : 'stopped');
+      return r || { cancelled: true, q: question };
+    } catch (e) { done = { error: e.message, q: question }; a.h.finish('failed', { error: e.message }); throw e; } finally { this.asking = null; this.emitAsk({ id: a.id, ...done }); }
+  }
+  async answer(q, { save = false, limit = 8, threadId = null, projectId = null }, { h, signal, step }) {
     this.init();
     const t0 = Date.now();
     const question = String(q || '').trim();
     // 追问：带上同一会话最近 3 轮的问答作为上下文；检索词也加上首个问题的词
     const prev = threadId ? this.db.prepare('SELECT q, answer FROM wiki_queries WHERE thread_id = ? ORDER BY id DESC LIMIT 3').all(threadId).reverse() : [];
-    if (!question) throw new Error('请输入问题');
     const qt = terms(question);
     if (prev.length) for (const x of terms(prev[0].q)) qt.add(x); // 追问：沿用会话首个问题的主题
     if (!qt.size) throw new Error('问题中没有可检索的词');
@@ -810,7 +833,8 @@ class LlmWiki {
     let answer = '', engine = '离线摘录';
     if (pages.length && this.aiOn()) {
       const ctx = pages.map((p) => ({ slug: p.slug, title: p.title, content: this.pageText(p.slug).slice(0, 6000) }));
-      const r = await this.svc.ai.run('wikiQuery', { question, history: prev.map((x) => ({ q: x.q, a: clip(x.answer, 1500) })), schema: this.schema(), pages: ctx }, { timeoutMs: 180000 });
+      step('等待大模型回答');
+      const r = await pausable(h, signal, (sg) => this.svc.ai.run('wikiQuery', { question, history: prev.map((x) => ({ q: x.q, a: clip(x.answer, 1500) })), schema: this.schema(), pages: ctx }, { timeoutMs: 180000, signal: sg }));
       if (r.ok && r.text.trim()) { answer = r.text.trim(); engine = r.engine === 'fake' ? '本地测试替身' : (this.svc.ai.engine().model || '大模型'); }
     }
     if (!answer) {
@@ -826,15 +850,16 @@ class LlmWiki {
         answer = lines.join('\n');
       }
     }
+    if (!(await h.gate())) return null;
     const tid = threadId && this.db.prepare('SELECT 1 FROM wiki_queries WHERE thread_id = ? LIMIT 1').get(threadId) ? threadId : null;
     const pid = tid ? (this.db.prepare('SELECT project_id FROM wiki_queries WHERE thread_id = ? ORDER BY id LIMIT 1').get(tid) || {}).project_id || 1 : this.projectIdOf(projectId);
-    const info = this.db.prepare('INSERT INTO wiki_queries(q, answer, pages, engine, at, thread_id, ms, archived, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)').run(question, answer, JSON.stringify(pages.map((p) => ({ slug: p.slug, title: p.title, type: p.type, score: Math.round(p.score * 100) / 100 }))), engine, Date.now(), tid, Date.now() - t0, pid);
+    const info = this.db.prepare('INSERT INTO wiki_queries(q, answer, pages, engine, at, thread_id, ms, archived, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)').run(question, answer, JSON.stringify(pages.map((p) => ({ slug: p.slug, title: p.title, type: p.type, score: Math.round(p.score * 100) / 100 }))), engine, Date.now(), tid, Date.now() - t0 - h.idleMs(), pid);
     const id = Number(info.lastInsertRowid);
     if (!tid) this.db.prepare('UPDATE wiki_queries SET thread_id = ? WHERE id = ?').run(id, id);
     if (tid && this.db.prepare('SELECT archived FROM wiki_queries WHERE id = ?').get(tid).archived) await this.archiveThread(tid, true); // 已归档的会话追问后同步更新页面
     this.log('query', question, `引用 ${pages.length} 个页面（${engine}）`);
     this.touchProject(pid);
-    const res = { id, thread_id: tid || id, project_id: pid, ms: Date.now() - t0, q: question, answer, engine, pages: pages.map((p) => ({ slug: p.slug, title: p.title, type: p.type, score: Math.round(p.score * 100) / 100 })) };
+    const res = { id, thread_id: tid || id, project_id: pid, ms: Date.now() - t0 - h.idleMs(), q: question, answer, engine, pages: pages.map((p) => ({ slug: p.slug, title: p.title, type: p.type, score: Math.round(p.score * 100) / 100 })) };
     if (save) res.slug = await this.saveQuery(id);
     return res;
   }

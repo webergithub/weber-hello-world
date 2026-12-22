@@ -2281,3 +2281,17 @@ tr.row-click { cursor: pointer; }
 .pp-roles-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; }
 .pp-roles-slide, .pp-roles-list { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .pp-roles .input.changed { border-color: var(--accent); }
+
+/* v3.37 问答与工作：文字可选中复制；复制按钮移上去才显示；暂停 / 继续 / 中止 */
+.qa-title, .qa-bubble, .qa-a, .wk-feed, .wk-side, .wp-preview, .wp-titles, .wp-warn, .wk-prog-l { user-select: text; }
+.wk-side button, .wk-feed button, .qa-a button { user-select: none; }
+.qa-bubble::selection, .qa-bubble *::selection { background: var(--bg); color: var(--fg); }
+.qa-q { align-items: flex-start; gap: 4px; }
+.qa-q > .copy-btn, .wk-say > .copy-btn { opacity: 0; transition: opacity .12s; flex: none; }
+.qa-q:hover > .copy-btn, .wk-say:hover > .copy-btn, .copy-btn:focus-visible { opacity: 1; }
+.wk-tool-cap { display: flex; align-items: center; gap: 6px; }
+.run-ctl { display: inline-flex; gap: 6px; flex: none; }
+.wk-prog-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.qa-thinking .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: busy-spin .8s linear infinite; display: inline-block; flex: none; }
+.qa-elsewhere { display: flex; align-items: center; gap: 8px; padding: 6px 16px; border-top: 1px solid var(--line); background: var(--bg); font-size: 13px; }
+.qa-elsewhere > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

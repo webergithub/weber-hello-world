@@ -3136,3 +3136,53 @@ test('PPT 处理（v3.35）：按页黑白底互转 + 四类字体，保留未�
     assert.ok(!fs.existsSync(path.join(svc.cacheDir, 'pptproc')) || !fs.readdirSync(path.join(svc.cacheDir, 'pptproc')).length, '临时文件已清理');
   } finally { svc.close(); }
 });
+
+test('问答与工作模式暂停（v3.37）：暂停立即中断请求、继续后重发、中止不留记录、暂停不计用时', async () => {
+  const { pausable, track, Jobs } = require('../electron/core/jobs');
+  const { AgentService } = require('../electron/core/service');
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (f, ms = 15000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('等待超时'); await wait(20); } };
+  assert.ok(Jobs);
+  process.env.PPTA_FAKE_LLM = '1'; process.env.PPTA_FAKE_DELAY = '500';
+  const svc = new AgentService(path.join(tmp, 'data-v337'));
+  svc.setConfig({ thumbnails: 'off' });
+  try {
+    // pausable：暂停中断、继续重发；失败原样返回；抛错原样抛出；中止
+    const h = track(svc, 'wikiAsk', { title: 't', quiet: true }); const ac = new AbortController(); let n = 0; const seen = [];
+    const slow = (sg) => new Promise((r) => { n++; const t = setTimeout(() => r({ ok: true, n }), 200); sg.addEventListener('abort', () => { seen.push(n); clearTimeout(t); r({ ok: false }); }); });
+    const p = pausable(h, ac.signal, slow); await wait(40); assert.ok(h.pause()); assert.ok(!h.pause(), '重复暂停无效');
+    await until(() => h.status === 'paused'); assert.deepStrictEqual(seen, [1], '暂停时请求立刻中断');
+    await wait(300); assert.strictEqual(n, 1, '暂停期间不发请求'); assert.ok(h.idleMs() >= 250);
+    h.resume(); assert.strictEqual((await p).n, 2, '继续后重发');
+    assert.strictEqual((await pausable(h, ac.signal, async () => ({ ok: false, error: 'x' }))).error, 'x');
+    await assert.rejects(pausable(h, ac.signal, async () => { throw new Error('坏了'); }), /坏了/);
+    const p2 = pausable(h, ac.signal, slow); await wait(20); ac.abort(); assert.strictEqual((await p2).aborted, true); h.finish();
+
+    // 问答
+    const lib = path.join(tmp, 'v337-lib'); fs.mkdirSync(lib, { recursive: true }); fs.copyFileSync(path.join(__dirname, 'fixtures/insight/白云年报摘录.docx'), path.join(lib, '白云年报摘录.docx'));
+    const tid = svc.addTask(lib); svc.startTask(tid); await until(() => ['done', 'failed'].includes(svc.store.getTask(tid).status));
+    await svc.wikiIngest({ mode: 'all' }); await until(() => !svc.wiki.job);
+    svc.setConfig({ llmwiki: { ...(svc.config.llmwiki || {}), useAi: true } });
+    const evs = []; svc.on('wikiAsk', (e) => evs.push(e));
+    let q = svc.wikiQuery('白云机场年报', {}); q.catch(() => {});
+    await until(() => (svc.wikiAskState() || {}).step === '等待大模型回答');
+    await assert.rejects(svc.wikiQuery('另一个', {}), /上一个问题/);
+    svc.wikiAskAct('pause'); await until(() => svc.wikiAskState().pausedAt > 0); assert.ok(svc.wikiAskState().paused);
+    await wait(900); assert.strictEqual(svc.wikiQueries().length, 0, '暂停期间不出结果');
+    svc.wikiAskAct('resume'); let r = await q; assert.ok(r.answer && r.id && r.ms < 900, `用时不含暂停：${r.ms}`);
+    assert.strictEqual(evs[evs.length - 1].ask, null); assert.strictEqual(evs[evs.length - 1].done.threadId, r.thread_id);
+    q = svc.wikiQuery('白云机场收入', {}); await until(() => svc.wikiAskState().step === '等待大模型回答'); svc.wikiAskAct('pause'); await until(() => svc.wikiAskState().pausedAt); svc.wikiAskAct('stop');
+    r = await q; assert.ok(r.cancelled && r.q === '白云机场收入'); assert.strictEqual(svc.wikiQueries().length, 1, '中止不留记录'); assert.strictEqual(svc.wikiAskState(), null);
+
+    // 工作模式：撰写一页的中途暂停
+    const fin = () => new Promise((res) => { const f = (e) => { if (e.ev.type === 'finish') { svc.off('work', f); res(e); } }; svc.on('work', f); });
+    let f = fin(); const { runId } = await svc.workStart({ prompt: '生成一份白云机场的数字化洞察报告', template: path.join(__dirname, 'fixtures/insight/模板-客户洞察.pptx') });
+    await until(() => svc.workState().job && svc.workState().job.label.startsWith('拆解第')); svc.workPause(); await until(() => svc.workState().job.pausedAt); assert.ok(svc.workState().job.paused && !svc.workState().job.pausing);
+    await wait(700); assert.strictEqual(svc.work.run(runId).stage, 'analyze'); svc.workResume(); let e = await f; assert.strictEqual(e.run.stage, 'plan', e.run.error);
+    f = fin(); svc.work.pipeWrite(runId, {}).catch(() => {});
+    await until(() => svc.workState().job && /^撰写第/.test(svc.workState().job.label)); await wait(150); svc.workPause(); await until(() => svc.workState().job.pausedAt);
+    const steps = svc.work.job.h.idleMs(); await wait(700); assert.ok(svc.work.job.h.idleMs() - steps > 600);
+    svc.workResume(); await wait(100); svc.workPause(); await until(() => svc.workState().job.pausedAt); svc.workCancel(); e = await f; assert.strictEqual(e.run.status, 'stopped', '暂停中可以中止');
+    f = fin(); svc.work.pipeWrite(runId, {}).catch(() => {}); e = await f; assert.strictEqual(e.run.stage, 'content', e.run.error);
+  } finally { delete process.env.PPTA_FAKE_DELAY; delete process.env.PPTA_FAKE_LLM; svc.close(); }
+});

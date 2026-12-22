@@ -7,6 +7,7 @@ import { StatCards } from './DrillDialog';
 import { useSnapshot } from '../useSnapshot';
 import RefreshBar from './RefreshBar';
 import { usePageData } from '../usePageData';
+import { CopyBtn, RunCtl, activeMs, selIn } from '../copy';
 
 const TABS = [['ingest', '⚗ 炼丹'], ['explore', '🧭 探索'], ['browse', '📖 浏览'], ['records', '📚 炼化记录'], ['lint', '🩺 体检'], ['log', '📜 日志'], ['schema', '📐 规则']];
 const NO_ROWS = [];
@@ -265,9 +266,12 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
   const [tid, setTidS] = useState(ASK_MEMO.threadId);
   const [thread, setThread] = useState(null);
   const [input, setInput] = useState('');
-  const [busy, setBusy] = useState('');
+  // 正在回答的问题（v3.37）：状态在主进程，切走再回来仍能看到并暂停 / 继续 / 中止
+  const [asking, setAsking] = useState(null);
+  const [now, setNow] = useState(Date.now());
   const bodyRef = React.useRef(null);
-  const setTid = (x) => { ASK_MEMO.threadId = x; setTidS(x); };
+  const tidRef = React.useRef(ASK_MEMO.threadId);
+  const setTid = (x) => { ASK_MEMO.threadId = x; tidRef.current = x; setTidS(x); };
   const td = usePageData(`ask.threads.${projectId}.${filter === 'archived' ? 'a' : ''}.${kw}`, () => api.wikiThreads({ archived: filter === 'archived' ? true : null, q: kw, projectId }), { light: true, persist: !kw });
   const threads = td.data || NO_ROWS;
   const loadThreads = () => td.reload();
@@ -276,15 +280,32 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
   useEffect(() => { if (thread && (thread.project_id || 1) !== projectId) { setTid(null); setThread(null); } }, [projectId]);
   useEffect(() => { loadThread(tid); }, [tid]);
   const suggest = usePageData('ask.suggest', () => api.snap('wikiExplore', {}, 'get').then((r) => (r.data && r.data.questions) || []), { ver: 'wiki' }).data || NO_ROWS;
-  useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; }, [thread, busy]);
+  const busy = !!asking;
+  const askHere = asking && (asking.threadId || null) === (tid || null);
+  useEffect(() => { const b = bodyRef.current; if (b && !selIn(b)) b.scrollTop = b.scrollHeight; }, [thread, askHere]);
+  useEffect(() => { if (!busy) return undefined; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [busy]);
+  const askedAt = React.useRef(null); // 提问时所在的会话：回答好时仍在这里才跳转
+  useEffect(() => {
+    api.wikiAskState().then((a) => { if (a) { setAsking(a); askedAt.current = a.threadId || null; } }).catch(() => {});
+    return on('wikiAsk', (e) => {
+      setAsking(e.ask);
+      if (e.ask) { askedAt.current = e.ask.threadId || null; return; }
+      const d = e.done || {};
+      if (d.cancelled || d.error) { setInput((x) => x || d.q || ''); if (d.error) app.toast(d.error, 'error', { cat: 'LLMWiki' }); return; }
+      if ((tidRef.current || null) === askedAt.current) { setTid(d.threadId); loadThread(d.threadId); } else app.toast(`已回答：${String(d.q).slice(0, 40)}`, 'info', { cat: 'LLMWiki' });
+      td.reload(); onChangedRef.current();
+    });
+  }, []);
+  const onChangedRef = React.useRef(onChanged); onChangedRef.current = onChanged;
   const ask = async (text, newThread = false) => {
     const q = String(text || '').trim();
-    if (!q || busy) return;
-    setBusy(q); setInput('');
-    try {
-      const r = await api.wikiQuery(q, { threadId: newThread ? null : tid, projectId });
-      setTid(r.thread_id); await loadThread(r.thread_id); loadThreads(); onChanged();
-    } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki' }); setInput(q); } finally { setBusy(''); }
+    if (!q) return;
+    if (busy) { app.toast('上一个问题还在回答，请等待完成或先中止', 'warn', { cat: 'LLMWiki' }); return; }
+    if (newThread) { setTid(null); setThread(null); }
+    const threadId = newThread ? null : tid;
+    setAsking({ q, threadId, started: Date.now(), step: '查阅 Wiki' }); setInput('');
+    // 结果（完成 / 中止 / 失败）由上面的 wikiAsk 事件处理
+    try { await api.wikiQuery(q, { threadId, projectId }); } catch (e) { api.wikiAskState().then((a) => { setAsking(a); if (a) { setInput((x) => x || q); app.toast(e.message, 'error', { cat: 'LLMWiki' }); } }).catch(() => setAsking(null)); }
   };
   useEffect(() => { if (autoAsk) ask(autoAsk, true); }, [autoAsk]);
   const archive = async (id, on) => {
@@ -293,7 +314,6 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
   const remove = async (id) => { if (!confirm('把这个会话移到回收站？已归档的 Wiki 问答页一并移入，可在回收站还原。')) return; await api.wikiDeleteThreads([id]); if (tid === id) { setTid(null); setThread(null); } loadThreads(); onChanged(); };
   const [moving, setMoving] = useState(null);
   const move = async (id, pid) => { setMoving(null); try { await api.wikiMoveToProject({ threads: [id], projectId: pid }); app.toast(`已移到项目“${(projects.find((p) => p.id === pid) || {}).name || ''}”`, 'info', { cat: 'LLMWiki' }); if (tid === id) { setTid(null); setThread(null); } loadThreads(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
-  const copy = (text) => { try { navigator.clipboard.writeText(text); app.toast('已复制', 'info', { cat: 'LLMWiki' }); } catch { /* ignore */ } };
   const groups = [];
   for (const t of threads) { const g = dayLabel(t.last); if (!groups.length || groups[groups.length - 1][0] !== g) groups.push([g, []]); groups[groups.length - 1][1].push(t); }
   return (
@@ -330,12 +350,13 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
             <b className="qa-title">{thread.title}</b>
             {thread.archived ? <span className="tag ok">📦 已归档</span> : null}
             <div className="spacer" />
+            <CopyBtn className="btn small ghost" label="复制对话" title="复制这个会话的全部问答" text={() => thread.turns.map((t) => `问：${t.q}\n\n${t.answer}`).join('\n\n---\n\n')} />
             {thread.archived && thread.slug && <button className="btn small ghost" onClick={() => onOpen(thread.slug)}>📖 查看问答页</button>}
             <button className="btn small" onClick={() => archive(thread.id, !thread.archived)}>{thread.archived ? '↩ 取消归档' : '📦 归档到 Wiki'}</button>
           </div>
         )}
         <div className="qa-body" ref={bodyRef}>
-          {!thread && !busy && (
+          {!thread && !askHere && (
             <div className="qa-welcome">
               <div className="qa-welcome-t">💬 向 Wiki 提问</div>
               <div className="muted small">回答只依据已炼化的 Wiki 页面，并注明引用的页面</div>
@@ -344,28 +365,30 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
           )}
           {thread && thread.turns.map((t) => (
             <div key={t.id} className="qa-turn">
-              <div className="qa-q"><div className="qa-bubble">{t.q}</div></div>
+              <div className="qa-q"><CopyBtn title="复制问题" text={t.q} /><div className="qa-bubble">{t.q}</div></div>
               <div className="qa-a">
                 <div className="qa-a-head"><span className="qa-avatar">⚗</span><span className="tag">{t.engine}</span>{t.ms ? <span className="muted small">{(t.ms / 1000).toFixed(1)} 秒</span> : null}<span className="muted small">{fmtTime(t.at)}</span><div className="spacer" />
-                  <button className="icon-btn" title="复制答案" onClick={() => copy(t.answer)}>📋</button>
-                  <button className="icon-btn" title="重新提问" onClick={() => ask(t.q)}>↻</button>
+                  <CopyBtn title="复制答案" text={t.answer} />
+                  <button className="icon-btn" title="重新提问" disabled={busy} onClick={() => ask(t.q)}>↻</button>
                 </div>
                 <Md text={t.answer} onLink={onOpen} />
                 {t.pages.length > 0 && <div className="qa-cites"><span className="muted small">引用</span>{t.pages.map((p, k) => <span key={p.slug} className="qa-cite" onClick={() => onOpen(p.slug)}><b>{k + 1}</b>{p.title}</span>)}</div>}
               </div>
             </div>
           ))}
-          {busy && (
+          {askHere && (
             <div className="qa-turn">
-              <div className="qa-q"><div className="qa-bubble">{busy}</div></div>
-              <div className="qa-a qa-thinking"><span className="qa-avatar">⚗</span> 正在查阅 Wiki 并作答…</div>
+              <div className="qa-q"><CopyBtn title="复制问题" text={asking.q} /><div className="qa-bubble">{asking.q}</div></div>
+              <div className="qa-a qa-thinking"><span className="qa-avatar">⚗</span>{!asking.paused && <span className="spin" />}<span>{asking.paused ? '⏸ 已暂停' : `${asking.step}…`}</span><span className="muted small">{Math.round(activeMs(asking, now) / 1000)} 秒</span><div className="spacer" />
+                <RunCtl job={asking} onPause={() => api.wikiAskAct('pause').then(setAsking)} onResume={() => api.wikiAskAct('resume').then(setAsking)} onStop={() => api.wikiAskAct('stop').then(setAsking)} /></div>
             </div>
           )}
         </div>
+        {asking && !askHere && <div className="qa-elsewhere"><span>{asking.paused ? '⏸ 已暂停' : '⏳ 正在回答'}：{asking.q}</span><div className="spacer" /><button className="btn small" onClick={() => { setTid(asking.threadId || null); if (!asking.threadId) setThread(null); }}>查看</button></div>}
         <div className="qa-input">
           <textarea className="input" rows={2} value={input} placeholder={thread ? '继续追问（Enter 发送，Shift + Enter 换行）' : '输入问题（Enter 发送，Shift + Enter 换行）'} onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); ask(input); } }} />
-          <button className="btn primary" disabled={!input.trim() || !!busy} onClick={() => ask(input)}>{busy ? '…' : thread ? '追问' : '发送'}</button>
+          <button className="btn primary" disabled={!input.trim() || busy} onClick={() => ask(input)}>{thread ? '追问' : '发送'}</button>
         </div>
       </section>
     </div>

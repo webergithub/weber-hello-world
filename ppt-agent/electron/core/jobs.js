@@ -24,7 +24,8 @@ const KINDS = {
   panoTranslate: { label: '全景图翻译', icon: '🌐', view: { type: 'panorama' } },
   notesGen: { label: '讲解词生成', icon: '✍', view: { type: 'notesreview' } },
   deckPlan: { label: '智能生成规划', icon: '✨', view: { type: 'generate' } },
-  work: { label: '工作模式', icon: '💼', view: { type: 'wikichat' } },
+  work: { label: '工作模式', icon: '💼', view: { type: 'wikichat', mode: 'work' } },
+  wikiAsk: { label: 'LLMWiki 问答', icon: '💬', view: { type: 'wikichat', mode: 'ask' } },
   library: { label: '标签、分组与关联计算', icon: '🧮', view: { type: 'groups' } },
   mdExport: { label: '导出 Markdown', icon: '📝', view: { type: 'mdexport' } },
   pptProc: { label: 'PPT 处理', icon: '🎛', view: { type: 'pptproc' } },
@@ -39,9 +40,12 @@ class StopError extends Error { constructor() { super('已强制关闭'); this.s
 class Handle {
   constructor(jobs, row, o) {
     Object.assign(this, { jobs, id: row.id, kind: row.kind, title: row.title, args: o.args || null, ref: row.ref || '', done: 0, total: Number(o.total) || 0, label: o.label || '', status: 'running',
-      started: Date.now(), pausedMs: 0, cancelled: false, wantPause: false, waiters: [], quiet: !!o.quiet, saved: !o.quiet, onStop: o.onStop || null, onPause: o.onPause || null, canPause: o.canPause !== false, canStop: o.canStop !== false, ended: false });
+      started: Date.now(), pausedMs: 0, pausedAt: 0, breaks: new Set(), cancelled: false, wantPause: false, waiters: [], quiet: !!o.quiet, saved: !o.quiet, onStop: o.onStop || null, onPause: o.onPause || null, canPause: o.canPause !== false, canStop: o.canStop !== false, ended: false });
   }
   get paused() { return this.wantPause; }
+  /** 已经停下来的总时长（含正在进行的这次暂停）：用时与剩余时间都不算它 */
+  idleMs() { return this.pausedMs + (this.pausedAt ? Date.now() - this.pausedAt : 0); }
+  told(on) { if (this.onPause) { try { this.onPause(on); } catch { /* 界面提示失败不影响任务 */ } } }
   update(done, total, label) {
     if (done != null) this.done = done;
     if (total != null) this.total = total;
@@ -52,21 +56,21 @@ class Handle {
   async gate() {
     if (this.cancelled) return false;
     if (!this.wantPause) return true;
-    const t0 = Date.now();
+    const t0 = this.pausedAt = Date.now();
     this.status = 'paused'; this.jobs.persist(this); this.jobs.touch(true);
-    if (this.onPause) { try { this.onPause(true); } catch { /* 界面提示失败不影响任务 */ } }
+    this.told(true);
     await new Promise((r) => this.waiters.push(r));
-    this.pausedMs += Date.now() - t0;
+    this.pausedMs += Date.now() - t0; this.pausedAt = 0;
     if (!this.cancelled) this.status = 'running';
     this.jobs.persist(this); this.jobs.touch(true);
-    if (this.onPause) { try { this.onPause(false); } catch { /* ignore */ } }
+    this.told(false);
     return !this.cancelled;
   }
   /** 同 gate，被关闭时抛出（用于 run 包装的函数） */
   async check() { if (!(await this.gate())) throw new StopError(); }
   release() { const w = this.waiters; this.waiters = []; for (const f of w) f(); }
-  pause() { if (this.ended || this.cancelled || !this.canPause || this.wantPause) return false; this.wantPause = true; this.status = 'pausing'; this.jobs.persist(this); this.jobs.touch(true); return true; }
-  resume() { if (this.ended || !this.wantPause) return false; this.wantPause = false; if (this.status !== 'stopping') this.status = 'running'; this.release(); this.jobs.persist(this); this.jobs.touch(true); return true; }
+  pause() { if (this.ended || this.cancelled || !this.canPause || this.wantPause) return false; this.wantPause = true; this.status = 'pausing'; for (const f of [...this.breaks]) f(); this.jobs.persist(this); this.jobs.touch(true); this.told(true); return true; }
+  resume() { if (this.ended || !this.wantPause) return false; this.wantPause = false; if (this.status !== 'stopping') this.status = 'running'; this.release(); this.jobs.persist(this); this.jobs.touch(true); this.told(false); return true; }
   stop() {
     if (this.ended || this.cancelled) return false;
     this.cancelled = true; this.wantPause = false; this.status = 'stopping';
@@ -84,7 +88,33 @@ class Handle {
 }
 
 /** 没有任务中心时（单独使用某个模块）的空句柄 */
-const NOOP = { id: 0, cancelled: false, paused: false, update() {}, gate: async () => true, check: async () => {}, finish() {} };
+const NOOP = { id: 0, cancelled: false, paused: false, breaks: new Set(), idleMs: () => 0, pause: () => false, resume: () => false, stop: () => false, update() {}, gate: async () => true, check: async () => {}, finish() {} };
+
+/**
+ * 一次可以暂停的长请求（大模型回答）：暂停时立刻中断请求并停下，继续后重新发出同一个请求；
+ * 中止（signal）时返回 { ok: false, aborted: true }。fn(signal) → { ok, … }；fn 抛出的错误原样抛出。
+ */
+async function pausable(h, signal, fn) {
+  const gone = { ok: false, error: '已中止', aborted: true };
+  for (;;) {
+    if (!(await h.gate()) || (signal && signal.aborted)) return gone;
+    const ac = new AbortController();
+    const brk = () => ac.abort();
+    h.breaks.add(brk);
+    const all = signal ? AbortSignal.any([signal, ac.signal]) : ac.signal;
+    let off;
+    const cut = new Promise((r) => { off = () => r(null); all.addEventListener('abort', off, { once: true }); });
+    let r = null, err = null;
+    const job = Promise.resolve().then(() => fn(all));
+    try { r = await Promise.race([job, cut]); } catch (e) { err = e; } finally { h.breaks.delete(brk); all.removeEventListener('abort', off); }
+    job.catch(() => {}); // 中断后才返回的结果不再使用
+    if (r && r.ok !== false) return r;
+    if (signal && signal.aborted) return gone;
+    if (ac.signal.aborted) continue; // 暂停中断的：回到检查点等待继续，再重新发出
+    if (err) throw err;
+    return r;
+  }
+}
 const track = (svc, kind, o) => (svc && svc.jobs ? svc.jobs.track(kind, o) : NOOP);
 
 class Jobs {
@@ -242,7 +272,7 @@ class Jobs {
     const status = h ? h.status : r.status;
     const done = h ? h.done : r.done, total = h ? h.total : r.total;
     const started = h ? h.started : r.started_at;
-    const run = h ? Date.now() - h.started - h.pausedMs : 0;
+    const run = h ? Date.now() - h.started - h.idleMs() : 0;
     return { id: h ? h.id : r.id, kind: r.kind, kindLabel: k.label, icon: k.icon, view: k.view || null, title: r.title, status, done: done || 0, total: total || 0, label: (h ? h.label : r.label) || '', started: started || null, created: r.created_at || started || null,
       finished: h ? null : r.finished_at || null, ms: h ? run : r.started_at && r.finished_at ? r.finished_at - r.started_at : 0, eta: h && status === 'running' && done > 0 && total > done ? Math.round((run / done) * (total - done)) : null,
       error: (h ? '' : r.error) || '', note: (h ? '' : r.note) || '',
@@ -286,4 +316,4 @@ class Jobs {
   close() { this.closed = true; clearTimeout(this.timer); for (const h of this.live.values()) { h.cancelled = true; } }
 }
 
-module.exports = { Jobs, track, StopError, KINDS, LIVE };
+module.exports = { pausable, Jobs, track, StopError, KINDS, LIVE };

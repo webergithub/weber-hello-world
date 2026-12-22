@@ -3,7 +3,7 @@
 const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, Menu, nativeTheme, Tray, nativeImage, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, Menu, nativeTheme, Tray, nativeImage, safeStorage, clipboard } = require('electron');
 const { pathToFileURL } = require('url');
 
 process.env.NODE_NO_WARNINGS = '1';
@@ -433,6 +433,7 @@ app.whenReady().then(async () => {
   service.on('library', (e) => send('library', e));
   service.on('searchProgress', (p) => send('searchProgress', p));
   service.on('wiki', (w) => send('wiki', w));
+  service.on('wikiAsk', (w) => send('wikiAsk', w));
   service.on('wikiLint', (w) => send('wikiLint', w));
   service.on('deck', (d) => send('deck', d));
   service.on('pptProc', (d) => send('pptProc', d));
@@ -576,6 +577,9 @@ app.whenReady().then(async () => {
     wikiExplore: () => service.wikiExplore(),
     wikiPage: (s) => service.wikiPage(s),
     wikiQuery: (q, o) => service.wikiQuery(q, o),
+    wikiAskState: () => service.wikiAskState(),
+    wikiAskAct: (action) => service.wikiAskAct(action), // pause / resume / stop
+    clipWrite: (text) => { clipboard.writeText(String(text == null ? '' : text)); return true; },
     wikiSaveQuery: (id) => service.wikiSaveQuery(id),
     wikiQueries: () => service.wikiQueries(),
     wikiThreads: (o) => service.wikiThreads(o),
@@ -589,6 +593,8 @@ app.whenReady().then(async () => {
     workState: () => service.workState(),
     workStart: (o) => service.workStart(o),
     workCancel: () => service.workCancel(),
+    workPause: () => service.workPause(),
+    workResume: () => service.workResume(),
     workRuns: (o) => service.workRuns(o),
     workRun: (id) => service.workRun(id),
     workDeleteRuns: (ids) => service.workDeleteRuns(ids),
@@ -859,6 +865,14 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => { quitting = true; });
+// 右键菜单（v3.37）：选中的文字可以复制，输入框可以剪切 / 粘贴 / 全选；没有可做的事时不弹出
+app.on('web-contents-created', (_e, wc) => wc.on('context-menu', (_ev, p) => {
+  const f = p.editFlags || {}; const has = !!String(p.selectionText || '').trim();
+  const items = p.isEditable
+    ? [{ role: 'cut', label: '剪切', enabled: !!f.canCut && has }, { role: 'copy', label: '复制', enabled: has }, { role: 'paste', label: '粘贴', enabled: !!f.canPaste }, { type: 'separator' }, { role: 'selectAll', label: '全选' }]
+    : has ? [{ role: 'copy', label: '复制' }] : [];
+  if (items.length) Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(wc) || undefined });
+}));
 // 退出时结束程序启动的全部外部进程（PowerShell / Word / PowerPoint / LibreOffice / pdftoppm / ffmpeg / AI 脚本），
 // app.exit()（切换数据目录后重启）不触发 will-quit，由 process 'exit' 兜底
 const killChildren = () => { try { require('./core/procs').killAll(); } catch { /* ignore */ } };
