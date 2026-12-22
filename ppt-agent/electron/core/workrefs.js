@@ -31,9 +31,15 @@ function chunk(text, title = '') {
   return out;
 }
 
+const unitText = (ref, no) => (ref.units.find((u) => u.no === no) || {}).text || '';
 const methods = {
   refList(r) { return J(r && r.refs, []); },
   refPath(x) { const p = path.join(this.svc.dataDir, x.rel || ''); return x.rel && fs.existsSync(p) ? p : x.src; },
+  /** 这次工作自己的文件（模板 + 附件）的名字，带不带扩展名都算 → 检索 Wiki / 资料库时跳过 */
+  ownFiles(r) {
+    const names = [r.template_name, path.basename(this.tplPath(r) || ''), ...this.refList(r).map((x) => x.name)].filter(Boolean);
+    return new Set(names.flatMap((n) => [n, n.replace(/\.[^.]+$/, '')]).map((n) => wi.flat(n)).filter(Boolean));
+  },
   /** 解析一份附件 → { name, unit（页 / 段）, units: [{ no, title, text }], info（PPT 的槽位分析） }；按 路径 + 修改时间 缓存 */
   async parseRef(file) {
     const st = fs.statSync(file);
@@ -62,7 +68,7 @@ const methods = {
   },
   /** 与模板某一页对应的案例页：栏目名相同优先，其次标题相近 → [{ no, title, text, v }] */
   matchCase(ref, src, limit = 1) {
-    const list = ref.info ? ref.info.slides.map((s) => ({ no: s.no, title: s.title, text: s.caseText || (ref.units.find((u) => u.no === s.no) || {}).text || '', v: wi.pageLike(src, s) })) : ref.units.map((u) => ({ ...u, v: wi.pageLike(src, { title: u.title, slots: [], labels: [] }) }));
+    const list = ref.info ? ref.info.slides.map((s) => ({ no: s.no, title: s.title, text: s.caseText || unitText(ref, s.no), v: wi.pageLike(src, s, unitText(ref, s.no)) })) : ref.units.map((u) => ({ ...u, v: wi.pageLike(src, { title: u.title, slots: [], labels: [] }, u.text) }));
     return list.filter((x) => x.v >= 0.5 && x.text.length >= 20).sort((a, b) => b.v - a.v).slice(0, limit);
   },
   /** 附件是案例还是资料：文件名写了案例 / 示例，或多数页面与模板的提示词页一一对应 */
@@ -139,7 +145,8 @@ const methods = {
   /** 过程记录：每份附件怎么用（案例对应模板的哪几页） */
   async refNotes(r) {
     const list = await this.openRefs(r); if (!list.length) return [];
-    const pages = (await this.tplInfo(this.tplPath(r))).slides.filter((s) => (s.prompts || []).length || (s.slots || []).length);
+    const all = (await this.tplInfo(this.tplPath(r))).slides; const asked = all.filter((s) => (s.prompts || []).length);
+    const pages = asked.length ? asked : all.filter((s) => (s.slots || []).length);
     return list.map((x) => {
       if (x.use !== 'case') return `参考附件《${x.name}》：资料，${x.doc.units.length} ${x.doc.unit}，检索时优先使用`;
       const hit = pages.map((s) => [s.no, (this.matchCase(x.doc, s)[0] || {}).no]).filter((y) => y[1]);

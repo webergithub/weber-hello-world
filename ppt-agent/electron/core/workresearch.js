@@ -130,14 +130,14 @@ const methods = {
     // 企业资料多是方案与别的项目：检索词中的洞察对象名不出现也可能有用（同类做法），去掉对象名再算一次相关度
     const bare = subject ? query.split(subject).join(' ').trim() : query; const tb = wi.terms(bare);
     const rate = (t) => Math.max(wi.score(t, ts), tb.length ? wi.score(t, tb) * 0.9 : 0);
-    const self = new Set([r.template_name, path.basename(this.tplPath(r) || '')].map((x) => wi.flat(x)));
+    const self = this.ownFiles(r); // 模板本身与已附上的文件（案例不能当资料；资料已单独检索）
     let nW = 0, nL = 0;
     try {
       const list = await this.svc.wiki.retrieve(query, 5);
       if (bare && bare !== query) for (const x of await this.svc.wiki.retrieve(bare, 5)) if (!list.some((y) => y.slug === x.slug)) list.push(x);
       for (const x of list) {
         if (nW >= 5) break;
-        if (self.has(wi.flat(x.title)) || self.has(wi.flat(`${x.title}.pptx`))) continue;
+        if (self.has(wi.flat(x.title))) continue;
         const text = `${x.summary || ''}\n${(x.points || []).slice(0, 10).map((p) => `- ${p}`).join('\n')}`.trim();
         const v = Math.max(rate(`${x.title} ${text}`), subject ? wi.score(`${x.title} ${text}`, wi.terms(subject)) * 0.8 : 0);
         if (!text || v < 0.25) continue;

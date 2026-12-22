@@ -154,8 +154,15 @@ function pairCasePages(slides) {
   return out;
 }
 
-/** 两页有多像（0–1）：栏目名相同优先，其次标题相近 */
-const pageLike = (a, b) => { const l = sameLabels(a, b); return Math.max(sim(a.title, b.title), l >= 0.6 ? 0.6 + l * 0.4 : 0); };
+/** 两页有多像（0–1）：栏目名相同优先（b 的栏目认不出来时看文字里有没有这些栏目名），其次标题相近、冒号前相同 */
+const headOf = (t) => flat(String(t || '').replace(/^\s*(?:[一二三四五六七八九十]+|\d+)\s*[、.．]\s*/, '').split(/[：:|｜—]/)[0]);
+const pageLike = (a, b, text = '') => {
+  const la = [...labelsOf(a)], t = flat(text);
+  const inText = la.length >= 2 && t ? la.filter((x) => t.includes(x)).length / la.length : 0;
+  const l = Math.max(sameLabels(a, b), la.length * inText >= 2 ? inText : 0);
+  const h = headOf(a.title);
+  return Math.max(sim(a.title, b.title), l >= 0.6 ? 0.6 + l * 0.4 : 0, h.length >= 3 && h === headOf(b.title) ? 0.7 : 0);
+};
 /** 从文件名里取对象名（滨海机场数字化洞察报告.pptx → 滨海机场），取不到像机构名的返回空 */
 const nameSubject = (file, subject = '') => { const v = cleanName(String(file).replace(/\.[^.]+$/, '').replace(/^[【\[（(]?(?:参考)?(?:案例|示例|样例|范例|参考)[】\]）)]?[\s_：:—-]*/, '').split(/[_\s—]/)[0]); return v.length >= 3 && v.length <= 30 && ORG.test(v) && !flat(subject).includes(flat(v)) ? v : ''; };
 

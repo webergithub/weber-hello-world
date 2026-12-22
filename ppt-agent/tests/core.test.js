@@ -3038,12 +3038,15 @@ test('工作模式参考附件（v3.36）：案例单独成页 / 另附案例与
     const pr = await svc.work.refProbe({ files: [caseF, dataF, bad], template: tpl });
     assert.deepStrictEqual(pr.map((x) => x.use || !!x.error), ['case', 'data', true], '自动分辨案例 / 资料');
     const txt = path.join(tmp, '访谈.txt'); fs.writeFileSync(txt, '信息部负责人访谈\n白云机场的 IT 预算由集团科技委员会审批，单项 200 万元以上必须公开招标，运行部提出需求。\n');
+    // 案例附件与模板同时在资料库里：检索时都要跳过
+    const lib = path.join(tmp, 'v336-lib'); fs.cpSync(path.dirname(tpl), lib, { recursive: true });
+    const tid = svc.addTask(lib); svc.startTask(tid); await new Promise((res) => { const k = setInterval(() => { if (['done', 'failed'].includes(svc.store.getTask(tid).status)) { clearInterval(k); res(); } }, 50); });
     let fin = next();
     const { runId } = await svc.workStart({ prompt: '生成一份白云机场的数字化洞察报告', template: tpl, refs: [{ path: caseF }, { path: dataF }] });
     let e = await fin;
     assert.strictEqual(e.run.stage, 'plan', e.run.error);
     assert.deepStrictEqual(e.run.refs.map((x) => x.use), ['case', 'data']);
-    assert.ok(e.run.feed.some((x) => /江北机场洞察\.pptx》：案例，对应模板 .*第 4 页 ← 第 2 页/.test(x.text || '')), '过程记录说明附件怎么用');
+    assert.ok(e.run.feed.some((x) => /江北机场洞察\.pptx》：案例，对应模板 .*第 2 页 ← 第 3 页、第 4 页 ← 第 2 页/.test(x.text || '')), '过程记录说明附件怎么用');
     assert.ok(e.run.refs.every((x) => fs.existsSync(path.join(svc.dataDir, x.rel)) && /参考/.test(x.rel)), '附件存进会话');
     const add = await svc.work.refAdd(runId, [{ path: txt }, { path: bad }]);
     assert.ok(add.refs.length === 3 && add.bad.length === 1);
@@ -3064,6 +3067,14 @@ test('工作模式参考附件（v3.36）：案例单独成页 / 另附案例与
     assert.ok(!/滨海机场|江北|甲科技|【案例】/.test(all), '成品不留案例对象');
     assert.deepStrictEqual(svc.work.refSet(runId, txt, { remove: true }).refs.length, 2);
     assert.strictEqual(svc.work.refSet(runId, dataF, { use: 'case' }).refs[1].use, 'case');
+    // 一次生成也能查附件；意外出错时正常收尾
+    fin = next(); const a1 = await svc.workStart({ prompt: '白云机场洞察', template: tpl, mode: 'agent', refs: [{ path: dataF }] }); e = await fin;
+    assert.strictEqual(e.ev.status, 'done', e.ev.error); assert.ok(e.run.refs.length === 1);
+    const at = svc.work.researchTools(a1.runId, { tpl: async () => info, sources: { wiki: new Map(), files: new Map(), web: new Map() } }).find((x) => x.name === 'attachment_search');
+    assert.ok(/7636\.9/.test((await at.execute({ query: '旅客吞吐量' })).content));
+    const keep = svc.work.refList; svc.work.refList = () => { throw new Error('模拟意外'); };
+    fin = next(); await svc.workStart({ prompt: 'x', template: tpl, mode: 'agent' }).catch(() => {}); e = await fin; svc.work.refList = keep;
+    assert.deepStrictEqual([e.ev.status, svc.work.job], ['failed', null]);
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close && svc.close(); }
 });
 

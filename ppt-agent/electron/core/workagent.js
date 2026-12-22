@@ -7,6 +7,7 @@
 // 大模型只经 service.ai.agentStep（agent-model 任务网关，工具调用）；测试替身 PPTA_FAKE_LLM=1 用下面的 fakeStep。
 const fs = require('fs');
 const path = require('path');
+const wi = require('./workinsight');
 const { track } = require('./jobs');
 const pb = require('./pptbuild');
 const agent = require('./agent-model/agent-loop.cjs');
@@ -194,7 +195,15 @@ class WorkAgent {
     this.trackWork(this.job, r, `${opts.runId ? '追问' : '工作'}：${one(prompt, 60)}`, { call: 'start', opts: { ...opts, runId, prompt } }, c.maxSteps);
     this.svc.log.info(`[工作] #${runId} ${opts.runId ? '追问' : '开始'}：${one(prompt, 80)}（模板 ${path.basename(template)}，${eng.model}${c.allowWeb ? '，允许联网搜集' : ''}）`);
     this.emit({ type: 'start', runId, prompt, followUp: !!opts.runId });
-    this.loop(runId, prompt, !!opts.runId).catch((e) => this.svc.log.warn(`[工作] #${runId} 异常：${e.message}`));
+    this.loop(runId, prompt, !!opts.runId).catch((e) => {
+      this.svc.log.warn(`[工作] #${runId} 异常：${e.message}`);
+      if (!this.job || this.job.runId !== runId) return;
+      // 意外出错也要收尾：否则一直显示“进行中”，也不能开始别的工作
+      const h = this.job.h; this.job = null; const error = String(e.message || e);
+      this.save(runId, { status: 'failed', reason: 'error', error });
+      h.finish('failed', { error });
+      this.svc.emit('work', { runId, ev: { type: 'finish', reason: 'error', status: 'failed', error }, state: this.state(), run: this.run(runId) });
+    });
     return { runId };
   }
 
@@ -260,7 +269,8 @@ class WorkAgent {
     // ----- 对话：追问时把较早的工具结果压缩，控制上下文 -----
     let messages = J(r0.messages, []);
     if (followUp) messages = messages.map((m) => (m.toolResults ? { ...m, toolResults: m.toolResults.map((x) => ({ ...x, content: clip(x.content, 1500) })) } : m));
-    const userText = followUp ? prompt : `${prompt}\n\n（上传的文件：${path.basename(template)}）${this.refList(r).length ? `\n（参考附件，用 attachment_search 查阅：${this.refList(r).map((x) => `${x.name}〔${x.use === 'case' ? '案例，只学写法' : '资料'}〕`).join('、')}）` : ''}`;
+    const refs = this.refList(this.row(runId));
+    const userText = followUp ? prompt : `${prompt}\n\n（上传的文件：${path.basename(template)}）${refs.length ? `\n（参考附件，用 attachment_search 查阅：${refs.map((x) => `${x.name}〔${x.use === 'case' ? '案例，只学写法' : '资料'}〕`).join('、')}）` : ''}`;
     messages.push({ role: 'user', text: userText });
     const system = SYSTEM({ web: c.allowWeb, skill, look: look && look.skill });
     let deltaBuf = '', deltaStep = 0, deltaTimer = null;
@@ -336,7 +346,8 @@ class WorkAgent {
         } })] : []),
       T({ name: 'wiki_search', description: 'Search the enterprise LLMWiki (refined knowledge from parsed documents). Returns page slugs, titles, one-line summaries and key points. Read details with wiki_read.', inputSchema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string' }, limit: { type: 'integer', description: 'Max results (default 8)' } } },
         execute: async (a) => {
-          const list = await this.svc.wiki.retrieve(a.query, Math.max(1, Math.min(20, a.limit || 8)));
+          const own = skipFile ? this.ownFiles(this.row(runId)) : null;
+          const list = (await this.svc.wiki.retrieve(a.query, Math.max(1, Math.min(20, a.limit || 8)))).filter((x) => !own || !own.has(wi.flat(x.title)));
           for (const x of list) sources.wiki.set(x.slug, x.title);
           if (!list.length) return { content: `Wiki 中没有与“${a.query}”相关的资料。可换关键词，或用 library_search 查资料库页面。`, meta: { n: 0 } };
           return { content: list.map((x, k) => `${k + 1}. [[${x.slug}]] ${x.title}\n   概要：${x.summary}${x.points.length ? `\n   要点：${x.points.slice(0, 6).join('；')}` : ''}`).join('\n'), meta: { n: list.length, items: list.map((x) => ({ slug: x.slug, title: x.title })) } };
@@ -356,8 +367,9 @@ class WorkAgent {
           if (ctx.signal.aborted) throw new Error('cancelled');
           const all = [...(r.slides.light || []), ...(r.slides.dark || []), ...(r.slides.word || []), ...(r.slides.pdf || [])].sort((x, y) => (y.score || 0) - (x.score || 0));
           const lim = Math.max(1, Math.min(20, a.limit || 10));
+          const own = skipFile ? this.ownFiles(this.row(runId)) : null;
           const ids = all.slice(0, lim + (skipFile ? 20 : 0)).map((x) => x.id);
-          const sl = this.svc.store.getSlides(ids, true).filter((s) => !skipFile || (this.svc.store.getFile(s.file_id) || {}).name !== skipFile).slice(0, lim); // 模板本身不是资料
+          const sl = this.svc.store.getSlides(ids, true).filter((s) => !own || !own.has(wi.flat((this.svc.store.getFile(s.file_id) || {}).name))).slice(0, lim); // 模板本身与案例附件不是资料
           const files = new Map();
           const fileOf = (id) => { if (!files.has(id)) files.set(id, this.svc.store.getFile(id) || {}); return files.get(id); };
           const out = sl.map((s) => { const f = fileOf(s.file_id); sources.files.set(f.id, f.name); return `- 《${f.name}》第 ${s.idx} 页｜${one(s.title, 50) || '（无标题）'}\n  ${one(s.text, 400)}${s.notes ? `\n  讲解词：${one(s.notes, 300)}` : ''}`; });
