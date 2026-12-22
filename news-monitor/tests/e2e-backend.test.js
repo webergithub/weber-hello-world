@@ -639,4 +639,10 @@ test('媒体覆盖: catalog groups for the country, add by site search, search f
   assert.equal(decodeURIComponent(new URL(w).searchParams.get('q')), '("A B" OR C) (site:x.com OR site:y.com) when:1d');
   assert.equal(freshNewsUrl(w), w);
   assert.equal(freshNewsUrl('https://example.com/feed.xml'), 'https://example.com/feed.xml');
+  // search results older than 14 days are background material, not news (Google sometimes ignores when:)
+  const { isStale } = await import('../server/monitor.js');
+  const now = Date.parse('2026-12-22T12:00:00Z');
+  assert.equal(isStale('Mon, 01 Dec 2025 10:00:00 GMT', now), true);
+  assert.equal(isStale('2026-12-20T08:00:00Z', now), false);
+  assert.equal(isStale('', now), false); assert.equal(isStale('not a date', now), false);
 });

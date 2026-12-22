@@ -38,6 +38,9 @@ export function newsSearchUrl(terms, lang = 'en', { sites = [], when = NEWS_WIND
   const [hl, gl, ceid] = NEWS_LOCALE[lang] || NEWS_LOCALE.en;
   return `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=${hl}&gl=${gl}&ceid=${encodeURIComponent(ceid)}`;
 }
+const STALE_DAYS = 14;
+/** A search result published more than 14 days ago is not news (dates the feed does not give are not judged). */
+export const isStale = (published, now = Date.now()) => { const t = published ? +new Date(published) : NaN; return Number.isFinite(t) && now - t > STALE_DAYS * 86400000; };
 /** Older Google News search sources (no time window) are read with the 7-day window too. */
 export function freshNewsUrl(url) {
   try {
@@ -332,6 +335,12 @@ export async function checkSource(src, ctx) {
         item = { url, kind: 'doc', title: docTitle(url, meta.linkText), text: d.text, filePath: d.file, size: d.size, contentType: d.contentType };
       } else if (meta.fromFeed && src.type === 'news_search') {
         item = { url, kind: 'article', title: meta.title, published: meta.published, text: [meta.summary, meta.source && `来源：${meta.source}`].filter(Boolean).join('\n') };
+        // Google sometimes ignores when:7d in site-restricted searches: an old report seen for the first time is kept as
+        // background material (library, panorama), never announced as news
+        if (isStale(meta.published)) {
+          insertItem(src, { ...item, matched: matchTerms(`${item.title}\n${item.text}`, terms), summary: extractiveSummary(item.title, item.text), summaryEngine: 'extract', isBaseline: true }, ctx);
+          stats.old = (stats.old || 0) + 1; continue;
+        }
       } else {
         const r = await fetcher.get(url);
         if (!r.ok || !r.text) { if (meta.fromFeed) item = { url, kind: 'article', title: meta.title, published: meta.published, text: meta.summary }; else continue; }
@@ -370,6 +379,7 @@ export async function checkSource(src, ctx) {
   if (stats.changed && !fresh.length) notify({ category: '页面更新', level: 'info', topicId: src.topic_id, message: `【${topic?.name}】${src.name} 页面内容有更新`, target: { view: 'updates', topicId: src.topic_id, sourceId: src.id } });
   run("UPDATE sources SET last_checked = ?, last_error = ? WHERE id = ?", now(), stats.errors && !stats.checked ? '所有监测地址均检查失败' : '', src.id);
   log('info', 'check', `${src.name} 检查完成：新内容 ${stats.newItems}，页面更新 ${stats.changed}，过滤 ${stats.filtered}，错误 ${stats.errors}`, lctx);
+  if (stats.old) ctx.feed('info', `${stats.old} 条较早的检索结果（超过 14 天）已存入资料库，不作为新动态`, src.url);
   return stats;
 }
 
