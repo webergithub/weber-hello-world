@@ -1,0 +1,3 @@
+/* 把 src/ 打成 dist/world.js 和 dist/lite.js（Three.js 一起打进去，运行时不连外网）。 用法: npm install && npm run build */
+const path = require('path'), dir = path.join(__dirname, '..');
+require('esbuild').build({ absWorkingDir: dir, entryPoints: { world: 'src/world.js', lite: 'src/lite.js' }, outdir: 'dist', bundle: true, minify: true, format: 'iife', target: ['chrome69', 'safari13'], supported: { destructuring: true }, legalComments: 'none', charset: 'utf8', banner: { js: '/* 十岁啦 · 云朵世界 — built from birthday3d/src by tools/build.js. Includes three.js r180 (MIT, (c) three.js authors). */' }, logLevel: 'info' }).catch(() => process.exit(1));

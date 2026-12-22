@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hans" data-theme="plush">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>十岁啦 · 云朵世界 Cloud world</title>
+<!-- 相册数据、照片管理、服务端接口都用 birthday/ 的：所有相对地址从那里算起 -->
+<base href="../birthday/">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<meta name="theme-color" content="#f6ede3">
+<link rel="stylesheet" href="css/fonts.css">
+<link rel="stylesheet" href="../birthday3d/css/world.css">
+</head>
+<body>
+<!--app-->
+<canvas id="gl" aria-hidden="true"></canvas>
+<div id="ui" tabindex="0"></div>
+<div id="cam" aria-hidden="true" hidden><video muted playsinline></video></div>
+<div id="veil"><b>云朵正在变蓬松…</b><i>Fluffing up the clouds…</i></div>
+<!--/app-->
+<script src="js/config.js"></script>
+<script src="../birthday3d/config.js"></script>
+<script src="album/album.js"></script>
+<script src="js/tenup.js"></script>
+<script src="js/sense.js"></script>
+<script src="../birthday3d/boot.js"></script>
+</body>
+</html>

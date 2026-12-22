@@ -1,0 +1,8 @@
+/* 小静态服务：把仓库根目录放在 http://127.0.0.1:端口/ 。 用法: node tools/serve.js [8090]，然后打开 /birthday3d/ */
+const http = require('http'), fs = require('fs'), path = require('path'), root = path.resolve(__dirname, '../..');
+const M = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json', woff2: 'font/woff2', png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml', webm: 'video/webm', wasm: 'application/wasm', webmanifest: 'application/manifest+json' };
+exports.start = port => new Promise(ok => { const s = http.createServer((q, r) => {
+  let f = path.join(root, decodeURIComponent(new URL(q.url, 'http://x').pathname)); if (!f.startsWith(root)) { r.writeHead(403); return r.end(); } if (f.endsWith('/')) f += 'index.html';
+  fs.stat(f, (e, st) => { if (e || !st.isFile()) { r.writeHead(404); return r.end(); } const h = { 'Content-Type': M[path.extname(f).slice(1)] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' }, m = /bytes=(\d+)-(\d*)/.exec(q.headers.range || ''); if (m) { const a = +m[1], z = m[2] ? +m[2] : st.size - 1; h['Content-Range'] = `bytes ${a}-${z}/${st.size}`; h['Content-Length'] = z - a + 1; r.writeHead(206, h); return fs.createReadStream(f, { start: a, end: z }).pipe(r); } h['Content-Length'] = st.size; r.writeHead(200, h); fs.createReadStream(f).pipe(r); });
+}); s.listen(port, '127.0.0.1', () => ok(s)); });
+if (require.main === module) { const p = +process.argv[2] || 8090; exports.start(p).then(() => console.log('http://127.0.0.1:' + p + '/birthday3d/')); }

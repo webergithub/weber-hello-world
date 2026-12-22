@@ -1,0 +1,14 @@
+{
+  "name": "tenup-birthday-world",
+  "private": true,
+  "version": "2.0.0",
+  "description": "十岁啦 3D 云朵世界 — WebGL player for the birthday album in ../birthday",
+  "scripts": {
+    "build": "node tools/build.js",
+    "test": "node tools/e2e.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "three": "0.180.0"
+  }
+}
