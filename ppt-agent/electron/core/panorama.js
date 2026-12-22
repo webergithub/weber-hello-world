@@ -4,10 +4,12 @@
 // （“待补充（留白）”），不靠常识补；支持增量更新（只加入上次之后的新资料）与全部重建；结果存成 数据目录/panorama/<编号>_<主题>/
 // 下的 panorama.json + Markdown，可导出 PowerPoint / Word / Markdown / HTML。
 // 大模型只经 service.ai（任务 panoKeywords / panoBuild / panoTranslate）；不可用时用离线规则按维度关键词归类（页标题即条目）。
-// 中英文：每个文字节点是 { zh, en }；生成时用当前语言，切换语言时只把缺译文的节点交给大模型翻译（panoTranslate），结果一并保存。
+// 中英文：每个文字节点是 { zh, en }；生成时用当前语言，保存后马上在后台排队翻译另一种语言（异步任务 panoTranslate，v3.34），每译完一批就存一次；
+// 界面切换语言只换显示，不等大模型；还没译到的文字先显示原文。
 const fs = require('fs');
 const path = require('path');
 const { ticker } = require('./yieldy');
+const { track, StopError } = require('./jobs');
 const writer = require('./panowriter');
 const archm = require('./panoarch'); // v3.30 业务 / 技术架构
 
@@ -38,6 +40,7 @@ class Panorama {
     this.job = null;
     this.feed = [];
     this.ready = false;
+    this.tr = new Map(); // 正在后台翻译：全景图 id → { lang, done, total }
   }
   get db() { return this.svc.store.db; }
   root() { return path.join(this.svc.dataDir, 'panorama'); }
@@ -62,8 +65,13 @@ class Panorama {
     return e;
   }
   emit() { this.svc.emit('pano', this.state()); }
-  state() { return { running: !!this.job, label: this.job ? this.job.label : '', id: this.job ? this.job.id : null, topic: this.job ? this.job.topic : '', started: this.job ? this.job.started : null, feed: this.feed.slice(-120) }; }
-  cancel() { if (this.job) { this.job.cancel = true; try { this.job.abort.abort(); } catch { /* ignore */ } this.step('warn', 'cancel', '已中止'); } return true; }
+  state() { return { running: !!this.job, label: this.job ? (this.job.h && this.job.h.status === 'paused' ? `已暂停：${this.job.label}` : this.job.label) : '', id: this.job ? this.job.id : null, topic: this.job ? this.job.topic : '', started: this.job ? this.job.started : null, feed: this.feed.slice(-120) }; }
+  cancel() { if (this.job) { if (this.job.h && this.job.h.stop) this.job.h.stop(); else { this.job.cancel = true; this.job.abort.abort(); this.step('warn', 'cancel', '已中止'); } } return true; }
+  /** 改用排队的后台任务翻译（v3.34） */
+  registerJobs(jobs) {
+    jobs.register('panoTranslate', { run: (a, h) => this.runTranslate(a, h) });
+    jobs.register('panoBuild', { restart: (a) => this.build(a) });
+  }
 
   // ---------- 存储 ----------
   dirOf(row) { return row && row.dir ? path.join(this.svc.dataDir, row.dir) : null; }
@@ -78,9 +86,19 @@ class Panorama {
     const f = path.join(this.dirOf(r), 'panorama.json');
     let p;
     try { p = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { throw new Error(`读取全景图失败：${e.message}`); }
-    return { ...p, id: r.id, dir: this.dirOf(r) };
+    return this.fillLocal({ ...p, id: r.id, dir: this.dirOf(r) });
   }
-  get(id) { const p = this.load(id); return { ...p, stats: writer.stats(p), langs: this.langsOf(p) }; }
+  get(id) { const p = this.load(id); return { ...p, stats: writer.stats(p), langs: this.langsOf(p), tr: this.trState(p) }; }
+  /** 另一种语言的翻译情况：{ lang, done, total, status }，都译好了为 null */
+  trState(p) {
+    const lang = this.missingLang(p);
+    if (!lang) return null;
+    const all = this.nodes(p).filter((n) => n.v && String(n.v[other(lang)] || '').trim());
+    const j = this.svc.jobs ? this.svc.jobs.last('panoTranslate', String(p.id)) : null;
+    const h = j && this.svc.jobs.live.get(j.id);
+    return { lang, done: all.filter((n) => String(n.v[lang] || '').trim()).length, total: all.length, status: h ? h.status : j ? j.status : '', error: (j && !h && j.error) || '', jobId: j ? j.id : null };
+  }
+  missingLang(p) { const have = this.langsOf(p); return ['zh', 'en'].find((l) => !have.includes(l)) || null; }
   /** 哪些语言是完整的（每个文字节点都有该语言） */
   langsOf(p) {
     const nodes = this.nodes(p);
@@ -94,6 +112,7 @@ class Panorama {
   }
   save(p, { touch = true } = {}) {
     this.init();
+    this.fillLocal(p);
     const st = writer.stats(p);
     const now = touch || !p.updated ? Date.now() : p.updated;
     p.updated = now;
@@ -157,10 +176,12 @@ class Panorama {
     const t0 = Date.now();
     this.feed = [];
     this.job = { id: old ? old.id : null, topic, label: '理解主题', started: t0, abort: new AbortController() };
+    this.trackJob(`${{ new: '生成', update: '增量更新', rebuild: '全部重建' }[mode]}：${topic}`, old ? { id: old.id, mode, lang } : { topic, lang, taskIds });
     const signal = this.job.abort.signal;
-    const stopped = () => this.job && this.job.cancel;
+    const stopped = async () => !(await this.job.h.gate()) || this.job.cancel; // 暂停时停在步骤之间
     const ai = this.svc.ai;
     const eng = ai.engine();
+    let after = null, fail = '';
     try {
       this.step('info', 'start', `${mode === 'new' ? '开始生成' : mode === 'update' ? '增量更新' : '全部重建'}全景图：「${topic}」，语言：${LANG_NAME[lang]}，${eng.ok ? `大模型：${eng.model}` : '离线整理（大模型不可用：按维度关键词归类）'}`);
       // 1. 主题的中英文名与检索关键词
@@ -168,7 +189,7 @@ class Panorama {
       const names = { zh: hasCjk(topic) ? topic : '', en: hasCjk(topic) ? '' : topic };
       if (eng.ok) {
         const kr = await ai.run('panoKeywords', { topic }, { timeoutMs: 60000, signal });
-        if (stopped()) return this.stopped();
+        if (await stopped()) return this.stopped();
         const kj = kr.ok ? require('./ai').parseJson(kr.text) : null;
         if (kj) { keywords = (Array.isArray(kj.keywords) ? kj.keywords : []).map((x) => clip(x, 30)).filter(Boolean).slice(0, 16); if (kj.zh) names.zh = names.zh || clip(kj.zh, 40); if (kj.en) names.en = names.en || clip(kj.en, 60); }
         this.step(kj ? 'info' : 'warn', 'keywords', kj ? `主题：${names.zh || '-'} / ${names.en || '-'}；检索关键词：${keywords.join('、') || '（无）'}` : `大模型没有给出关键词（${kr.error || '格式不对'}），直接用主题词检索`, { detail: kr.ok ? kr.text.slice(0, 1500) : '' });
@@ -178,9 +199,9 @@ class Panorama {
       this.job.label = '检索资料';
       let wikiSrc = [];
       try { wikiSrc = await this.svc.wiki.retrieve(query, 12); } catch (e) { this.step('warn', 'wiki', `查 LLMWiki 失败：${e.message}`); }
-      if (stopped()) return this.stopped();
+      if (await stopped()) return this.stopped();
       const r = await this.svc.searchQuery(query, { slideLimit: 400, record: false, taskIds });
-      if (stopped()) return this.stopped();
+      if (await stopped()) return this.stopped();
       const score = new Map();
       for (const arr of Object.values(r.slides || {})) for (const x of arr || []) score.set(x.id, Math.max(score.get(x.id) || 0, x.score || 0.5));
       const wikiOf = new Map(wikiSrc.map((w) => [w.file_id, w]));
@@ -205,7 +226,7 @@ class Panorama {
       this.step('info', 'search', `检索资料（${((Date.now() - t0) / 1000).toFixed(1)} 秒）：LLMWiki ${wikiSrc.length} 份资料，资料库命中 ${score.size} 页${mode === 'update' ? `，其中新资料 ${fresh.length} 页` : `，选出 ${fresh.length} 页`}（来自 ${new Set(fresh.map((s) => s.fileId)).size} 份文件）`, { detail: fresh.slice(0, 40).map((s) => `${s.ref} 《${s.fileName}》第${s.idx}页 ${s.title}`).join('\n') });
       if (mode === 'update' && !fresh.length) { this.step('info', 'done', '没有新的资料，全景图保持不变'); return this.get(old.id); }
       if (!fresh.length && !base.length) throw new Error('资料库中没有找到与这个主题相关的资料：换个主题词，或先解析 / 炼化更多资料');
-      if (stopped()) return this.stopped();
+      if (await stopped()) return this.stopped();
       // 3. 整理成全景图
       this.job.label = eng.ok ? '大模型整理' : '离线整理';
       const sources = [...base, ...fresh];
@@ -217,7 +238,7 @@ class Panorama {
         const b0 = Date.now();
         const existing = prevDims ? prevDims.map((d) => `## ${writer.tx(d.name, lang)}\n${(d.items || []).map((it) => `- ${writer.tx(it.text, lang)}`).join('\n') || '（空）'}`).join('\n') : '';
         const br = await ai.run('panoBuild', { topic, lang: LANG_NAME[lang], framework: FRAMEWORK.map((f) => f[lang]), existing, sources: list }, { timeoutMs: 300000, signal });
-        if (stopped()) return this.stopped();
+        if (await stopped()) return this.stopped();
         const bj = br.ok ? require('./ai').parseJson(br.text) : null;
         if (bj && Array.isArray(bj.dims)) { built = bj; this.step('info', 'reply', `大模型整理完成（${((Date.now() - b0) / 1000).toFixed(1)} 秒${br.usage ? `，输入 ${br.usage.inputTokens || 0} / 输出 ${br.usage.outputTokens || 0} tokens` : ''}）`, { detail: br.text.slice(0, 6000) }); }
         else this.step('warn', 'reply', `大模型没有给出要求的 JSON（${br.error || '格式不对'}），改用离线规则整理`, { detail: br.ok ? br.text.slice(0, 3000) : '' });
@@ -226,7 +247,7 @@ class Panorama {
       // 业务 / 技术架构（v3.30）：同一批资料，同样“只写有来源的组件、没有资料的层留白”
       this.job.label = eng.ok ? '整理业务 / 技术架构' : '离线整理架构';
       const archNew = await this.archStep(eng, { topic, lang, list, fresh, refSet, existing: old && mode === 'update' ? old.arch : null, signal });
-      if (stopped()) return this.stopped();
+      if (await stopped()) return this.stopped();
       const arch = archm.merge(old && mode === 'update' && old.arch ? old.arch : null, archNew, lang, runAt);
       const st0 = { items: dims.reduce((n, d) => n + d.items.length, 0), blanks: dims.filter((d) => !d.items.length).length };
       const p = old && mode === 'update' ? { ...old } : { topic, lang, created: Date.now(), runs: [], id: old ? old.id : null, dir: old ? old.dir : null };
@@ -247,16 +268,28 @@ class Panorama {
       if (old) this.backup(old);
       this.save(p);
       this.job.id = p.id;
+      after = p.id;
       this.step('info', 'done', `全景图已${mode === 'new' ? '生成' : mode === 'update' ? `增量补充 ${newItems} 条（红色角标标出）` : '重建'}：${dims.length} 个维度、${st0.items} 条（${st0.blanks} 个维度待补充），引用 ${p.sources.length} 页资料，用时 ${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
       return this.get(p.id);
     } catch (e) {
-      if (stopped()) return this.stopped();
+      if (this.job.cancel) return this.stopped();
+      fail = e.message;
       this.step('error', 'error', `生成失败：${e.message}`);
       throw e;
     } finally {
-      this.job = null;
-      this.emit();
+      this.endJob(fail);
+      if (after) this.translateLater(after);
     }
+  }
+  trackJob(title, args) {
+    const j = this.job;
+    j.h = track(this.svc, 'panoBuild', { title, args, onStop: () => { if (!j.cancel) { j.cancel = true; j.abort.abort(); this.step('warn', 'cancel', '已中止'); } }, onPause: () => this.emit() });
+  }
+  endJob(fail = '') {
+    const j = this.job;
+    this.job = null;
+    if (j && j.h) j.h.finish(j.cancel ? 'stopped' : fail ? 'failed' : 'done', { error: j.cancel ? '' : fail });
+    this.emit();
   }
   stopped() { this.step('warn', 'cancel', '全景图生成已中止，未保存'); return null; }
 
@@ -356,25 +389,29 @@ class Panorama {
     const t0 = Date.now();
     this.feed = [];
     this.job = { id: old.id, topic: old.topic, label: '整理业务 / 技术架构', started: t0, abort: new AbortController() };
+    this.trackJob(`生成架构图：${old.topic}`, { id: old.id, mode: 'arch', lang });
     const eng = this.svc.ai.engine();
+    let after = null, fail = '';
     try {
       this.step('info', 'start', `生成业务 / 技术架构：「${old.topic}」，用已有的 ${(old.sources || []).length} 页资料`);
       if (!(old.sources || []).length) throw new Error('这个全景图没有来源资料，请先“⟳ 全部重建”');
       const refSet = new Set(old.sources.map((s) => s.ref));
       const archNew = await this.archStep(eng, { topic: old.topic, lang, list: this.sourceList(old.sources), fresh: old.sources, refSet, existing: null, signal: this.job.abort.signal });
-      if (this.job.cancel) return this.stopped();
+      if (!(await this.job.h.gate())) return this.stopped();
       const p = { ...old, arch: archm.merge(null, archNew, lang) };
       const n = archm.KIND_KEYS.reduce((a, k) => a + p.arch[k].layers.reduce((x, l) => x + l.items.length, 0), 0);
       p.runs = [...(p.runs || []), { at: Date.now(), mode: 'arch', added: 0, items: n, engine: eng.ok ? eng.model : '离线整理', ms: Date.now() - t0 }].slice(-50);
       this.backup(old);
       this.save(p);
+      after = p.id;
       this.step('info', 'done', `业务 / 技术架构已生成：${n} 个组件，用时 ${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
       return this.get(id);
     } catch (e) {
       if (this.job && this.job.cancel) return this.stopped();
+      fail = e.message;
       this.step('error', 'error', `生成架构失败：${e.message}`);
       throw e;
-    } finally { this.job = null; this.emit(); }
+    } finally { this.endJob(fail); if (after) this.translateLater(after); }
   }
   /** 只保留被引用的来源（编号不变） */
   usedSources(sources, dims, arch = null) {
@@ -388,40 +425,77 @@ class Panorama {
       : `根据资料库中 ${st.files} 份文件的 ${st.sources} 页资料整理：${st.dims - st.blanks} 个维度共 ${st.items} 条，${st.blanks} 个维度暂无资料（留白）。`;
   }
 
-  // ---------- 中英文切换 ----------
-  /** 把缺少 lang 译文的节点交给大模型翻译（分批），保存后返回全景图 */
-  async translate(id, lang) {
-    if (lang !== 'zh' && lang !== 'en') throw new Error('只支持中文 / English');
-    const p = this.load(id);
-    // 框架维度名称内置双语，不需要翻译
+  // ---------- 中英文（v3.34：后台提前翻译，切换语言时直接显示） ----------
+  /** 不需要大模型就能补上的译文：框架维度名称内置双语，标题与主题词同语言时用主题词 */
+  fillLocal(p) {
     for (const d of p.dims || []) { const f = FRAMEWORK.find((x) => x.key === d.key); if (f) d.name = { zh: f.zh, en: f.en }; }
-    archm.fixNames(p.arch);
-    if (!p.title[lang] && p.topic && (lang === 'zh') === hasCjk(p.topic)) p.title[lang] = p.topic;
-    const todo = this.nodes(p).filter((n) => n.v && !String(n.v[lang] || '').trim() && String(n.v[other(lang)] || '').trim());
-    if (!todo.length) { this.save(p); return this.get(id); }
-    if (this.job) throw new Error('正在生成全景图，请稍后再切换语言');
-    this.job = { id: p.id, topic: p.topic, label: `翻译为 ${LANG_NAME[lang]}`, started: Date.now(), abort: new AbortController() };
-    this.feed = [];
+    if (p.arch) archm.fixNames(p.arch);
+    if (p.title && p.topic) { const l = hasCjk(p.topic) ? 'zh' : 'en'; if (!p.title[l]) p.title[l] = p.topic; }
+    return p;
+  }
+  /** 把缺的语言加入后台翻译队列；force = false 时：这份内容已经译过一次（译完、失败或被关闭）的不再自动重试 */
+  translateLater(id, { force = false } = {}) {
+    if (!this.svc.jobs || !this.svc.ai.engine().ok) return null;
+    let p;
+    try { p = this.load(id); } catch { return null; }
+    const lang = this.missingLang(p);
+    if (!lang) return null;
+    const last = this.svc.jobs.last('panoTranslate', String(id));
+    if (!force && last && last.created_at >= (p.updated || 0) && ['done', 'failed', 'stopped'].includes(last.status)) return null;
+    return this.svc.jobs.enqueue('panoTranslate', { title: `${p.topic} → ${LANG_NAME[lang]}`, args: { id: p.id }, key: String(p.id), front: force });
+  }
+  async runTranslate({ id }, h) {
+    let left = 0;
+    for (const lang of ['zh', 'en']) if (!this.langsOf(this.load(id)).includes(lang)) left += (await this.translate(id, lang, { h })).left;
+    this.save(this.load(id), { touch: false });
+    return left ? `有 ${left} 处没有译文，显示原文` : '';
+  }
+  /** 等同一个全景图的生成 / 更新做完（它会整体保存，译文以新内容为准） */
+  async notBuilding(id, h) { while (this.job && this.job.id === id) { if (h && h.cancelled) return; await new Promise((r) => setTimeout(r, 300)); } }
+  /**
+   * 把缺少 lang 译文的节点分批翻译，每批译完就存盘（暂停、关闭、退出都不丢已译的部分）。
+   * 翻译期间全景图可能被更新 / 标为已读：每批都重新读取最新内容，只写回“原文没变”的节点。
+   */
+  async translate(id, lang, { h = null, size = 40 } = {}) {
+    if (lang !== 'zh' && lang !== 'en') throw new Error('只支持中文 / English');
+    const from = other(lang);
+    const need = (p) => this.nodes(p).filter((n) => n.v && !String(n.v[lang] || '').trim() && String(n.v[from] || '').trim());
+    const abort = new AbortController();
+    if (h) h.onStop = () => abort.abort();
+    const tried = new Map(); // 原文 → 试过几次（没有给出译文的最多再试一次）
+    let p = this.load(id);
+    const total0 = need(p).length;
+    if (total0 && this.svc.log) this.svc.log.info(`[全景图] 后台翻译「${p.topic}」为 ${LANG_NAME[lang]}：${total0} 处文字`);
+    let done = 0;
     try {
-      this.step('info', 'translate', `翻译为 ${LANG_NAME[lang]}：${todo.length} 处文字`);
-      const map = new Map(todo.map((n) => [n.id, n]));
-      for (let i = 0; i < todo.length; i += 80) {
-        const part = todo.slice(i, i + 80);
-        const r = await this.svc.ai.require('panoTranslate', { to: LANG_NAME[lang], topic: p.topic, items: part.map((n) => ({ id: n.id, text: n.v[other(lang)] })) }, { timeoutMs: 180000, signal: this.job.abort.signal });
-        if (this.job.cancel) return this.stopped();
+      for (;;) {
+        if (h) await h.check();
+        await this.notBuilding(id, h);
+        p = this.load(id);
+        const todo = need(p).filter((n) => (tried.get(n.v[from]) || 0) < 2);
+        const left = need(p).length;
+        const total = done + left;
+        this.tr.set(Number(id), { lang, done, total });
+        if (h) h.update(done, total, LANG_NAME[lang]);
+        this.svc.emit('panoLang', { id: Number(id), lang, done, total, status: 'running' });
+        if (!todo.length) { if (h) h.update(done, total); return { left, done }; }
+        const part = todo.slice(0, size);
+        const r = await this.svc.ai.require('panoTranslate', { to: LANG_NAME[lang], topic: p.topic, items: part.map((n) => ({ id: n.id, text: n.v[from] })) }, { timeoutMs: 180000, signal: abort.signal });
+        if (h && h.cancelled) throw new StopError();
         const j = require('./ai').parseJson(typeof r === 'string' ? r : r && r.text);
         const t = j && (j.t || j.items || j);
         if (!t || typeof t !== 'object') throw new Error('大模型返回的译文不是要求的 JSON 格式');
-        let n = 0;
-        for (const [k, v] of Object.entries(t)) { const node = map.get(k); if (node && String(v || '').trim()) { node.v[lang] = clip(v, node.id === 'summary' ? 400 : 120); n++; } }
-        this.step(n < part.length ? 'warn' : 'info', 'translate', `已翻译 ${Math.min(i + part.length, todo.length)} / ${todo.length}${n < part.length ? `（${part.length - n} 处没有译文，显示原文）` : ''}`);
+        const bySrc = new Map();
+        for (const n of part) { tried.set(n.v[from], (tried.get(n.v[from]) || 0) + 1); const v = String(t[n.id] || '').trim(); if (v) bySrc.set(n.v[from], clip(v, n.id === 'summary' ? 400 : 120)); }
+        await this.notBuilding(id, h);
+        const now = this.load(id);
+        for (const n of need(now)) { const v = bySrc.get(n.v[from]); if (v) { n.v[lang] = v; done++; } }
+        this.save(now, { touch: false });
       }
-      this.save(p);
-      return this.get(id);
-    } catch (e) {
-      this.step('error', 'translate', `翻译失败：${e.message}`);
-      throw e;
-    } finally { this.job = null; this.emit(); }
+    } finally {
+      this.tr.delete(Number(id));
+      this.svc.emit('panoLang', { id: Number(id), lang, status: 'end' });
+    }
   }
 
   /** 标为已读：nodeIds = ['d0i3', …]（条目）/ ['S12', …]（来源）；不传 = 全部已读。不改更新时间、不备份 */

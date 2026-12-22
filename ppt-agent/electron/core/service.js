@@ -122,6 +122,8 @@ function forceGc() { if (gcFn && Date.now() - gcAt > 10000) { gcAt = Date.now();
 // 反馈接收地址只在主进程中使用，不传给界面
 const FEEDBACK_TO = 'weber.liuweibo@huawei.com';
 
+const SNAP_NAME = { groups: '相似分组', tagCatalog: '标签目录', wikiExplore: 'LLMWiki 探索', searchSuggestions: '搜索推荐词' };
+
 class AgentService extends EventEmitter {
   constructor(dataDir) {
     super();
@@ -148,6 +150,8 @@ class AgentService extends EventEmitter {
     this.trash = new (require('./trash').Trash)({ db: this.store.db, root: path.join(dataDir, 'recycle-bin'), log: this.log }); // 应用回收站（v3.24）
     this.trash.onChange = () => this.emit('trash', { count: this.trash.count() });
     this.registerTrashKinds();
+    this.jobs = new (require('./jobs').Jobs)(this); // 异步任务中心（v3.34）
+    this.registerJobs();
     try { glossary.configure(this.config.glossary); } catch (e) { this.log.warn('词条设置读取失败，使用内置词表', e); }
     this.search = new SearchEngine(this.store, () => this.config, logger.child('search'), () => this.ai);
     this.queue = [];
@@ -179,6 +183,71 @@ class AgentService extends EventEmitter {
     this.search.prewarm(5000); // 启动后在后台读取检索缓存，第一次检索不用等待（v3.11）
     for (const t of this.store.listTasks()) if (!t.parent_id && this.store.children(t.id).length) this.refreshParent(t.id, { quiet: true });
     this.log.info(`服务启动，数据目录 ${dataDir}`);
+  }
+
+  /** 异步任务中心：各类后台任务怎么重新启动；解析任务与 PPT_Agent 有自己的队列，用 adapter 列出 */
+  registerJobs() {
+    const J = this.jobs;
+    this.pano.registerJobs(J);
+    J.register('wikiIngest', { restart: (a, row) => this.wikiIngest(this.wiki.resumeOpts(a, row)) });
+    J.register('wikiLint', { restart: () => this.wiki.lint() });
+    J.register('notesGen', { restart: (a, row) => {
+      // 没做完的从断点继续：跳过这次已经生成过的页
+      const doneAt = row.status === 'done' ? null : new Set(this.store.db.prepare('SELECT DISTINCT slide_id FROM notes_gen WHERE file_id = ? AND at >= ?').all(a.fileId, row.started_at || row.created_at).map((x) => x.slide_id));
+      const ids = (a.opts.ids || []).filter((x) => !doneAt || !doneAt.has(x));
+      return this.notesGenFile(a.fileId, { ...a.opts, ids: ids.length ? ids : a.opts.ids });
+    } });
+    J.register('work', { restart: (a, row) => { const id = Number((/^#(\d+)/.exec(row.title) || [])[1]); const w = this.work; return a.call === 'analyze' ? w.pipeAnalyze(id) : a.call === 'write' ? w.pipeWrite(id, a.opts || {}) : a.call === 'build' ? w.pipeBuild(id, {}) : w.start(a.opts); } });
+    J.register('library', { restart: () => this.rebuildAll() });
+    J.register('mdExport', { restart: (a) => this.mdExport(a.items, a.opts) });
+    J.register('convert', { restart: (a) => (a.call === 'slides' ? this.convertSlides(...a.a) : this.convertFile(...a.a)) });
+    J.register('fontUnify', { restart: (a) => this.fontUnify(a.src, a.opts) });
+    J.register('textFix', { restart: () => this.repairTextEncoding() });
+    J.register('snap', { restart: (a) => this.snap(a.name, a.args, 'refresh') });
+    // 解析任务（总任务；子任务随总任务）
+    const ST = { running: 'running', pausing: 'pausing', pending: 'queued', paused: 'paused', done: 'done', failed: 'failed', cancelled: 'stopped', interrupted: 'interrupted' };
+    J.adapter({
+      own: (id) => /^task-\d+$/.test(String(id)),
+      rows: () => this.store.listTasksLite().filter((t) => !t.parent_id && ST[t.status]).slice(0, 100).map((t) => {
+        const status = ST[t.status]; const eta = (this.etaLast && this.etaLast.get(t.id)) || null;
+        const live = ['running', 'pausing', 'queued'].includes(status);
+        return { id: `task-${t.id}`, kind: 'parse', kindLabel: '解析文档', icon: '📂', view: { type: 'tmonitor', taskId: t.id }, title: t.name, status, done: (t.parsed || 0) + (t.skipped || 0) + (t.duplicate || 0) + (t.failed || 0), total: t.total || 0, label: t.message || '',
+          created: t.created_at || null, started: t.started_at || null, finished: live ? null : t.finished_at || null, ms: t.started_at ? (live ? Date.now() : t.finished_at || t.started_at) - t.started_at : 0, eta: eta && status === 'running' ? eta.remainingMs : null,
+          error: status === 'failed' ? t.message || '' : '', note: '', can: { pause: status === 'running' || status === 'queued', resume: status === 'paused' || status === 'interrupted', stop: live || status === 'paused', restart: !live, remove: false } };
+      }),
+      act: (id, action) => {
+        const tid = Number(String(id).slice(5)); const t = this.store.getTask(tid);
+        if (!t) return false;
+        if (action === 'pause') this.pauseTask(tid);
+        else if (action === 'resume') this.resumeTask(tid);
+        else if (action === 'stop') { if (this.isTaskActive(tid) || this.store.children(tid).some((c) => this.isTaskActive(c.id))) this.cancelTask(tid); else { this.store.updateTask(tid, { status: 'cancelled', message: '已关闭' }); this.emitTask(tid); } } else if (action === 'restart') this.startTask(tid, { resume: ['paused', 'interrupted'].includes(t.status) });
+        else return false;
+        return true;
+      },
+    });
+    // PPT_Agent 总结：一个队列显示为一行
+    J.adapter({
+      own: (id) => id === 'summary',
+      rows: () => {
+        const s = this.summary; if (!s) return [];
+        const c = { queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 }; for (const j of s.jobs) c[j.status]++;
+        const left = c.queued + c.running;
+        if (!s.jobs.length && !s.scopes().length) return [];
+        const cur = s.jobs.find((j) => j.status === 'running');
+        const status = s.paused && (left || s.scopes().length) ? 'paused' : left ? 'running' : s.scopes().length ? 'waiting' : 'done';
+        const eta = s.eta(c);
+        return [{ id: 'summary', kind: 'summary', kindLabel: 'PPT_Agent 总结', icon: '🤖', view: { type: 'plugins' }, title: `文档总结队列（${s.jobs.length} 个）`, status, done: c.done + c.failed + c.cancelled, total: s.jobs.length, label: cur ? cur.name : s.scopes().length && !s.paused ? '等待新文档' : '',
+          created: s.batchStart || null, started: s.batchStart || null, finished: null, ms: s.batchStart && left ? Date.now() - s.batchStart : 0, eta: eta && status === 'running' ? eta.remainingMs : null, error: '', note: c.failed ? `失败 ${c.failed} 个` : '',
+          can: { pause: !s.paused && status !== 'done', resume: s.paused && status === 'paused', stop: left > 0, restart: c.failed > 0, remove: false } }];
+      },
+      act: (_id, action) => {
+        const s = this.summary;
+        if (action === 'pause') s.pause(); else if (action === 'resume') s.resume();
+        else if (action === 'stop') { s.cancel(); if (s.busy) { const j = s.jobs.find((x) => x.id === s.busy); s.pause(); if (j) setTimeout(() => { if (j.status === 'queued') { j.status = 'cancelled'; s.changed(); } if (!s.scopes().length) s.resume(); }, 300); } } else if (action === 'restart') { const ids = s.jobs.filter((j) => j.status === 'failed').map((j) => j.fileId); s.jobs = s.jobs.filter((j) => j.status !== 'failed'); s.start(ids, { force: true }); } else return false;
+        return true;
+      },
+    });
+    this.on('task', () => this.jobs.touch(false));
   }
 
   loadConfig() {
@@ -270,6 +339,7 @@ class AgentService extends EventEmitter {
 
   /** 每 30 秒检查一次是否到了定时扫描时间（由主进程启动；测试中可直接调用 checkSchedule） */
   startScheduler() {
+    if (this.autoProcess()) setTimeout(() => { const n = this.jobs.requeueInterrupted(); if (n) this.log.info(`[异步任务] 自动继续上次没做完的任务 ${n} 个`); }, 8000);
     this.schedStart = Date.now();
     const auto = this.autoProcess();
     // 清理旧版本复制到数据目录的页面图片（改为直接读原文件）
@@ -1195,8 +1265,18 @@ class AgentService extends EventEmitter {
     }
   }
 
-  /** 资料库变化后：重算标签/分类、相似分组、黑白底对应 */
+  /** 资料库变化后：重算标签/分类、相似分组、黑白底对应（异步任务，可暂停 / 强制关闭；关闭后标为未完成，可重新启动） */
   async afterLibraryChange(log = this.log, tag = '', taskId = null) {
+    try {
+      return await this.jobs.run('library', { title: taskId ? `任务 #${taskId} 解析后更新资料库` : '更新标签、相似分组与页面关联', args: {}, quiet: true }, (h) => { this.libJob = h; return this.libraryChangeRun(log, tag, taskId); });
+    } catch (e) {
+      if (!e.stopped) throw e;
+      this.libraryRev = (this.libraryRev || 0) + 1; this.groupsCache = null; this.search.invalidate();
+      log.warn(`${tag} 标签、分组与关联的计算被关闭，结果可能不完整；可在“运行日志 → 异步任务”中重新启动`);
+      return null;
+    } finally { this.libJob = null; if (taskId && this.postInfo) this.postInfo.delete(taskId); }
+  }
+  async libraryChangeRun(log, tag, taskId) {
     const t0 = Date.now();
     this.libraryRev = (this.libraryRev || 0) + 1; // v3.23：标签目录等缓存据此失效
     const files = await this.store.listFilesAsync('parsed');
@@ -1705,7 +1785,11 @@ class AgentService extends EventEmitter {
   }
 
   /** items: [{ fileId, slideIds | null（整份） }]，opts: { mode: one|file|page, out, notes, source, title } */
-  async mdExport(items = [], opts = {}) {
+  mdExport(items = [], opts = {}) {
+    const n = (items || []).length;
+    return this.jobs.run('mdExport', { title: `${opts.title || '导出 Markdown'}（${n} 个文件）`, args: { items, opts }, note: (r) => (r ? `${r.pages} 页 → ${r.path}` : '') }, (h) => this.mdExportRun(items, opts, h));
+  }
+  async mdExportRun(items, opts, h) {
     const log = logger.child('export');
     const t0 = Date.now();
     const groups = [];
@@ -1718,7 +1802,7 @@ class AgentService extends EventEmitter {
       if (slides.length) groups.push({ file: { id: f.id, name: f.name, title: f.title, path: f.path, kind: t.kind || f.kind || 'ppt' }, slides });
     }
     const { exportMd } = require('./mdexport');
-    const r = await exportMd(groups, { ...opts, onProgress: (done, total) => this.emit('mdExport', { done, total }) });
+    const r = await exportMd(groups, { ...opts, onProgress: (done, total) => { h.update(done, total); this.emit('mdExport', { done, total }); } });
     log.info(`导出 Markdown（${{ one: '合并为一份', file: '每个文件一份', page: '每页一份' }[r.mode]}）：${groups.length} 个文件 ${r.pages} 页 → ${r.path}，用时 ${Date.now() - t0}ms`);
     return { ...r, files: r.files.length, fileCount: groups.length };
   }
@@ -1726,7 +1810,10 @@ class AgentService extends EventEmitter {
   /**
    * 黑白底互转：items = [{slideId, dir: 'auto'|'toLight'|'toDark'}]，导出合并后改写配色，并生成转换后预览
    */
-  async convertSlides(items, outPath) {
+  convertSlides(items, outPath) {
+    return this.jobs.run('convert', { title: `${(items || []).length} 页 → ${path.basename(outPath || '')}`, args: { call: 'slides', a: [items, outPath] }, note: (r) => (r ? r.path : '') }, () => this.convertSlidesRun(items, outPath));
+  }
+  async convertSlidesRun(items, outPath) {
     const log = logger.child('convert');
     const t0 = Date.now();
     const sels = [], dirs = [], srcNames = [];
@@ -1889,7 +1976,10 @@ class AgentService extends EventEmitter {
     const st = fs.statSync(src);
     return { ...r, path: src, name: path.basename(src), size: st.size, mtime: Math.round(st.mtimeMs) };
   }
-  async fontUnify(src, opts = {}) {
+  fontUnify(src, opts = {}) {
+    return this.jobs.run('fontUnify', { title: path.basename(String(src || '')), args: { src, opts }, note: (r) => (r ? r.path : '') }, () => this.fontUnifyRun(src, opts));
+  }
+  async fontUnifyRun(src, opts) {
     const log = logger.child('fontunify');
     if (!fs.existsSync(src)) throw new Error('文件不存在');
     if (/\.ppt$/i.test(src)) throw new Error('旧版 .ppt 请先用 PowerPoint 另存为 .pptx');
@@ -1927,7 +2017,10 @@ class AgentService extends EventEmitter {
    * 转换一份 PPT 的全部页面。direction：toLight（黑底页转白底）| toDark（白底页转黑底）| auto（每页黑白互换）
    * outMode：suffix（原目录下，文件名加 _白底 / _黑底 / _黑白互转）| dir（统一输出到 outDir）；同名文件已存在时自动加序号，绝不覆盖原文件
    */
-  async convertFile(src, { direction = 'auto', outMode = 'suffix', outDir = '', themes: knownThemes = null } = {}) {
+  convertFile(src, opts = {}) {
+    return this.jobs.run('convert', { title: path.basename(String(src || '')), args: { call: 'file', a: [src, opts] }, note: (r) => (r ? r.path : '') }, () => this.convertFileRun(src, opts));
+  }
+  async convertFileRun(src, { direction = 'auto', outMode = 'suffix', outDir = '', themes: knownThemes = null } = {}) {
     const log = logger.child('convert');
     const t0 = Date.now();
     src = path.resolve(src);
@@ -2423,7 +2516,7 @@ class AgentService extends EventEmitter {
     if (!this.snapJobs.has(key)) {
       this.snapJobs.set(key, (async () => {
         const t0 = Date.now(); const ver = def.ver();
-        const data = await def.run(args, mode === 'refresh');
+        const data = await this.jobs.run('snap', { title: SNAP_NAME[name] || name, args: { name, args }, quiet: true }, () => def.run(args, mode === 'refresh'));
         const s = { key, ver, at: Date.now(), ms: Date.now() - t0, data };
         this.snapMem.set(key, s);
         fs.promises.mkdir(path.dirname(this.snapFile(key)), { recursive: true }).then(() => fs.promises.writeFile(this.snapFile(key), JSON.stringify(s))).catch((e) => this.log.warn('保存统计快照失败', e));
@@ -2435,6 +2528,8 @@ class AgentService extends EventEmitter {
     return { data: s.data, at: s.at, ms: s.ms, fresh: true, cached: false };
   }
   /** 只检查快照是否过期（不计算） */
+  /** 数据版本（v3.34）：页面显示保存的清单时，用它判断“有更新” */
+  dataRev() { let wiki = ''; try { wiki = String(this.wikiVer()); } catch { /* 还没有 Wiki */ } return { lib: String(this.dataVer()), wiki }; }
   async snapInfo(name, args = {}) {
     if (name === 'analytics') { const c = this.analyticsCache; return c ? { at: c.computedAt, fresh: c.ver === this.dataVer(), has: true } : { has: false }; }
     const def = this.snapDefs()[name];
@@ -2728,6 +2823,7 @@ class AgentService extends EventEmitter {
    * 记在 postInfo 中随任务事件推给界面（预计时间那一行改为显示“收尾计算：阶段 进度”），不再停在 100% 像假死。
    */
   postPhase(taskId, label, done = 0, total = 0, force = false) {
+    if (this.libJob) this.libJob.update(done, total, label);
     if (!taskId) return;
     if (!this.postInfo) this.postInfo = new Map();
     const now = Date.now();
@@ -2761,7 +2857,10 @@ class AgentService extends EventEmitter {
   }
 
   /** 修复资料库中已有记录的乱码（文件名、标题、作者、页标题 / 正文 / 讲解词），分页执行不阻塞界面；返回修复数量 */
-  async repairTextEncoding(log = this.log) {
+  repairTextEncoding(log = this.log) {
+    return this.jobs.run('textFix', { title: '修复已有记录的乱码文字', args: {}, note: (r) => (r ? `文件 ${r.files} 个，页面 ${r.slides} 页` : '') }, () => this.repairTextRun(log));
+  }
+  async repairTextRun(log) {
     const tk = ticker(20);
     let files = 0, slides = 0;
     const fileRows = this.store.db.prepare('SELECT id, name, title, author, dir FROM files').all();
@@ -3009,7 +3108,7 @@ class AgentService extends EventEmitter {
       WHERE tf.task_id IN (SELECT id FROM tasks WHERE (id = ? OR parent_id = ?) AND (deleted IS NULL OR deleted = 0)) ${where} LIMIT 20000`).all(taskId, taskId).map(this.store.liteRow);
   }
 
-  close() { clearInterval(this.schedTimer); clearInterval(this.statTimer); if (this.summary) this.summary.close(); this.store.close(); }
+  close() { if (this.jobs) this.jobs.close(); clearInterval(this.schedTimer); clearInterval(this.statTimer); if (this.summary) this.summary.close(); this.store.close(); }
 }
 
 /** 移动文件（跨磁盘时复制后删除） */

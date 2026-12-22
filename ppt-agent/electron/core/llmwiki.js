@@ -16,6 +16,7 @@ const ZH_COLL = new Intl.Collator('zh');
 const crypto = require('crypto');
 const glossary = require('./glossary');
 const { ticker } = require('./yieldy');
+const { track } = require('./jobs');
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS wiki_sources (
@@ -202,7 +203,7 @@ class LlmWiki {
   /** 炼丹进行中只推送进度与过程（light），统计数字沿用上次的结果，结束时再全部重算——避免每次推送都扫描全部文档 */
   state(light = false) {
     this.init();
-    const job = this.job ? { op: this.job.op, done: this.job.done, total: this.job.total, label: this.job.label, started: this.job.started, eta: this.eta(), cancelling: !!this.job.cancel, current: this.job.current || null } : null;
+    const job = this.job ? { op: this.job.op, done: this.job.done, total: this.job.total, label: this.job.h && this.job.h.status === 'paused' ? `已暂停：${this.job.label}` : this.job.label, paused: !!(this.job.h && this.job.h.paused), started: this.job.started, eta: this.eta(), cancelling: !!this.job.cancel, current: this.job.current || null } : null;
     if (light && this.stCache) return { ...this.stCache, job, feed: (this.feed || []).slice(-200) };
     const c = this.cfg();
     const n = (sql, ...a) => this.db.prepare(sql).get(...a).n;
@@ -251,11 +252,13 @@ class LlmWiki {
     const j = this.job;
     if (!j) return;
     j.done = done; j.total = total; if (label) j.label = label;
+    if (j.h) j.h.update(done, total, j.label);
     if (force || Date.now() - (j.lastEmit || 0) > 400) { j.lastEmit = Date.now(); this.emit(); }
   }
   pendingIds() { const have = new Map(this.db.prepare('SELECT file_id, fp FROM wiki_sources').all().map((r) => [r.file_id, r.fp])); return this.candidates().filter((x) => have.get(x.id) !== x.fp).map((x) => x.id); }
   /** 中止：立即结束正在进行的大模型调用，跳过剩余文档与页面更新（已完成的资料保留） */
-  cancel() {
+  cancel() { if (this.job && this.job.h && this.job.h.stop) this.job.h.stop(); else this.cancelNow(); return this.state(); }
+  cancelNow() {
     if (this.job && !this.job.cancel) {
       this.job.cancel = true; this.job.label = '正在中止…';
       try { this.job.abort.abort(); } catch { /* ignore */ }
@@ -286,6 +289,7 @@ class LlmWiki {
     const want = ids ? new Set(ids.map(Number)) : null;
     const todo = cand.filter((x) => (want ? want.has(x.id) : force || have.get(x.id) !== x.fp));
     this.job = { op: 'ingest', done: 0, total: todo.length, label: '吸收资料', started: Date.now(), abort: new AbortController() };
+    const h = this.job.h = track(this.svc, 'wikiIngest', { title: force ? `全部重新炼化：${todo.length} 份资料` : ids ? `炼化 ${todo.length} 份资料` : `增量炼化：${todo.length} 份资料`, total: todo.length, label: '吸收资料', args: { force, ids }, onStop: () => this.cancelNow(), onPause: () => this.emit() });
     this.feed = [];
     const useAi = this.aiOn();
     const schema = this.schema();
@@ -294,14 +298,14 @@ class LlmWiki {
     this.emit();
     const signal = this.job.abort.signal;
     const touched = { concepts: new Set(), tags: new Set(), topics: new Set() };
-    let ok = 0, failed = 0, aiUsed = 0;
+    let ok = 0, failed = 0, aiUsed = 0, err = null;
     const doneIds = [];
     let pre = null; // 预加载的下一份文档
     const tk = ticker();
     const upsert = this.db.prepare('INSERT OR REPLACE INTO wiki_sources(file_id, fp, slug, title, summary, points, concepts, extra, tags, category, kind, path, engine, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     try {
       for (let i = 0; i < todo.length; i++) {
-        if (this.job.cancel) break;
+        if (!(await h.gate()) || this.job.cancel) break;
         const p = tk(); if (p) await p;
         const x = todo[i];
         try {
@@ -340,7 +344,7 @@ class LlmWiki {
       this.svc.log.info(`[LLMWiki] ${detail}（${Date.now() - this.job.started}ms）`);
       this.step(cancelled || failed ? 'warn' : 'info', 'done', `${cancelled ? '已中止' : '炼丹完成'}：${detail}（用时 ${Math.round((Date.now() - this.job.started) / 1000)} 秒）`);
       return { ok, failed, removed: ids ? 0 : gone.length, cancelled, touched: { concepts: touched.concepts.size, tags: touched.tags.size, topics: touched.topics.size } };
-    } finally { this.job = null; this.emit(); }
+    } catch (e) { err = e; throw e; } finally { const stopped = this.job.cancel; this.job = null; h.finish(stopped ? 'stopped' : err ? 'failed' : 'done', { error: err && !stopped ? err.message : '', note: `成功 ${ok} 份${failed ? `，失败 ${failed} 份` : ''}` }); this.emit(); }
   }
 
   markTouched(t, r) {
@@ -977,16 +981,26 @@ class LlmWiki {
   }
   async compileIndexOnly() { await this.compile({ touched: { concepts: new Set(), tags: new Set(), topics: new Set() } }); }
 
+  /** 重新启动没做完的炼丹：跳过这次已经炼化过的资料（v3.34） */
+  resumeOpts(a = {}, row = null) {
+    const opts = { force: !!a.force, ids: a.ids || null };
+    if (!row || row.status === 'done' || (!opts.force && !opts.ids)) return opts;
+    const since = row.started_at || row.created_at || 0;
+    const did = new Set(this.db.prepare('SELECT file_id FROM wiki_sources WHERE at >= ?').all(since).map((r) => r.file_id));
+    const left = (opts.ids || this.candidates().map((x) => x.id)).filter((id) => !did.has(Number(id)));
+    return left.length ? { force: false, ids: left } : { force: false, ids: null };
+  }
+
   // ---------- 体检（lint） ----------
   /** 体检（v3.19：分片执行并报告进度，结果保存为“上次体检”；每类问题最多列 1000 条） */
   async lint() {
     this.init();
     if (this.linting) return this.linting;
-    this.linting = this.lintRun().finally(() => { this.linting = null; this.lintProg = null; this.emit(); });
+    this.linting = (this.svc.jobs ? this.svc.jobs.run('wikiLint', { title: '体检', args: {} }, (h) => { this.lintH = h; return this.lintRun(); }) : this.lintRun()).finally(() => { this.linting = null; this.lintProg = null; this.emit(); });
     return this.linting;
   }
   lastLint() { try { return JSON.parse(this.meta('lastLint') || 'null'); } catch { return null; } }
-  lintProgress(done, total, label) { this.lintProg = { done, total, label }; if (Date.now() - (this.lintEmit || 0) > 300) { this.lintEmit = Date.now(); this.svc.emit('wikiLint', this.lintProg); } }
+  lintProgress(done, total, label) { this.lintProg = { done, total, label }; if (this.lintH) this.lintH.update(done, total, label); if (Date.now() - (this.lintEmit || 0) > 300) { this.lintEmit = Date.now(); this.svc.emit('wikiLint', this.lintProg); } }
   async lintRun() {
     const issues = [];
     const cand = new Map(this.candidates().map((x) => [x.id, x.fp]));
@@ -1037,7 +1051,7 @@ class LlmWiki {
     if (k.has('removed')) for (const i of lint.issues.filter((x) => x.kind === 'removed')) { const g = this.db.prepare('SELECT file_id, slug, concepts, extra, tags, category FROM wiki_sources WHERE file_id = ?').get(i.file_id); if (g) this.removeSource(g, touched); }
     let r = null;
     if (ids.length) r = await this.ingest({ ids: [...new Set(ids)] });
-    if (k.has('broken') || k.has('orphan') || k.has('removed')) { this.job = { op: 'rebuild', done: 0, total: 1, label: '重建页面', started: Date.now() }; try { await this.compile({ full: true }); } finally { this.job = null; this.emit(); } }
+    if (k.has('broken') || k.has('orphan') || k.has('removed')) { this.job = { op: 'rebuild', done: 0, total: 1, label: '重建页面', started: Date.now() }; const h = this.job.h = track(this.svc, 'wikiIngest', { title: '重建全部页面', total: 1, canPause: false, canStop: false }); try { await this.compile({ full: true }); } finally { this.job = null; h.finish('done'); this.emit(); } }
     this.log('fix', '修复', [...k].map((x) => LINT_LABEL[x]).join('、'));
     return { ingest: r, lint: await this.lint() };
   }

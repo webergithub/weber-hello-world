@@ -86,7 +86,7 @@ class SearchEngine {
   /** 资料库变化后在后台预先读取检索缓存，下一次检索不用等待 */
   prewarm(delayMs = 3000) {
     clearTimeout(this.prewarmTimer);
-    this.prewarmTimer = setTimeout(() => { if (!this.cache) this.loadAsync().catch(() => {}); }, delayMs);
+    this.prewarmTimer = setTimeout(() => { if (!this.cache) this.loadAsync().catch(() => {}); }, delayMs); // 只读数据库到内存，约几秒，不列入异步任务
     if (this.prewarmTimer.unref) this.prewarmTimer.unref();
   }
 

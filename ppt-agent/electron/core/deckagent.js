@@ -7,6 +7,7 @@
 // 用户的 Skill 保存在 数据目录/ppt-skills/<id>/SKILL.md，可新建、编辑、复制、导入（.md 或含 SKILL.md 的 .skill / .zip）、删除。
 const fs = require('fs');
 const path = require('path');
+const { track } = require('./jobs');
 const { ticker } = require('./yieldy');
 
 const BUILTIN = [{
@@ -158,8 +159,9 @@ class DeckAgent {
     this.emit();
   }
   emit() { this.svc.emit('deck', this.state()); }
-  state() { return { job: this.job ? { started: this.job.started, label: this.job.label, cancelling: !!this.job.cancel } : null, feed: this.feed.slice(-200) }; }
-  cancel() { if (this.job && !this.job.cancel) { this.job.cancel = true; this.job.label = '正在中止…'; try { this.job.abort.abort(); } catch { /* ignore */ } this.step('warn', 'cancel', '收到中止请求'); } return this.state(); }
+  state() { return { job: this.job ? { started: this.job.started, label: this.job.h && this.job.h.status === 'paused' ? `已暂停：${this.job.label}` : this.job.label, paused: !!(this.job.h && this.job.h.paused), cancelling: !!this.job.cancel } : null, feed: this.feed.slice(-200) }; }
+  cancel() { if (this.job && this.job.h.stop) this.job.h.stop(); else this.cancelNow(); return this.state(); }
+  cancelNow() { if (this.job && !this.job.cancel) { this.job.cancel = true; this.job.label = '正在中止…'; try { this.job.abort.abort(); } catch { /* ignore */ } this.step('warn', 'cancel', '收到中止请求'); } return this.state(); }
 
   /** 候选页面的界面行（与 smartCandidates 相同的字段） */
   view(s, f, score = 0) {
@@ -181,14 +183,16 @@ class DeckAgent {
     this.job = { started: t0, label: '理解需求', abort: new AbortController() };
     this.feed = [];
     const signal = this.job.abort.signal;
-    const stopped = () => this.job && this.job.cancel;
+    const h = this.job.h = track(this.svc, 'deckPlan', { title: clip(need, 80), total: 5, onStop: () => this.cancelNow(), onPause: () => this.emit() }); // 结果直接回到“智能生成”页面，不能在任务页重新启动
+    let step = 0, fail = '';
+    const stopped = async () => { h.update(++step, null, this.job.label); return !(await h.gate()) || this.job.cancel; };
     try {
       this.step('info', 'start', `开始规划：「${clip(need, 60)}」，Skill：${skill.name}，大模型：${e.model}`);
       // 1. 理解需求：大模型整理检索关键词
       this.job.label = '理解需求';
       const k0 = Date.now();
       const kr = await this.svc.ai.run('deckKeywords', { description: need, skill: skill.body.slice(0, 2000) }, { timeoutMs: 60000, signal });
-      if (stopped()) return this.stop(t0);
+      if (await stopped()) return this.stop(t0);
       const kj = kr.ok ? require('./ai').parseJson(kr.text) : null;
       const keywords = kj && Array.isArray(kj.keywords) ? kj.keywords.map(String).filter(Boolean).slice(0, 16) : [];
       const topic = (kj && kj.topic) || need;
@@ -199,7 +203,7 @@ class DeckAgent {
       let sources = [];
       try { sources = await this.svc.wiki.retrieve(`${need} ${query}`, 12); } catch (err) { this.step('warn', 'wiki', `查 Wiki 失败：${err.message}`); }
       this.step('info', 'wiki', sources.length ? `从 Wiki 找到 ${sources.length} 份相关资料：${sources.slice(0, 5).map((x) => `《${x.title}》`).join('、')}${sources.length > 5 ? ' 等' : ''}` : 'Wiki 中没有相关资料（可先到“LLMWiki 炼丹”炼化资料），只用页面检索', { detail: sources.map((x) => `《${x.title}》：${x.summary}`).join('\n') });
-      if (stopped()) return this.stop(t0);
+      if (await stopped()) return this.stop(t0);
       // 3. 检索页面（解析出的 Markdown / 全文库）+ Wiki 资料所在文件的页面
       this.job.label = '检索页面';
       const s0 = Date.now();
@@ -221,7 +225,7 @@ class DeckAgent {
       const byId = new Map(cands.map((s) => [s.id, s]));
       this.step('info', 'search', `检索页面（${((Date.now() - s0) / 1000).toFixed(1)} 秒）：命中 ${score.size} 页，选出 ${cands.length} 页候选（来自 ${new Set(cands.map((s) => s.file_id)).size} 份 PPT）`);
       if (!cands.length) throw new Error('资料库中没有找到相关的 PPT 页面：换个描述，或先解析更多 PPT');
-      if (stopped()) return this.stop(t0);
+      if (await stopped()) return this.stop(t0);
       // 4. 大模型规划大纲并选页
       this.job.label = '大模型规划';
       const p0 = Date.now();
@@ -229,7 +233,7 @@ class DeckAgent {
       const know = sources.map((x) => `《${x.title}》：${x.summary}${x.points.length ? `；要点：${x.points.slice(0, 5).join('；')}` : ''}`).join('\n');
       this.step('debug', 'send', `发送给大模型：Skill「${skill.name}」、${sources.length} 份 Wiki 资料、${cands.length} 页候选，约 ${Math.round((list.length + know.length + skill.body.length) / 100) / 10} 千字`);
       const pr = await this.svc.ai.run('deckPlan', { description: need, pages: Number(opts.pages) || 0, theme: opts.theme || 'any', skill: skill.body, knowledge: know, candidates: list }, { timeoutMs: 300000, signal });
-      if (stopped()) return this.stop(t0);
+      if (await stopped()) return this.stop(t0);
       if (!pr.ok) throw new Error(`大模型规划失败：${pr.error}`);
       const plan = require('./ai').parseJson(pr.text);
       if (!plan || !Array.isArray(plan.sections)) throw new Error('大模型返回的大纲不是要求的 JSON 格式');
@@ -260,10 +264,11 @@ class DeckAgent {
       this.step('info', 'done', `规划完成：${rows.length} 页${fixed ? `（${fixed} 页由程序按标题补选）` : ''}${missing ? `，${missing} 页没有合适的页面` : ''}，用时 ${(ms / 1000).toFixed(1)} 秒`);
       return { title: clip(plan.title || topic, 60), summary: clip(plan.summary, 300), rows, sources: sources.map((x) => ({ slug: x.slug, title: x.title, file_id: x.file_id })), candidates: cands.length, keywords, skill: { id: skill.id, name: skill.name }, engine: e.model, ms };
     } catch (err) {
-      if (stopped()) return this.stop(t0);
+      if (await stopped()) return this.stop(t0);
+      fail = err.message;
       this.step('error', 'fail', `规划失败：${err.message}`);
       throw err;
-    } finally { this.job = null; this.emit(); }
+    } finally { const c = this.job.cancel; this.job = null; h.finish(c ? 'stopped' : fail ? 'failed' : 'done', { error: c ? '' : fail }); this.emit(); }
   }
   stop(t0) { this.step('warn', 'done', `已中止（用时 ${((Date.now() - t0) / 1000).toFixed(1)} 秒）`); return { cancelled: true, rows: [] }; }
 

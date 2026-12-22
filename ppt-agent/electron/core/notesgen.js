@@ -9,6 +9,7 @@
 // （“生成讲解词”），由用户决定是否采用为修正讲解词；不改动原 PPT。
 const path = require('path');
 const { ticker } = require('./yieldy');
+const { track } = require('./jobs');
 const sk = require('./skillstore');
 const agent = require('./agent-model/agent-loop.cjs');
 
@@ -291,7 +292,7 @@ class NotesGen {
   history(slideId, limit = 10) { return this.db().prepare('SELECT id FROM notes_gen WHERE slide_id = ? ORDER BY id DESC LIMIT ?').all(slideId, limit).map((r) => this.record(r.id)); }
 
   // ---------- 整份文件批量生成（逐页依次进行，可中止） ----------
-  jobState() { const j = this.job; return j ? { fileId: j.fileId, fileName: j.fileName, done: j.done, total: j.total, failed: j.failed, current: j.current, started: j.started, cancelling: !!j.cancel, eta: { elapsed: Date.now() - j.started, remainingMs: j.done ? Math.round(((Date.now() - j.started) / j.done) * (j.total - j.done)) : null } } : null; }
+  jobState() { const j = this.job; return j ? { fileId: j.fileId, fileName: j.fileName, done: j.done, total: j.total, failed: j.failed, current: j.current, started: j.started, paused: !!(j.h && j.h.paused), cancelling: !!j.cancel, eta: { elapsed: Date.now() - j.started, remainingMs: j.done ? Math.round(((Date.now() - j.started) / j.done) * (j.total - j.done)) : null } } : null; }
   emit(extra = {}) { this.svc.emit('notesGen', { job: this.jobState(), ...extra }); }
   /** 同步检查并登记任务（重复启动、没有页面等错误直接抛出），返回整份生成的 Promise */
   generateFile(fileId, { skill = null, useWiki = null, extra = '', skipExisting = false, ids = null } = {}) {
@@ -305,6 +306,8 @@ class NotesGen {
     const abort = new AbortController();
     this.job = { fileId, fileName: f.name, done: 0, total: slides.length, failed: 0, current: null, started: Date.now(), cancel: false, abort };
     if (skill && skill !== 'auto' && !this.skills.load(skill)) { this.job = null; throw new Error(`讲解技能「${skill}」不存在`); }
+    const j = this.job;
+    j.h = track(this.svc, 'notesGen', { title: f.name, total: slides.length, args: { fileId, opts: { skill, useWiki, extra, ids: slides.map((x) => x.id) } }, onStop: () => { j.cancel = true; try { abort.abort(); } catch { /* ignore */ } this.emit(); }, onPause: () => this.emit() });
     this.svc.log.info(`[讲解词] 整份生成开始：${f.name}，${slides.length} 页`);
     this.emit();
     return this.runFile(f, slides, { skill, useWiki, extra });
@@ -315,7 +318,7 @@ class NotesGen {
     const tk = ticker();
     try {
       for (const sl of slides) {
-        if (this.job.cancel) break;
+        if (!(await this.job.h.gate()) || this.job.cancel) break;
         this.job.current = { slideId: sl.id, idx: sl.idx, title: sl.title };
         this.emit();
         try {
@@ -329,6 +332,7 @@ class NotesGen {
           if (/需要大模型|未配置|API Key/.test(e.message)) break; // 大模型不可用：后面的页也不会成功
         }
         this.job.done++;
+        this.job.h.update(this.job.done, this.job.total, `第 ${sl.idx} 页`);
         this.emit();
         const p = tk(); if (p) await p;
       }
@@ -337,11 +341,12 @@ class NotesGen {
       this.job = null;
       const summary = { fileId, fileName: f.name, total: j.total, done: results.filter((x) => x.ok).length, failed: j.failed, cancelled: !!j.cancel, ms: Date.now() - j.started };
       this.svc.log.info(`[讲解词] 整份生成${summary.cancelled ? '已中止' : '结束'}：${f.name}，成功 ${summary.done} / ${summary.total} 页，失败 ${summary.failed}`);
+      j.h.finish(j.cancel ? 'stopped' : summary.done || !j.failed ? 'done' : 'failed', { error: summary.done || j.cancel ? '' : (results.find((x) => x.error) || {}).error || '', note: `成功 ${summary.done} 页${j.failed ? `，失败 ${j.failed} 页` : ''}` });
       this.emit({ finished: summary, results });
     }
     return results;
   }
-  cancel() { if (this.job) { this.job.cancel = true; try { this.job.abort.abort(); } catch { /* ignore */ } this.emit(); } return this.jobState(); }
+  cancel() { if (this.job) { if (this.job.h.stop) this.job.h.stop(); else { this.job.cancel = true; this.job.abort.abort(); this.emit(); } } return this.jobState(); }
 }
 
 module.exports = { NotesGen, BUILTIN_SKILLS, DEFAULT_NOTES_GEN, stepsOf };

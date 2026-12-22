@@ -3,6 +3,7 @@
 // 处理范围：每页的标题占位符（title / ctrTitle）与其余文字（正文、文本框、可选表格）；可选同时修改母版 / 版式的
 // 文字样式与主题字体（major = 标题、minor = 正文），让继承主题 / 母版的文字也一起统一。
 const fs = require('fs');
+const { ticker, jobCtx } = require('./yieldy');
 const path = require('path');
 const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
 const { openZip } = require('./zip');
@@ -127,7 +128,10 @@ async function unifyFonts(inPath, outPath, opts = {}) {
       const doc = new DOMParser().parseFromString(await zip.text(part), 'text/xml');
       if (fn(doc) !== false) { out.set(part, new XMLSerializer().serializeToString(doc)); stats.parts++; }
     };
+    const tk = ticker(); const job = jobCtx.getStore();
     for (const part of parts.slides) {
+      { const w = tk(); if (w) await w; }
+      if (job) job.update(stats.slides, parts.slides.length, '改写字体');
       await edit(part, (doc) => {
         stats.slides++;
         for (const sp of all(doc, 'p:sp')) {

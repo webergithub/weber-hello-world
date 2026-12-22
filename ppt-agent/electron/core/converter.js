@@ -3,6 +3,7 @@
 // 黑底→白底：背景白；文字黑，原彩色文字→深红；表格框线浅灰；图形填充/线条浅灰；小图片（logo）重着色为深红。
 // 白底→黑底：背景黑；文字白；图形去填充（透明）并改为白色线框；表格去填充、框线白色。
 const fs = require('fs');
+const { ticker, jobCtx } = require('./yieldy');
 const path = require('path');
 const posix = path.posix;
 const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
@@ -335,7 +336,9 @@ async function convertTheme(inPath, outPath, directions, opts = {}) {
       if (cur && cur.dir !== dir) { log.warn(`部件 ${part} 同时被要求转为两种底色，保留 ${cur.dir}`); return; }
       plan.set(part, { dir, kind });
     };
+    const tk = ticker();
     for (let i = 0; i < slides.length; i++) {
+      { const w = tk(); if (w) await w; }
       const dir = directions[i];
       if (!dir) continue;
       want(slides[i], dir, 'slide');
@@ -362,7 +365,10 @@ async function convertTheme(inPath, outPath, directions, opts = {}) {
     for (const [part, p] of plan) if (p.kind === 'theme') themeOf.set(part, themeColors(await parse(part)));
     const anyTheme = themeOf.values().next().value || themeColors(null);
     const rules = normalizeRules(opts.rules);
+    let nPart = 0; const job = jobCtx.getStore();
     for (const [part, p] of plan) {
+      { const w = tk(); if (w) await w; }
+      if (job) job.update(nPart++, plan.size, '改写配色');
       const doc = await parse(part);
       if (p.kind === 'theme') transformTheme(doc);
       else if (p.kind === 'chart') transformChart(doc, { ...rules[p.dir], keepAccent: rules.options.keepAccentText, stats }, anyTheme, stats);

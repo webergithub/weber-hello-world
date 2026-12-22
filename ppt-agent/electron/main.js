@@ -1,6 +1,7 @@
 'use strict';
 // Electron 主进程：窗口、IPC、本地资源协议（ppta://）、日志推送。
 const path = require('path');
+const crypto = require('crypto');
 const fs = require('fs');
 const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, Menu, nativeTheme, Tray, nativeImage, safeStorage } = require('electron');
 const { pathToFileURL } = require('url');
@@ -124,7 +125,8 @@ function createWindow(hidden = false) {
   win = new BrowserWindow({
     width: 1480, height: 920, minWidth: 1100, minHeight: 680, show: !hidden,
     title: 'PPT智能体', backgroundColor: '#0f1115', autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    // 数据目录的标识：界面保存的清单 / 数字按数据目录区分（v3.34）
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: [`--ppta-data=${service ? crypto.createHash('sha1').update(path.resolve(service.dataDir)).digest('hex').slice(0, 10) : ''}`] },
   });
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) win.loadURL(devUrl); else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
@@ -434,6 +436,8 @@ app.whenReady().then(async () => {
   service.on('deck', (d) => send('deck', d));
   service.on('mdExport', (d) => send('mdExport', d));
   service.on('pano', (d) => send('pano', d));
+  service.on('panoLang', (d) => send('panoLang', d));
+  service.on('jobs', (d) => send('jobs', d));
   service.on('work', (d) => send('work', d));
   service.on('notesGen', (d) => send('notesGen', d));
   service.on('trash', (d) => send('trash', d));
@@ -449,7 +453,7 @@ app.whenReady().then(async () => {
       writeBootstrap(b);
     } catch { /* ignore */ }
   });
-  service.summary.on('update', (st) => send('plugin', st));
+  service.summary.on('update', (st) => { send('plugin', st); service.jobs.touch(true); });
   service.summary.on('notice', (n) => send('pluginNotice', n));
   service.on('watch', (w) => send('watch', w));
   service.startScheduler();
@@ -738,7 +742,12 @@ app.whenReady().then(async () => {
     panoState: () => service.pano.state(),
     panoBuild: (opts) => service.pano.build(opts || {}),
     panoCancel: () => service.pano.cancel(),
-    panoTranslate: (id, lang) => service.pano.translate(id, lang),
+    panoTranslate: (id, opts) => { service.pano.translateLater(id, opts || {}); return service.pano.trState(service.pano.load(id)); }, // 只加入后台队列，不等翻译完成（v3.34）
+    // 异步任务中心（v3.34）
+    jobsList: () => service.jobs.list(),
+    jobsAct: (ids, action) => service.jobs.actAll([].concat(ids || []), action),
+    jobsRemove: (ids) => service.jobs.remove(ids || []),
+    dataRev: () => service.dataRev(),
     panoExport: (id, opts) => service.pano.export(id, opts || {}),
     panoDelete: (ids) => service.pano.remove(ids || []),
     panoRead: (id, nodeIds) => service.pano.markRead(id, nodeIds || null),
@@ -798,14 +807,16 @@ app.whenReady().then(async () => {
     openDataDir: () => shell.openPath(service.dataDir),
   };
 
+  const SLOW_IPC = Number(process.env.PPTA_SLOW_IPC) || 0; // 测试用：模拟主进程很慢（毫秒），检查界面不等数据也能打开
   const PERF = process.env.PPTA_PERF === '1' ? (global.__pptaPerf = []) : null;
   // 崩溃报告中的“最近操作”：轮询类接口不记
-  const QUIET_IPC = new Set(['userActivity', 'clientLog', 'memInfo', 'wikiState', 'workState', 'summaryState', 'notesGenState', 'trashCount', 'snapInfo', 'logTail', 'getConfig', 'slideDetail', 'readMedia', 'thumb']);
+  const QUIET_IPC = new Set(['userActivity', 'clientLog', 'memInfo', 'wikiState', 'workState', 'summaryState', 'notesGenState', 'trashCount', 'snapInfo', 'logTail', 'getConfig', 'jobsList', 'dataRev', 'slideDetail', 'readMedia', 'thumb']);
   const argBrief = (a) => { if (!a || !a.length) return ''; try { const t = JSON.stringify(a); return `(${t.length > 120 ? t.slice(0, 120) + '…' : t.slice(1, -1)})`; } catch { return ''; } };
   ipcMain.handle('api', async (_e, method, args) => {
     const fn = api[method];
     if (!fn) throw new Error('未知接口 ' + method);
     const t0 = Date.now();
+    if (SLOW_IPC) await new Promise((r) => setTimeout(r, SLOW_IPC));
     if (!QUIET_IPC.has(method)) crashlog.crumb('接口', `${method}${argBrief(args)}`);
     try {
       const r = await fn(...(args || []));

@@ -329,11 +329,12 @@ const methods = {
   note(runId, e) { const c = this.feedCtx(runId); c.push(e); c.save(); },
 
   // ---------- 任务（同一时间只有一个） ----------
-  async runJob(runId, stage, label, fn) {
+  async runJob(runId, stage, label, fn, args = {}) {
     if (this.job) throw new Error('已有工作在进行中，请等待完成或先中止');
     const eng = this.engineInfo();
     const r0 = this.row(runId);
     this.job = { runId, started: Date.now(), label, step: 0, maxSteps: 0, abort: new AbortController(), cancel: false, stage, done: 0, total: 0, eta: null };
+    this.trackWork(this.job, r0, `${STAGE_LABEL[stage] || stage}：${label}`, { call: stage, opts: args });
     this.save(runId, { status: 'running', stage, reason: null, error: null });
     this.svc.log.info(`[工作] #${runId} ${STAGE_LABEL[stage] || stage}：${label}（${eng.ok ? eng.model : '无大模型'}）`);
     this.emit({ type: 'start', runId, stage });
@@ -350,16 +351,19 @@ const methods = {
       const prev = this.row(runId);
       this.save(runId, { status: out.status, stage: out.stage || stage, reason: out.reason || null, error: out.error || null, ...(out.answer ? { answer: out.answer } : {}), feed: ctx.feed, turns: ctx.turns, ms: (prev.ms || 0) + ms, steps: (prev.steps || 0) + (this.job.step || 0), ...(out.model ? { model: out.model } : {}), ...(out.patch || {}) });
       this.svc.log[out.status === 'failed' ? 'warn' : 'info'](`[工作] #${runId} ${STAGE_LABEL[stage] || stage}${out.status === 'failed' ? '失败' : out.status === 'stopped' ? '已中止' : '完成'}（${(ms / 1000).toFixed(1)} 秒）${out.error ? '：' + out.error : ''}`);
+      const h = this.job.h;
       this.job = null;
+      h.finish(out.status === 'failed' ? 'failed' : out.status === 'stopped' ? 'stopped' : 'done', { error: out.status === 'failed' ? out.error || '' : '', note: clip1(text) });
       try { this.writeReport(runId, null); this.appendPipeReport(runId); } catch (e) { this.svc.log.warn(`[工作] 写工作记录失败：${e.message}`); }
       this.svc.wiki.touchProject(r0.project_id || 1);
       this.svc.emit('work', { runId, ev: { type: 'finish', reason: out.reason || 'completed', status: out.status, error: out.error || null, stage: out.stage || stage }, state: this.state(), run: this.run(runId) });
     };
-    run().catch((e) => { this.svc.log.warn(`[工作] #${runId} 异常：${e.message}`); this.job = null; });
+    run().catch((e) => { this.svc.log.warn(`[工作] #${runId} 异常：${e.message}`); if (this.job && this.job.h) this.job.h.finish('failed', { error: e.message }); this.job = null; });
     return { runId };
   },
   progress(job, done, total, label) {
     job.done = done; job.total = total; if (label) job.label = label;
+    if (job.h) job.h.update(done, total, job.label);
     const el = Date.now() - job.started;
     job.eta = done > 0 && total > done ? { remainingMs: Math.round(el / done * (total - done)), at: Date.now() } : null;
     this.emit({ type: 'state' });
@@ -406,7 +410,7 @@ const methods = {
         const total = chunks.length + 1;
         pages = [];
         for (let k = 0; k < chunks.length; k++) {
-          if (job.cancel) throw new Error('已中止');
+          if (!(await job.h.gate()) || job.cancel) throw new Error('已中止');
           const ch = chunks[k];
           const from = ch[0].no, to = ch[ch.length - 1].no;
           this.progress(job, k, total, `拆解第 ${from}~${to} 页（${k + 1}/${chunks.length}）`);
@@ -503,7 +507,7 @@ const methods = {
       const orig = new Map(wp.parseOriginalMd(this.readDoc(r, 'original')).pages.map((p) => [p.no, p]));
       let model = ''; let ok = 0; const failed = [];
       for (let i = 0; i < targets.length; i++) {
-        if (job.cancel) break;
+        if (!(await job.h.gate()) || job.cancel) break;
         const pg = targets[i];
         this.progress(job, i, targets.length, `撰写第 ${pg.no} 页（${i + 1}/${targets.length}）：${one(pg.title, 30)}`);
         const t1 = Date.now();
@@ -528,7 +532,7 @@ const methods = {
       const answer = `${job.cancel ? '已中止：' : ''}已写好 ${ok} 页${failed.length ? `，第 ${failed.join('、')} 页失败（可单页重写）` : ''}；content.md 共 ${all} 页。${job.cancel ? '再次点“开始撰写”会接着写未完成的页。' : '请检查修改 content.md 后点“生成 PPT”。'}`;
       if (!ok && failed.length) return { status: 'failed', stage: 'write', reason: 'error', error: `${failed.length} 页撰写失败`, answer, model };
       return { status: job.cancel ? 'stopped' : 'review', stage: job.cancel ? 'write' : 'content', reason: job.cancel ? 'cancelled' : 'completed', answer, model };
-    });
+    }, { pages: opts.pages, extra: opts.extra, redo: opts.redo });
   },
 
   /** 写一页：skill 目录 + 查资料工具 + write_page（最后交稿） */
@@ -630,7 +634,7 @@ const methods = {
       const vs = new Map(); for (const v of b.visuals || []) vs.set(v, (vs.get(v) || 0) + 1);
       const vText = design ? `；版面 ${[...vs].map(([k, n]) => `${pv.VISUAL_NAMES[k] || { cover: '封面', section: '章节', end: '结束', copy: '复用原页', plain: '占位符' }[k] || k}×${n}`).join('、')}` : '';
       ctx.push({ type: 'stage', stage: 'build', text: `已生成第 ${ver} 版：${path.basename(out)}（${b.slides} 页；${look ? `视觉风格 ${look.style.title}，正文 ${b.bodySize} 磅` : `版式 ${b.layoutsUsed.map((x) => `${x.name}×${x.n}`).join('、')}`}${vText}）`, detail: [...(b.info || []), ...(look ? look.style.warnings : []), ...b.warnings].join('\n') });
-      if (job.cancel) throw new Error('已中止');
+      if (!(await job.h.gate()) || job.cancel) throw new Error('已中止');
       this.progress(job, 1, 2, '检查生成结果');
       const ol = await pb.outline(out);
       const pl = wp.parsePlanMd(this.readDoc(r, 'plan')).plan;
@@ -683,4 +687,5 @@ const methods = {
 
 const TOOL_LABEL2 = { skill: '加载写作技能', write_page: '交稿', read_slides: '阅读原页', wiki_search: '检索 Wiki', wiki_read: '阅读 Wiki 页面', library_search: '检索资料库页面', web_search: '联网搜索', web_fetch: '读取网页' };
 
+const clip1 = (t) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > 120 ? t.slice(0, 119) + '…' : t; };
 module.exports = { methods, STAGE_LABEL, TOOL_LABEL2, DOC };

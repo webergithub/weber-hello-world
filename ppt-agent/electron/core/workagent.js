@@ -7,6 +7,7 @@
 // 大模型只经 service.ai.agentStep（agent-model 任务网关，工具调用）；测试替身 PPTA_FAKE_LLM=1 用下面的 fakeStep。
 const fs = require('fs');
 const path = require('path');
+const { track } = require('./jobs');
 const pb = require('./pptbuild');
 const agent = require('./agent-model/agent-loop.cjs');
 
@@ -124,7 +125,7 @@ class WorkAgent {
 
   state() {
     const j = this.job;
-    return { job: j ? { runId: j.runId, started: j.started, label: j.label, step: j.step, maxSteps: j.maxSteps, cancelling: !!j.cancel, stage: j.stage || null, done: j.done || 0, total: j.total || 0, eta: j.eta || null } : null, config: this.cfg(), engine: this.engineInfo() };
+    return { job: j ? { runId: j.runId, started: j.started, label: j.h && j.h.status === 'paused' ? `已暂停：${j.label}` : j.label, paused: !!(j.h && j.h.paused), step: j.step, maxSteps: j.maxSteps, cancelling: !!j.cancel, stage: j.stage || null, done: j.done || 0, total: j.total || 0, eta: j.eta || null } : null, config: this.cfg(), engine: this.engineInfo() };
   }
   engineInfo() {
     const s = this.svc.ai.llm.status();
@@ -133,6 +134,10 @@ class WorkAgent {
     return { ok: false, reason: s.reason };
   }
   cancel() {
+    if (this.job && this.job.h && this.job.h.stop) this.job.h.stop(); else this.cancelNow();
+    return this.state();
+  }
+  cancelNow() {
     if (this.job && !this.job.cancel) { this.job.cancel = true; this.job.label = '正在中止…'; try { this.job.abort.abort(); } catch { /* ignore */ } this.svc.log.info(`[工作] 收到中止请求（#${this.job.runId}）`); this.emit({ type: 'state' }); }
     return this.state();
   }
@@ -182,12 +187,17 @@ class WorkAgent {
     const runId = r.id;
     const c = this.cfg();
     this.job = { runId, started: now, label: '准备', step: 0, maxSteps: c.maxSteps, abort: new AbortController(), cancel: false };
+    this.trackWork(this.job, r, `${opts.runId ? '追问' : '工作'}：${one(prompt, 60)}`, { call: 'start', opts: { ...opts, runId, prompt } }, c.maxSteps);
     this.svc.log.info(`[工作] #${runId} ${opts.runId ? '追问' : '开始'}：${one(prompt, 80)}（模板 ${path.basename(template)}，${eng.model}${c.allowWeb ? '，允许联网搜集' : ''}）`);
     this.emit({ type: 'start', runId, prompt, followUp: !!opts.runId });
     this.loop(runId, prompt, !!opts.runId).catch((e) => this.svc.log.warn(`[工作] #${runId} 异常：${e.message}`));
     return { runId };
   }
 
+  /** 登记到异步任务中心：暂停停在步骤 / 页面之间；重新启动按 args.call 再做一次这个阶段 */
+  trackWork(job, r, title, args, total = 0) {
+    job.h = track(this.svc, 'work', { title: `#${job.runId} ${title}`, args, total, label: job.label, onStop: () => this.cancelNow(), onPause: () => this.emit({ type: 'state' }) });
+  }
   async loop(runId, prompt, followUp) {
     const r0 = this.row(runId);
     const c = this.cfg();
@@ -257,6 +267,8 @@ class WorkAgent {
     const res = await agent.runAgent({
       system, messages, tools, maxSteps: c.maxSteps, signal: this.job.abort.signal, finalTools: outputs.length ? undefined : ['create_deck'],
       step: async ({ system: sys, messages: ms, tools: specs, signal, onDelta }) => {
+        this.job.h.update(this.job.step, null, this.job.label);
+        if (!(await this.job.h.gate())) return { ok: false, error: '已中止', aborted: true };
         const r = await this.svc.ai.agentStep({ system: sys, messages: ms, tools: specs, signal, onDelta, timeoutMs: 300000, label: '工作模式', fakeStep: fake });
         if (!r.ok) throw Object.assign(new Error(r.error || '大模型请求失败'), { code: r.code });
         return { text: r.text || '', toolCalls: r.toolCalls || [], usage: r.usage, ms: r.ms, model: r.model };
@@ -291,7 +303,9 @@ class WorkAgent {
     this.save(runId, { status, reason, error: res.error || null, answer, messages: res.messages || messages, feed, turns, todos, outputs, steps: (prev.steps || 0) + (res.steps || 0), ms: (prev.ms || 0) + (Date.now() - t0), usage, model });
     try { this.writeReport(runId, sources); } catch (e) { this.svc.log.warn(`[工作] 写工作记录失败：${e.message}`); }
     this.svc.log[status === 'failed' ? 'warn' : 'info'](`[工作] #${runId} 结束：${{ completed: '完成', stopped: '完成', cancelled: '已中止', 'max-steps': '达到最多步数', error: '失败' }[reason] || reason}（${res.steps} 步，${((Date.now() - t0) / 1000).toFixed(1)} 秒${outputs.length ? `，生成 ${outputs.length} 版` : ''}）${res.error ? '：' + res.error : ''}`);
+    const h = this.job.h;
     this.job = null;
+    h.finish(status === 'stopped' ? 'stopped' : status === 'failed' ? 'failed' : 'done', { error: res.error || '', note: outputs.length ? `生成 ${outputs.length} 版 PPT` : '' });
     this.svc.wiki.touchProject(prev.project_id || 1);
     this.svc.emit('work', { runId, ev: { type: 'finish', reason, status, error: res.error || null }, state: this.state(), run: this.run(runId) });
   }
