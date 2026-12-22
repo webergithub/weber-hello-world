@@ -27,8 +27,9 @@ const KINDS = {
   work: { label: '工作模式', icon: '💼', view: { type: 'wikichat' } },
   library: { label: '标签、分组与关联计算', icon: '🧮', view: { type: 'groups' } },
   mdExport: { label: '导出 Markdown', icon: '📝', view: { type: 'mdexport' } },
-  convert: { label: '黑白底互转', icon: '🌓', view: { type: 'convert' } },
-  fontUnify: { label: '字体统一', icon: '🔤', view: { type: 'fontunify' } },
+  pptProc: { label: 'PPT 处理', icon: '🎛', view: { type: 'pptproc' } },
+  convert: { label: '黑白底互转', icon: '🌓', view: { type: 'pptproc' } },
+  fontUnify: { label: '字体统一', icon: '🔤', view: { type: 'pptproc' } },
   textFix: { label: '修复乱码文字', icon: '🔧', view: { type: 'settings' } },
   snap: { label: '重新统计', icon: '📊' },
 };

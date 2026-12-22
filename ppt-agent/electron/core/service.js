@@ -146,6 +146,7 @@ class AgentService extends EventEmitter {
     this.notesGen = new (require('./notesgen').NotesGen)(this); // 讲解词生成：初稿 + 关键词（skill 工具选择讲解技能）→ LLMWiki → 按技能整合（v3.24）
     this.work = new (require('./workagent').WorkAgent)(this); // LLMWiki 工作模式（v3.22，DeepSeek Harness Agent 框架）
     this.pano = new (require('./panorama').Panorama)(this); // 全景图（v3.29）
+    this.proc = new (require('./pptproc').PptProc)(this); // PPT 处理：黑白底互转 + 字体统一（v3.35）
     this.utags.init();
     this.trash = new (require('./trash').Trash)({ db: this.store.db, root: path.join(dataDir, 'recycle-bin'), log: this.log }); // 应用回收站（v3.24）
     this.trash.onChange = () => this.emit('trash', { count: this.trash.count() });
@@ -201,6 +202,7 @@ class AgentService extends EventEmitter {
     J.register('library', { restart: () => this.rebuildAll() });
     J.register('mdExport', { restart: (a) => this.mdExport(a.items, a.opts) });
     J.register('convert', { restart: (a) => (a.call === 'slides' ? this.convertSlides(...a.a) : this.convertFile(...a.a)) });
+    J.register('pptProc', { restart: (a) => this.proc.run(a) });
     J.register('fontUnify', { restart: (a) => this.fontUnify(a.src, a.opts) });
     J.register('textFix', { restart: () => this.repairTextEncoding() });
     J.register('snap', { restart: (a) => this.snap(a.name, a.args, 'refresh') });
@@ -669,7 +671,7 @@ class AgentService extends EventEmitter {
     });
     T.register('workRun', { label: '工作记录' });
     T.register('panorama', { label: '全景图', check: () => this.pano.init() });
-    T.register('convertHistory', { label: '黑白底转换记录' });
+    T.register('convertHistory', { label: 'PPT 处理记录' });
     T.register('glossary', {
       label: '自定义词条',
       check: (d) => { const g = this.glossaryCfg(); const have = new Set(g.custom.map((c) => Number(c.id))); if (d.custom.some((c) => have.has(Number(c.id)))) throw new Error('词条编号已被占用'); },
@@ -2058,8 +2060,8 @@ class AgentService extends EventEmitter {
   }
 
   convertHistory() {
-    return this.store.db.prepare('SELECT id, at, ms, out_path, slides, to_light, to_dark, keep, sources, size, verify_ok, verify_total, file_id FROM convert_history ORDER BY id DESC LIMIT 500').all()
-      .map((h) => { const src = (() => { try { return JSON.parse(h.sources || '[]'); } catch { return []; } })(); return { ...h, sources: src, srcFiles: [...new Set(src.map((x) => x.file))], exists: fs.existsSync(h.out_path), inLibrary: !!(h.file_id && this.store.getFile(h.file_id)) }; });
+    return this.store.db.prepare(`SELECT id, at, ms, out_path, slides, to_light, to_dark, keep, sources, size, verify_ok, verify_total, file_id, json_extract(result, '$.ops') AS ops, json_extract(result, '$.runs') AS runs, json_extract(result, '$.processed') AS processed FROM convert_history ORDER BY id DESC LIMIT 500`).all()
+      .map((h) => { const src = (() => { try { return JSON.parse(h.sources || '[]'); } catch { return []; } })(); return { ...h, ops: h.ops ? JSON.parse(h.ops) : ['convert'], sources: undefined, srcFiles: [...new Set(src.map((x) => x.file))], exists: fs.existsSync(h.out_path), inLibrary: !!(h.file_id && this.store.getFile(h.file_id)) }; });
   }
   convertHistoryResult(id) {
     const h = this.store.db.prepare('SELECT result, at FROM convert_history WHERE id = ?').get(id);
@@ -2072,7 +2074,7 @@ class AgentService extends EventEmitter {
     const ph = ids.map(() => '?').join(',');
     const snap = this.trash.snap('convert_history', `id IN (${ph})`, ids);
     if (!snap.rows.length) return true;
-    this.trash.put({ kind: 'convertHistory', title: `${snap.rows.length} 条转换记录`, rows: [snap] });
+    this.trash.put({ kind: 'convertHistory', title: `${snap.rows.length} 条 PPT 处理记录`, rows: [snap] });
     this.store.db.prepare(`DELETE FROM convert_history WHERE id IN (${ph})`).run(...ids);
     return true;
   }

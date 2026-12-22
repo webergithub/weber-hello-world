@@ -2133,7 +2133,6 @@ test('按模板提示词写洞察报告（v3.35）：识别蓝色提示词 → �
     fin = next(); await svc.work.pipeWrite(runId); e = await fin;
     assert.strictEqual(e.run.stage, 'content', e.run.error || '');
     const rd = svc.work.doc(runId, 'research');
-    if (process.env.DBG335) { fs.cpSync(svc.dataDir + '/work', process.env.DBG335, { recursive: true }); console.log(e.run.feed.filter((x) => x.type === 'research' || x.type === 'page' || x.type === 'stage').map((x) => `${x.type} ${x.no || ''} ${x.ms || ''} ${x.text || ''} ${x.detail || ''}`).join('\n').slice(0, 5000)); }
     assert.ok(/内部 · .*A-CDM/.test(rd.text) && /外部 · 樟宜机场 年报/.test(rd.text) && !/洞察模板/.test(rd.text), '内外部资料都有，且不含模板自身');
     assert.ok(urls.some((u) => /annual-report/.test(u)) && urls.filter((u) => /annual-report/.test(u)).length === 1, '网页只读取一次');
     const feed = e.run.feed;
@@ -2151,7 +2150,6 @@ test('按模板提示词写洞察报告（v3.35）：识别蓝色提示词 → �
     assert.strictEqual(e.run.stage, 'done', e.run.error);
     const o = e.run.outputs[0];
     const out = await pb.analyzeTemplate(o.path);
-    if (process.env.DBG335) fs.copyFileSync(o.path, path.join(process.env.DBG335, 'fake.pptx'));
     const txt = JSON.stringify(out.slides.map((s) => s.shapes.map((x) => x.text)));
     assert.strictEqual(out.slides.length, 8);
     assert.strictEqual(out.promptCount, 0, '成品里没有提示词：' + JSON.stringify(out.slides.flatMap((s) => s.prompts)).slice(0, 300));
@@ -3016,4 +3014,63 @@ test('视觉风格与技能编辑（v3.33）：内置 HW PPT；内置技能可�
   assert.strictEqual(b.bodySize, 12);
   const z = await openZip(out);
   try { const x = await z.text('ppt/slides/slide3.xml'); assert.ok(x.includes('0B5CAD') && !x.includes('9B1C1C') && !x.includes('摘要框')); } finally { z.close(); }
+});
+
+test('PPT 处理（v3.35）：按页黑白底互转 + 四类字体，保留未选页面 / 合并导出 / 历史，原文件不变', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const { analyzeFonts, pageTexts, unifyFonts } = require('../electron/core/fontunify');
+  const { parsePptx } = require('../electron/core/pptx');
+  const svc = new AgentService(path.join(tmp, 'data-proc'));
+  svc.setConfig({ thumbnails: 'off' });
+  try {
+    const dir = path.join(tmp, 'proc'); fs.mkdirSync(dir, { recursive: true });
+    const f = path.join(dir, 'a.pptx'); fs.copyFileSync(P('机场运营', '航班过站保障Turnaround_白底.pptx'), f);
+    const g = path.join(dir, '洞察.pptx'); fs.copyFileSync(path.join(__dirname, 'fixtures', 'tpl-insight.pptx'), g);
+    const before = fs.readFileSync(f), beforeG = fs.readFileSync(g);
+    const info = await svc.proc.file(f);
+    assert.strictEqual(info.slides.length, 7);
+    assert.ok(info.slides.every((s) => s.theme === 'light'));
+    // 归类：图示里的短文字 / 小标题 / 内容 / 图表
+    const roles = Object.fromEntries((await pageTexts(g, 3)).map((x) => [x.text.slice(0, 4), x.role]));
+    assert.strictEqual(roles['战略定位'], 'sub'); assert.strictEqual(roles['小结：用'], 'diagram'); assert.strictEqual(roles['一、总体'], 'title');
+    assert.ok((await pageTexts(g, 4)).some((x) => x.key === '图表' && x.role === 'diagram'));
+    // 选中 2、3 页：转黑底 + 字体；其他页保持不变
+    const font = { title: { latin: 'Arial', ea: '黑体', size: 30 }, sub: { ea: '楷体', size: 20 }, body: { latin: 'Arial', ea: '宋体', size: 16 }, diagram: { ea: '仿宋' } };
+    const r = await svc.proc.run({ items: [{ path: f, pages: [2, 3] }], convert: { direction: 'auto' }, font, out: { mode: 'each', keep: true } });
+    const out = r.rows[0];
+    assert.strictEqual(path.basename(out.path), 'a_黑底_字体统一.pptx');
+    assert.deepStrictEqual([out.slides, out.processed, out.converted, out.verify.ok, out.verify.total], [7, 2, 2, 2, 2]);
+    const back = await parsePptx(out.path, { mediaDir: tmp });
+    assert.deepStrictEqual(back.slides.map((s) => s.theme), ['light', 'dark', 'dark', 'light', 'light', 'light', 'light']);
+    const a2 = await analyzeFonts(out.path, { pages: [3] });
+    assert.deepStrictEqual(Object.keys(a2.title.fonts), ['黑体']);
+    assert.deepStrictEqual(Object.keys(a2.body.fonts), ['宋体']);
+    assert.deepStrictEqual([Object.keys(a2.diagram.fonts), Object.keys(a2.diagram.sizes)], [['仿宋'], ['18 磅']]);
+    const rest = await analyzeFonts(out.path, { pages: [1, 4, 5, 6, 7] });
+    assert.ok(!Object.keys({ ...rest.title.fonts, ...rest.body.fonts, ...rest.sub.fonts }).some((k) => /体$/.test(k) && !/主题/.test(k)), '没选的页面字体不变');
+    assert.ok((await analyzeFonts(out.path, { pages: [2] })).sub.fonts['楷体'] > 0);
+    // 手工改归类
+    const k = (await pageTexts(f, 3)).find((x) => x.role === 'diagram').key;
+    const o3 = path.join(dir, 'x.pptx');
+    await unifyFonts(f, o3, { ...font, pages: [3], roles: { 3: { [k]: 'title' } } });
+    assert.strictEqual((await analyzeFonts(o3, { pages: [3], roles: { 3: { [k]: 'title' } } })).title.fonts['黑体'] > 0, true);
+    // 合并所选页面：两份文件，按给定顺序；图表文字也统一
+    const mg = path.join(dir, 'merge.pptx');
+    const m = await svc.proc.run({ items: [{ path: f, pages: [1] }, { path: g, pages: [4], dirs: { 4: 'keep' } }], seq: [{ path: g, no: 4 }, { path: f, no: 1 }], convert: { direction: 'toDark' }, font, out: { mode: 'merge', file: mg, library: true } });
+    assert.deepStrictEqual([m.rows[0].slides, m.rows[0].converted, m.rows[0].sources[0].file, m.rows[0].slideIds.length], [2, 1, '洞察.pptx', 2]);
+    assert.ok((await analyzeFonts(mg)).diagram.runs >= 0);
+    const { openZip } = require('../electron/core/zip');
+    const z = await openZip(mg); const cn = z.names().find((n) => /charts\/chart\d+\.xml$/.test(n)); const cx = await z.text(cn); z.close();
+    assert.ok(/<a:ea typeface="仿宋"/.test(cx), '图表文字使用图示字体');
+    // 只处理字体、全部页面：在原结构上改，母版 / 主题一起改
+    const w = await svc.proc.run({ items: [{ path: f, pages: null }], font, out: { mode: 'each' } });
+    assert.strictEqual((await analyzeFonts(w.rows[0].path)).theme.minor.latin, 'Arial');
+    const hist = svc.convertHistory();
+    assert.strictEqual(hist.length, 3);
+    assert.deepStrictEqual(hist[0].ops, ['font']); assert.deepStrictEqual(hist[2].ops, ['convert', 'font']);
+    assert.strictEqual(svc.convertHistoryResult(hist[2].id).sources.length, 7);
+    await assert.rejects(() => svc.proc.run({ items: [{ path: f }], font: {}, out: {} }), /至少填写/);
+    assert.ok(before.equals(fs.readFileSync(f)) && beforeG.equals(fs.readFileSync(g)), '原文件不变');
+    assert.ok(!fs.existsSync(path.join(svc.cacheDir, 'pptproc')) || !fs.readdirSync(path.join(svc.cacheDir, 'pptproc')).length, '临时文件已清理');
+  } finally { svc.close(); }
 });

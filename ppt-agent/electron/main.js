@@ -435,6 +435,7 @@ app.whenReady().then(async () => {
   service.on('wiki', (w) => send('wiki', w));
   service.on('wikiLint', (w) => send('wikiLint', w));
   service.on('deck', (d) => send('deck', d));
+  service.on('pptProc', (d) => send('pptProc', d));
   service.on('mdExport', (d) => send('mdExport', d));
   service.on('pano', (d) => send('pano', d));
   service.on('panoLang', (d) => send('panoLang', d));
@@ -503,6 +504,12 @@ app.whenReady().then(async () => {
     docTypes: () => service.docTypes(),
     convertSlides: (items, out) => service.convertSlides(items, out),
     convertHistory: () => service.convertHistory(),
+    procFile: (p) => service.proc.file(p),
+    procPage: (p, no) => service.proc.page(p, no),
+    procResolve: (ids) => service.proc.resolve(ids),
+    procFonts: (p, o) => service.proc.fonts(p, o),
+    procTexts: (p, no, over) => service.proc.texts(p, no, over),
+    procRun: (o) => service.proc.run(o),
     listPptx: (paths) => service.listPptx(paths),
     convertFile: (src, opts) => service.convertFile(src, opts),
     fontAnalyze: (src) => service.fontAnalyze(src),
@@ -789,7 +796,7 @@ app.whenReady().then(async () => {
       const b = readBootstrap();
       const last = (b.lastDirs || {})[key];
       const dir = last && fs.existsSync(last) ? last : app.getPath('documents');
-      const r = await dialog.showSaveDialog(win, { title: key === 'convert' ? '保存黑白底转换结果' : '导出', defaultPath: path.join(dir, defaultName), filters });
+      const r = await dialog.showSaveDialog(win, { title: key === 'convert' ? '保存处理结果' : '导出', defaultPath: path.join(dir, defaultName), filters });
       if (r.canceled) return null;
       writeBootstrap({ ...readBootstrap(), lastDirs: { ...(b.lastDirs || {}), [key]: path.dirname(r.filePath) } });
       return r.filePath;
