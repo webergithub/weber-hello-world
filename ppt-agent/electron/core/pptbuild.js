@@ -589,12 +589,33 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
     }
     // 新页面
     const warnings = [];
+    const notesOut = []; // 版面说明（不算问题）
     const slideNames = [];
     const layoutsUsed = new Map();
     const design = opts.design !== false && !(spec && spec.design === false);
     const visuals = [];
     const tones = new Map();
     let sectionNo = 0;
+    // v3.33 视觉风格（opts.style = pptstyle.styleOf 的结果）：整份统一字号——先按正文字号试排，有任何一页放不下就整份改用小字号
+    const style = design && opts.style ? opts.style : null;
+    const norm = (s) => ({ ...s, bullets: normItems(s.bullets), bullets2: normItems(s.bullets2), cases: normItems(s.cases) });
+    let sctx = null;
+    if (style) {
+      const own = list.filter((s) => (s.from == null || s.from === '') && s.design !== false);
+      const zh = /[一-鿿]/.test(own.map((s) => `${s.title || ''}${JSON.stringify(s.bullets || '')}`).join(''));
+      const T = (s) => String(s.title || '').trim();
+      const isAgenda = (s) => /^.{0,4}(目录|提纲|议程|agenda|contents|outline)$/i.test(T(s));
+      const body = (s) => !['title', 'section', 'end'].includes(s.layout) && !isAgenda(s) && T(s);
+      const secs = own.filter((s) => s.layout === 'section');
+      const ag = own.find((s) => isAgenda(s) && normItems(s.bullets).filter((b) => b.level === 0).length >= 2);
+      // 封面 / 章节页右侧的“主要内容”：章节名 → 目录页的条目 → 各页标题；只有一个章节时，章节页列出它后面的页
+      const outline = (secs.length >= 2 ? secs.map(T) : ag ? normItems(ag.bullets).filter((b) => b.level === 0).map((b) => b.text) : own.filter(body).map(T)).map((t) => ({ t }));
+      const secList = secs.length === 1 ? own.slice(own.indexOf(secs[0]) + 1).filter(body).map((s) => ({ t: T(s) })) : outline;
+      sctx = { style, zh, outline, secList, body: style.bodySize };
+      const over = [];
+      list.forEach((s, i) => { if (own.includes(s) && pv.renderSlide(pkg.size, [], norm(s), { ...sctx, no: i + 1, sectionNo: 1 }).over) over.push(i + 1); });
+      if (over.length && style.smallSize < style.bodySize) { sctx.body = style.smallSize; notesOut.push(`第 ${over.join('、')} 页用 ${style.bodySize} 磅放不下，整份正文统一用 ${style.smallSize} 磅`); }
+    }
     for (let i = 0; i < list.length; i++) {
       const s = list[i];
       const name = `ppt/slides/slide${i + 1}.xml`;
@@ -623,14 +644,14 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
         if (design && s.design !== false) {
           // v3.31 版面组件：按页面尺寸重新排版，按内容画卡片 / 数字 / 流程 / 时间线 / 分层 / 案例 / 表格等
           if (s.layout === 'section') sectionNo++;
-          const sn = { ...s, bullets: normItems(s.bullets), bullets2: normItems(s.bullets2), cases: normItems(s.cases) };
+          const sn = norm(s);
           if (s.layout === 'end') { // 结束页：模板有专门的结束版式用它，否则封面版式有整幅图片时与封面呼应
             const byName = layouts.find((l) => /结束|致谢|谢谢|封底|thank|closing|\bend\b/i.test(l.name));
             const tl = chooseLayout(layouts, 'title');
-            if (byName) layout = byName; else if (((await decoOf(pkg, tl, tones)) || {}).art) layout = tl;
+            if (byName) layout = byName; else if (!sctx && ((await decoOf(pkg, tl, tones)) || {}).art) layout = tl;
           }
-          const deco = await decoOf(pkg, layout, tones);
-          const v = pv.renderSlide(pkg.size, layout.placeholders, sn, { sectionNo: sectionNo || 1, no: i + 1, tone: await toneOf(pkg, layout, tones), deco });
+          const deco = sctx ? null : await decoOf(pkg, layout, tones);
+          const v = pv.renderSlide(pkg.size, layout.placeholders, sn, sctx ? { ...sctx, sectionNo: sectionNo || 1, no: i + 1 } : { sectionNo: sectionNo || 1, no: i + 1, tone: await toneOf(pkg, layout, tones), deco });
           (v.charts || []).forEach((c, k) => {
             const cn = alloc('ppt/charts/chart.xml'), en = alloc('ppt/embeddings/Microsoft_Excel_Sheet.xlsx');
             parts.set(en, { data: pc.workbook(c.data), ct: CT_XLSX });
@@ -640,7 +661,8 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
           });
           // 自己画整页色块的封面 / 章节 / 结束页：不显示母版的线条与页脚，避免叠在一起
           const own = ['cover', 'section', 'end'].includes(v.visual) && deco && !deco.art && (deco.top || deco.bottom || deco.left || deco.right || deco.logos.length);
-          r0 = { xml: (own ? SLIDE_OPEN.replace('<p:sld ', '<p:sld showMasterSp="0" ') : SLIDE_OPEN) + TREE_OPEN + v.parts.join('') + TREE_CLOSE, warn: v.warn };
+          const bgXml = sctx ? `<p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="${style.background}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>` : '<p:cSld>';
+          r0 = { xml: (own || sctx ? SLIDE_OPEN.replace('<p:sld ', '<p:sld showMasterSp="0" ') : SLIDE_OPEN) + TREE_OPEN.replace('<p:cSld>', bgXml) + v.parts.join('') + TREE_CLOSE, warn: v.warn };
           visuals.push(v.visual);
         } else { r0 = await slideFromLayout(pkg, layout, s); visuals.push('plain'); }
         xml = r0.xml;
@@ -716,7 +738,7 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
     fs.renameSync(tmp, outPath);
     const size = fs.statSync(outPath).size;
     log.info(`[工作] 生成 PPT：${outPath}（${list.length} 页，${(size / 1024 / 1024).toFixed(2)} MB，模板 ${path.basename(templatePath)}${warnings.length ? `，提示 ${warnings.length} 条` : ''}）`);
-    return { path: outPath, slides: list.length, size, warnings, layoutsUsed: [...layoutsUsed].map(([name, n]) => ({ name, n })), visuals };
+    return { path: outPath, slides: list.length, size, warnings, layoutsUsed: [...layoutsUsed].map(([name, n]) => ({ name, n })), visuals, info: notesOut, bodySize: sctx ? sctx.body : null };
   } finally { zip.close(); }
 }
 

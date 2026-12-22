@@ -52,7 +52,7 @@ const colName = (i) => String.fromCharCode(65 + i);
 function chartXml(ch, o) {
   const n = ch.cats.length;
   const unitFmt = ch.unit === '%' ? '0.##"%"' : 'General';
-  const txPr = (sz, color, b) => `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sz * 100)}" b="${b ? 1 : 0}"><a:solidFill>${color}</a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="zh-CN"/></a:p></c:txPr>`;
+  const txPr = (sz, color, b) => `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${Math.round(sz * 100)}" b="${b ? 1 : 0}"><a:solidFill>${color}</a:solidFill>${o.font || ''}</a:defRPr></a:pPr><a:endParaRPr lang="zh-CN"/></a:p></c:txPr>`;
   const cat = `<c:cat><c:strRef><c:f>Sheet1!$A$2:$A$${n + 1}</c:f><c:strCache><c:ptCount val="${n}"/>${ch.cats.map((c, i) => `<c:pt idx="${i}"><c:v>${esc(c)}</c:v></c:pt>`).join('')}</c:strCache></c:strRef></c:cat>`;
   const isLine = ch.type === 'line';
   const labels = (s, k) => {

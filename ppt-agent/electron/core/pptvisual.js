@@ -9,6 +9,7 @@
 //   ⑥ v3.32：避开模板自带的装饰（标题线 / 色条 / Logo / 页脚，见 pptbuild.decoOf）；版式自带整幅图片时用模板自己的标题位置与颜色。
 // 版面：cover / section / end / bullets / cards / kpi / flow / timeline / layers / agenda / compare / case / chart / table / statement。
 const pc = require('./pptchart');
+const ps = require('./pptstyle'); // v3.33 视觉风格（hwppt 等）
 
 const PT = 12700; // 1 磅 = 12700 EMU
 const VISUALS = ['auto', 'bullets', 'cards', 'kpi', 'flow', 'timeline', 'layers', 'agenda', 'compare', 'case', 'chart', 'table', 'statement'];
@@ -60,7 +61,7 @@ function fitSize(paras, wEmu, hEmu, max = 20, min = 10, lh = 1.22) {
   }
   return min;
 }
-const fitsAt = (paras, wEmu, hEmu, pt, lh = 1.22) => { const wPt = wEmu / PT; let h = 0; for (const p of paras) { const s = pt * (p.k || 1); h += lineCount(p.text, s, wPt) * s * lh + (p.gap || 0) * s; } return h <= hEmu / PT; };
+const fitsAt = (paras, wEmu, hEmu, pt, lh = 1.22) => { const wPt = wEmu / PT; let h = 0; for (const p of paras) { const s = pt * (p.k || 1); h += lineCount(p.text, s, wPt - (p.indent || 0) * s) * s * lh + (p.gap || 0) * s; } return h <= hEmu / PT; };
 
 // ---------- 颜色（主题色） ----------
 const BASE_C = {
@@ -91,6 +92,7 @@ function paletteFor(tone) {
     ? { ...BASE_C, tx: srgb('F3F5F9'), muted: srgb('B6BFCC'), ...extra, bg: tone.bg ? srgb(tone.bg) : srgb('111111'), title: srgb('FFFFFF') }
     : { ...BASE_C, tx: srgb('1F2937'), muted: srgb('6B7280'), line: srgb('D9DDE3'), ref: srgb('9CA3AF'), ...extra, bg: tone.bg ? srgb(tone.bg) : srgb('FFFFFF'), title: srgb('111827') };
 }
+let FT = ''; // v3.33 视觉风格指定的字体（空 = 沿用模板字体）
 let K = 1; // 设计页面 → 实际页面的比例
 const Z = (v) => Math.round(v * K);
 const fillXml = (f) => (f ? `<a:solidFill>${f}</a:solidFill>` : '<a:noFill/>');
@@ -98,7 +100,7 @@ const fillXml = (f) => (f ? `<a:solidFill>${f}</a:solidFill>` : '<a:noFill/>');
 // ---------- 形状 ----------
 /** run = { t, sz, b, i, color } */
 function runXml(r, lang) {
-  return `<a:r><a:rPr lang="${lang}" altLang="en-US" sz="${Z(r.sz * 100)}"${r.b ? ' b="1"' : ' b="0"'}${r.i ? ' i="1"' : ''} dirty="0"><a:solidFill>${r.color || C.tx}</a:solidFill></a:rPr><a:t>${esc(r.t)}</a:t></a:r>`;
+  return `<a:r><a:rPr lang="${lang}" altLang="en-US" sz="${Z(r.sz * 100)}"${r.b ? ' b="1"' : ' b="0"'}${r.i ? ' i="1"' : ''} dirty="0"><a:solidFill>${r.color || C.tx}</a:solidFill>${FT}</a:rPr><a:t>${esc(r.t)}</a:t></a:r>`;
 }
 /** para = { runs: [run], algn, bullet: '•' | '–' | null, lvl, before(pt), lh(%) } */
 function paraXml(p, lang) {
@@ -132,9 +134,9 @@ class Canvas {
     const nm = ph.type === 'ctrTitle' || ph.type === 'title' ? `标题 ${id}` : `副标题 ${id}`;
     const body = paras.map((p) => {
       const pPr = `<a:pPr algn="${p.algn || 'l'}"><a:lnSpc><a:spcPct val="${(p.lh || 100) * 1000}"/></a:lnSpc><a:buNone/></a:pPr>`;
-      return `<a:p>${pPr}${p.runs.map((r) => `<a:r><a:rPr lang="${this.lang}" altLang="en-US" sz="${Z(r.sz * 100)}"${r.b ? ' b="1"' : ''} dirty="0">${r.color ? `<a:solidFill>${r.color}</a:solidFill>` : ''}</a:rPr><a:t>${esc(r.t)}</a:t></a:r>`).join('')}</a:p>`;
+      return `<a:p>${pPr}${p.runs.map((r) => `<a:r><a:rPr lang="${this.lang}" altLang="en-US" sz="${Z(r.sz * 100)}"${r.b ? ' b="1"' : FT ? ' b="0"' : ''}${FT ? ' i="0" u="none" cap="none"' : ''} dirty="0">${r.color ? `<a:solidFill>${r.color}</a:solidFill>` : ''}${FT}</a:rPr><a:t>${esc(r.t)}</a:t></a:r>`).join('')}</a:p>`;
     }).join('');
-    this.parts.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${nm}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph.tag}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.floor(x * K)}" y="${Math.floor(y * K)}"/><a:ext cx="${Math.floor(w * K)}" cy="${Math.floor(h * K)}"/></a:xfrm></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="${o.anchor || 'ctr'}"><a:noAutofit/></a:bodyPr><a:lstStyle/>${body}</p:txBody></p:sp>`);
+    this.parts.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${nm}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph.tag}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.floor(x * K)}" y="${Math.floor(y * K)}"/><a:ext cx="${Math.floor(w * K)}" cy="${Math.floor(h * K)}"/></a:xfrm>${FT ? '<a:noFill/><a:ln><a:noFill/></a:ln>' : ''}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="${o.anchor || 'ctr'}"${FT ? ' vert="horz"' : ''}><a:noAutofit/></a:bodyPr><a:lstStyle/>${body}</p:txBody></p:sp>`);
     return id;
   }
   table(x, y, w, h, t, o = {}) {
@@ -174,6 +176,15 @@ class Canvas {
     const trs = all.map((r, ri) => `<a:tr h="${Z(rowH)}">${Array.from({ length: cols }, (_, k) => cell(r[k] ?? '', ri, k)).join('')}</a:tr>`).join('');
     this.parts.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="表格 ${id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${Z(x)}" y="${Z(y)}"/><a:ext cx="${ws.reduce((a, b) => a + Z(b), 0)}" cy="${Z(rowH) * all.length}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="${header.length ? 1 : 0}" bandRow="1"/><a:tblGrid>${grid}</a:tblGrid>${trs}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`);
     return { id, h: rowH * all.length, sz };
+  }
+  /** v3.33 视觉风格用：表格外框（内容由风格自己画）/ 页码 */
+  frame(x, y, w, h, tbl) {
+    const id = this.id++;
+    this.parts.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="表格 ${id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${Math.floor(x * K)}" y="${Math.floor(y * K)}"/><a:ext cx="${Math.floor(w * K)}" cy="${Math.floor(h * K)}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">${tbl}</a:graphicData></a:graphic></p:graphicFrame>`);
+  }
+  pageNo(x, y, w, h, sz, color, no) {
+    const id = this.id++;
+    this.parts.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="页码 ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.floor(x * K)}" y="${Math.floor(y * K)}"/><a:ext cx="${Math.floor(w * K)}" cy="${Math.floor(h * K)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn="r"/><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="en-US" sz="${Z(sz * 100)}" dirty="0"><a:solidFill>${color}</a:solidFill>${FT}</a:rPr><a:t>${no || ''}</a:t></a:fld></a:p></p:txBody></p:sp>`);
   }
   /** 原生图表：rid 用占位“@chartN@”，由 pptbuild 写部件时替换 */
   chart(x, y, w, h, ch, o) {
@@ -554,19 +565,23 @@ function drawStatement(cv, box, s, gs) {
   if (rest.length) drawBullets(cv, { x: box.x + 7 * PT, y: y + h + box.h * 0.06, w: box.w - 14 * PT, h: box.h * 0.42 }, rest.map((t) => ({ text: t, level: 0 })), { max: 18, gap: 0.8 });
 }
 
-function drawCompare(cv, box, s, gs) {
+/** 对比的两栏：[{ head, list }]（没有第二栏时把要点对半分；各栏以短标题开头时取作栏标题） */
+function splitColumns(s) {
   let a = s.bullets || [], b = s.bullets2 || [];
   if (!b.length) {
     const tops = a.map((x, i) => (x.level === 0 ? i : -1)).filter((i) => i >= 0);
     const cut = tops[Math.ceil(tops.length / 2)] ?? Math.ceil(a.length / 2);
     b = a.slice(cut); a = a.slice(0, cut);
   }
-  const gap = Math.round(box.w * 0.03);
-  const cw = (box.w - gap) / 2;
   const isHead = (l) => l.length > 0 && l[0].level === 0 && l[0].text.length <= 16 && l.slice(1).every((x) => x.level > 0);
   const strip = (l) => ({ head: l[0].text, list: l.slice(1).map((x) => ({ ...x, level: x.level - 1 })) });
   const heads = [a, b].map((l) => isHead(l));
-  const cols = [a, b].map((l) => (heads[0] && heads[1] && (a.length > 1 || b.length > 1) ? strip(l) : isHead(l) && l.length > 1 ? strip(l) : { head: '', list: l }));
+  return [a, b].map((l) => (heads[0] && heads[1] && (a.length > 1 || b.length > 1) ? strip(l) : isHead(l) && l.length > 1 ? strip(l) : { head: '', list: l }));
+}
+function drawCompare(cv, box, s, gs) {
+  const cols = splitColumns(s);
+  const gap = Math.round(box.w * 0.03);
+  const cw = (box.w - gap) / 2;
   // 两栏同一字号；卡片高度按内容收（至少占正文区 55%）
   const hh = cols.some((c) => c.head) ? 36 * PT : 0;
   const iw = cw - 28 * PT;
@@ -640,6 +655,14 @@ function drawTable(cv, box, s) {
   cv.table(box.x, y, box.w, box.y + box.h - y, s.table);
 }
 
+/** 条形图没有自然顺序时从大到小排（“其他”放最后） */
+function sortBars(ch) {
+  if (ch.type !== 'bar' || ch.series.length !== 1 || ch.cats.some((c) => /^\s*[\d一二三四五六七八九十]+\s*[、.)）]/.test(c))) return ch;
+  const other = (c) => /^(其他|其它|other)/i.test(c);
+  const idx = ch.cats.map((_, i) => i).sort((a, b) => (other(ch.cats[a]) - other(ch.cats[b])) || ch.series[0].values[b] - ch.series[0].values[a]);
+  ch.cats = idx.map((i) => ch.cats[i]); ch.series[0].values = idx.map((i) => ch.series[0].values[i]);
+  return ch;
+}
 /** 图表页：左侧图表（或整幅）+ 右侧读数结论 */
 function drawChart(cv, box, s, gs) {
   const ch = pc.chartOf(s.table);
@@ -652,12 +675,7 @@ function drawChart(cv, box, s, gs) {
   const gap = Math.round(box.w * 0.03);
   const w = side ? Math.round(box.w * 0.64) : box.w;
   const single = ch.series.length === 1;
-  // 条形图没有自然顺序时从大到小排（“其他”放最后）
-  if (ch.type === 'bar' && single && !ch.cats.some((c) => /^\s*[\d一二三四五六七八九十]+\s*[、.)）]/.test(c))) {
-    const other = (c) => /^(其他|其它|other)/i.test(c);
-    const idx = ch.cats.map((_, i) => i).sort((a, b) => (other(ch.cats[a]) - other(ch.cats[b])) || ch.series[0].values[b] - ch.series[0].values[a]);
-    ch.cats = idx.map((i) => ch.cats[i]); ch.series[0].values = idx.map((i) => ch.series[0].values[i]);
-  }
+  sortBars(ch);
   const refK = ch.series.length > 1 ? ch.series.findIndex((x) => pc.REF.test(x.name)) : -1;
   let pal = [C.accent, C.accentLight, C.ref, '<a:schemeClr val="accent2"/>'];
   if (refK >= 0) { const rest = [C.accent, C.accentLight, '<a:schemeClr val="accent2"/>']; let r = 0; pal = ch.series.map((_, k) => (k === refK ? C.ref : rest[r++])); }
@@ -771,14 +789,16 @@ function drawSection(cv, f, s, phs, no) {
   if (sub) cv.text(x, H * 0.58, w, H * 0.2, [{ runs: [{ t: sub, sz: fitSize([{ text: sub }], w, H * 0.2, 18, 11), color: C.muted }], lh: 115 }], { name: '章节说明' });
 }
 
+const HELP = { colors: () => C, font: () => FT, Z, paraXml, lineCount, fits: fitsAt, fitSize, textW, groups, kpiOf, phaseOf, isArrowChain, stepsOf, SEP, splitColumns, sortBars };
 /**
  * 画一页：返回 { parts: [xml], visual, warn: [] }。
  * phs = 所用版式的占位符（取标题 / 副标题占位符，保留模板字体）；ctx = { sectionNo }。
  */
 function renderSlide(size, phs, s, ctx = {}) {
-  C = paletteFor(ctx.tone);
+  C = ctx.style ? { ...BASE_C, ...ps.palette(ctx.style) } : paletteFor(ctx.tone);
+  FT = ctx.style ? ps.fontXml(ctx.style, ctx.zh !== false) : '';
   K = Math.min(size.cx / (720 * PT), size.cy / (405 * PT)) || 1;
-  try { return renderInner(size, phs, s, ctx); } finally { C = BASE_C; K = 1; }
+  try { return renderInner(size, phs, s, ctx); } finally { C = BASE_C; K = 1; FT = ''; }
 }
 function renderInner(size, phs, s, ctx) {
   const lang = /[一-鿿]/.test(`${s.title || ''}${(s.bullets || []).map((x) => x.text).join('')}`) ? 'zh-CN' : 'en-US';
@@ -789,6 +809,7 @@ function renderInner(size, phs, s, ctx) {
   const want = normVisual(s.visual);
   if (want && want !== 'auto' && want !== visual) warn.push(`呈现“${VISUAL_NAMES[want] || want}”不适合这一页的内容，改用“${VISUAL_NAMES[visual] || visual}”`);
   const out = () => ({ parts: cv.parts, charts: cv.charts, visual, warn });
+  if (ctx.style) { const r = ps.drawStyled(HELP, cv, s, phs, visual, ctx, warn); return { ...out(), over: r.over }; }
   if (deco && deco.art && ['cover', 'end', 'section'].includes(visual)) { drawArt(cv, s, phs, deco); return out(); }
   const f = frame(cv, ['cover', 'end', 'section'].includes(visual) ? null : deco);
   if (visual === 'cover' || visual === 'end') { drawCover(cv, f, s, phs, visual === 'cover' ? 'title' : 'end'); return out(); }
