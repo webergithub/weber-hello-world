@@ -38,7 +38,7 @@ export class Gift {
   hints() { return this.stage === 0 ? [['ok', 'OK', '拉丝带', 'Pull the ribbon', 1]] : this.stage === 1 ? [['ok', 'OK', '掀盖子', 'Lift the lid', 1]] : [['ok', 'OK', '抱一抱', 'Hug'], ['right', '→', '出发', 'Let’s go', 1]]; }
   cues() { return this.stage === 2 ? [['heart', '比个心', 'Heart hands'], ['swipe', '向左挥手', 'Swipe left']] : [['smile', '笑一笑', 'Smile'], ['swipe', '挥手拉开', 'Swipe to pull']]; }
   words() { return this.stage === 0 ? [['拉！', 'Pull!', /拉|开|pull|open/i, () => this.tug(1)]] : this.stage === 1 ? [['打开！', 'Open!', /开|open/i, () => this.tug(1)]] : [['出发！', 'Let’s go!', /出发|走|go/i, () => this.W.next(), 'strict']]; }
-  gesture(id) { if (this.stage < 2 && (id === 'swipe' || id === 'smile')) { this.tug(1.5); return true; } if (id === 'heart') { this.hug(); return true; } return false; }
+  gesture(id) { if (this.stage < 2 && (id === 'swipe' || id === 'smile' || id === 'arms')) { this.tug(1.5); return true; } if (id === 'heart') { this.hug(); return true; } return false; }
   act(a) {
     if (a === 'ok') { if (this.stage < 2) this.tug(1); else this.hug(); return true; }
     if (a === 'right' && this.stage < 2) { this.tug(1); return true; } if (a === 'down' || a === 'up') { if (this.stage < 2) this.tug(1); return true; } return false;

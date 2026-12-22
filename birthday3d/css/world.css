@@ -10,7 +10,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--ground);color:va
 #ui button,#ui a{pointer-events:auto}
 .zh,.en{display:block}
 .say{position:absolute;left:0;right:0;top:calc(var(--pad) * .8 + env(safe-area-inset-top,0px));padding:0 var(--pad);text-align:center}
-.say p{margin:0}
+.say p{margin:0}.say .in{display:inline-block;padding:0 1.5em .4em;background:radial-gradient(closest-side,rgba(252,241,230,.86) 30%,rgba(252,241,230,0))}
 .say .t,.say .s{text-wrap:balance}.say .t .zh{font-family:var(--disp);font-size:var(--title);line-height:1.18}
 .say .t .en{font-family:var(--disp);font-weight:500;font-size:var(--en);line-height:1.3;color:var(--soft)}
 .say.is-hero .t .zh{font-size:var(--hero);line-height:1.1}
@@ -89,3 +89,14 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--ground);color:va
 @media (max-height:480px){.hint .en,.cue .en{display:none}.say .s .en{display:none}}
 @media (max-height:480px) and (min-aspect-ratio:1/1){.modes,.togs{bottom:calc(36px + env(safe-area-inset-bottom,0px))}.modes .mode{margin:0 100px;width:150px;padding:8px 12px;border-radius:24px}.tog{margin-top:6px}.fine{width:auto;white-space:nowrap;bottom:calc(4px + env(safe-area-inset-bottom,0px));font-size:10px;line-height:1.3}}
 @media (prefers-reduced-motion:reduce){.hint.is-main,.level.go,.say .in,.name,.lights .on svg{animation-duration:.01s;animation-iteration-count:1}.level.go{animation:none;opacity:1}}
+/* the simple player */
+.is-lite{background:linear-gradient(#fbeee2,#f6e3d6)}.is-lite #ui{background:radial-gradient(60% 34% at 50% 104%,#fff8f0 60%,transparent 62%)}
+.lite{position:absolute;left:0;right:0;top:24%;bottom:15%;display:flex;align-items:center;justify-content:center}.lite.is-photo{gap:3%}
+.l-row{display:flex;align-items:flex-end;justify-content:center;height:100%}.l-one{position:relative;display:flex;flex-direction:column;align-items:center;margin:0 1.2vw}.l-n{position:absolute;top:-1.1em;font:400 var(--title)/1 var(--disp);color:#c0506e}
+.l-bear svg{display:block;height:min(46vh,34vw)}.l-bear .c{fill:#f2a9bb}.l-bear.is-dad .c{fill:#a9c4de}.l-bear.is-mom .c{fill:#f3cf9a}.l-bear .w{fill:#fff6ec}.l-bear .h{fill:#e8708c}.l-bear .e{fill:#43302a}.l-bear .l{fill:none;stroke:#43302a;stroke-width:3;stroke-linecap:round}.l-bear .n{fill:#a4574f}.l-bear .b{fill:#f07f97;opacity:.5}
+.l-face{width:min(34vh,26vw);height:min(34vh,26vw);object-fit:cover;border-radius:50%;border:10px solid #fff8ee}
+.l-photo{max-width:70%;height:100%;display:flex;align-items:center}.l-photo img,.l-photo video{display:block;max-width:100%;max-height:100%;border:calc(var(--u)*14 + 4px) solid #fff8ee;border-radius:calc(var(--u)*40 + 6px);box-shadow:0 1em 2em rgba(120,84,60,.22)}.l-none{padding:18vh 12vw;border-radius:40px;background:#fff8ee;font-family:var(--disp);font-size:var(--title);text-align:center;color:#8a6555}
+.l-note{flex:none;width:min(26vw,360px);padding:1em;background:#fbe7b8;font-family:var(--disp);font-size:var(--title);line-height:1.3;transform:rotate(1.5deg);box-shadow:0 .5em 1.4em rgba(120,84,60,.2)}.l-note p{margin:0}.l-note svg,.l-note img{display:block;width:100%;margin-top:.4em;fill:none;stroke:#4a3b33;stroke-width:13;stroke-linecap:round;stroke-linejoin:round}
+.l-cake{width:min(56vh,70vw);text-align:center}.l-cake .t2{height:14vh;margin:0 14%;border-radius:24px 24px 0 0;background:linear-gradient(#fff8ee 34%,#f9c3cf 35%)}.l-cake .t1{height:17vh;border-radius:26px;background:linear-gradient(#fff8ee 30%,#f8dcb4 31%)}.l-sticks{display:flex;justify-content:space-between;margin:0 20%}.l-sticks i{position:relative;width:10px;height:9vh;border-radius:5px 5px 0 0;background:#a9c4de}.l-sticks i:nth-child(odd){background:#f2a9bb}.l-sticks i:before{content:"";position:absolute;left:-4px;bottom:102%;width:18px;height:26px;border-radius:50% 50% 50% 50%/70% 70% 34% 34%;background:#fdb43f}.l-sticks i.off:before{opacity:0;transition:opacity .3s}
+.is-name .name{left:50%;right:auto;transform:translate(-50%,-50%);animation:none}
+@media (max-aspect-ratio:1/1){.lite.is-photo{flex-direction:column}.l-photo{max-width:92%;height:auto;max-height:62%}.l-photo img,.l-photo video{max-height:52vh}.l-note{width:64vw}.is-name .name{width:calc(100% - 32px)}.l-bear svg{height:min(34vh,44vw)}}

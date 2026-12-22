@@ -1,0 +1,23 @@
+/* 给每一屏拍照，写进 docs/screens/。 用法: node tools/shots.js [tv|phone] [第几份/共几份]
+   先不画画面、只让时间往前走，到位后再画一帧来拍，所以没有显卡也能拍高画质。 */
+const { chromium } = require('playwright'), { start } = require('./serve.js'), demo = require('./demo-album.js'), path = require('path'), fs = require('fs');
+const isle = (i, more = '') => `WORLD.at!==2&&WORLD.go(2);{const c=WORLD.ch;c.i=c.s=${i};c.make(${i});c.make(${Math.min(10, i + 1)});c.land(true);}${more}`, ok = n => `for(let i=0;i<${n};i++)WORLD.act('ok');`;
+/* [file, code, zh, en, what to do, seconds, then, seconds] */
+const LIST = [['D01', '开场', 'Opening', '', 2], ['D02-1', '礼物飘下来', 'A gift comes down', 'WORLD.go(1)', 3.4], ['D02-2', '拉丝带', 'Pull the ribbon', 'WORLD.go(1)', 3.4, ok(2), 0.7], ['D02-3', '是你呀', 'It’s you', 'WORLD.go(1)', 3.4, 'WORLD.ch.untie();WORLD.ch.open();WORLD.refresh()', 2.2],
+  ...['出生啦', '第一步', '爱上绘本', '上幼儿园', '小小画家', '学骑车', '上小学', '换牙啦', '去旅行', '登上舞台', '十岁啦'].map((n, i) => ['D03-' + i, n, 'Island ' + i, isle(i), 5]), ...[[1, '走过来了', 3], [4, '涂好颜色', 3], [8, '热气球起飞', 3]].map(([i, n, k]) => [`D03-${i}b`, n, 'Won a flame', isle(i), 4.6, Array.from({ length: k }, (_, j) => `setTimeout(()=>WORLD.act('ok'),${j * 260})`).join(';'), 1.9]),
+  ['D04-1', '这一年的相册', 'The year album', isle(7), 4.6, "WORLD.act('down')", 3], ['D04-2', '相册里的便签', 'A note in the album', isle(1), 4.6, "WORLD.act('down');setTimeout(()=>WORLD.act('right'),900)", 4.6],
+  ['D05-1', '你还没来的时候', 'Before you came', 'WORLD.go(3)', 3.6], ['D05-2', '一起长大', 'Growing together', 'WORLD.go(3)', 3.2, ok(4), 1.4], ['D05-3', '十岁、十岁、十一岁', '10, 10 and 11', 'WORLD.go(3)', 3, ok(10), 4],
+  ['D06-1', '每天都在一起', 'Together every day', 'WORLD.go(4)', 3.6, ok(3), 1.6], ...[['D06-2', '好朋友', 'Friends', 1], ['D06-3', '更大的世界', 'The wide world', 2], ['D06-4', '去看长辈', 'Grandparents', 3], ['D06-5', '抱一抱', 'A hug', 4]].map(([c, z, e, k]) => [c, z, e, 'WORLD.go(4)', 3.6, `WORLD.ch.n=3;WORLD.ch.k=${k - 1};WORLD.ch.t=1;WORLD.act('ok')`, k === 4 ? 4.4 : 3.6]),
+  ['D07-1', '许愿', 'Make a wish', 'WORLD.go(5)', 5.2], ['D07-2', '吹灭一半', 'Half blown out', 'WORLD.go(5)', 5, "for(let i=0;i<5;i++)setTimeout(()=>WORLD.ch.puff(1),i*220)", 1.9], ['D08', '生日快乐', 'Happy birthday', 'WORLD.go(5)', 5, "WORLD.ch.sticks.forEach(s=>WORLD.ch.out(s))", 3.3],
+  ['D09-1', '年岁的名字', 'Names of the ages', 'WORLD.go(6)', 4], ['D09-2', '你在这里', 'You are here', 'WORLD.go(6);WORLD.ch.to(TenUp.ageNames.findIndex(n=>n.here))', 4.2], ['D09-3', '从哪里来', 'Where it comes from', 'WORLD.go(6);WORLD.ch.to(12)', 4, "WORLD.act('ok')", 1], ['D10', '整个世界', 'The whole world', 'WORLD.go(7)', 6]];
+module.exports = LIST;
+if (require.main === module) (async () => {
+  const kind = process.argv[2] === 'phone' ? 'phone' : 'tv', [k, n] = (process.argv[3] || '0/1').split('/').map(Number), only = process.argv[4], port = 8900 + k + (kind === 'tv' ? 0 : 20), out = path.join(__dirname, '../docs/screens'); fs.mkdirSync(out, { recursive: true });
+  const s = await start(port), b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), p = await b.newPage({ viewport: kind === 'tv' ? { width: 1920, height: 1080 } : { width: 390, height: 844 } }); p.on('pageerror', e => console.log('ERR', e.message));
+  await p.route('**/album/album.js', r => r.fulfill({ contentType: 'text/javascript', body: 'window.TENUP_ALBUM=' + JSON.stringify(demo('../birthday3d/docs/samples/', 'fly.webm')) }));
+  await p.goto(`http://127.0.0.1:${port}/birthday3d/?q=${kind === 'tv' ? 'high' : 'mid'}`); await p.waitForFunction('window.WORLD&&WORLD.ready', null, { timeout: 60000 }); await p.waitForTimeout(5500 / 1);
+  await p.evaluate(() => { const r = WORLD.R.render.bind(WORLD.R); window.real = r; WORLD.R.render = () => {}; }); const pass = async s => { const t = await p.evaluate('WORLD.t'); await p.waitForFunction(`WORLD.t>${t + s}`, null, { timeout: 60000 }); };
+  for (const [i, q] of LIST.entries()) { if (i % n !== k || (only && (only === 'missing' ? fs.existsSync(path.join(out, `${q[0]}-${kind}.jpg`)) : !only.split(',').includes(q[0])))) continue; await p.evaluate(`if(${q[0] !== 'D01'}&&!WORLD.mode)WORLD.startGame('interactive',{});if(WORLD.at!==0&&${q[0] !== 'D01'})WORLD.go(0);${q[3]};1`); await pass(q[4]); if (q[5]) { await p.evaluate(q[5] + ';1'); await pass(q[6]); }
+    await p.evaluate(() => new Promise(r => { WORLD.R.render = (a, c) => { window.real(a, c); WORLD.R.render = () => {}; requestAnimationFrame(() => requestAnimationFrame(r)); }; })); await p.screenshot({ path: path.join(out, `${q[0]}-${kind}.jpg`), type: 'jpeg', quality: 80, timeout: 60000 }); }
+  await b.close(); s.close(); process.exit();
+})().catch(e => { console.error(e); process.exit(1); });

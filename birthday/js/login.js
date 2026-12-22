@@ -5,7 +5,7 @@
   var T = window.TenUp, root = document.getElementById('root');
   var next = (/[?&]next=([^&]+)/.exec(location.search) || [])[1];
   next = next ? decodeURIComponent(next) : 'index.html';
-  if (!/^(index|manage)\.html(\?[\w=&.%-]*)?$/.test(next)) next = 'index.html';
+  if (!/^((\.\.\/birthday3d\/)?index|manage)\.html(\?[\w=&.%-]*)?$/.test(next)) next = 'index.html';
   var view = 'loading', msg = null, okMsg = null, busy = false, info = {};
 
   function api(method, url, body) {

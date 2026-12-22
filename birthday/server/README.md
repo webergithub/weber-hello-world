@@ -2,6 +2,8 @@
 
 一个纯 Node.js 的小服务（18 以上，不依赖任何 npm 包）。它负责登录与短信验证、可信设备与国家判断、相册读写与多终端同步，并把照片和音频加密后存盘。它同时把 `birthday/` 这套网页提供给浏览器，未登录时只能看到登录页。
 
+旁边有 `birthday3d/` 文件夹时，登录后还可以打开 `/birthday3d/`（3D 云朵世界）。部署时把 `birthday/` 和 `birthday3d/` 放在同一个上级文件夹里；放在别处就用 `TENUP_SITE3D` 指定路径。
+
 设计说明见 `../docs/tenup-requirements-design.html` 的第 7、8、10 节。
 
 ## 启动

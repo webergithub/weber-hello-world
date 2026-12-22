@@ -12,6 +12,7 @@ const CFG = {
   host: env.TENUP_HOST || '127.0.0.1',
   data: path.resolve(env.TENUP_DATA || path.join(__dirname, 'data')),
   site: path.resolve(env.TENUP_SITE || path.join(__dirname, '..')),
+  site3d: path.resolve(env.TENUP_SITE3D || path.join(__dirname, '../../birthday3d')),
   keyFile: path.resolve(env.TENUP_MASTER_KEY_FILE || path.join(__dirname, 'master.key')),
   sessionDays: env.TENUP_SESSION_DAYS == null || env.TENUP_SESSION_DAYS === '' ? 30 : +env.TENUP_SESSION_DAYS,
   trustProxy: env.TENUP_TRUST_PROXY === '1',
@@ -606,14 +607,28 @@ const PUBLIC = [/^\/login\.html$/, /^\/css\/(fonts|tokens|tenup|login)\.css$/, /
 const SERVED = /^\/(index\.html|manage\.html|print\.html|login\.html|admin\.html|sw\.js|manifest\.webmanifest|(css|js|fonts|album|vendor|icons|docs)\/[\w./-]+)$/;
 const MIME = { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', json: 'application/json', webmanifest: 'application/manifest+json',
   woff2: 'font/woff2', png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml', wasm: 'application/wasm', task: 'application/octet-stream', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', md: 'text/markdown; charset=utf-8' };
+/* 3D 播放端在旁边的 birthday3d/ 文件夹。只放行播放要用的文件，而且全部要先登录，没有例外。 */
+const SERVED3D = /^\/birthday3d\/(index\.html|config\.js|boot\.js|(css|dist)\/[\w.-]+)$/;
 function serveSite(req, res, pathname, authed) {
+  if (/^\/birthday3d(\/|$)/.test(pathname)) {
+    if (pathname === '/birthday3d') { res.writeHead(302, { Location: '/birthday3d/', 'Cache-Control': 'no-store' }); return res.end(); }
+    if (pathname === '/birthday3d/') pathname = '/birthday3d/index.html';
+    if (!SERVED3D.test(pathname) || pathname.includes('..')) { res.writeHead(404); return res.end('Not found'); }
+    if (!authed) {
+      if (/\.html$/.test(pathname)) { res.writeHead(302, { Location: '/birthday/login.html?next=' + encodeURIComponent('../birthday3d/index.html'), 'Cache-Control': 'no-store' }); return res.end(); }
+      res.writeHead(401); return res.end('Login required');
+    }
+    return sendFile(res, path.join(CFG.site3d, pathname.slice('/birthday3d'.length)));
+  }
   if (pathname === '/') pathname = '/index.html';
   if (!SERVED.test(pathname) || pathname.includes('..') || /^\/docs\/build\//.test(pathname)) { res.writeHead(404); return res.end('Not found'); }
   if (!authed && !PUBLIC.some(r => r.test(pathname))) {
     if (/\.html$/.test(pathname)) { res.writeHead(302, { Location: '/login.html' + (pathname === '/manage.html' ? '?next=manage.html' : ''), 'Cache-Control': 'no-store' }); return res.end(); }
     res.writeHead(401); return res.end('Login required');
   }
-  const file = path.join(CFG.site, pathname);
+  sendFile(res, path.join(CFG.site, pathname));
+}
+function sendFile(res, file) {
   fs.stat(file, (err, stt) => {
     if (err || !stt.isFile()) { res.writeHead(404); return res.end('Not found'); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file).slice(1)] || 'application/octet-stream', 'Content-Length': stt.size, 'Cache-Control': /\.(woff2|wasm|task)$/.test(file) ? 'private, max-age=604800' : 'no-cache' });
@@ -626,7 +641,8 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('X-Frame-Options', 'DENY');
-  const pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname), key = req.method + ' ' + pathname;
+  /* /birthday/x 就是 /x：3D 播放端按文件夹的位置来找旧版的脚本、相册和接口。先换成同一个地址，再做后面所有的检查。 */
+  const pathname = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/birthday(?=\/)/, ''), key = req.method + ' ' + pathname;
   try {
     if (!pathname.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }

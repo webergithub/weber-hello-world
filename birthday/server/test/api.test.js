@@ -43,6 +43,14 @@ function ok(name, cond, extra) { if (cond) { passed++; console.log('  ok   ' + n
   const a = client(US);
   let r = await a.call('GET', '/api/state'); ok('fresh server asks for setup', r.json.state === 'setup');
   r = await a.call('GET', '/index.html'); ok('pages redirect to login before any session', r.status === 302 && r.headers.get('location') === '/login.html');
+  r = await a.call('GET', '/birthday3d/'); ok('the 3D world redirects to login too, and comes back', r.status === 302 && r.headers.get('location') === '/birthday/login.html?next=..%2Fbirthday3d%2Findex.html', r.headers.get('location'));
+  for (const u of ['/birthday3d/dist/world.js', '/birthday3d/config.js', '/birthday3d/css/world.css', '/birthday/js/config.js', '/birthday/album/album.js']) { r = await a.call('GET', u); ok('…not one file without a session: ' + u, r.status === 401); }
+  r = await a.call('GET', '/birthday/login.html'); ok('/birthday/… is the same site as /…', r.status === 200);
+  r = await a.call('GET', '/birthday/api/album'); ok('…with the same locks', r.status === 401 || r.status === 423);
+  r = await a.call('GET', '/birthday/api/admin/settings'); ok('…also on the admin pages', r.status === 401 || r.status === 403 || r.status === 423);
+  for (const u of ['/birthday/server/server.js', '/birthday/birthday/index.html', '/birthday3d/tools/build.js', '/birthday3d/src/world.js', '/birthday3d/package.json', '/birthday3d/css/..%2f..%2fbirthday/server/server.js', '/birthday3d/%2e%2e/birthday/server/master.key']) { r = await a.call('GET', u); ok('never served: ' + u, r.status === 404); }
+  { const re = new RegExp(/if \(!\/(.*)\/\.test\(next\)\)/.exec(fs.readFileSync(path.join(__dirname, '../../js/login.js'), 'utf8'))[1]), y = ['index.html', 'manage.html', '../birthday3d/index.html', '../birthday3d/index.html?q=low'], n = ['../birthday3d/manage.html', '../../index.html', '//evil.com/index.html', 'https://evil.com/index.html', '../birthday3d/index.html#@evil', 'javascript:alert(1)', 'admin.html'];
+    ok('after login only our own pages are opened', y.every(u => re.test(u)) && !n.some(u => re.test(u))); }
   r = await a.call('POST', '/api/setup/start', { email: 'Mom@Example.com', token: 'nope', password: PW, phones: ['13800000001', '13800000002'] }); ok('setup refuses a wrong setup token', r.status === 403);
   r = await a.call('POST', '/api/setup/start', { email: 'Mom@Example.com', token: 'tok123', password: 'short', phones: ['13800000001', '13800000002'] }); ok('setup refuses a short password', r.status === 400);
   r = await a.call('POST', '/api/setup/start', { email: 'not-an-email', token: 'tok123', password: PW, phones: ['13800000001', '13800000002'] }); ok('setup refuses a bad e-mail', r.status === 400 && r.json.error === 'bad_email');
@@ -181,6 +189,11 @@ function ok(name, cond, extra) { if (cond) { passed++; console.log('  ok   ' + n
   r = await a.call('GET', '/api/file/' + id); ok('…and the picture is back', r.status === 200 && r.buf.equals(pic));
   r = await a.call('GET', '/api/file/' + vidId, null, { headers: { Range: 'bytes=1000000-1100000' } }); ok('…and so is the video', r.status === 206 && r.buf.equals(vid.slice(1000000, 1100001)));
   r = await a.call('GET', '/api/album'); ok('…with the album as saved', r.json.version === 1 && r.json.album.meta.zh === '糖糖');
+  r = await a.call('GET', '/birthday3d/'); ok('a signed-in family gets the 3D world', r.status === 200 && /<base href="\.\.\/birthday\/">/.test(r.buf.toString()));
+  r = await a.call('GET', '/birthday3d/dist/world.js'); ok('…its program', r.status === 200 && r.buf.length > 100000);
+  r = await a.call('GET', '/birthday/api/album'); ok('…and the same album', r.json.album && r.json.album.meta.zh === '糖糖');
+  r = await a.call('POST', '/birthday/api/album', { version: 1, album: {} }, { noHeader: true }); ok('…with the same guard against other sites', r.status === 403, r.json);
+  r = await a.call('GET', '/birthday3d/src/world.js'); ok('…and still nothing but what it plays', r.status === 404);
 
   const x = client('9.9.9.9');
   for (let i = 0; i < 5; i++) r = await x.call('POST', '/api/login', { email: EMAIL, password: 'bad guess ' + i });

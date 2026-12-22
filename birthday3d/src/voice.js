@@ -28,7 +28,8 @@ function listen(mode) {
     rec.onend = () => { last = ''; if (want && fails < 4) setTimeout(() => { try { if (want) rec.start(); } catch (e) {} }, 250 + fails * 800); else { Voice.words = false; cb.state && cb.state(); } };
     try { rec.start(); } catch (e) {}
   };
-  if (R.available) R.available({ langs: ['zh-CN'], processLocally: true }).then(a => { if (a === 'available') go(true); else if (mode !== 'local') go(false); }, () => { if (mode !== 'local') go(false); });
+  /* only desktop Chrome can do this on the device; asking elsewhere is useless, and a browser without the service may crash on the question */
+  if (R.available && !/Android|Headless|TV|Web0S|Tizen/i.test(navigator.userAgent)) R.available({ langs: ['zh-CN'], processLocally: true }).then(a => { if (a === 'available') go(true); else if (mode !== 'local') go(false); }, () => { if (mode !== 'local') go(false); });
   else if (mode !== 'local') go(false);
 }
 Voice.stop = () => { want = false; Voice.on = Voice.words = false; Voice.level = 0; try { rec && rec.abort(); } catch (e) {} rec = null; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; if (ac) try { ac.close(); } catch (e) {} ac = an = null; };
