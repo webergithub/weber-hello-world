@@ -21,6 +21,7 @@ const KINDS = {
   wikiIngest: { label: 'LLMWiki 炼丹', icon: '⚗', view: { type: 'llmwiki' } },
   wikiLint: { label: 'LLMWiki 体检', icon: '⚗', view: { type: 'llmwiki' } },
   panoBuild: { label: '全景图生成', icon: '🗺', view: { type: 'panorama' } },
+  pptShots: { label: 'PPT 处理结果截图', icon: '🖼', view: { type: 'pptproc' } },
   panoTranslate: { label: '全景图翻译', icon: '🌐', view: { type: 'panorama' } },
   notesGen: { label: '讲解词生成', icon: '✍', view: { type: 'notesreview' } },
   deckPlan: { label: '智能生成规划', icon: '✨', view: { type: 'generate' } },
@@ -56,11 +57,11 @@ class Handle {
   async gate() {
     if (this.cancelled) return false;
     if (!this.wantPause) return true;
-    const t0 = this.pausedAt = Date.now();
+    if (!this.pausedAt) this.pausedAt = Date.now(); // 几个请求同时停下时只计一次
     this.status = 'paused'; this.jobs.persist(this); this.jobs.touch(true);
     this.told(true);
     await new Promise((r) => this.waiters.push(r));
-    this.pausedMs += Date.now() - t0; this.pausedAt = 0;
+    if (this.pausedAt) { this.pausedMs += Date.now() - this.pausedAt; this.pausedAt = 0; }
     if (!this.cancelled) this.status = 'running';
     this.jobs.persist(this); this.jobs.touch(true);
     this.told(false);

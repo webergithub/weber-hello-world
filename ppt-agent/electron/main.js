@@ -511,6 +511,7 @@ app.whenReady().then(async () => {
     procFonts: (p, o) => service.proc.fonts(p, o),
     procTexts: (p, no, over) => service.proc.texts(p, no, over),
     procRun: (o) => service.proc.run(o),
+    procPairs: (id) => service.proc.pairs(id),
     listPptx: (paths) => service.listPptx(paths),
     convertFile: (src, opts) => service.convertFile(src, opts),
     fontAnalyze: (src) => service.fontAnalyze(src),

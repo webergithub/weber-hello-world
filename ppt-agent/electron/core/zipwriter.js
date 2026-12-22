@@ -83,4 +83,23 @@ class ZipWriter {
   abort() { try { fs.closeSync(this.fd); } catch { /* ignore */ } }
 }
 
-module.exports = { ZipWriter, crc32 };
+/** 把 zip（已打开的源包）另存为 outPath，edits（Map：部件 → 字符串 / Buffer）中的部件用新内容，其余原样拷贝 */
+async function saveEdited(zip, edits, outPath) {
+  fs.mkdirSync(require('path').dirname(outPath), { recursive: true });
+  const tmp = outPath + '.part';
+  const zw = new ZipWriter(tmp);
+  try {
+    const names = zip.names().filter((n) => !n.endsWith('/'));
+    names.sort((a, b) => (a === '[Content_Types].xml' ? -1 : b === '[Content_Types].xml' ? 1 : 0));
+    for (const n of names) {
+      if (edits.has(n)) { const v = edits.get(n); zw.addBuffer(n, Buffer.isBuffer(v) ? v : Buffer.from(v, 'utf8')); continue; }
+      const e = zip.entries.get(n);
+      if (e.uncompressedSize > 16 * 1024 * 1024) await zw.addStream(n, await zip.stream(n), e.uncompressedSize, e.crc32);
+      else zw.addBuffer(n, await zip.buffer(n), { store: e.compressionMethod === 0 });
+    }
+    zw.finish();
+  } catch (err) { zw.abort(); fs.rmSync(tmp, { force: true }); throw err; }
+  fs.renameSync(tmp, outPath);
+}
+
+module.exports = { saveEdited, ZipWriter, crc32 };

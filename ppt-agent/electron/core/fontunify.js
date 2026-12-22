@@ -9,7 +9,7 @@ const { ticker, jobCtx } = require('./yieldy');
 const path = require('path');
 const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
 const { openZip } = require('./zip');
-const { ZipWriter } = require('./zipwriter');
+const { saveEdited } = require('./zipwriter');
 
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const TITLE_PH = new Set(['title', 'ctrTitle']);
@@ -376,23 +376,9 @@ async function unifyFonts(inPath, outPath, opts = {}) {
         });
       }
     }
-    fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    const tmp = outPath + '.part';
-    const zw = new ZipWriter(tmp);
-    try {
-      const names = zip.names().filter((n) => !n.endsWith('/'));
-      names.sort((a, b) => (a === '[Content_Types].xml' ? -1 : b === '[Content_Types].xml' ? 1 : 0));
-      for (const n of names) {
-        if (out.has(n)) { zw.addBuffer(n, Buffer.from(out.get(n), 'utf8')); continue; }
-        const e = zip.entries.get(n);
-        if (e.uncompressedSize > 16 * 1024 * 1024) await zw.addStream(n, await zip.stream(n), e.uncompressedSize, e.crc32);
-        else zw.addBuffer(n, await zip.buffer(n), { store: e.compressionMethod === 0 });
-      }
-      zw.finish();
-    } catch (err) { zw.abort(); fs.rmSync(tmp, { force: true }); throw err; }
-    fs.renameSync(tmp, outPath);
+    await saveEdited(zip, out, outPath);
     return { path: outPath, stats };
   } finally { zip.close(); }
 }
 
-module.exports = { analyzeFonts, unifyFonts, pageTexts, isTitleShape, ROLES };
+module.exports = { applyRun, kids, all, Deck, classify, partsOf, drawn, phOf, samePh, lstOf, inGroup, TITLE_PH, FOOT_PH, NS_A, analyzeFonts, unifyFonts, pageTexts, isTitleShape, ROLES };

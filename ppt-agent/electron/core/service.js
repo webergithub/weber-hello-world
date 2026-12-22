@@ -204,6 +204,7 @@ class AgentService extends EventEmitter {
     J.register('mdExport', { restart: (a) => this.mdExport(a.items, a.opts) });
     J.register('convert', { restart: (a) => (a.call === 'slides' ? this.convertSlides(...a.a) : this.convertFile(...a.a)) });
     J.register('pptProc', { restart: (a) => this.proc.run(a) });
+    J.register('pptShots', { run: (a, h) => this.proc.runShots(a, h) });
     J.register('fontUnify', { restart: (a) => this.fontUnify(a.src, a.opts) });
     J.register('textFix', { restart: () => this.repairTextEncoding() });
     J.register('snap', { restart: (a) => this.snap(a.name, a.args, 'refresh') });
@@ -2065,7 +2066,7 @@ class AgentService extends EventEmitter {
   }
 
   convertHistory() {
-    return this.store.db.prepare(`SELECT id, at, ms, out_path, slides, to_light, to_dark, keep, sources, size, verify_ok, verify_total, file_id, json_extract(result, '$.ops') AS ops, json_extract(result, '$.runs') AS runs, json_extract(result, '$.processed') AS processed FROM convert_history ORDER BY id DESC LIMIT 500`).all()
+    return this.store.db.prepare(`SELECT id, at, ms, out_path, slides, to_light, to_dark, keep, sources, size, verify_ok, verify_total, file_id, json_extract(result, '$.ops') AS ops, json_extract(result, '$.runs') AS runs, json_extract(result, '$.processed') AS processed, json_extract(result, '$.translate.name') AS lang, json_extract(result, '$.layout.fixed') AS fixed, json_extract(result, '$.layout.left') AS overflow FROM convert_history ORDER BY id DESC LIMIT 500`).all()
       .map((h) => { const src = (() => { try { return JSON.parse(h.sources || '[]'); } catch { return []; } })(); return { ...h, ops: h.ops ? JSON.parse(h.ops) : ['convert'], sources: undefined, srcFiles: [...new Set(src.map((x) => x.file))], exists: fs.existsSync(h.out_path), inLibrary: !!(h.file_id && this.store.getFile(h.file_id)) }; });
   }
   convertHistoryResult(id) {
@@ -2079,7 +2080,8 @@ class AgentService extends EventEmitter {
     const ph = ids.map(() => '?').join(',');
     const snap = this.trash.snap('convert_history', `id IN (${ph})`, ids);
     if (!snap.rows.length) return true;
-    this.trash.put({ kind: 'convertHistory', title: `${snap.rows.length} 条 PPT 处理记录`, rows: [snap] });
+    this.trash.put({ kind: 'convertHistory', title: `${snap.rows.length} 条 PPT 处理记录`, rows: [snap, this.trash.snap('convert_pairs', `id IN (${ph})`, ids)] });
+    this.store.db.prepare(`DELETE FROM convert_pairs WHERE id IN (${ph})`).run(...ids);
     this.store.db.prepare(`DELETE FROM convert_history WHERE id IN (${ph})`).run(...ids);
     return true;
   }

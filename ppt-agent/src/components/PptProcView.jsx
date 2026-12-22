@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { api, on, quietly, fmtSize, fmtTime, THEME_LABEL, assetUrl } from '../api';
+import { api, on, quietly, fmtSize, fmtTime, THEME_LABEL } from '../api';
 import { useApp } from '../ctx';
 import { useIncremental } from '../useIncremental';
 import { usePageData, usePageRefresh } from '../usePageData';
 import DataTable from './DataTable';
 import RefreshBar from './RefreshBar';
-import { HtmlSlide } from './SlidePreview';
+import ProcResult, { Thumb, THUMBS } from './ProcResult';
+import { RunCtl } from '../copy';
 import { LibraryPicker } from './MergeView';
 import { UploadSlideViewer } from './WorkPipeline';
 import { RulesDialog, RulesSummary } from './ConvertRules';
@@ -14,6 +15,9 @@ export const canProcess = (f) => !!f && (f.kind || 'ppt') === 'ppt';
 
 const ROLES = [['title', '标题'], ['sub', '小标题'], ['body', '内容'], ['diagram', '图示']];
 const ROLE_LABEL = Object.fromEntries(ROLES);
+const LANGS = [['en', '英文'], ['zh', '简体中文'], ['zh-Hant', '繁体中文'], ['ja', '日文'], ['ko', '韩文'], ['de', '德文'], ['fr', '法文'], ['es', '西班牙文'], ['pt', '葡萄牙文'], ['it', '意大利文'], ['ru', '俄文'], ['ar', '阿拉伯文'], ['th', '泰文'], ['vi', '越南文'], ['id', '印尼文']];
+const langName = (t) => { const c = t.to === 'other' ? t.other.trim() : t.to; const l = LANGS.find(([k]) => k === c); return l ? l[1] : c; };
+const OP_LABEL = { translate: '翻译', convert: '黑白底互转', font: '字体统一' };
 const DIRS = [['auto', '黑白互换'], ['toLight', '统一白底'], ['toDark', '统一黑底']];
 const LATIN = ['Arial', 'Calibri', 'Times New Roman', 'Segoe UI', 'Verdana', 'Tahoma', 'Georgia', 'Helvetica'];
 const EA = ['微软雅黑', '黑体', '宋体', '等线', '仿宋', '楷体', '思源黑体', '华为黑体', '方正兰亭黑'];
@@ -23,12 +27,12 @@ const PRESETS = [
   { key: 'hei', label: '黑体 + 宋体', title: F('Arial', '黑体', 28), sub: F('Arial', '黑体', 18), body: F('Times New Roman', '宋体', 14), diagram: F('Arial', '黑体', '') },
   { key: 'deng', label: '等线', title: F('Calibri', '等线', 28), sub: F('Calibri', '等线', 18), body: F('Calibri', '等线', 14), diagram: F('Calibri', '等线', '') },
 ];
-const DEF = { ops: { convert: true, font: false }, direction: 'auto', font: { title: PRESETS[0].title, sub: PRESETS[0].sub, body: PRESETS[0].body, diagram: PRESETS[0].diagram, tables: true, masters: true }, out: { mode: 'each', keep: true, where: 'same', dir: '', lib: { each: false, merge: true } } };
+const DEF = { ops: { translate: false, convert: true, font: false }, direction: 'auto', tr: { to: 'en', other: '', notes: false, terms: '', reuse: true, fix: true }, font: { title: PRESETS[0].title, sub: PRESETS[0].sub, body: PRESETS[0].body, diagram: PRESETS[0].diagram, tables: true, masters: true }, out: { mode: 'each', keep: true, where: 'same', dir: '', lib: { each: false, merge: true } } };
 const LS = 'ppta.pptproc';
-const readSet = () => { try { const v = JSON.parse(localStorage.getItem(LS) || 'null') || {}; return { ...DEF, ...v, ops: { ...DEF.ops, ...v.ops }, font: { ...DEF.font, ...v.font }, out: { ...DEF.out, ...v.out, lib: { ...DEF.out.lib, ...((v.out || {}).lib || {}) } } }; } catch { return DEF; } };
+const readSet = () => { try { const v = JSON.parse(localStorage.getItem(LS) || 'null') || {}; return { ...DEF, ...v, ops: { ...DEF.ops, ...v.ops }, tr: { ...DEF.tr, ...v.tr }, font: { ...DEF.font, ...v.font }, out: { ...DEF.out, ...v.out, lib: { ...DEF.out.lib, ...((v.out || {}).lib || {}) } } }; } catch { return DEF; } };
 
 // ---------- 会话内的状态（离开页面再回来保持；处理在后台继续） ----------
-const S = { files: [], pick: {}, dirs: {}, roles: {}, seq: [], cur: null, view: 'work', hist: null, busy: false, prog: null, state: {}, seen: null, set: null, v: 0 };
+const S = { files: [], pick: {}, dirs: {}, roles: {}, seq: [], cur: null, view: 'work', hist: null, res: null, busy: false, prog: null, job: null, state: {}, seen: null, set: null, v: 0 };
 const subs = new Set();
 const put = (p) => { Object.assign(S, p); S.v++; for (const f of subs) f(); };
 const useS = () => { useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => S.v); if (!S.set) S.set = readSet(); return S; };
@@ -64,32 +68,6 @@ const removeFiles = (paths) => { const r = new Set(paths); const files = S.files
 
 /** 一页会变成什么底色（与主进程规则一致）：null = 不变 */
 const dirOf = (s, own, direction) => { if (own === 'keep') return null; const d = own || direction; if (d === 'toLight') return s.theme === 'dark' ? 'toLight' : null; if (d === 'toDark') return s.theme === 'dark' ? null : 'toDark'; return s.theme === 'dark' ? 'toLight' : 'toDark'; };
-
-// ---------- 页面缩略图：进入可视区才读取 ----------
-const THUMBS = new Map();
-function Thumb({ path, no, rev = '' }) {
-  const k = `${path}|${no}|${rev}`;
-  const [d, setD] = useState(() => THUMBS.get(k) || null);
-  const ref = useRef(null);
-  useEffect(() => {
-    if (THUMBS.has(k)) { setD(THUMBS.get(k)); return undefined; }
-    setD(null);
-    let off = false;
-    const io = new IntersectionObserver((es) => {
-      if (!es.some((e) => e.isIntersecting)) return;
-      io.disconnect();
-      quietly(() => api.procPage(path, no)).then((x) => { THUMBS.set(k, x); if (THUMBS.size > 300) THUMBS.delete(THUMBS.keys().next().value); if (!off) setD(x); }).catch((e) => { if (!off) setD({ error: e.message }); });
-    }, { rootMargin: '300px' });
-    if (ref.current) io.observe(ref.current);
-    return () => { off = true; io.disconnect(); };
-  }, [k]); // eslint-disable-line react-hooks/exhaustive-deps
-  const L = d && d.layout;
-  return (
-    <div ref={ref} className="slide-box pp-thumb" style={{ aspectRatio: L ? `${L.w / L.h}` : '16/9' }}>
-      {!d ? null : d.error ? <span className="muted small">{d.error}</span> : d.thumb ? <img src={assetUrl('thumb', d.thumb)} alt="" loading="lazy" draggable={false} /> : L ? <HtmlSlide layout={L} /> : <span className="muted small">{d.title}</span>}
-    </div>
-  );
-}
 
 /** 从导出篮选择页面 */
 function BasketPicker({ onClose, onPick }) {
@@ -171,47 +149,11 @@ function FontUsage({ file, pages, onFill }) {
   );
 }
 
-/** 一次处理的结果：每页处理前后对照 */
-function ResultDetail({ id, onBack }) {
-  const app = useApp();
-  const [r, setR] = useState(null);
-  const [err, setErr] = useState('');
-  useEffect(() => { setR(null); api.convertHistoryResult(id).then(setR).catch((e) => setErr(e.message)); }, [id]);
-  const pages = useMemo(() => (r ? (r.sources || []).map((s, i) => ({ ...s, out: i + 1 })).filter((s) => (s.on === undefined ? s.dir && s.dir !== 'keep' : s.on)) : []), [r]);
-  const { items, sentinel } = useIncremental(pages, { step: 24 });
-  if (err) return <div className="danger pad">{err}</div>;
-  if (!r) return <div className="muted pad">正在读取…</div>;
-  const bad = (r.verify && r.verify.failed) || [];
-  const badSet = new Set(bad.map((c) => c.idx));
-  return (
-    <div className="pp-result">
-      <div className="pp-res-head">
-        <button className="btn small" onClick={onBack}>← 返回</button>
-        <b className="ellipsis" title={r.path}>{r.path.split(/[\\/]/).pop()}</b>
-        <span className="muted small">{fmtSize(r.size)} · {r.sources ? r.sources.length : r.slides} 页{r.converted ? ` · 转换底色 ${r.converted} 页` : ''}{r.runs ? ` · 统一字体 ${r.runs} 处` : ''}{r.verify && r.verify.total ? ` · 底色校验 ${r.verify.ok}/${r.verify.total}` : ''}</span>
-        <div className="spacer" />
-        {r.fileId && <button className="btn small" onClick={() => app.openFile(r.fileId)}>⛶ 逐页浏览</button>}
-        <button className="btn small ghost" title="在资源管理器中显示" onClick={() => api.showItem(r.path)}>📂</button><button className="btn small primary" onClick={() => api.openPath(r.path)}>打开 PPT</button>
-      </div>
-      {bad.length > 0 && <div className="notice danger">第 {bad.map((c) => c.idx).join('、')} 页没有达到目标底色（整页图片、或文字在图片中）。可在“转换规则”中调整整页背景图判定后重试。</div>}
-      <div className="pp-pairs">
-        {items.map((p) => (
-          <div key={p.out} className={`pp-pair ${badSet.has(p.out) ? 'bad' : ''}`}>
-            <div><Thumb path={p.path} no={p.idx} /><div className="small muted ellipsis" title={p.path}>处理前 · {p.file} 第 {p.idx} 页</div></div>
-            <div><Thumb path={r.path} no={p.out} rev={r.size} /><div className="small">处理后 · 第 {p.out} 页{p.dir === 'toLight' ? ' · 白底' : p.dir === 'toDark' ? ' · 黑底' : ''}</div></div>
-          </div>
-        ))}
-        {sentinel}
-      </div>
-    </div>
-  );
-}
-
 function History({ hist }) {
   const app = useApp();
   const [sel, setSel] = useState(() => new Set());
   const rows = hist.data || [];
-  const opsOf = (h) => (h.ops || ['convert']).map((o) => (o === 'font' ? '字体统一' : '黑白底互转'));
+  const opsOf = (h) => (h.ops || ['convert']).map((o) => (o === 'translate' && h.lang ? `翻译为${h.lang}` : OP_LABEL[o] || o));
   const cols = [
     { key: 'at', label: '时间', type: 'date', sort: (h) => h.at, filterValue: (h) => h.at, className: 'small nowrap', render: (h) => fmtTime(h.at) },
     { key: 'ops', label: '处理', sort: (h) => opsOf(h).join(), filterList: opsOf, render: (h) => opsOf(h).map((x) => <span key={x} className="tag">{x}</span>) },
@@ -221,6 +163,7 @@ function History({ hist }) {
     { key: 'to_light', label: '黑→白', type: 'number', render: (h) => h.to_light || '' },
     { key: 'to_dark', label: '白→黑', type: 'number', render: (h) => h.to_dark || '' },
     { key: 'runs', label: '字体修改', type: 'number', sort: (h) => h.runs || 0, render: (h) => h.runs || '' },
+    { key: 'fixed', label: '排版修正', type: 'number', sort: (h) => h.fixed || 0, render: (h) => (h.fixed == null ? '' : <>{h.fixed}{h.overflow > 0 && <span className="tag tiny warn">放不下 {h.overflow}</span>}</>) },
     { key: 'verify', label: '底色校验', sort: (h) => (h.verify_total ? h.verify_ok / h.verify_total : 1), render: (h) => (h.verify_total ? <span className={`tag ${h.verify_ok === h.verify_total ? 'ok' : 'warn'}`}>{h.verify_ok}/{h.verify_total}</span> : '') },
     { key: 'src', label: '来源文件', sort: (h) => h.srcFiles.join('、'), filterList: (h) => h.srcFiles, className: 'small', render: (h) => <span title={h.srcFiles.join('\n')}>{h.srcFiles.slice(0, 2).join('、')}{h.srcFiles.length > 2 ? ` 等 ${h.srcFiles.length} 个` : ''}</span> },
     { key: 'size', label: '大小', type: 'number', sort: (h) => h.size || 0, className: 'nowrap', hidden: true, render: (h) => fmtSize(h.size) },
@@ -238,8 +181,8 @@ function History({ hist }) {
 }
 
 /**
- * 智能模块 → PPT 处理（v3.35）：黑白底互转 + 字体统一。左：文件（上传 / 资料库 / 导出篮）；中：逐页勾选；右：处理设置与输出。
- * 从其他页面发送：app.go({ type: 'pptproc', op: 'convert' | 'font', paths | slideIds, at: Date.now() })
+ * 智能模块 → PPT 处理（v3.35）：翻译 + 黑白底互转 + 字体统一；处理后在“新结果”中看新页面（ProcResult）。左：文件（上传 / 资料库 / 导出篮）；中：逐页勾选；右：处理设置与输出。
+ * 从其他页面发送：app.go({ type: 'pptproc', op: 'translate' | 'convert' | 'font', paths | slideIds, at: Date.now() })
  */
 export default function PptProcView() {
   const app = useApp();
@@ -251,13 +194,14 @@ export default function PptProcView() {
   const hist = usePageData('convert.history', () => api.convertHistory(), { light: true, deps: [app.taskTick] });
   const rd = usePageData('convert.rules', () => api.getConvertRules(), { light: true });
   usePageRefresh(async () => { THUMBS.clear(); for (const f of S.files) await loadFile(f.path, true); });
-  useEffect(() => on('pptProc', (d) => put({ state: { ...S.state, [d.path]: d }, prog: { i: d.i + (d.status === 'running' ? 0 : 1), n: d.n } })), []);
+  useEffect(() => on('pptProc', (d) => { if (d.path) put({ state: { ...S.state, [d.path]: d }, prog: { i: d.i + (d.status === 'running' ? 0 : 1), n: d.n, pct: d.status === 'running' ? d.pct || 0 : 0, label: d.label || '' }, job: d.job ? { ...(S.job || {}), id: d.job } : S.job }); }), []);
+  useEffect(() => on('jobs', (d) => { const j = S.job && (d.live || []).find((x) => x.id === S.job.id); if (j && j.status !== S.job.status) put({ job: { ...S.job, status: j.status } }); }), []);
   const addIds = async (ids) => { const r = await api.procResolve(ids); if (r.skipped) app.toast(`${r.skipped} 页不是 PPT 页面，已跳过`, 'info', { cat: 'PPT 处理' }); put({ seq: [...S.seq.filter((x) => !r.seq.some((y) => y.path === x.path && y.no === x.no)), ...r.seq] }); addFiles(r.files); };
   const v = app.view;
   useEffect(() => {
     if (!v || S.seen === v || !(v.path || v.paths || v.slideIds || v.op)) return;
     S.seen = v;
-    if (v.op) setSet({ ops: { convert: v.op === 'convert', font: v.op === 'font' } });
+    if (v.op) setSet({ ops: { translate: v.op === 'translate', convert: v.op === 'convert', font: v.op === 'font' } });
     if (v.path || v.paths) addFiles((v.paths || [v.path]).map((path) => ({ path })));
     if (v.slideIds) addIds(v.slideIds).catch((e) => app.toast(e.message, 'error'));
   }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -282,7 +226,10 @@ export default function PptProcView() {
   const setOut = (p) => setSet({ out: { ...S.set.out, ...p } });
   const out = set.out;
   const fontOk = ROLES.some(([k]) => set.font[k].latin || set.font[k].ea || Number(set.font[k].size) > 0);
-  const can = !s.busy && total > 0 && !s.files.some((f) => f.loading) && ((set.ops.convert && willTurn > 0) || (set.ops.font && fontOk)) && (out.mode === 'merge' || out.where === 'same' || out.dir);
+  const tr = set.tr, trTo = tr.to === 'other' ? tr.other.trim() : tr.to;
+  const ai = app.config && app.config.ai; const aiOk = !!(ai && ai.ok);
+  const setTr = (p) => setSet({ tr: { ...S.set.tr, ...p } });
+  const can = !s.busy && total > 0 && !s.files.some((f) => f.loading) && (!set.ops.translate || (aiOk && !!trTo)) && (set.ops.translate || (set.ops.convert && willTurn > 0) || (set.ops.font && fontOk)) && (out.mode === 'merge' || out.where === 'same' || out.dir);
 
   const upload = async (folder) => {
     const ps = folder ? await api.selectDir('选择包含 PPT 的文件夹（会包含子文件夹）') : await api.selectFiles('选择 PPT（可多选）');
@@ -295,22 +242,24 @@ export default function PptProcView() {
     let file = '';
     if (out.mode === 'merge') {
       const base = ready[0].name.replace(/\.[^.]+$/, '');
-      file = await api.saveFile(`${base}${ready.length > 1 ? `等${ready.length}个文件` : ''}${set.ops.convert ? { auto: '_黑白互转', toLight: '_白底', toDark: '_黑底' }[set.direction] : ''}${set.ops.font ? '_字体统一' : ''}.pptx`, 'pptx', 'convert');
+      file = await api.saveFile(`${base}${ready.length > 1 ? `等${ready.length}个文件` : ''}${set.ops.translate ? `_${langName(tr)}` : ''}${set.ops.convert ? { auto: '_黑白互转', toLight: '_白底', toDark: '_黑底' }[set.direction] : ''}${set.ops.font ? '_字体统一' : ''}.pptx`, 'pptx', 'convert');
       if (!file) return;
     }
     const picked = new Set(ready.flatMap((f) => [...s.pick[f.path]].map((n) => `${f.path}|${n}`)));
     const seq = s.seq.filter((x) => picked.has(`${x.path}|${x.no}`));
-    put({ busy: true, state: {}, prog: { i: 0, n: out.mode === 'merge' ? 1 : items.length } });
+    put({ busy: true, state: {}, job: null, prog: { i: 0, n: out.mode === 'merge' ? 1 : items.length } });
     try {
-      const r = await api.procRun({ items, seq: seq.length === picked.size ? seq : [], convert: set.ops.convert ? { direction: set.direction } : null, font: set.ops.font ? set.font : null,
+      const r = await api.procRun({ items, seq: seq.length === picked.size ? seq : [], translate: set.ops.translate ? { to: trTo, notes: tr.notes, terms: tr.terms, fresh: !tr.reuse, fix: tr.fix } : null, convert: set.ops.convert ? { direction: set.direction } : null, font: set.ops.font ? set.font : null,
         out: { mode: out.mode, keep: out.keep, dir: out.mode === 'each' && out.where === 'dir' ? out.dir : '', file, library: !!out.lib[out.mode] } });
       const done = r.rows.filter((x) => x.path);
       hist.reload();
-      put({ view: 'hist', hist: done.length === 1 ? done[0].historyId : null });
+      const res = done.filter((x) => x.historyId);
+      if (res.length) put({ view: 'res', res: { id: res[0].historyId, ids: res.map((x) => x.historyId), names: Object.fromEntries(res.map((x) => [x.historyId, x.name])) } });
       app.toast(`PPT 处理完成：${done.length === 1 ? done[0].name : `${r.ok} 份`}${r.failed ? `，失败 ${r.failed} 份` : ''}`, r.failed ? 'error' : 'info', { cat: 'PPT 处理', ...(done[0] ? { label: '在资源管理器中显示', link: { type: 'reveal', path: done[0].path } } : {}) });
-    } catch (e) { app.toast(e.message, 'error', { cat: 'PPT 处理' }); } finally { put({ busy: false, prog: null }); }
+    } catch (e) { app.toast(e.message, 'error', { cat: 'PPT 处理' }); } finally { put({ busy: false, prog: null, job: null }); }
   };
 
+  const jobAct = (a) => { const st = { pause: 'paused', resume: 'running', stop: 'stopping' }[a]; api.jobsAct([S.job.id], a).then(() => { if (S.job) put({ job: { ...S.job, status: st } }); }).catch((e) => app.toast(e.message, 'error', { cat: 'PPT 处理' })); };
   const sources = (big) => (
     <>
       <button className={`btn ${big ? 'primary' : 'small'}`} onClick={() => upload(false)}>📁 上传 PPT…</button>
@@ -331,12 +280,14 @@ export default function PptProcView() {
         <div className="vh-title">🎛 PPT 处理</div>
         <div className="seg">
           <button className={s.view === 'work' ? 'on' : ''} onClick={() => put({ view: 'work' })}>处理</button>
+          {s.res && <button className={s.view === 'res' ? 'on' : ''} onClick={() => put({ view: 'res' })}>✨ 新结果{s.res.ids.length > 1 ? `（${s.res.ids.length} 份）` : ''}</button>}
           <button className={s.view === 'hist' ? 'on' : ''} onClick={() => put({ view: 'hist', hist: null })}>🕘 处理历史（{(hist.data || []).length}）</button>
         </div>
         <div className="spacer" />
         <RefreshBar />
       </div>
-      {s.view === 'hist' && (s.hist ? <ResultDetail key={s.hist} id={s.hist} onBack={() => put({ hist: null })} /> : <History hist={hist} />)}
+      {s.view === 'hist' && (s.hist ? <ProcResult key={s.hist} id={s.hist} onBack={() => put({ hist: null })} /> : <History hist={hist} />)}
+      {s.view === 'res' && s.res && <ProcResult id={s.res.id} ids={s.res.ids} names={s.res.names} onPick={(id) => put({ res: { ...S.res, id } })} onBack={() => put({ view: 'work' })} />}
       {s.view === 'work' && !s.files.length && <div className="pp-empty"><div className="pp-empty-ic">🎛</div><div className="row">{sources(true)}</div></div>}
       {s.view === 'work' && s.files.length > 0 && (
         <div className="pp-main">
@@ -393,6 +344,17 @@ export default function PptProcView() {
           </div>
           <div className="pp-side">
             <div className="pp-side-body">
+              <section className={set.ops.translate ? 'on' : ''} data-op="translate">
+                <label className="pp-op"><input type="checkbox" checked={!!set.ops.translate} onChange={(e) => setSet({ ops: { ...set.ops, translate: e.target.checked } })} /> 🌐 翻译<span className="spacer" />{set.ops.translate && trTo && <span className="muted small">→ {langName(tr)}</span>}</label>
+                {set.ops.translate && <>
+                  <div className="row small"><span className="muted">目标语言</span><select className="input" value={tr.to} onChange={(e) => setTr({ to: e.target.value })}>{LANGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}<option value="other">其他…</option></select>{tr.to === 'other' && <input className="input" value={tr.other} maxLength={30} placeholder="语言名称" onChange={(e) => setTr({ other: e.target.value })} />}</div>
+                  <label className="chk small"><input type="checkbox" checked={tr.fix} onChange={(e) => setTr({ fix: e.target.checked })} /> 检查排版并修正（精简表达、缩小字号）</label>
+                  <label className="chk small"><input type="checkbox" checked={tr.notes} onChange={(e) => setTr({ notes: e.target.checked })} /> 同时翻译讲解词</label>
+                  <label className="chk small"><input type="checkbox" checked={tr.reuse} onChange={(e) => setTr({ reuse: e.target.checked })} /> 沿用以前译过的句子</label>
+                  <details className="pp-usage" open={!!tr.terms || undefined}><summary>术语对照</summary><textarea className="input pp-terms" rows={4} value={tr.terms} placeholder={'近机位 = contact stand\n过站 = turnaround'} onChange={(e) => setTr({ terms: e.target.value })} /></details>
+                  {!aiOk && <div className="row small"><span className="danger-fg">没有可用的大模型</span><button className="btn tiny" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>⚙ 去设置</button></div>}
+                </>}
+              </section>
               <section className={set.ops.convert ? 'on' : ''}>
                 <label className="pp-op"><input type="checkbox" checked={set.ops.convert} onChange={(e) => setSet({ ops: { ...set.ops, convert: e.target.checked } })} /> 🌓 黑白底互转<span className="spacer" />{set.ops.convert && <span className="muted small">{willTurn} 页</span>}</label>
                 {set.ops.convert && <>
@@ -433,9 +395,10 @@ export default function PptProcView() {
                 <label className="chk small"><input type="checkbox" checked={!!out.lib[out.mode]} onChange={(e) => setOut({ lib: { ...out.lib, [out.mode]: e.target.checked } })} /> 结果加入资料库</label>
               </section>
             </div>
+            {s.busy && s.prog && <div className="pp-prog"><div className="pp-prog-bar"><i style={{ width: `${Math.round(((s.prog.i + (s.prog.pct || 0)) / Math.max(1, s.prog.n)) * 100)}%` }} /></div><div className="small muted ellipsis" title={s.prog.label}>{s.job && s.job.status === 'paused' ? '已暂停 · ' : ''}{s.prog.label || '准备中…'}</div></div>}
             <div className="pp-run">
               <button className="btn primary" disabled={!can} onClick={run}>{s.busy ? `处理中 ${s.prog ? `${s.prog.i} / ${s.prog.n}` : ''}…` : `▶ 开始处理（${total} 页）`}</button>
-              {s.busy && <button className="btn ghost small" onClick={() => app.go({ type: 'logs', tab: 'jobs' })}>⏱ 异步任务</button>}
+              {s.busy && s.job && <RunCtl job={{ paused: ['paused', 'pausing'].includes(s.job.status), cancelling: s.job.status === 'stopping' }} onPause={() => jobAct('pause')} onResume={() => jobAct('resume')} onStop={() => jobAct('stop')} />}
             </div>
           </div>
         </div>
