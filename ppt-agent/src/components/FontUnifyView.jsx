@@ -3,6 +3,8 @@ import { api, fmtSize, fmtTime } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import { LibraryPicker } from './MergeView';
+import RefreshBar from './RefreshBar';
+import { usePageRefresh } from '../usePageData';
 
 export const canUnify = (f) => !!f && (f.kind || 'ppt') === 'ppt' && /\.(pptx|pptm|potx|ppsx)$/i.test(f.path || '');
 
@@ -46,6 +48,8 @@ export default function FontUnifyView() {
     } catch (e) { app.toast(e.message, 'error', { cat: '字体统一' }); }
     finally { setBusy(''); }
   };
+  // ↻ 刷新：重新分析当前 PPT（设置好的字体不变）
+  usePageRefresh(() => (file ? api.fontAnalyze(file).then((r) => { MEMO.info = r; setInfo(r); }).catch((e) => app.toast(e.message, 'error', { cat: '字体统一' })) : null));
   const pick = async () => { const ps = await api.selectFiles('选择要统一字体的 PPT'); if (ps && ps[0]) load(ps[0]); };
   const [picker, setPicker] = useState(false);
   // 从资料库 / 文件详情“发送到字体统一”（v3.14）：view.path
@@ -104,6 +108,7 @@ export default function FontUnifyView() {
       <div className="view-head">
         <div className="vh-title">🔤 字体统一</div>
         <div className="spacer" />
+        <RefreshBar />
         <button className="btn" disabled={!!busy} onClick={() => setPicker(true)}>🗂 从导入任务中选择</button>
         <button className="btn" disabled={!!busy} onClick={pick}>📁 导入 PPT…</button>
       </div>

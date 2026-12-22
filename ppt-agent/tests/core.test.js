@@ -2141,6 +2141,96 @@ test('工作模式上传与原始内容（v3.27）：上传的 PPT 保存到会�
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
 });
 
+test('异步任务中心（v3.34）：登记 / 排队、暂停 / 继续、强制关闭、重新启动、失败、上次未完成、记录移到回收站', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const D = path.join(tmp, 'jobs-data');
+  fs.rmSync(D, { recursive: true, force: true });
+  let svc = new AgentService(D);
+  const wait = async (f, what) => { for (let i = 0; i < 300; i++) { if (f()) return; await new Promise((r) => setTimeout(r, 20)); } throw new Error('等待超时：' + what); };
+  const row = (id) => svc.jobs.list().rows.find((x) => x.id === id);
+  try {
+    let steps = 0, boom = false;
+    const def = { run: async (a, h) => { for (let i = 0; i < a.n; i++) { await h.check(); if (boom) throw new Error('出错了'); steps++; h.update(i + 1, a.n, `第 ${i + 1} 步`); await new Promise((r) => setTimeout(r, 10)); } return `${a.n} 步`; } };
+    svc.jobs.register('panoTranslate', def);
+    // 排队：同一个 key 不重复加入，一个一个执行
+    const a = svc.jobs.enqueue('panoTranslate', { title: 'A', args: { n: 60 }, key: 'a' });
+    assert.strictEqual(svc.jobs.enqueue('panoTranslate', { title: 'A', args: { n: 60 }, key: 'a' }), a);
+    const b = svc.jobs.enqueue('panoTranslate', { title: 'B', args: { n: 3 }, key: 'b' });
+    await wait(() => steps > 3, '开始');
+    assert.strictEqual(row(b).status, 'queued');
+    assert.ok(row(a).can.pause && row(a).can.stop && row(a).view);
+    // 暂停：停在检查点，不再前进；继续后做完，B 接着执行
+    assert.ok(await svc.jobs.act(a, 'pause'));
+    await wait(() => row(a).status === 'paused', '暂停');
+    const s0 = steps; await new Promise((r) => setTimeout(r, 120));
+    assert.strictEqual(steps, s0, '暂停后不再执行');
+    assert.ok(row(a).can.resume && !row(a).can.pause);
+    assert.ok(await svc.jobs.act(a, 'resume'));
+    await wait(() => row(b).status === 'done', 'A、B 做完');
+    assert.deepStrictEqual([row(a).status, row(a).done, row(a).total, row(b).note], ['done', 60, 60, '3 步']);
+    // 排队中的也能暂停 / 关闭；强制关闭正在执行的
+    const c = svc.jobs.enqueue('panoTranslate', { title: 'C', args: { n: 500 }, key: 'c' });
+    const d = svc.jobs.enqueue('panoTranslate', { title: 'D', args: { n: 1 }, key: 'd' });
+    await svc.jobs.act(d, 'pause');
+    assert.strictEqual(row(d).status, 'paused');
+    await wait(() => row(c).status === 'running', 'C 开始');
+    assert.deepStrictEqual(await svc.jobs.actAll([c, d], 'stop'), { ok: 2, errors: [] });
+    await wait(() => row(c).status === 'stopped' && row(d).status === 'stopped', '关闭');
+    // 重新启动：新的一条任务，旧记录注明；失败的记录原因
+    boom = true;
+    assert.ok(await svc.jobs.act(d, 'restart'));
+    await wait(() => svc.jobs.last('panoTranslate', 'd').status === 'failed', '失败');
+    assert.ok(row(d).note === '已重新启动' && row(svc.jobs.last('panoTranslate', 'd').id).error === '出错了');
+    boom = false;
+    // 模块自己执行的任务（track / run）：强制关闭 → onStop，暂停 → gate；没有 args 的不能重新启动
+    let stopped = 0;
+    const h = svc.jobs.track('mdExport', { title: 'E', total: 5, onStop: () => stopped++ });
+    assert.ok(await h.gate());
+    await svc.jobs.act(h.id, 'pause');
+    let went = null; h.gate().then((v) => { went = v; });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(went === null && row(h.id).status === 'paused');
+    await svc.jobs.act(h.id, 'stop');
+    await wait(() => went === false, 'gate 返回 false');
+    h.finish('stopped');
+    assert.ok(stopped === 1 && row(h.id).status === 'stopped' && !row(h.id).can.restart && row(h.id).can.remove);
+    // 逐块执行的循环（ticker）自动成为检查点
+    const { ticker } = require('../electron/core/yieldy');
+    let n = 0;
+    const p = svc.jobs.run('library', { title: 'F' }, async () => { const t = ticker(); for (let i = 0; i < 1e6; i++) { n++; const x = t(); if (x) await x; if (i % 50 === 0) await new Promise((r) => setTimeout(r, 1)); } });
+    p.catch(() => {});
+    await wait(() => n > 100, 'F 开始');
+    const f = svc.jobs.list().rows.find((x) => x.title === 'F');
+    await svc.jobs.act(f.id, 'stop');
+    await assert.rejects(() => p);
+    assert.strictEqual(row(f.id).status, 'stopped');
+    assert.ok(n < 1e6);
+    // quiet 任务很快做完的不记
+    const before = svc.jobs.list().rows.length;
+    await svc.jobs.run('snap', { title: '很快', quiet: true }, async () => 1);
+    assert.strictEqual(svc.jobs.list().rows.length, before);
+    // 清除记录 → 回收站 → 还原
+    assert.deepStrictEqual(svc.jobs.remove([a, b]), { removed: 2 });
+    assert.ok(!row(a) && !row(b));
+    const t = svc.trash.list().find((x) => x.kind === 'jobs');
+    await svc.trash.restore([t.id]);
+    assert.ok(row(a) && row(b));
+    // 退出时没做完 → 下次启动标为“上次未完成”，不自动执行，可重新启动
+    const g = svc.jobs.enqueue('panoTranslate', { title: 'G', args: { n: 300 }, key: 'g' });
+    await wait(() => row(g).status === 'running', 'G 开始');
+    svc.close(); steps = 0;
+    svc = new AgentService(D);
+    svc.jobs.register('panoTranslate', def);
+    assert.strictEqual(row(g).status, 'interrupted');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(steps < 3, `启动时不自动执行 ${steps}`);
+    assert.ok(row(g).can.restart);
+    assert.strictEqual(svc.jobs.requeueInterrupted(), 1);
+    await wait(() => svc.jobs.last('panoTranslate', 'g').status === 'running', '继续');
+    await svc.jobs.act(svc.jobs.last('panoTranslate', 'g').id, 'stop');
+  } finally { svc.close(); }
+});
+
 test('全景图（v3.29 / v3.30 业务与技术架构）：主题词 → 检索资料 → 按维度整理（每条有来源、没有资料的维度留白）；离线 / 大模型；中英文切换；增量更新与重建；导出；回收站', async () => {
   const { AgentService } = require('../electron/core/service');
   const { parsePptx } = require('../electron/core/pptx');
@@ -2196,16 +2286,21 @@ test('全景图（v3.29 / v3.30 业务与技术架构）：主题词 → 检索�
     assert.ok(fs.readFileSync(path.join(p.dir, '全景图.md'), 'utf8').includes('## 业务架构'));
     assert.ok(p.title.en, '主题的英文名来自理解主题');
     assert.deepStrictEqual(p.langs, ['zh']);
-    // 中英文切换：只翻译缺译文的节点；框架维度名称内置双语
-    let pe = await svc.pano.translate(p.id, 'en');
+    // v3.34 提前翻译：生成完自动加入后台队列（不用打开、不用点切换），译文保存后直接切换；框架维度名称内置双语
+    const waitTr = async (pid) => { for (let i = 0; i < 200; i++) { const j = svc.jobs.last('panoTranslate', svc.pano.trKey ? svc.pano.trKey(pid) : String(pid)); if (j && ['done', 'failed', 'stopped'].includes(j.status)) return j; await new Promise((r) => setTimeout(r, 50)); } throw new Error('翻译任务没有结束'); };
+    const tj = await waitTr(p.id);
+    assert.strictEqual(tj.status, 'done', tj.error);
+    let pe = svc.pano.get(p.id);
+    assert.strictEqual(pe.tr, null, '翻译完整后没有待翻译状态');
     assert.ok(pe.langs.includes('en') && pe.langs.includes('zh'));
     assert.ok(pe.dims[0].name.en === 'Definition & Scope' && pe.dims[0].items.every((it) => /^\[English\]/.test(it.text.en)));
     assert.ok(fs.existsSync(path.join(pe.dir, 'panorama.en.md')));
     assert.ok(pe.arch.biz.layers[0].name.en === 'Stakeholders & Customers' && pe.arch.tech.layers[0].items.every((it) => /^\[English\]/.test(it.name.en) && /^\[English\]/.test(it.desc.en)));
     assert.ok(pe.arch.biz.notes.every((n) => /^\[English\]/.test(n.text.en)));
     const tr0 = svc.pano.feed.length;
-    await svc.pano.translate(p.id, 'en');
-    assert.strictEqual(svc.pano.feed.length, tr0, '已翻译过的不再调用大模型');
+    assert.deepStrictEqual(await svc.pano.translate(p.id, 'en'), { left: 0, done: 0 }, '已翻译过的不再调用大模型');
+    assert.strictEqual(svc.pano.feed.length, tr0);
+    assert.ok(!svc.pano.translateLater(p.id), '两种语言都有时不再加入队列');
     // 增量更新：没有新资料时保持不变；全部重建备份旧版本
     const up = await svc.pano.build({ id: p.id, mode: 'update' });
     assert.ok(svc.pano.feed.some((x) => /没有新的资料/.test(x.text)) && up.stats.items === pe.stats.items);

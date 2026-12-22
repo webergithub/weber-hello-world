@@ -3,6 +3,10 @@ import { api, fmtSize, fmtTime, on, THEME_LABEL } from '../api';
 import DataTable from './DataTable';
 import { useApp } from '../ctx';
 import SlidePreview from './SlidePreview';
+import RefreshBar from './RefreshBar';
+import { usePageData } from '../usePageData';
+
+const NO_ROWS = [];
 
 const EXAMPLES = ['航班过站保障介绍，包含封面、里程碑和 KPI', '对比格式的模板页面', '智慧机场 AI 平台架构', '时间线 路线图', '安全培训 视频'];
 
@@ -20,10 +24,11 @@ export default function GenerateView({ state, setState }) {
   };
   const aiOk = !!(app.config && app.config.ai && app.config.ai.ok);
   const [deck, setDeck] = useState({ job: null, feed: [] });
-  const [skills, setSkills] = useState([]);
+  const sk = usePageData('gen.skills', () => api.deckSkills(), { light: true });
+  const skills = sk.data || NO_ROWS;
   const [skillMgr, setSkillMgr] = useState(false);
-  const loadSkills = () => api.deckSkills().then(setSkills).catch(() => {});
-  useEffect(() => { loadSkills(); api.deckState().then(setDeck).catch(() => {}); return on('deck', setDeck); }, []);
+  const loadSkills = () => sk.reload();
+  useEffect(() => { api.deckState().then(setDeck).catch(() => {}); return on('deck', setDeck); }, []);
   const activeSkill = skills.find((x) => x.active) || skills[0];
   const [unifying, setUnifying] = useState(null);
   const [input, setInput] = useState(desc);
@@ -123,6 +128,7 @@ export default function GenerateView({ state, setState }) {
         <div className="seg">{[['ai', '🤖 大模型生成'], ['match', '🧩 按页匹配（离线）']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => set({ mode: k, data: null, rows: null, made: null })}>{l}</button>)}</div>
         <button className={`btn small ${showHist ? 'primary' : 'ghost'}`} onClick={() => set({ showHist: !showHist })}>🕘 生成历史</button>
         <div className="spacer" />
+        <RefreshBar />
         {mode === 'match' && <div className="gen-ctl" title="相似度不低于该值的页面归为同一组（横向展示）">
           <span>相似阈值</span>
           <input type="range" min="0.5" max="0.98" step="0.01" value={threshold} onChange={(e) => onThreshold(Number(e.target.value))} />
@@ -335,10 +341,10 @@ function SkillManager({ onClose }) {
 /** 生成历史（v3.19）：每次大纲规划 / 按页匹配的结果与生成的 PPT，可搜索、筛选、恢复到挑选界面继续调整或重新生成 */
 function GenHistory({ onClose, onOpen }) {
   const app = useApp();
-  const [rows, setRows] = useState(null);
+  const pd = usePageData('gen.history', () => api.genHistory(), { light: true });
+  const rows = pd.data;
   const [sel, setSel] = useState(() => new Set());
-  const load = () => api.genHistory().then(setRows).catch(() => setRows([]));
-  useEffect(() => { load(); }, []);
+  const load = () => pd.reload();
   const name = (p) => String(p || '').split(/[\\/]/).pop();
   const open = (r) => api.genHistoryGet(r.id).then((h) => h && onOpen({ ...h, exists: r.exists })).catch((e) => app.toast(e.message, 'error'));
   const cols = [

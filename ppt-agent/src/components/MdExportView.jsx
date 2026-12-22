@@ -3,6 +3,8 @@ import { api, on, KIND_LABEL } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import { LibraryPicker } from './MergeView';
+import RefreshBar from './RefreshBar';
+import { usePageRefresh } from '../usePageData';
 
 // 导出 Markdown（v3.26）：选择文件（整份）或其中的页面，合并为一份 .md / 每个文件一份 / 每页一份
 // 列表：files = [{ id, name, path, kind, slides: [{ id, idx, title, hidden, theme, edited }] }]，pick[fileId] = Set(页面 id)
@@ -48,6 +50,8 @@ export default function MdExportView() {
     if (rows.length) app.toast(`已加入 ${rows.length} 个文件${added < rows.length ? `（${rows.length - added} 个已在列表中，合并了所选页面）` : ''}`, 'info', { cat: '导出 Markdown' });
   };
 
+  // ↻ 刷新：重新读取列表中文件的页面（选择不变；已不在资料库的文件移出列表）
+  usePageRefresh(async () => { if (MEM.files.length) setFiles(await api.mdExportFiles(MEM.files.map((f) => f.id))); });
   // 从其他页面发送过来：app.go({ type: 'mdexport', fileIds | slideIds, at })
   const v = app.view && app.view.type === 'mdexport' ? app.view : null;
   useEffect(() => {
@@ -112,6 +116,7 @@ export default function MdExportView() {
       <div className="view-head">
         <div className="vh-title">📝 导出 Markdown <span className="muted small">{files.length} 个文件 · 已选 {total} 页</span></div>
         <div className="spacer" />
+        <RefreshBar />
         <button className="btn" disabled={!!busy} onClick={() => setPicker(true)}>🗂 从资料库选择文件</button>
         <button className="btn" disabled={!!busy || !app.basket.items.length} onClick={() => api.mdExportResolve(app.basket.items).then((g) => add({ slideGroups: g }))}>🧺 加入导出篮的页面（{app.basket.items.length}）</button>
       </div>

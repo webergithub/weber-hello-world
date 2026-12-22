@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { api, fmtSize, fmtTime, KIND_LABEL, on } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
+import RefreshBar from './RefreshBar';
+import { usePageData } from '../usePageData';
 
 /** 列表中“移到回收站”按钮 + 确认框。ids：选中的文件 id；done：完成后回调 */
 export function RecycleButton({ ids, done, label = '🗑 移到回收站' }) {
@@ -45,6 +47,7 @@ function RecycleDialog({ ids, onClose }) {
 
 // 回收站（v3.24）：📄 文档（资料库中的文档）+ 🗂 其他内容（任务、搜索历史、问答、工作记录、技能、记录、词条、标签、规则、日志、通知……）；
 // 应用中的一切删除都先移到这里，在这里还原或彻底删除
+const NO_ROWS = [];
 const RB_MEMO = { tab: 'docs' };
 export default function RecycleView() {
   const [tab, setTab] = useState(RB_MEMO.tab);
@@ -55,6 +58,7 @@ export default function RecycleView() {
         <div className="vh-title">🗑 回收站</div>
         <div className="seg">{[['docs', '📄 文档', counts.docs], ['other', '🗂 其他内容', counts.other]].map(([k, l, n]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => { RB_MEMO.tab = k; setTab(k); }}>{l}{n != null ? `（${n}）` : ''}</button>)}</div>
         <div className="spacer" />
+        <RefreshBar />
       </div>
       {tab === 'docs' ? <DocsBin onCount={(n) => setCounts((c) => ({ ...c, docs: n }))} /> : <OtherBin onCount={(n) => setCounts((c) => ({ ...c, other: n }))} />}
     </div>
@@ -63,10 +67,12 @@ export default function RecycleView() {
 
 function OtherBin({ onCount }) {
   const app = useApp();
-  const [rows, setRows] = useState(null);
+  const pd = usePageData('trash.other', () => api.trashList(), { light: true });
+  const rows = pd.data;
   const [sel, setSel] = useState(() => new Set());
-  const load = () => api.trashList().then((r) => { setRows(r); onCount(r.length); setSel(new Set()); }).catch(() => setRows([]));
-  useEffect(() => { load(); return on('trash', () => load()); }, []);
+  const load = () => pd.reload().then(() => setSel(new Set()));
+  useEffect(() => { if (rows) onCount(rows.length); }, [rows]);
+  useEffect(() => on('trash', () => load()), []);
   const picked = [...sel];
   const restore = async (ids) => {
     const r = await api.trashRestore(ids);
@@ -99,10 +105,11 @@ function OtherBin({ onCount }) {
 
 function DocsBin({ onCount }) {
   const app = useApp();
-  const [rows, setRows] = useState([]);
+  const pd = usePageData('trash.docs', () => api.recycleList(), { light: true, deps: [app.taskTick] });
+  const rows = pd.data || NO_ROWS;
   const [sel, setSel] = useState(() => new Set());
-  const load = () => api.recycleList().then((r) => { setRows(r); onCount(r.length); setSel(new Set()); });
-  useEffect(() => { load(); }, [app.taskTick]);
+  const load = () => pd.reload().then(() => setSel(new Set()));
+  useEffect(() => { if (pd.data) onCount(rows.length); }, [pd.data]);
   const picked = [...sel];
   const restore = async (ids) => {
     const r = await api.restoreRecycled(ids);
@@ -131,7 +138,7 @@ function DocsBin({ onCount }) {
   return (
     <>
       <div className="tab-body pad">
-        <DataTable id="recycle" columns={columns} rows={rows} selectable selected={sel} onSelect={setSel} defaultSort={{ k: 'at', d: -1 }} empty="回收站是空的"
+        <DataTable id="recycle" columns={columns} rows={rows} selectable selected={sel} onSelect={setSel} defaultSort={{ k: 'at', d: -1 }} empty={pd.data ? '回收站是空的' : '正在读取…'}
           toolbar={<button className="btn small ghost" disabled={!rows.length} onClick={() => purge(rows.map((r) => r.id))}>清空</button>}
           actions={picked.length ? <><button className="btn small" onClick={() => restore(picked)}>还原所选</button><button className="btn small danger-btn" onClick={() => purge(picked)}>彻底删除所选</button></> : null} />
       </div>

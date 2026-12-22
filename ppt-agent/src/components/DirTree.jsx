@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api, fmtSize, fmtTime, isActive } from '../api';
 import { useApp } from '../ctx';
+import { usePageData } from '../usePageData';
 
 const SORTS = [['name', '盘符 / 名称'], ['files', '文档数'], ['bytes', '大小'], ['mtime', '最近修改']];
 const STATE_LABEL = { same: '未变化', changed: '有变化', new: '未处理' };
@@ -15,7 +16,8 @@ const STEP = 400; // 一次渲染的行数，滚动到底部继续显示
 export default function DirTree({ task }) {
   const app = useApp();
   const memo = MEMO.get(task.id) || {};
-  const [tree, setTree] = useState(null);
+  const pd = usePageData(`tree.${task.id}`, () => api.taskTree(task.id), { light: true, deps: [task.status, task.finished_at] });
+  const tree = pd.data;
   const [open, setOpen] = useState(() => new Set(memo.open || []));
   const [sort, setSort] = useState(memo.sort || 'name');
   const [dir, setDir] = useState(memo.dir || 1);
@@ -24,11 +26,8 @@ export default function DirTree({ task }) {
   const [sel, setSel] = useState(() => new Set());
   const [limit, setLimit] = useState(STEP);
   const busy = isActive(task);
-  const load = () => api.taskTree(task.id).then((t) => {
-    setTree(t);
-    if (!MEMO.has(task.id) || !(MEMO.get(task.id).open || []).length) setOpen(new Set(t.roots.concat(t.nodes.filter((n) => n.depth <= 1).map((n) => n.path))));
-  });
-  useEffect(() => { load(); }, [task.id, task.status, task.finished_at]);
+  const load = () => pd.reload();
+  useEffect(() => { if (tree && (!MEMO.has(task.id) || !(MEMO.get(task.id).open || []).length)) setOpen(new Set(tree.roots.concat(tree.nodes.filter((n) => n.depth <= 1).map((n) => n.path)))); }, [task.id, tree]);
   useEffect(() => { if (tree) MEMO.set(task.id, { open: [...open], sort, dir, q, onlyChanged }); }, [tree, open, sort, dir, q, onlyChanged]);
   const byParent = useMemo(() => {
     const m = new Map();

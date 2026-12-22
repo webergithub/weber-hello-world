@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useApp } from '../ctx';
 import { useLogLines, reloadLogs } from '../liveStore';
+import { usePageRefresh } from '../usePageData';
 
 // 运行日志：全局唯一的一份日志文件，可按任务 / 级别 / 关键字过滤；任务详情中默认只显示本任务的日志
 export default function LogView({ taskId }) {
@@ -11,6 +12,7 @@ export default function LogView({ taskId }) {
   const [q, setQ] = useState('');
   const [follow, setFollow] = useState(true);
   const box = useRef(null);
+  usePageRefresh(reloadLogs);
   const lines = useMemo(() => logLines.filter((l) => (!onlyTask || !taskId || (l.includes(`[任务#${taskId}]`) || l.includes(`[总任务#${taskId}]`)))
     && (!level || l.includes(`[${level}]`)) && (!q || l.toLowerCase().includes(q.toLowerCase()))).slice(-3000), [logLines, onlyTask, level, q, taskId]);
   useEffect(() => { if (follow && box.current) box.current.scrollTop = box.current.scrollHeight; }, [lines, follow]);
@@ -44,7 +46,7 @@ export default function LogView({ taskId }) {
         <label className="chk"><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> 自动滚动</label>
         <span className="muted">{lines.length} 行</span>
         <div className="spacer" />
-        <button className="btn" onClick={reloadLogs}>刷新</button>
+        {taskId ? <button className="btn" onClick={reloadLogs}>↻ 刷新</button> : null}
         <button className="btn" disabled={!lines.length} title="导出当前显示的日志（含筛选条件）；未筛选时导出完整日志文件" onClick={exportLog}>⇩ 导出日志</button>
         <button className="btn" onClick={async () => api.showItem(await api.logPath())}>打开日志文件位置</button>
         <button className="btn ghost" onClick={async () => { if (confirm('清空运行日志？（当前日志移到回收站，可还原）')) { await api.logClear(); reloadLogs(); } }}>清空</button>

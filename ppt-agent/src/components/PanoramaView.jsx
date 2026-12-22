@@ -6,8 +6,11 @@ import { useSideFold, FoldedSide } from './LlmWikiView';
 import { useSnapshot } from '../useSnapshot';
 import ArchView from './ArchView';
 import ExportMenu from './ExportMenu';
+import RefreshBar from './RefreshBar';
+import { usePageData } from '../usePageData';
+import { cacheSet } from '../pageCache';
 
-// 全景图（v3.29）：输入主题词 → 从资料库检索 → 按维度整理（每条注明来源，没有资料的维度留白）→ 中文 / English 切换（缺的译文调用大模型翻译）
+// 全景图（v3.29）：输入主题词 → 从资料库检索 → 按维度整理（每条注明来源，没有资料的维度留白）→ 中文 / English 切换（两种语言的文字在生成后就由后台任务翻译好存进数据库，切换只换显示，v3.34）
 // 左侧历史（可折叠），右侧：未选中时为居中的大输入框；选中后为顶部工具栏 + 页签（全景图 / 来源 / 过程）
 const MEM = { id: null, tab: 'map', input: '', lang: null, blankOnly: false, newOnly: false };
 const LANG_KEY = 'ppta.panoLang';
@@ -26,9 +29,13 @@ const EXPORTS = [['md', 'Markdown', 'md'], ['html', 'HTML', 'html'], ['pptx', 'P
 
 export default function PanoramaView() {
   const app = useApp();
-  const [list, setList] = useState([]);
+  // v3.34：清单与当前全景图先显示上次保存的，再在后台更新
+  const ld = usePageData('pano.list', () => api.panoList(), { light: true });
+  const list = ld.data || [];
   const [id, setIdS] = useState(MEM.id);
-  const [cur, setCur] = useState(null);
+  const cd = usePageData(`pano.get.${id || 0}`, () => (id ? api.panoGet(id) : Promise.resolve(null)), { light: true, enabled: !!id, onError: (e) => { MEM.id = null; setIdS(null); app.toast(e.message, 'error', { cat: '全景图' }); } });
+  const cur = id ? cd.data : null;
+  const setCur = (p) => { if (p) cd.setData(p); };
   const [st, setSt] = useState(null);
   const [tab, setTabS] = useState(MEM.tab);
   const [lang, setLangS] = useState(MEM.lang || readLang());
@@ -50,14 +57,18 @@ export default function PanoramaView() {
   const sg = useSnapshot('searchSuggestions', { taskIds: [], limit: 12 }, { deps: [] });
   const suggest = (sg.data || []).map((x) => String(x.tag).replace(/\//g, ' ').trim()).filter(Boolean);
 
-  const loadList = () => api.panoList().then(setList).catch(() => {});
-  const loadCur = (pid = MEM.id) => {
-    if (!pid) { setCur(null); return Promise.resolve(); }
-    return api.panoGet(pid).then((p) => { setCur(p); if (!MEM.lang || (!p.langs.includes(MEM.lang) && MEM.lang !== p.lang)) setLangS(p.langs.includes(readLang()) ? readLang() : p.lang); })
-      .catch((e) => { setCur(null); MEM.id = null; setIdS(null); app.toast(e.message, 'error', { cat: '全景图' }); });
-  };
-  useEffect(() => { loadList(); api.panoState().then(setSt).catch(() => {}); }, []);
-  useEffect(() => { loadCur(id); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadList = () => ld.reload();
+  const loadCur = () => cd.reload();
+  useEffect(() => { api.panoState().then(setSt).catch(() => {}); }, []);
+  // 打开的全景图还缺一种语言（旧版本生成的、上次没译完的）：放进后台队列；译好一批就更新显示
+  const [tr, setTr] = useState(null); // { id, lang, done, total, status, error }
+  useEffect(() => { setTr(null); if (id && aiOk) api.panoTranslate(id).then((t) => { if (MEM.id === id && t) setTr({ id, ...t }); }).catch(() => {}); }, [id, aiOk, cur && cur.updated]);
+  useEffect(() => on('panoLang', (d) => {
+    if (d.id !== MEM.id) { if (d.status === 'end') loadListRef.current(); return; }
+    if (d.status === 'end') { loadListRef.current(); loadCurRef.current().then((p) => setTr(p && p.tr ? { id: d.id, ...p.tr } : null)); } else { setTr(d); if (d.done) loadCurRef.current(); }
+  }), []);
+  const loadListRef = useRef(null); loadListRef.current = loadList;
+  const loadCurRef = useRef(null); loadCurRef.current = loadCur;
   useEffect(() => on('pano', setSt), []);
   const running = !!(st && st.running);
   const wasRunning = useRef(running);
@@ -68,11 +79,12 @@ export default function PanoramaView() {
     const t = String(topic || '').trim();
     if (!t || running) return;
     setInput(t);
-    setId(null); setCur(null);
+    setId(null);
     try {
       const p = await api.panoBuild({ topic: t, lang: newLang });
       if (!p) return;
-      MEM.id = p.id; setIdS(p.id); setCur(p); setLang(newLang); setTab('map'); setInput('');
+      cacheSet(`pano.get.${p.id}`, { v: p, at: Date.now(), ver: '', ms: 0 });
+      MEM.id = p.id; setIdS(p.id); setLang(newLang); setTab('map'); setInput('');
       loadList();
       app.toast(`全景图已生成：${tx(p.title, newLang) || p.topic}（${p.stats.items} 条，${p.stats.blanks} 个维度待补充）`, 'info', { cat: '全景图', label: '查看', link: { type: 'view', view: { type: 'panorama' } } });
     } catch (e) { toastErr(e); }
@@ -98,13 +110,13 @@ export default function PanoramaView() {
     if (!cur || running) return;
     try { const p = await api.panoBuild({ id: cur.id, mode: 'arch', lang }); if (p) { setCur(p); loadList(); app.toast(`业务 / 技术架构已生成：业务 ${p.stats.biz.items} 个、技术 ${p.stats.tech.items} 个组件`, 'info', { cat: '全景图' }); } } catch (e) { toastErr(e); }
   };
-  const switchLang = async (l) => {
+  // 只切换显示，不等翻译（v3.34）：还没译好的文字先显示原文，后台译好后自动换上
+  const switchLang = (l) => {
     if (!cur || l === lang) return;
-    if (cur.langs.includes(l)) { setLang(l); return; }
-    if (!aiOk) { setLang(l); app.toast(l === 'en' ? '翻译需要大模型，暂时显示原文' : '翻译需要大模型，暂时显示英文', 'warn', { cat: '全景图', label: '去设置', link: { type: 'view', view: { type: 'settings', focus: 'agent' } } }); return; }
     setLang(l);
-    try { const p = await api.panoTranslate(cur.id, l); if (p) { setCur(p); loadList(); } } catch (e) { toastErr(e); }
+    if (!cur.langs.includes(l) && !aiOk) app.toast(l === 'en' ? '翻译需要大模型，暂时显示原文' : '翻译需要大模型，暂时显示英文', 'warn', { cat: '全景图', label: '去设置', link: { type: 'view', view: { type: 'settings', focus: 'agent' } } });
   };
+  const retryTr = () => api.panoTranslate(cur.id, { force: true }).then((t) => setTr(t ? { id: cur.id, ...t } : null)).catch(toastErr);
   const doExport = async (fmt, label, ext) => {
     if (!cur) return;
     const name = `${(tx(cur.title, lang) || cur.topic).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40)}_${lang === 'en' ? 'EN' : '中文'}.${ext}`;
@@ -193,13 +205,13 @@ export default function PanoramaView() {
       </div>
     );
   } else {
-    main = <PanoDetail p={cur} lang={lang} tab={tab} setTab={setTab} st={st} running={running} blankOnly={blankOnly} setBlankOnly={setBlankOnly} newOnly={newOnly} setNewOnly={setNewOnly} onRead={markRead}
+    main = <PanoDetail p={cur} lang={lang} tr={tr && tr.id === cur.id ? tr : null} onRetryTr={retryTr} tab={tab} setTab={setTab} st={st} running={running} blankOnly={blankOnly} setBlankOnly={setBlankOnly} newOnly={newOnly} setNewOnly={setNewOnly} onRead={markRead}
       onLang={switchLang} onUpdate={() => rebuild('update')} onRebuild={() => rebuild('rebuild')} onExport={doExport} onDelete={() => remove([cur.id])} onArch={genArch} />;
   }
 
   return (
     <div className="view">
-      <div className="view-head"><div className="vh-title">🗺 全景图</div><span className="muted small">{list.length} 个</span></div>
+      <div className="view-head"><div className="vh-title">🗺 全景图</div><span className="muted small">{ld.data ? `${list.length} 个` : ''}</span><div className="spacer" /><RefreshBar /></div>
       <div className="tab-body pad flex-col">
         <div className={`qa pano${fold ? ' side-off' : ''}`}>
           {side}
@@ -236,7 +248,18 @@ function Feed({ feed = [] }) {
   );
 }
 
-function PanoDetail({ p, lang, tab, setTab, st, running, blankOnly, setBlankOnly, newOnly, setNewOnly, onRead, onLang, onUpdate, onRebuild, onExport, onDelete, onArch }) {
+/** 后台翻译的状态（不挡操作）：翻译中 n/m；失败或被关闭时可重试 */
+function TrChip({ tr, onRetry }) {
+  const app = useApp();
+  if (!tr || !(tr.total > tr.done)) return null;
+  const name = tr.lang === 'en' ? 'English' : '中文';
+  const jobs = () => app.go({ type: 'logs', tab: 'jobs' });
+  if (['failed', 'stopped', 'interrupted'].includes(tr.status)) return <span className="tag warn pano-tr" title={tr.error || ''}><span className="link" onClick={jobs}>{name} {tr.status === 'failed' ? '翻译失败' : '未译完'} {tr.done}/{tr.total}</span> <button className="btn tiny" onClick={onRetry}>↻ 继续翻译</button></span>;
+  if (tr.status === 'done' || !tr.status) return null;
+  return <span className="tag pano-tr link" onClick={jobs}>{tr.status === 'paused' ? '⏸' : tr.status === 'queued' ? '⏳' : <span className="spin" />} {name} {tr.status === 'paused' ? '翻译已暂停' : tr.status === 'queued' ? '等待翻译' : '翻译中'} {tr.done}/{tr.total}</span>;
+}
+
+function PanoDetail({ p, tr, onRetryTr, lang, tab, setTab, st, running, blankOnly, setBlankOnly, newOnly, setNewOnly, onRead, onLang, onUpdate, onRebuild, onExport, onDelete, onArch }) {
   const app = useApp();
   const L = LBL[lang] || LBL.zh;
   const s = p.stats;
@@ -274,7 +297,8 @@ function PanoDetail({ p, lang, tab, setTab, st, running, blankOnly, setBlankOnly
     <div className="pano-detail">
       <div className="pano-bar">
         <b className="pano-title" title={p.topic}>🗺 {tx(p.title, lang) || p.topic}</b>
-        <div className="seg">{[['zh', '中文'], ['en', 'English']].map(([k, l]) => <button key={k} className={lang === k ? 'on' : ''} disabled={running} onClick={() => onLang(k)}>{l}{!p.langs.includes(k) ? ' ⋯' : ''}</button>)}</div>
+        <div className="seg">{[['zh', '中文'], ['en', 'English']].map(([k, l]) => <button key={k} className={lang === k ? 'on' : ''} onClick={() => onLang(k)}>{l}</button>)}</div>
+        <TrChip tr={tr} onRetry={onRetryTr} />
         <div className="spacer" />
         <button className="btn" disabled={running} onClick={onUpdate}>↻ 增量补充</button>
         <button className="btn" disabled={running} onClick={onRebuild}>⟳ 全部重建</button>

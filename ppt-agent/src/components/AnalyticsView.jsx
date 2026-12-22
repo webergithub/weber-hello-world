@@ -1,5 +1,7 @@
 import LoadLine from './LoadLine';
-import { recall, recallAt, remember, useLoadProgress } from '../lastNums';
+import RefreshBar from './RefreshBar';
+import { useSnapshot } from '../useSnapshot';
+import { recall, remember, useLoadProgress } from '../lastNums';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, fmtSize, fmtTime, KIND_LABEL, unitOf } from '../api';
 import { useApp } from '../ctx';
@@ -25,7 +27,6 @@ let MEMO = { tab: 'recent', recent: '7d', recentBy: 'any', stale: '365d', drill:
 
 export default function AnalyticsView() {
   const app = useApp();
-  const [data, setData] = useState(null);
   const [tab, setTab] = useState(MEMO.tab);
   const [recent, setRecent] = useState(MEMO.recent);
   const [recentBy, setRecentBy] = useState(MEMO.recentBy);
@@ -33,18 +34,17 @@ export default function AnalyticsView() {
   const [sel, setSel] = useState(() => new Set());
   const [drill, setDrill] = useState(MEMO.drill); // { title, rows, from }
   useEffect(() => { MEMO = { tab, recent, recentBy, stale, drill }; }, [tab, recent, recentBy, stale, drill]);
-  const [busy, setBusy] = useState(false);
   // v3.25：先出框架与上次的数字，文件清单分块到达时逐步显示
-  const [part, setPart] = useState(null);
   const prog = useLoadProgress();
-  const dataRef = useRef(null); dataRef.current = data;
-  const load = (force = false) => { setBusy(true); prog.start(); return api.analytics({ force }, { onPage: (d, i) => { prog.update(i); if (!i.done && !dataRef.current) setPart(d); } }).then((d) => { setData(d); setPart(null); }).finally(() => { setBusy(false); prog.stop(); }); };
-  useEffect(() => { load(); }, [app.taskTick]); // v3.24：打开时先给上次保存的统计（带 fresh），点“刷新”才重算
+  const pd = useSnapshot('analytics', {}, { fetcher: (mode, p) => { prog.start(); return api.analytics({ force: mode === 'refresh' }, { onPage: (d, i) => { prog.update(i); if (!i.done) p(d); } }).finally(() => prog.stop()); } });
+  useEffect(() => { if (app.config && app.config.analyticsRefresh === 'open' && pd.data) pd.reload(); }, [app.taskTick]);
+  const data = pd.partial ? null : pd.data, part = pd.partial ? pd.data : null;
+  const load = (force = false) => (force ? pd.refresh() : pd.reload());
   useEffect(() => { setSel(new Set()); }, [tab, recent, stale, recentBy, drill]);
   const lastTiles = recall('analytics.tiles', null);
   const cur = data || part || { now: Date.now(), files: [] };
   const complete = !!data;
-  const { now, files } = cur;
+  const { now, files } = { now: cur.now || Date.now(), files: cur.files || [] };
   const within = (t, days) => t && now - t <= days * DAY;
   const recentDays = RECENT.find((r) => r[0] === recent)[2];
   const staleDays = STALE.find((r) => r[0] === stale)[2];
@@ -88,14 +88,13 @@ export default function AnalyticsView() {
     <div className="view">
       <div className="view-head">
         <div className="vh-title">📈 总览分析</div>
-        {data ? <span className="muted small">统计于 {fmtTime(data.computedAt || now)}{data.nextAt ? ` · 下次刷新：${fmtTime(data.nextAt)}` : ''}</span> : <span className="muted small">{recallAt('analytics.tiles') ? `上次统计于 ${fmtTime(recallAt('analytics.tiles'))}` : ''}</span>}
-        {data && data.fresh === false && <span className="snap-new" title="数据有变化，点“刷新”重新统计">有更新</span>}
+        {data && data.nextAt ? <span className="muted small">下次刷新：{fmtTime(data.nextAt)}</span> : null}
         <div className="spacer" />
         <span className="muted small">刷新频率</span>
         <select className="input" value={(data && data.mode) || 'open'} disabled={!data} title="读写统计的刷新频率：每天 / 每周定期重新统计，或仅手动" onChange={async (e) => { const c = await api.setConfig({ analyticsRefresh: e.target.value }); app.setConfig(c); app.toast(`统计刷新频率：${REFRESH.find((x) => x[0] === e.target.value)[1]}`); load(e.target.value === 'open'); }}>
           {REFRESH.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        <button className={`btn${data && data.fresh === false ? ' primary' : ''}`} disabled={busy} onClick={() => load(true)}>{busy ? '统计中…' : '↻ 刷新'}</button>
+        <RefreshBar label="统计于" />
       </div>
       <div className="tab-body pad analytics">
         <div className="stat-tiles">{tiles.map(([k, pred, show], i) => {
@@ -103,7 +102,7 @@ export default function AnalyticsView() {
           const rows = files.filter(pred);
           return <div key={k} className={`stat-tile click ${drill && drill.title === k ? 'on' : ''}`} title="点击查看文件清单" onClick={() => open(k, rows, 'tile')}><div className="st-v">{tileVals[i]}</div><div className="st-k">{k} ›</div></div>;
         })}</div>
-        <LoadLine p={prog} what="文档清单" />
+        <LoadLine p={data ? null : prog} what="文档清单" />
         <div className="tabs attached">
           <button className={!drill && tab === 'recent' ? 'on' : ''} onClick={() => { setDrill(null); setTab('recent'); }}>🕒 近期访问 / 修改</button>
           <button className={!drill && tab === 'stale' ? 'on' : ''} onClick={() => { setDrill(null); setTab('stale'); }}>💤 长期未打开</button>

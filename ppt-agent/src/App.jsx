@@ -37,6 +37,8 @@ import { clearRelatedCache } from './components/RelatedRail';
 import { Tour, WelcomeDialog, HelpView } from './components/Guide';
 import PageHelp from './components/PageHelp';
 import ErrorBoundary from './components/ErrorBoundary';
+import JobsView from './components/JobsView';
+import RefreshBar from './components/RefreshBar';
 import { MENU_ITEMS, normalizeMenu } from './menuLayout';
 import { recall, remember } from './lastNums';
 
@@ -446,6 +448,9 @@ export default function App() {
     window.addEventListener('ppta-pano-read', load);
     return () => { off(); window.removeEventListener('ppta-pano-read', load); };
   }, []);
+  // v3.34 异步任务：侧栏角标 = 正在进行、排队与暂停的数量
+  const [jobsActive, setJobsActive] = useState(0);
+  useEffect(() => { api.jobsList().then((r) => setJobsActive(r.active)).catch(() => {}); return on('jobs', (d) => { if (d.active !== undefined) setJobsActive(d.active); }); }, []);
   const modalOpen = !!modal || !!compare;
   const ctx = useMemo(() => ({
     ...stableFns, go: stableFns.setView, drill: setDrill, tasks: ctxTasks, allTasks: ctxAll, taskTick, reloadLogs, refreshTasks, toast, basket: basketApi, config, setConfig,
@@ -465,6 +470,7 @@ export default function App() {
     notices: { badge: notices.filter((n) => !n.read).length || '' },
     basket: { badge: basket.length || '' },
     panorama: { badge: panoUnread || '', unread: true },
+    logs: { badge: jobsActive || '', badgeTitle: '进行中的异步任务', sub: [['log', '运行日志'], ['jobs', `异步任务${jobsActive ? `（${jobsActive}）` : ''}`]] },
     merge: { wip: true },
     plugins: { plugin: true }, // 插件位（v3.5）；v3.11 PPT_Agent：大模型解析入库
   };
@@ -489,7 +495,7 @@ export default function App() {
       <div className={`sb-item ${view.type === n.key ? 'active' : ''} ${disabled ? 'disabled' : ''}`} data-tour={`nav-${n.key}`} title={n.label}
         onClick={() => !disabled && clickNav(n)}>
         <span className="ic">{n.icon}</span>{!collapsed && <span className="lbl">{n.label}{n.wip && <span className="wip">建设中</span>}{n.plugin && <span className="wip plugin">插件</span>}</span>}
-        {n.badge ? <span className={`sb-badge${n.unread ? ' unread' : ''}`} title={n.unread ? '未读' : undefined}>{n.badge}</span> : null}
+        {n.badge ? <span className={`sb-badge${n.unread ? ' unread' : ''}`} title={n.badgeTitle || (n.unread ? '未读' : undefined)}>{n.badge}</span> : null}
         {n.sub && !collapsed && <span className="sb-caret">{view.type === n.key && subOpen[n.key] !== false ? '▾' : '▸'}</span>}
       </div>
       {n.sub && view.type === n.key && subOpen[n.key] !== false && !collapsed && (
@@ -583,7 +589,7 @@ export default function App() {
             <button className={`sb-gear ${view.type === 'settings' ? 'active' : ''}`} title={view.type === 'settings' ? '收起设置，回到原来的界面' : '设置'} data-tour="nav-settings" onClick={toggleSettings}>⚙</button>
           </div>
         </aside>
-        <MainArea view={view} curId={cur ? cur.id : null} curName={cur ? cur.name : ''} setViewState={setViewState} searchState={searchState} setSearchState={setSearchState}
+        <MainArea jobsActive={jobsActive} view={view} curId={cur ? cur.id : null} curName={cur ? cur.name : ''} setViewState={setViewState} searchState={searchState} setSearchState={setSearchState}
           genState={genState} setGenState={setGenState} allLibMode={allLibMode} setAllLibMode={setAllLibMode} fns={stableFns} setWelcome={setWelcome} />
         {modal && (
           <div className="overlay" onClick={() => setModal(null)}>
@@ -614,7 +620,7 @@ export default function App() {
 
 
 // v3.23：主区域单独记忆化——侧栏的任务进度（每 120ms）、日志等更新不再让当前页面整体重新渲染
-const MainArea = React.memo(function MainArea({ view, curId, curName, setViewState, searchState, setSearchState, genState, setGenState, allLibMode, setAllLibMode, fns, setWelcome }) {
+const MainArea = React.memo(function MainArea({ jobsActive, view, curId, curName, setViewState, searchState, setSearchState, genState, setGenState, allLibMode, setAllLibMode, fns, setWelcome }) {
   const cur = curId ? { id: curId, name: curName } : null;
   return (
     <main className="main">
@@ -643,7 +649,7 @@ const MainArea = React.memo(function MainArea({ view, curId, curName, setViewSta
           {view.type === 'plugins' && <PluginView />}
           {view.type === 'settings' && <SettingsView focus={view.focus} />}
           {view.type === 'help' && <HelpView focus={view.focus} onTour={fns.startTour} onWelcome={() => setWelcome(true)} />}
-          {view.type === 'logs' && <div className="view"><div className="view-head"><div className="vh-title">📜 运行日志 <span className="muted small">工具只保留一份日志文件，记录全部工作过程</span></div></div><div className="tab-body"><LogView /></div></div>}
+          {view.type === 'logs' && <div className="view"><div className="view-head"><div className="vh-title">{view.tab === 'jobs' ? '⏱ 异步任务' : '📜 运行日志'}</div><div className="seg log-tabs"><button className={view.tab !== 'jobs' ? 'on' : ''} onClick={() => setViewState({ type: 'logs', tab: 'log' })}>📜 运行日志</button><button className={view.tab === 'jobs' ? 'on' : ''} onClick={() => setViewState({ type: 'logs', tab: 'jobs' })}>⏱ 异步任务{jobsActive ? `（${jobsActive}）` : ''}</button></div><div className="spacer" /><RefreshBar /></div><div className={`tab-body${view.tab === 'jobs' ? ' pad flex-col' : ''}`}>{view.tab === 'jobs' ? <JobsView /> : <LogView />}</div></div>}
           {view.type === 'file' && <FileView id={view.id} onBack={() => { fns.setView(view.back || { type: 'search' }); if (view.backDrill) fns.setDrill(view.backDrill); }} />}
           </ErrorBoundary>
     </main>

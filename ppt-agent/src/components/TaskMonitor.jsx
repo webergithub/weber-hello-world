@@ -5,6 +5,8 @@ import { useApp } from '../ctx';
 import { useLive } from '../liveStore';
 import LiveScan from './LiveScan';
 import DataTable from './DataTable';
+import RefreshBar from './RefreshBar';
+import { usePageData, usePageRefresh } from '../usePageData';
 import { drillTask } from './DrillDialog';
 
 const Num = ({ onClick, children }) => <span className="num-link" onClick={(e) => { e.stopPropagation(); onClick(); }}>{children}</span>;
@@ -17,12 +19,14 @@ const SUB_TITLE = { queue: '任务队列', live: '解析动态（实时）', his
 export default function TaskMonitor({ tab = 'queue', taskId, setTab, scoped = false, back, onBack }) {
   const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const t = scoped && app.tasks.find((x) => x.id === taskId);
+  usePageRefresh(() => app.refreshTasks());
   return (
     <div className="view">
       <div className="view-head">
         {back && <button className="btn vh-back" onClick={onBack}>← 返回</button>}
         <div className="vh-title">{scoped ? <>⚙️ 解析过程 <span className="crumb">› {t ? `#${t.id} ${t.name}` : ''} › {SUB_TITLE[tab]}</span></> : <>🗂 全部任务与历史 <span className="crumb">› {SUB_TITLE[tab]}</span></>}</div>
         <div className="spacer" />
+        <RefreshBar />
         {tab === 'queue' && <button className="btn primary" onClick={async () => { const n = await api.startAll(); app.refreshTasks(); app.toast(n ? `已将 ${n} 个任务加入解析队列` : '没有待解析的任务'); if (n) setTab('live'); }}>▶ 全部开始</button>}
       </div>
       <div className="tab-body">
@@ -34,6 +38,7 @@ export default function TaskMonitor({ tab = 'queue', taskId, setTab, scoped = fa
   );
 }
 
+const NO_ROWS = [];
 const LAST_SEL = { id: null }; // 任务队列中上次选中的任务（从任务概览返回时恢复）
 
 function QueuePanel({ initial, onLive }) {
@@ -226,14 +231,13 @@ function HistoryPanel({ taskId }) {
   const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const skey = `history-${taskId || 'all'}`;
   const saved = HIST_STATE.get(skey);
-  const [rows, setRows] = useState([]);
   const [action, setAction] = useState(saved ? saved.action : '');
   const [q, setQ] = useState(saved ? saved.q : '');
   const [cur, setCur] = useState(saved ? saved.cur : null);
   useEffect(() => { HIST_STATE.set(skey, { action, q, cur }); }, [skey, action, q, cur]);
   const [sel, setSel] = useState(() => new Set());
   const [dlg, setDlg] = useState(null);
-  useEffect(() => { api.history({ action: action || undefined, q: q || undefined, limit: 5000, taskId }).then(setRows); }, [action, q, app.taskTick, taskId]);
+  const rows = usePageData(`history.${taskId || 'all'}.${action}.${q}`, () => api.history({ action: action || undefined, q: q || undefined, limit: 5000, taskId }), { light: true, deps: [app.taskTick], persist: !q }).data || NO_ROWS;
   // 正在解析的文件：来自实时进度，作为“解析中”记录显示在历史中
   const STAGE = { file: '读取文件', parse: '解析中', slide: '逐页解析', thumb: '生成页面截图', store: '写入数据库', parsed: '解析完成', tag: '计算标签', scanning: '扫描目录' };
   // 正在执行的任务（已拆分的总任务改为列出每个正在执行的子任务，子任务可并行）

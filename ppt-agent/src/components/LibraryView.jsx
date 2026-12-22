@@ -13,8 +13,13 @@ import { TagDialog } from './TagEditor';
 import { canUnify } from './FontUnifyView';
 import LoadLine from './LoadLine';
 import { recall, remember, useLoadProgress } from '../lastNums';
+import { usePageData } from '../usePageData';
+import RefreshBar from './RefreshBar';
 
 const SIDE_W = 240;
+const EMPTY = [];
+const NO_TASKS = { tasks: [] };
+const NO_CATS = { categories: [], tags: [] };
 
 const NAME_COLLATOR = new Intl.Collator('zh-CN');
 const MODES = { overview: '📋 总览', gallery: '🖼 PPT 总览库', folder: '📂 按文件夹', name: '🔤 按文件名称', tags: '🏷 按名称与内容归类（标签）' };
@@ -22,24 +27,23 @@ const MODES = { overview: '📋 总览', gallery: '🖼 PPT 总览库', folder: 
 /** 资料库浏览：taskId 为空时是“所有资料库”（全部解析过的文档），否则只显示该任务解析到的文档 */
 export default function LibraryView({ mode, setMode, taskId, title = '📚 资料库' }) {
   const app = useApp();
-  const [files, setFiles] = useState([]);
-  const [cats, setCats] = useState({ categories: [], tags: [] });
   // v3.25：先显示上次的数量，文件清单分块逐步到达（第一块很快，之后每块 3000 行）
   const numKey = `library.parsed.${taskId || 'all'}`;
   const prog = useLoadProgress();
-  const [done, setDone] = useState(false);
-  useEffect(() => {
-    let off = false; setDone(false); prog.start();
-    api.library({ taskId }, { onPage: (rows, i) => { if (off) return; prog.update(i); setFiles(rows); if (i.done) { setDone(true); remember(numKey, rows.filter((f) => f.status === 'parsed').length); } } }).catch(() => { if (!off) { prog.stop(); setDone(true); } });
-    api.categories({ taskId }).then((c) => { if (!off) setCats(c); });
-    return () => { off = true; };
-  }, [app.taskTick, taskId]);
+  // v3.34：先显示上次保存的清单；文件很多时不自动重读，有变化显示“有更新”，点“↻ 刷新”再读
+  const pd = usePageData(`library.${taskId || 'all'}`, ({ part }) => { prog.start(); return api.library({ taskId }, { onPage: (rows, i) => { prog.update(i); if (!i.done) part(rows); } }).finally(() => prog.stop()); }, { deps: [app.taskTick], ver: 'lib' });
+  const files = pd.data || EMPTY;
+  const done = !!pd.at;
+  useEffect(() => { if (done) remember(numKey, files.filter((f) => f.status === 'parsed').length); }, [pd.at]);
+  const cats = usePageData(`categories.${taskId || 'all'}`, () => api.categories({ taskId }), { deps: [app.taskTick], ver: 'lib' }).data || NO_CATS;
   const lastN = recall(numKey, null);
   return (
     <div className="view">
       <div className="view-head">
         <div className="vh-title">{title} <span className={`muted small${done ? '' : ' stale-num'}`}>{done || lastN == null ? files.filter((f) => f.status === 'parsed').length : lastN} 个已解析文件</span></div>
-        <LoadLine p={prog} what="文档清单" />
+        <LoadLine p={done ? null : prog} what="文档清单" />
+        <div className="spacer" />
+        <RefreshBar />
       </div>
       <div className="lib-tabs">{Object.entries(MODES).map(([k, v]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{v}</button>)}</div>
       <div className="tab-body lib-body">
@@ -222,7 +226,7 @@ function GalleryMode({ files }) {
 // 总览：每个任务 / 全部任务识别到的所有文档的汇总信息
 function OverviewMode({ scopeTask, files }) {
   const app = useApp();
-  const [tasksData, setData] = useState({ tasks: [] });
+  const tasksData = usePageData('overview.tasks', () => api.overview({ tasksOnly: true }), { deps: [app.taskTick], ver: 'lib' }).data || NO_TASKS;
   // 文件列表复用资料库页面已加载的那份（不再重复读取上万条记录）
   const data = useMemo(() => ({ tasks: tasksData.tasks, files: files || [] }), [tasksData, files]);
   const [pick, setTaskId] = useState('all');
@@ -231,7 +235,6 @@ function OverviewMode({ scopeTask, files }) {
   const [kind, setKind] = useState('');
   const [sel, setSel] = useState(() => new Set());
   const [tagging, setTagging] = useState(null);
-  useEffect(() => { api.overview({ tasksOnly: true }).then(setData); }, [app.taskTick]);
   const byId = useMemo(() => new Map(data.files.map((f) => [f.id, f])), [data]);
   const scope = taskId === 'all' ? data.files : ((data.tasks.find((t) => String(t.id) === String(taskId)) || { fileIds: [] }).fileIds.map((id) => byId.get(id)).filter(Boolean));
   const rows = useMemo(() => {

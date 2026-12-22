@@ -2206,3 +2206,13 @@ tr.row-click { cursor: pointer; }
 .ws-style-sel { flex: 1; min-width: 0; max-width: 260px; }
 .wp-skill.pick { cursor: pointer; }
 .wp-skill.pick:hover b { text-decoration: underline; }
+
+/* v3.34 异步任务页签、页面刷新、全景图翻译状态 */
+.page-refresh { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.page-refresh .btn { white-space: nowrap; min-width: 72px; }
+.jobs-view { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
+.job-prog { display: inline-flex; align-items: center; gap: 8px; }
+.job-prog .progress { width: 90px; height: 6px; display: inline-block; }
+.job-ops { display: inline-flex; gap: 6px; }
+.log-tabs { margin-left: 8px; }
+.pano-tr { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }

@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, fmtTime } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
+import RefreshBar from './RefreshBar';
+import { usePageRefresh } from '../usePageData';
 
 const KIND = { info: ['通知', 'ok'], error: ['错误', 'warn'] };
 const LINK_LABEL = { task: '查看任务', tmonitor: '解析动态', search: '查看搜索结果', open: '打开文件', reveal: '打开位置', view: '前往' };
@@ -11,6 +13,7 @@ export default function NoticesView() {
   const app = useApp();
   const { notices, setNotices } = app;
   const [sel, setSel] = useState(() => new Set());
+  usePageRefresh(() => setNotices(() => { try { return JSON.parse(localStorage.getItem('ppta.notices') || '[]'); } catch { return []; } }));
   // 打开本页时记下哪些是未读（本次仍高亮显示），并全部标为已读
   const unreadAtOpen = useRef(new Set(notices.filter((n) => !n.read).map((n) => n.id)));
   useEffect(() => { if (notices.some((n) => !n.read)) setNotices((list) => list.map((n) => (n.read ? n : { ...n, read: true }))); }, []);
@@ -30,6 +33,7 @@ export default function NoticesView() {
         <div className="vh-title">🔔 通知管理 <span className="muted small">{notices.length} 条</span></div>
         <div className="spacer" />
         <button className="btn" disabled={!sel.size} onClick={() => { trash(notices.filter((x) => sel.has(x.id))); setNotices((l) => l.filter((x) => !sel.has(x.id))); setSel(new Set()); }}>🗑 删除所选（{sel.size}）</button>
+        <RefreshBar />
         <button className="btn ghost" disabled={!notices.length} onClick={() => { trash(notices); setNotices([]); setSel(new Set()); }}>清空通知</button>
       </div>
       <div className="tab-body pad flex-col">

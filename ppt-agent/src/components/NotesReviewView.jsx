@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, fmtTime } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
+import RefreshBar from './RefreshBar';
+import { usePageData } from '../usePageData';
 
 // 字符级差异（LCS）；文本很长时退化为按行比较，避免卡顿
 function diff(a, b) {
@@ -28,17 +30,19 @@ const Seg = ({ parts }) => <div className="nr-text">{parts.map((p, i) => <span k
 const typeLabel = (c) => (c.type === 'final' ? '修正讲解词' : `译文 · ${c.langName || c.lang}`);
 const clip = (s, n = 60) => { const t = String(s || '').replace(/\s+/g, ' '); return t.length > n ? t.slice(0, n) + '…' : t; };
 
+const NO_ROWS = [];
 /** 总览分析 → 完善讲解词：在本应用中修改过的讲解词（默认不改原 PPT），对比后可多选批量写回 PPT 对应页的备注 */
 export default function NotesReviewView() {
   const app = useApp();
   const [tab, setTab] = useState('pending');
-  const [rows, setRows] = useState([]);
-  const [hist, setHist] = useState([]);
+  const rd = usePageData('notes.changes', () => api.notesChanges(), { deps: [app.taskTick], ver: 'lib' });
+  const hd = usePageData('notes.history', () => api.notesWritebackHistory(), { deps: [app.taskTick], light: true });
+  const rows = rd.data || NO_ROWS, hist = hd.data || NO_ROWS;
   const [sel, setSel] = useState(() => new Set());
   const [cur, setCur] = useState(null);
   const [busy, setBusy] = useState(false);
-  const load = () => { api.notesChanges().then((r) => { setRows(r); setSel((s) => new Set([...s].filter((k) => r.some((x) => x.key === k)))); }); api.notesWritebackHistory().then(setHist); };
-  useEffect(() => { load(); }, [app.taskTick]);
+  const load = () => { rd.reload(); hd.reload(); };
+  useEffect(() => { if (rd.data) setSel((s) => new Set([...s].filter((k) => rows.some((x) => x.key === k)))); }, [rd.data]);
   const curRow = rows.find((r) => r.key === cur) || rows[0] || null;
   const d = useMemo(() => (curRow ? diff(curRow.before || '', curRow.after || '') : null), [curRow && curRow.key, curRow && curRow.after]);
   const picked = rows.filter((r) => sel.has(r.key));
@@ -78,6 +82,7 @@ export default function NotesReviewView() {
       <div className="view-head">
         <div className="vh-title">✍ 完善讲解词 <span className="muted small">{rows.length} 处待写回 · {new Set(rows.map((r) => r.path)).size} 个文件</span></div>
         <div className="spacer" />
+        <RefreshBar />
         <div className="seg">
           <button className={tab === 'pending' ? 'on' : ''} onClick={() => setTab('pending')}>待写回（{rows.length}）</button>
           <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')}>写回记录（{hist.length}）</button>

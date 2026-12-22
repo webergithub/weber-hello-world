@@ -3,11 +3,15 @@ import EtaLine from './Eta';
 import { api, on, fmtTime, KIND_LABEL, STATUS_LABEL } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
+import RefreshBar from './RefreshBar';
+import { usePageData } from '../usePageData';
 
 const JOB_LABEL = { queued: '排队中', running: '总结中…', done: '已完成', failed: '失败', cancelled: '已取消' };
 const JOB_CLS = { queued: 'pending', running: 'running', done: 'done', failed: 'failed', cancelled: 'cancelled' };
 const ENGINE_LABEL = { llm: '大模型接口', script: 'AI 调用脚本', fake: '测试替身' };
 let TAB = 'tasks';
+const NO_ROWS = [];
+const NO_STATE = { loading: true, available: { ok: false }, counts: { queued: 0, running: 0, done: 0, failed: 0, cancelled: 0 }, jobs: NO_ROWS, harness: { scopes: [] }, stored: '…', paused: false, eta: null };
 
 /**
  * PPT_Agent（v3.11，原“智能总结”插件）：调用大模型解析文档、生成 Markdown 总结并入库的管理界面。
@@ -16,29 +20,28 @@ let TAB = 'tasks';
  */
 export default function PluginView() {
   const app = useApp();
-  const [st, setSt] = useState(null);
-  const [list, setList] = useState([]);
-  const [tasks, setTasks] = useState([]);
+  // v3.34：先出框架，状态与清单先显示上次保存的
+  const sd = usePageData('plugin.state', () => api.pluginState(), { light: true, keep: (s) => s && ({ ...s, jobs: (s.jobs || []).filter((j) => j.status !== 'running'), eta: null }) });
+  const st = sd.data || NO_STATE, setSt = sd.setData;
   const [tab, setTabState] = useState(TAB);
   const setTab = (t) => { TAB = t; setTabState(t); };
   const [sel, setSel] = useState(() => new Set());
   const [force, setForce] = useState(false);
   // v3.23：已生成的总结清单只在打开该页签时读取；总结进行中最多每 5 秒刷新一次（以前每完成一份就重新读取全部清单）
   const tabRef = useRef(tab); tabRef.current = tab;
-  const listStale = useRef(true);
-  const loadList = () => { listStale.current = false; return api.summaryList().then(setList).catch(() => {}); };
+  const listD = usePageData('plugin.list', ({ part }) => api.summaryList(undefined, { onPage: (r, i) => { if (!i.done) part(r); } }), { ver: 'lib', enabled: tab === 'list' });
+  const list = listD.data || NO_ROWS;
+  const loadList = () => listD.reload();
   const listTimer = useRef(null);
   const listChanged = () => {
-    listStale.current = true;
     if (tabRef.current !== 'list' || listTimer.current) return;
     listTimer.current = setTimeout(() => { listTimer.current = null; if (tabRef.current === 'list') loadList(); }, 5000);
   };
-  useEffect(() => { if (tab === 'list' && listStale.current) loadList(); }, [tab]);
   useEffect(() => () => clearTimeout(listTimer.current), []);
-  const loadTasks = () => api.pptAgentTasks().then(setTasks).catch(() => {});
+  const taskD = usePageData('plugin.tasks', () => api.pptAgentTasks(), { light: true, deps: [app.taskTick] });
+  const tasks = taskD.data || NO_ROWS;
+  const loadTasks = () => taskD.reload();
   useEffect(() => {
-    api.pluginState().then(setSt);
-    loadTasks();
     let last = 0, lastT = '', tm = null;
     const off = on('plugin', (s) => {
       setSt(s);
@@ -49,7 +52,6 @@ export default function PluginView() {
     });
     return () => { off(); clearTimeout(tm); };
   }, []);
-  useEffect(() => { loadTasks(); }, [app.taskTick]);
   // 总任务在前，其子任务紧随其后（缩进显示）
   const rows = useMemo(() => {
     const top = tasks.filter((t) => !t.parent_id).sort((a, b) => b.id - a.id);
@@ -60,7 +62,6 @@ export default function PluginView() {
     });
     return out;
   }, [tasks]);
-  if (!st) return <div className="empty-tip">加载中…</div>;
   const ok = st.available.ok;
   const c = st.counts;
   const total = c.queued + c.running + c.done + c.failed;
@@ -132,7 +133,7 @@ export default function PluginView() {
     <div className="view plugin-view">
       <div className="view-head">
         <div className="vh-title">🤖 PPT_Agent
-          {ok ? <span className="tag ok" title={st.available.engine ? ENGINE_LABEL[st.available.engine] : ''}>{st.available.model}</span> : <span className="tag warn">不可用</span>}
+          {st.loading ? null : ok ? <span className="tag ok" title={st.available.engine ? ENGINE_LABEL[st.available.engine] : ''}>{st.available.model}</span> : <span className="tag warn">不可用</span>}
           {h.polling ? <span className="tag accent">轮询中 · 每 {h.pollSec} 秒 · {h.scopes.length} 个任务</span> : h.scopes.length ? <span className="tag">轮询已暂停</span> : null}
         </div>
         <div className="spacer" />
@@ -140,8 +141,9 @@ export default function PluginView() {
         <button className="btn" disabled={!c.queued} onClick={() => api.summaryCancel()}>取消排队</button>
         <button className="btn ghost" disabled={!finished && !c.cancelled} onClick={() => api.summaryClear()}>清除已结束</button>
         <button className="btn ghost" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>⚙ 设置</button>
+        <RefreshBar />
       </div>
-      {!ok && <div className="notice warn">{st.available.reason} <button className="btn small" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>⚙ 去设置</button></div>}
+      {!ok && !st.loading && <div className="notice warn">{st.available.reason} <button className="btn small" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>⚙ 去设置</button></div>}
       {ok && st.paused && <div className="notice warn">{st.heldAtStart ? '启动时未自动总结' : '已暂停'} <button className="btn small primary" onClick={() => api.summaryResume()}>▶ 继续</button></div>}
       <div className="plugin-progress">
         <div className="progress"><div style={{ width: `${total ? (finished / total) * 100 : 0}%` }} /></div>

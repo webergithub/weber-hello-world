@@ -2,14 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useApp } from '../ctx';
 import { StyleSelect, WorkSkillManager } from './WorkSkills';
+import { usePageData } from '../usePageData';
 
 /** 设置 → LLMWiki 工作模式（v3.22）：联网搜集（默认关闭，打开需确认）、搜索地址、最多步数；v3.31 版面组件开关 */
 export default function WorkSettings() {
   const app = useApp();
-  const [c, setC] = useState(null);
+  const pd = usePageData('set.work', () => api.workState().then((s) => s.config), { light: true });
+  const c = pd.data, setC = pd.setData;
   const [url, setUrl] = useState('');
   const [steps, setSteps] = useState(24);
-  useEffect(() => { api.workState().then((s) => { setC(s.config); setUrl(s.config.searchUrl || ''); setSteps(s.config.maxSteps || 24); }).catch(() => {}); }, []);
+  useEffect(() => { if (c) { setUrl(c.searchUrl || ''); setSteps(c.maxSteps || 24); } }, [pd.at]);
   const [mgr, setMgr] = useState(false);
   if (!c) return <div className="muted small">加载中…</div>;
   const save = async (patch, msg = '已保存') => { try { const r = await api.workSetConfig(patch); setC(r); setUrl(r.searchUrl || ''); setSteps(r.maxSteps); app.toast(msg, 'info', { cat: '设置' }); } catch (e) { app.toast(e.message, 'error'); } };

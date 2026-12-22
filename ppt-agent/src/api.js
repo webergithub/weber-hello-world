@@ -2,7 +2,7 @@
 const bridge = window.ppta;
 
 // 正在进行的接口调用（v3.8）：超过 0.3 秒的显示“正在加载…”提示（对话框、轮询类接口除外）
-const NO_BUSY = new Set(['selectDir', 'selectFiles', 'saveFile', 'confirm', 'selectScript', 'queueState', 'tasks', 'pluginState', 'logTail', 'clientLog', 'search', 'pluginCheck', 'pluginEnable', 'userActivity', 'memInfo', 'officeProcs', 'pptAgentTest', 'pptAgentTasks', 'workState', 'workStart', 'workCancel', 'workAnalyze', 'workWrite', 'workBuild', 'generateNotes', 'notesGenFile', 'notesGenCancel', 'notesSkillImport', 'workSkillImport']);
+const NO_BUSY = new Set(['tagColors', 'tagDefs', 'panoList', 'panoState', 'jobsList', 'jobsAct', 'dataRev', 'snapInfo', 'panoTranslate', 'selectDir', 'selectFiles', 'saveFile', 'confirm', 'selectScript', 'queueState', 'tasks', 'pluginState', 'logTail', 'clientLog', 'search', 'pluginCheck', 'pluginEnable', 'userActivity', 'memInfo', 'officeProcs', 'pptAgentTest', 'pptAgentTasks', 'workState', 'workStart', 'workCancel', 'workAnalyze', 'workWrite', 'workBuild', 'generateNotes', 'notesGenFile', 'notesGenCancel', 'notesSkillImport', 'workSkillImport']);
 const inflight = new Map();
 let callSeq = 0;
 const busySubs = new Set();
@@ -19,11 +19,16 @@ const PAGED = { library: (a) => ['libraryPage', a || {}], taskDetail: (id) => ['
 // 调用方可传第二个参数 { onPage(部分结果, { loaded, total, ms, done }) }，每收到一页就拿到“目前为止”的结果，逐步显示
 const FIRST_PAGE = 500;
 const assemble = (out, head) => { if (!head) return out; if (head._null) return null; const { _rows, ...rest } = head; return { ...rest, [_rows]: out }; };
+// v3.34：后台更新（先显示保存的数据，再悄悄取新的）时不显示“正在加载…”提示。quietly(f)：f 同步发起的调用都不计入
+let hush = false;
+export const quietly = (f) => { const was = hush; hush = true; try { return f(); } finally { hush = was; } };
 const pagedCall = async ([method, arg], opts = {}) => {
+  const quiet = hush;
   let token = null, offset = 0, out = [], head = null;
   const t0 = Date.now();
   for (let k = 0; ; k++) {
-    const r = await api[method]({ ...arg, token, offset, ...(k === 0 ? { limit: Math.min(FIRST_PAGE, arg.limit || FIRST_PAGE) } : {}) });
+    const call = () => api[method]({ ...arg, token, offset, ...(k === 0 ? { limit: Math.min(FIRST_PAGE, arg.limit || FIRST_PAGE) } : {}) });
+    const r = await (quiet ? quietly(call) : call()); // eslint-disable-line no-await-in-loop
     if (!r) break;
     if (r.restart) out = [];
     if (r.head) head = r.head;
@@ -39,7 +44,7 @@ const pagedCall = async ([method, arg], opts = {}) => {
 export const api = new Proxy({}, {
   get: (_t, method) => PAGED[method] ? (arg, opts) => pagedCall(PAGED[method](arg), opts) : (...args) => {
     if (!bridge) return Promise.reject(new Error('请在 PPT智能体 桌面程序中运行'));
-    const track = !NO_BUSY.has(method);
+    const track = !hush && !NO_BUSY.has(method);
     const id = ++callSeq;
     if (track) { inflight.set(id, { method, t0: Date.now() }); busyEmit(); }
     // 去掉 Electron 附加的“Error invoking remote method …”前缀，只保留可读的错误信息

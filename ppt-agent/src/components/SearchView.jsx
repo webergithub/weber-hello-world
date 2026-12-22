@@ -3,7 +3,8 @@ import { api, on, fmtSize, fmtTime, THEME_LABEL } from '../api';
 import SearchProgress from './SearchProgress';
 import { useApp } from '../ctx';
 import { useSnapshot } from '../useSnapshot';
-import SnapBar from './SnapBar';
+import RefreshBar from './RefreshBar';
+import { usePageData, usePageRefresh } from '../usePageData';
 import { highlight } from '../md';
 import SlidePreview from './SlidePreview';
 import SlideViewer from './SlideViewer';
@@ -48,7 +49,6 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
   const llmOn = !!(app.config && app.config.ai && app.config.ai.ok); // v3.16：RAG 回答使用 PPT_Agent 的大模型
   // 查询扩展走 AI 调用模块（AI 脚本勾选“用于智能搜索”，或联网版的大模型接口）
   const aiOn = !!(app.config && app.config.ai && app.config.ai.can && app.config.ai.can.expandQuery);
-  const [stats, setStats] = useState(null);
   // 检索范围：在已经执行过的任务中多选；不选 = 所有资料库（选择会记住）
   const ran = app.tasks.filter((t) => t.status !== 'draft' && (t.status === 'done' || (t.parsed || 0) + (t.skipped || 0) + (t.duplicate || 0) > 0));
   const [scopeIdsRaw, setScopeIdsRaw] = useState(() => { try { return JSON.parse(localStorage.getItem('ppta.searchScope') || '[]'); } catch { return []; } });
@@ -61,13 +61,12 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
   const suggest = sg.data || [];
   const tagQuery = (t) => String(t).replace(/\//g, ' ').trim();
   const placeholder = suggest.length ? `输入关键词或一句描述，例如：${suggest.slice(0, 2).map((x) => tagQuery(x.tag)).join(' / ')}` : '输入关键词或一句描述';
-  useEffect(() => {
-    if (!scopeIds.length) { api.stats().then(setStats).catch(() => {}); return; }
-    Promise.all(scopeIds.map((id) => api.library({ taskId: id }).catch(() => []))).then((ls) => {
-      const m = new Map(); for (const f of ls.flat()) if (f.status === 'parsed') m.set(f.id, f);
-      setStats({ files: m.size, slides: [...m.values()].reduce((a, f) => a + (f.slide_count || 0), 0) });
-    });
-  }, [app.taskTick, scopeKey]);
+  const stats = usePageData(scopeIds.length ? `stats.${scopeKey}` : 'stats', async () => {
+    if (!scopeIds.length) return api.stats();
+    const ls = await Promise.all(scopeIds.map((id) => api.library({ taskId: id }).catch(() => [])));
+    const m = new Map(); for (const f of ls.flat()) if (f.status === 'parsed') m.set(f.id, f);
+    return { files: m.size, slides: [...m.values()].reduce((a, f) => a + (f.slide_count || 0), 0) };
+  }, { deps: [app.taskTick], ver: 'lib' }).data;
   const scopeSeg = <ScopePicker tasks={ran} value={scopeIds} curTaskId={taskId} onChange={(ids) => { setScopeIds(ids); }} />;
 
   useEffect(() => { inputRef.current && inputRef.current.focus(); }, []);
@@ -90,6 +89,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
     setProg(LAST_PROG);
     try { show(text.trim(), await api.search(text.trim(), { useLlm: scope.useLlm, taskIds: scope.taskIds || [], progressId: pid })); } catch (e) { app.toast('检索失败：' + e.message, 'error'); } finally { setBusy(false); }
   };
+  usePageRefresh(() => run(state.q || input), { on: !!result }); // 有结果时 ↻ 刷新 = 重新检索一次
   const enqueue = () => { if (!input.trim()) return; searchQueue.add(input, curScope()); app.toast(`已加入搜索队列：${input.trim()}`); setTasksOpen(true); };
   // 查看历史 / 队列中某次搜索的结果
   const viewHistory = async (id) => { try { const r = await api.searchHistoryResult(id); show(r.analysis.raw || input, r); } catch (e) { app.toast(e.message, 'error'); } };
@@ -160,10 +160,10 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
             <button className="btn primary sl-btn" disabled={busy} onClick={() => run()}>{busy ? '检索中…' : '搜索'}</button>
           </div>
           {busy && <SearchProgress prog={prog} />}
-          <div className="row center sl-actions">{scopeSeg}<button className="btn" disabled={!input.trim()} title="加入搜索队列，按顺序依次执行" onClick={enqueue}>＋ 加入队列</button>{tasksBtn}</div>
+          <div className="row center sl-actions">{scopeSeg}<button className="btn" disabled={!input.trim()} title="加入搜索队列，按顺序依次执行" onClick={enqueue}>＋ 加入队列</button>{tasksBtn}<RefreshBar label="统计于" /></div>
           {recent.length > 0 && <div className="chips sl-recent"><span className="muted small">最近搜索：</span>{recent.map((h) => <span key={h.id} className="chip link" title={`${fmtTime(h.at)} · 文件 ${h.files}`} onClick={() => viewHistory(h.id)}>🕘 {h.q}</span>)}</div>}
           {aiOn && <label className="chk"><input type="checkbox" checked={useLlm} onChange={(e) => setUseLlm(e.target.checked)} /> AI 扩展查询</label>}
-          {suggest.length > 0 && <div className="chips sl-chips">{suggest.map((x) => <span key={x.tag} className="chip link" title={`${x.files} 个文档带有该标签`} onClick={() => { const q = tagQuery(x.tag); setInput(q); run(q); }}>{x.tag}</span>)}<SnapBar compact info={sg.info} busy={sg.busy} onRefresh={sg.refresh} /></div>}
+          {suggest.length > 0 && <div className="chips sl-chips">{suggest.map((x) => <span key={x.tag} className="chip link" title={`${x.files} 个文档带有该标签`} onClick={() => { const q = tagQuery(x.tag); setInput(q); run(q); }}>{x.tag}</span>)}</div>}
           {stats && <div className="sl-stats"><span><b>{stats.files}</b> 个文档</span><span><b>{stats.slides}</b> 页 / 节</span><span>本地 RAG · 不上传数据</span></div>}
           <div className="sl-flow muted small">中英文解析（分词 + 双语词表互译{aiOn ? ' + AI 扩展' : ''}）→ 文件名命中 → 标签命中 → 内容（BM25 全文 + 向量语义召回）→ 按白底 / 黑底 / Word / PDF 分开推荐页面</div>
         </div>
@@ -176,6 +176,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
           {tasksBtn}
           {aiOn && <label className="chk"><input type="checkbox" checked={useLlm} onChange={(e) => setUseLlm(e.target.checked)} /> AI 扩展查询</label>}
           {scopeSeg}
+          <RefreshBar />
           <button className="btn ghost" title="清空结果，回到搜索首页" onClick={() => { setState({}); setInput(''); }}>✕ 清空</button>
         </div>
       )}

@@ -35,6 +35,9 @@ class AiGateway extends am.TaskGateway {
     });
     this.svc = service;
     this.llm = llm;
+    // 测试用：PPTA_FAKE_DELAY=毫秒 让测试替身翻译得像真实大模型一样慢，检查界面不等它
+    const slow = isFake() && Number(process.env.PPTA_FAKE_DELAY);
+    if (slow) { const req = this.require.bind(this); this.require = async (task, ...a) => { if (task === 'panoTranslate') await new Promise((r) => setTimeout(r, slow)); return req(task, ...a); }; }
     this.register(Object.fromEntries(Object.entries(PROMPTS).map(([k, v]) => [k, { label: TASKS[k] || k, ...v }])));
   }
 

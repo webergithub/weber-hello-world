@@ -4,6 +4,10 @@ import { useApp } from '../ctx';
 import SlidePreview, { HtmlSlide } from './SlidePreview';
 import DataTable from './DataTable';
 import { fmtTime } from '../api';
+import RefreshBar from './RefreshBar';
+import { usePageData } from '../usePageData';
+
+const NO_ROWS = [];
 
 let SHOW_HIST = false; // 是否在看转换历史（会话内记住，从逐页浏览返回时保持）
 let CV_MODE = 'pages'; // pages：导出篮中的页面 | files：按文件 / 文件夹整份转换
@@ -82,26 +86,26 @@ const DIR_LABEL = { auto: '自动（黑↔白）', toLight: '黑底 → 白底',
 // PPT 黑白底互转：从导出篮多选页面加入转化序列，按规则改写配色后导出新 PPT
 export default function ConvertView() {
   const app = useApp();
-  const [basket, setBasket] = useState([]);
+  const bd = usePageData('basket.slides', () => Promise.all(app.basket.items.map((id) => api.slideDetail(id).catch(() => null))).then((l) => l.filter(Boolean)), { light: true, deps: [app.basket.items] });
+  const basket = bd.data || NO_ROWS;
   const [pick, setPick] = useState(() => new Set());
   const [queue, setQueue] = useState([]); // [{slideId, dir}]
   const [qSlides, setQSlides] = useState({});
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
-  const [rules, setRules] = useState(null);
+  const rd = usePageData('convert.rules', () => api.getConvertRules(), { light: true });
+  const rules = rd.data, setRules = rd.setData;
   const [rulesOpen, setRulesOpen] = useState(false);
   const [mode, setModeState] = useState(CV_MODE);
   const setMode = (m) => { CV_MODE = m; setModeState(m); };
   const [showHist, setShowHistState] = useState(SHOW_HIST);
   const setShowHist = (v) => { SHOW_HIST = v; setShowHistState(v); };
-  const [hist, setHist] = useState([]);
+  const hd = usePageData('convert.history', () => api.convertHistory(), { light: true, deps: [app.taskTick] });
+  const hist = hd.data || NO_ROWS;
   const [histSel, setHistSel] = useState(() => new Set());
-  const loadHist = () => api.convertHistory().then(setHist).catch(() => setHist([]));
-  useEffect(() => { loadHist(); }, [app.taskTick]);
+  const loadHist = () => hd.reload();
   const viewHist = async (id) => { try { setResult(await api.convertHistoryResult(id)); setShowHist(false); } catch (e) { app.toast(e.message, 'error'); } };
-  useEffect(() => { api.getConvertRules().then(setRules); }, []);
 
-  useEffect(() => { Promise.all(app.basket.items.map((id) => api.slideDetail(id).catch(() => null))).then((l) => setBasket(l.filter(Boolean))); }, [app.basket.items]);
   useEffect(() => { const m = {}; for (const s of basket) m[s.id] = s; setQSlides((o) => ({ ...o, ...m })); }, [basket]);
   const pptSlides = basket.filter((s) => !(s.file && (s.file.kind === 'word' || s.file.kind === 'pdf')));
   const inQueue = new Set(queue.map((q) => q.slideId));
@@ -148,6 +152,7 @@ export default function ConvertView() {
       <div className="view-head">
         <div className="vh-title">🌓 PPT 黑白底互转 <button className="btn small rules-btn" onClick={() => setRulesOpen(true)}>⚙ 转换规则设置</button></div>
         <div className="spacer" />
+        <RefreshBar />
         <button className={`btn ${showHist ? 'primary' : ''}`} onClick={() => { if (!showHist) loadHist(); setShowHist(!showHist); }}>{showHist ? '← 返回转换' : `🕘 转换历史（${hist.length}）`}</button>
         {!showHist && <div className="seg">
           <button className={mode === 'pages' ? 'on' : ''} onClick={() => setMode('pages')}>📄 导出篮中的页面</button>

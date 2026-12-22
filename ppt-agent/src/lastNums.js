@@ -3,11 +3,12 @@
 // 打开页面时先显示它们（标记为“上次”），真实数据到达后替换并记住。只存小数据（数字、短列表），不存大列表。
 import { useEffect, useRef, useState } from 'react';
 
-const KEY = 'ppta.lastNums';
+const OLD_KEY = 'ppta.lastNums';
+const KEY = `${OLD_KEY}${window.ppta && window.ppta.dataKey ? `.${window.ppta.dataKey}` : ''}`; // v3.34：按数据目录区分
 let cache = null;
-const load = () => { if (cache) return cache; try { cache = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { cache = {}; } return cache; };
+const load = () => { if (cache) return cache; try { cache = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY) || '{}') || {}; } catch { cache = {}; } return cache; };
 let timer = null;
-const flush = () => { timer = null; try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch { /* 存不下时忽略 */ } };
+const flush = () => { timer = null; try { localStorage.setItem(KEY, JSON.stringify(cache)); if (KEY !== OLD_KEY) localStorage.removeItem(OLD_KEY); } catch { /* 存不下时忽略 */ } };
 
 export function recall(key, dflt = null) { const v = load()[key]; return v === undefined ? dflt : v.v; }
 export function recallAt(key) { const v = load()[key]; return v ? v.at : null; }

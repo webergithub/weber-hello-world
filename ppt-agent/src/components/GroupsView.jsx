@@ -5,7 +5,7 @@ import DataTable from './DataTable';
 import { RecycleButton } from './Recycle';
 import { CompareButton, COMPARE_MAX } from './CompareView';
 import { useSnapshot } from '../useSnapshot';
-import SnapBar from './SnapBar';
+import RefreshBar from './RefreshBar';
 import LoadLine from './LoadLine';
 import { recall, remember, useLoadProgress } from '../lastNums';
 
@@ -20,7 +20,7 @@ export default function GroupsView({ taskId }) {
   // v3.25：分组分块到达时逐步显示（第一块很快），先显示上次的分组数
   const prog = useLoadProgress();
   const partRef = useRef(null);
-  const snapG = useSnapshot('groups', gArgs, { fetcher: (mode) => { prog.start(); return api.groups({ ...gArgs, snap: mode }, { onPage: (rows, i) => { prog.update(i); if (!i.done && !snapRef.current) partRef.current && partRef.current(rows); } }).finally(() => prog.stop()); }, deps: [taskId] });
+  const snapG = useSnapshot('groups', gArgs, { fetcher: (mode) => { prog.start(); return api.groups({ ...gArgs, snap: mode }, { onPage: (rows, i) => { prog.update(i); if (!i.done && !snapRef.current) partRef.current && partRef.current(rows); } }).finally(() => prog.stop()); } });
   const snapRef = useRef(null); snapRef.current = snapG.data;
   const [part, setPart] = useState(null);
   partRef.current = setPart;
@@ -69,9 +69,9 @@ export default function GroupsView({ taskId }) {
     <div className="view">
       <div className="view-head">
         <div className="vh-title">🧩 相似 PPT 分组 {snapG.data || lastN == null ? <span className="muted small">{list.length} 组 · {list.reduce((a, g) => a + g.members.length, 0)} 个文件</span> : <span className="muted small stale-num">{lastN} 组</span>}</div>
-        <LoadLine p={prog} what="分组" />
+        <LoadLine p={snapG.data ? null : prog} what="分组" />
         <div className="spacer" />
-        <SnapBar info={snapG.info} busy={snapG.busy} onRefresh={snapG.refresh} />
+        <RefreshBar label="统计于" />
         <button className="btn small" disabled={rescanning} onClick={rescan}>{rescanning ? '扫描中…' : '🔄 重新扫描'}</button>
         {sel.size > 0 && <span className="badge">已选 {sel.size}</span>}
         {sel.size > 0 && <button className="btn small ghost" onClick={() => setSel(new Set())}>清空选择</button>}
@@ -79,7 +79,7 @@ export default function GroupsView({ taskId }) {
         <RecycleButton ids={[...sel]} done={() => setSel(new Set())} />
         <label className="chk"><input type="checkbox" checked={onlyTheme} onChange={(e) => setOnlyTheme(e.target.checked)} /> 仅看含黑白底版本的分组</label>
       </div>
-      {!list.length ? <div className="empty-tip">暂无相似分组（解析更多 PPT 后自动生成）</div> : (
+      {!list.length ? <div className="empty-tip">{!snapG.data && !part ? '正在读取分组…' : '暂无相似分组（解析更多 PPT 后自动生成）'}</div> : (
         <div className="groups-split">
           <div className="gs-list">
             <DataTable id="groups" sessionKey={`groups-${taskId || 'all'}`} columns={groupCols} rows={list} rowKey={(g) => g.id} defaultSort={{ k: 'title', d: 1 }}

@@ -19,5 +19,5 @@ export default function BusyHint() {
   // 居中到右侧内容区（去掉侧栏宽度）
   const sb = document.querySelector('.sidebar');
   const dx = sb ? sb.getBoundingClientRect().width / 2 : 0;
-  return <div className="busy-hint" role="status" style={{ '--busy-dx': `${dx}px` }}><span className="spin" />正在加载{WHAT[o.method] ? `${WHAT[o.method]}` : '数据'}…{sec >= 2 ? ` ${sec}s` : ''}</div>;
+  return <div className="busy-hint" role="status" data-method={o.method} style={{ '--busy-dx': `${dx}px` }}><span className="spin" />正在加载{WHAT[o.method] ? `${WHAT[o.method]}` : '数据'}…{sec >= 2 ? ` ${sec}s` : ''}</div>;
 }

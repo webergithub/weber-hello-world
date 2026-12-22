@@ -5,13 +5,17 @@ import DataTable from './DataTable';
 import EtaLine from './Eta';
 import { StatCards } from './DrillDialog';
 import { useSnapshot } from '../useSnapshot';
-import SnapBar from './SnapBar';
+import RefreshBar from './RefreshBar';
+import { usePageData } from '../usePageData';
 
 const TABS = [['ingest', '⚗ 炼丹'], ['explore', '🧭 探索'], ['browse', '📖 浏览'], ['records', '📚 炼化记录'], ['lint', '🩺 体检'], ['log', '📜 日志'], ['schema', '📐 规则']];
+const NO_ROWS = [];
 const TYPE_LABEL = { source: '资料', concept: '概念', tag: '标签', topic: '分类', query: '问答', index: '总目录', log: '日志', schema: '规则' };
 const LINT_LABEL = { removed: '已移出资料库', stale: '资料已更新', missing: '未炼化', broken: '断开的链接', orphan: '孤立页面', weak: '单一来源概念' };
 const FIXABLE = { stale: '重新炼化', missing: '炼化', removed: '删除资料页', broken: '重建页面', orphan: '重建页面' };
 const OP_LABEL = { ingest: '炼丹', query: '问答', lint: '体检', fix: '修复', schema: '规则', rebuild: '重建' };
+// v3.34：状态还没到时先用它显示框架（按钮、页签、固定文字），数字显示“…”
+const NO_STATE = { loading: true, counts: {}, config: { scopes: [], useAi: false }, ai: { ok: true }, aiOn: null, job: null, queue: null, feed: [], lastIngest: null };
 // 会话内记住页签、正在看的页面与浏览历史、最近一次问答 / 体检
 const MEMO = { tab: 'ingest', slug: 'index', hist: [], typeFilter: '', ask: null, lint: null, q: '' };
 
@@ -71,14 +75,10 @@ export default function LlmWikiView() {
   const app = useApp();
   const [tab, setTabState] = useState(MEMO.tab);
   const setTab = (t) => { MEMO.tab = t; setTabState(t); };
-  const [st, setSt] = useState(null);
-  const [pages, setPages] = useState(null);
-  // 页面清单要读取全部 Wiki 页面文件：只在“浏览”页签读取，炼丹结束后标记为需要刷新（v3.17，避免炼丹时界面卡顿）
-  const pagesStale = React.useRef(true);
-  const refresh = () => { api.wikiState().then(setSt).catch((e) => app.toast(e.message, 'error')); pagesStale.current = true; };
-  const wasJob = React.useRef(false);
-  useEffect(() => { refresh(); const off = on('wiki', (s) => { setSt(s); if (wasJob.current && !s.job) pagesStale.current = true; wasJob.current = !!s.job; }); return off; }, []);
-  useEffect(() => { if (tab === 'browse' && pagesStale.current && !(st && st.job)) { pagesStale.current = false; api.wikiPages().then(setPages).catch(() => {}); } }, [tab, st && st.job]);
+  const sd = usePageData('wiki.state', () => api.wikiState(), { light: true, keep: (s) => s && ({ ...s, job: null, feed: [] }), onError: (e) => app.toast(e.message, 'error') });
+  const st = sd.data || NO_STATE, setSt = sd.setData;
+  const refresh = () => sd.reload();
+  useEffect(() => on('wiki', setSt), []);
   const [slug, setSlug] = useState(MEMO.slug);
   const open = (s, push = true) => { if (push && slug && slug !== s) MEMO.hist = [...MEMO.hist, slug].slice(-50); MEMO.slug = s; setSlug(s); setTab('browse'); };
   const [typeFilter, setTypeFilterState] = useState(MEMO.typeFilter);
@@ -91,21 +91,21 @@ export default function LlmWikiView() {
   useEffect(() => { if (!TABS.some(([k]) => k === tab)) setTab('ingest'); }, []);
   // v3.22：问答移到“LLMWiki 问答与工作”
   const askNow = (q) => app.go({ type: 'wikichat', mode: 'ask', ask: q, askAt: Date.now() });
-  if (!st) return <div className="view"><div className="empty-tip">加载中…</div></div>;
   const job = st.job;
   return (
     <div className="view">
       <div className="view-head">
         <div className="vh-title">⚗ LLMWiki 炼丹</div>
-        <span className={`tag ${st.aiOn ? 'ok' : ''}`}>{st.aiOn ? `大模型：${st.ai.model}` : '离线提取'}</span>
+        {st.aiOn !== null && <span className={`tag ${st.aiOn ? 'ok' : ''}`}>{st.aiOn ? `大模型：${st.ai.model}` : '离线提取'}</span>}
         <div className="spacer" />
         {job && <span className="wiki-job"><b>{job.label}</b> {job.done}/{job.total} <EtaLine eta={job.eta} compact /></span>}
         <button className="btn ghost" onClick={() => api.wikiOpenDir()}>📂 打开 Wiki 目录</button>
+        <RefreshBar />
       </div>
       <div className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k === 'lint' && MEMO.lint && MEMO.lint.issues.filter((i) => i.level === 'warn').length ? <span className="badge">{MEMO.lint.issues.filter((i) => i.level === 'warn').length}</span> : null}</button>)}</div>
       <div className="tab-body pad flex-col wiki-body">
         {tab === 'ingest' && <IngestPanel st={st} onBrowse={browseType} onOpen={open} refresh={refresh} />}
-        {tab === 'browse' && <BrowsePanel pages={pages || []} slug={slug} onOpen={open} typeFilter={typeFilter} setTypeFilter={(t) => { MEMO.typeFilter = t; setTypeFilterState(t); }} onBack={() => { const h = MEMO.hist; if (h.length) { const s = h[h.length - 1]; MEMO.hist = h.slice(0, -1); open(s, false); } }} canBack={MEMO.hist.length > 0} />}
+        {tab === 'browse' && <BrowsePanel job={!!job} slug={slug} onOpen={open} typeFilter={typeFilter} setTypeFilter={(t) => { MEMO.typeFilter = t; setTypeFilterState(t); }} onBack={() => { const h = MEMO.hist; if (h.length) { const s = h[h.length - 1]; MEMO.hist = h.slice(0, -1); open(s, false); } }} canBack={MEMO.hist.length > 0} />}
         {tab === 'explore' && <ExplorePanel onOpen={open} onAsk={askNow} onIngest={() => setTab('ingest')} />}
         {tab === 'lint' && <LintPanel onOpen={open} busy={!!job} />}
         {tab === 'records' && <RecordsPanel onOpen={open} />}
@@ -136,7 +136,7 @@ function IngestPanel({ st, onBrowse, onOpen, refresh }) {
   ];
   return (
     <div className="wiki-ingest">
-      <StatCards cards={cards.map(([k, v, f]) => [k, v, f])} onDrill={(k, f) => f()} />
+      <StatCards cards={cards.map(([k, v, f]) => [k, v == null ? '…' : v, v == null ? null : f])} onDrill={(k, f) => f()} />
       <div className="fu-form">
         <div className="row"><label>范围</label>
           <label className="chk"><input type="radio" checked={!scopes.size} onChange={() => setCfg({ scopes: [] })} /> 所有资料库</label>
@@ -152,7 +152,7 @@ function IngestPanel({ st, onBrowse, onOpen, refresh }) {
         <div className="row"><label />
           {st.job ? <button className="btn danger-outline" disabled={st.job.cancelling} onClick={() => api.wikiCancel().then(refresh)}>{st.job.cancelling ? '正在中止…' : '⏹ 中止'}</button>
             : <>
-              <button className="btn primary" disabled={!c.pending} onClick={() => start(false)}>⚗ 开始炼丹（{c.pending}）</button>
+              <button className="btn primary" disabled={!c.pending} onClick={() => start(false)}>⚗ 开始炼丹（{c.pending == null ? '…' : c.pending}）</button>
               <button className="btn" disabled={!c.candidates} onClick={() => start(true)}>↻ 全部重新炼化</button>
               <button className="btn ghost" onClick={() => onOpen('index')}>📖 总目录</button>
             </>}
@@ -172,9 +172,12 @@ function IngestPanel({ st, onBrowse, onOpen, refresh }) {
   );
 }
 
-function BrowsePanel({ pages, slug, onOpen, typeFilter, setTypeFilter, onBack, canBack }) {
-  const [page, setPage] = useState(null);
-  useEffect(() => { let alive = true; api.wikiPage(slug).then((p) => alive && setPage(p)).catch(() => alive && setPage(null)); return () => { alive = false; }; }, [slug, pages]);
+function BrowsePanel({ job, slug, onOpen, typeFilter, setTypeFilter, onBack, canBack }) {
+  // 页面清单要读取全部 Wiki 页面文件（资料多时要几秒）：先显示上次保存的，有变化显示“有更新”（v3.34）
+  const pagesD = usePageData('wiki.pages', () => api.wikiPages(), { ver: 'wiki', enabled: !job });
+  const pages = pagesD.data || NO_ROWS;
+  const pageD = usePageData(`wiki.page.${slug}`, () => api.wikiPage(slug), { ver: 'wiki' });
+  const page = pageD.data;
   const rows = useMemo(() => (typeFilter ? pages.filter((p) => p.type === typeFilter) : pages), [pages, typeFilter]);
   const cols = [
     { key: 'title', label: '页面', render: (p) => <span className="link" onClick={() => onOpen(p.slug)}>{p.title}</span> },
@@ -191,7 +194,7 @@ function BrowsePanel({ pages, slug, onOpen, typeFilter, setTypeFilter, onBack, c
           <button className={!typeFilter ? 'on' : ''} onClick={() => setTypeFilter('')}>全部</button>
           {['source', 'concept', 'topic', 'tag', 'query'].map((t) => <button key={t} className={typeFilter === t ? 'on' : ''} onClick={() => setTypeFilter(t)}>{TYPE_LABEL[t]}</button>)}
         </div>
-        <DataTable id="wikiPages" columns={cols} rows={rows} rowKey={(p) => p.slug} onRowClick={(p) => onOpen(p.slug)} empty="还没有页面：先在“炼丹”页签开始炼丹" />
+        <DataTable id="wikiPages" columns={cols} rows={rows} rowKey={(p) => p.slug} onRowClick={(p) => onOpen(p.slug)} empty={pagesD.at ? '还没有页面：先在“炼丹”页签开始炼丹' : job ? '炼丹结束后显示' : '正在读取…'} />
       </div>
       <div className="wiki-page">
         <div className="wiki-page-bar">
@@ -207,7 +210,7 @@ function BrowsePanel({ pages, slug, onOpen, typeFilter, setTypeFilter, onBack, c
             <SourceFileBar text={page.text} />
             {page.backlinks.length > 0 && <div className="wiki-back"><h4>反向链接（{page.backlinks.length}）</h4>{page.backlinks.map((b) => <span key={b.slug} className="link wiki-link" onClick={() => onOpen(b.slug)}>{b.title}</span>)}</div>}
           </div>
-        ) : <div className="empty-tip">页面不存在</div>}
+        ) : <div className="empty-tip">{pageD.at ? '页面不存在' : '正在打开…'}</div>}
       </div>
     </div>
   );
@@ -256,7 +259,6 @@ const dayLabel = (t) => { const d = new Date(t), n = new Date(); const k = (x) =
  */
 export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null, onChanged = () => {} }) {
   const app = useApp();
-  const [threads, setThreads] = useState([]);
   const [filter, setFilterS] = useState(ASK_MEMO.filter);
   const [fold, setFold] = useSideFold('ask');
   const [kw, setKw] = useState(ASK_MEMO.q);
@@ -264,16 +266,16 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
   const [thread, setThread] = useState(null);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState('');
-  const [suggest, setSuggest] = useState([]);
   const bodyRef = React.useRef(null);
   const setTid = (x) => { ASK_MEMO.threadId = x; setTidS(x); };
-  const loadThreads = () => api.wikiThreads({ archived: filter === 'archived' ? true : null, q: kw, projectId }).then(setThreads).catch(() => {});
+  const td = usePageData(`ask.threads.${projectId}.${filter === 'archived' ? 'a' : ''}.${kw}`, () => api.wikiThreads({ archived: filter === 'archived' ? true : null, q: kw, projectId }), { light: true, persist: !kw });
+  const threads = td.data || NO_ROWS;
+  const loadThreads = () => td.reload();
   const loadThread = (id) => (id ? api.wikiThread(id).then((t) => { setThread(t); if (!t) setTid(null); }) : Promise.resolve(setThread(null)));
-  useEffect(() => { loadThreads(); }, [filter, kw, projectId]);
   // 切换项目：当前会话不属于该项目时回到新的提问
   useEffect(() => { if (thread && (thread.project_id || 1) !== projectId) { setTid(null); setThread(null); } }, [projectId]);
   useEffect(() => { loadThread(tid); }, [tid]);
-  useEffect(() => { api.snap('wikiExplore', {}, 'get').then((r) => setSuggest((r.data && r.data.questions) || [])).catch(() => {}); }, []);
+  const suggest = usePageData('ask.suggest', () => api.snap('wikiExplore', {}, 'get').then((r) => (r.data && r.data.questions) || []), { ver: 'wiki' }).data || NO_ROWS;
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight; }, [thread, busy]);
   const ask = async (text, newThread = false) => {
     const q = String(text || '').trim();
@@ -374,12 +376,12 @@ const LEVELS = [['', '全部'], ['error', '错误'], ['warn', '警告'], ['info'
 const LEVEL_TAG = { error: 'danger', warn: 'warn', info: 'ok', debug: '' };
 const LOG_MEMO = { level: '' };
 function LogPanel({ onOpen }) {
-  const [data, setData] = useState({ rows: [], counts: {} });
   const [level, setLevelState] = useState(LOG_MEMO.level);
   const setLevel = (l) => { LOG_MEMO.level = l; setLevelState(l); };
   const [detail, setDetail] = useState(null);
-  const load = () => api.wikiLogs({ level }).then(setData).catch(() => {});
-  useEffect(() => { load(); }, [level]);
+  const ld = usePageData(`wiki.logs.${level}`, () => api.wikiLogs({ level }), { light: true });
+  const data = ld.data || { rows: NO_ROWS, counts: {} };
+  const load = () => ld.reload();
   useEffect(() => on('wiki', (s) => { if (!s.job) load(); }), [level]);
   const total = Object.values(data.counts).reduce((a, b) => a + b, 0);
   const cols = [
@@ -393,7 +395,6 @@ function LogPanel({ onOpen }) {
     <div className="wiki-log">
       <div className="wiki-lint-bar">
         <div className="seg">{LEVELS.map(([k, l]) => <button key={k || 'all'} className={level === k ? 'on' : ''} onClick={() => setLevel(k)}>{l}（{k ? data.counts[k] || 0 : total}）</button>)}</div>
-        <button className="btn small ghost" onClick={load}>↻ 刷新</button>
       </div>
       <DataTable id="wikiLog" sessionKey={`wikiLog-${level}`} columns={cols} rows={data.rows} rowKey={(r) => r.id} rowClass={(r) => `row-click ${r.level === 'error' ? 'row-error' : r.level === 'warn' ? 'row-warn' : ''}`} onRowClick={(r) => setDetail({ ...r, text: r.title })} empty="没有日志" />
       {detail && <LogDetail entry={detail} onClose={() => setDetail(null)} onOpen={(sl) => { setDetail(null); onOpen(sl); }} />}
@@ -406,14 +407,13 @@ function ExplorePanel({ onOpen, onAsk, onIngest }) {
   const sx = useSnapshot('wikiExplore', {}); // v3.24：先显示上次的探索统计
   const d = sx.data;
   const [q, setQ] = useState('');
-  if (!d) return <div className="empty-tip">加载中…</div>;
+  if (!d) return <div className="wiki-explore"><div className="wx-ask"><input className="input grow" value={q} placeholder="向 Wiki 提问" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && q.trim() && onAsk(q.trim())} /><button className="btn primary" disabled={!q.trim()} onClick={() => onAsk(q.trim())}>💬 提问</button></div><div className="empty-tip">正在统计…</div></div>;
   if (!d.sources) return <div className="empty-tip"><p>Wiki 还是空的。</p><button className="btn primary" onClick={onIngest}>⚗ 去炼丹</button></div>;
   return (
     <div className="wiki-explore">
       <div className="wx-ask">
         <input className="input grow" value={q} placeholder="向 Wiki 提问" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && q.trim() && onAsk(q.trim())} />
         <button className="btn primary" disabled={!q.trim()} onClick={() => onAsk(q.trim())}>💬 提问</button>
-        <SnapBar info={sx.info} busy={sx.busy} onRefresh={sx.refresh} />
       </div>
       {d.questions.length > 0 && <div className="wx-qs">{d.questions.map((x) => <span key={x} className="chip drill" onClick={() => onAsk(x)}>💡 {x}</span>)}</div>}
       <div className="wx-grid">
@@ -445,14 +445,13 @@ function SchemaPanel() {
   const [text, setText] = useState(null);
   const [saved, setSaved] = useState('');
   useEffect(() => { api.wikiSchema().then((t) => { setText(t); setSaved(t); }).catch(() => {}); }, []);
-  if (text === null) return <div className="empty-tip">加载中…</div>;
   return (
     <div className="wiki-schema">
       <FilterWords />
-      <textarea className="input grow wiki-schema-text" value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} />
+      <textarea className="input grow wiki-schema-text" value={text || ''} disabled={text === null} onChange={(e) => setText(e.target.value)} spellCheck={false} />
       <div className="row">
-        <button className="btn primary" disabled={text === saved} onClick={() => api.wikiSaveSchema(text).then((t) => { setText(t); setSaved(t); app.toast('规则已保存，下次炼丹生效', 'info', { cat: 'LLMWiki' }); })}>💾 保存规则</button>
-        <button className="btn ghost" disabled={text === saved} onClick={() => setText(saved)}>撤销修改</button>
+        <button className="btn primary" disabled={text === null || text === saved} onClick={() => api.wikiSaveSchema(text).then((t) => { setText(t); setSaved(t); app.toast('规则已保存，下次炼丹生效', 'info', { cat: 'LLMWiki' }); })}>💾 保存规则</button>
+        <button className="btn ghost" disabled={text === null || text === saved} onClick={() => setText(saved)}>撤销修改</button>
         <button className="btn ghost" onClick={() => confirm('恢复默认规则？') && api.wikiSaveSchema('').then((t) => { setText(t); setSaved(t); })}>恢复默认</button>
       </div>
     </div>
@@ -624,10 +623,10 @@ function RecordsPanel({ onOpen }) {
   const app = useApp();
   const [view, setViewS] = useState(REC_MEMO.view);
   const setView = (v) => { REC_MEMO.view = v; setViewS(v); };
-  const [rows, setRows] = useState(null);
-  const [runs, setRuns] = useState(null);
+  const srcD = usePageData('wiki.sources', ({ part }) => api.wikiSources(undefined, { onPage: (r, i) => { if (!i.done) part(r); } }), { ver: 'wiki', enabled: view === 'sources' });
+  const runD = usePageData('wiki.runs', () => api.wikiRuns(), { light: true });
+  const rows = srcD.data, runs = runD.data;
   const [detail, setDetail] = useState(null);
-  useEffect(() => { if (view === 'sources' && !rows) api.wikiSources().then(setRows).catch(() => setRows([])); if (view === 'runs' && !runs) api.wikiRuns().then(setRuns).catch(() => setRuns([])); }, [view]);
   const show = (r) => api.wikiSourceDetail(r.file_id).then((d) => d && setDetail(d)).catch((e) => app.toast(e.message, 'error'));
   const cols = [
     { key: 'name', label: '文件', render: (r) => <span className="link" title={r.path} onClick={() => show(r)}>{r.name}</span> },
@@ -658,8 +657,7 @@ function RecordsPanel({ onOpen }) {
       <div className="wiki-lint-bar">
         <div className="seg">{[['sources', `📄 已炼化资料${rows ? `（${rows.length}）` : ''}`], ['runs', `🕘 炼丹批次${runs ? `（${runs.length}）` : ''}`]].map(([k, l]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{l}</button>)}</div>
         {view === 'sources' && rows && <span className="muted small">最新 {cnt('ok')} · 需更新 {cnt('stale')} · 已移出 {cnt('removed')}</span>}
-        <div className="spacer" />
-        <button className="btn small ghost" onClick={() => { if (view === 'sources') { setRows(null); api.wikiSources().then(setRows); } else { setRuns(null); api.wikiRuns().then(setRuns); } }}>↻ 刷新</button>
+        {srcD.partial && <span className="muted small"><span className="spin" /> 正在读取…</span>}
       </div>
       {view === 'sources' && <DataTable id="wikiSources" columns={cols} rows={rows || []} rowKey={(r) => r.file_id} onRowClick={show} rowClass={() => 'row-click'} defaultSort={{ k: 'at', d: -1 }} empty={rows ? '还没有炼化过资料' : '加载中…'} />}
       {view === 'runs' && <DataTable id="wikiRuns" columns={runCols} rows={runs || []} rowKey={(r) => r.id} empty={runs ? '还没有炼丹记录' : '加载中…'} />}

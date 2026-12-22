@@ -5,6 +5,7 @@ import DataTable from './DataTable';
 import EtaLine from './Eta';
 import { emitSlide } from './Panels';
 import { parseSkillText, skillText } from '../skillMd';
+import { usePageData } from '../usePageData';
 
 /**
  * 讲解词生成（v3.24）：选择讲解技能（自动 = 大模型经 skill 工具选择）、是否用 LLMWiki 资料、补充要求、本页 / 整份文件；
@@ -267,10 +268,10 @@ export function NotesSkillManager({ onClose }) {
 /** 设置 → 讲解词生成：默认技能、是否检索 LLMWiki、资料份数、技能管理入口 */
 export function NotesGenSettings() {
   const app = useApp();
-  const [st, setSt] = useState(null);
+  const pd = usePageData('set.notesgen', () => api.notesGenState(), { light: true });
+  const st = pd.data, setSt = pd.setData;
   const [mgr, setMgr] = useState(false);
-  const load = () => api.notesGenState().then(setSt).catch(() => {});
-  useEffect(() => { load(); }, []);
+  const load = () => pd.reload();
   const set = (p) => api.notesGenSetConfig(p).then((s) => { setSt(s); app.toast('讲解词生成设置已保存'); }).catch((e) => app.toast(e.message, 'error'));
   if (!st) return <div className="muted">加载中…</div>;
   return (

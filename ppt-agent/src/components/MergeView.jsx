@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, fmtSize, fmtTime, KIND_LABEL, unitOf } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
+import RefreshBar from './RefreshBar';
+import { usePageRefresh } from '../usePageData';
 
 const base = (p) => String(p || '').split(/[\\/]/).pop();
 const KIND_OF_EXT = (p) => (/\.pdf$/i.test(p) ? 'pdf' : /\.docx?$|\.docm$/i.test(p) ? 'word' : 'ppt');
@@ -17,6 +19,8 @@ export default function MergeView() {
   const app = useApp();
   const [files, setFilesState] = useState(PICKED);
   const setFiles = (f) => { PICKED = typeof f === 'function' ? f(PICKED) : f; setFilesState(PICKED); };
+  // ↻ 刷新：重新读取列表中资料库文件的信息（页数、名称等）
+  usePageRefresh(async () => { if (!files.some((f) => f.id)) return; const m = new Map((await api.library({})).map((r) => [r.id, r])); setFiles((cur) => cur.map((f) => (f.id && m.has(f.id) ? { ...m.get(f.id), source: f.source } : f))); });
   const [picker, setPicker] = useState(false);
   const [sel, setSel] = useState(() => new Set());
   const add = (list) => setFiles((cur) => { const seen = new Set(cur.map((x) => x.path)); return [...cur, ...list.filter((x) => x && x.path && !seen.has(x.path))]; });
@@ -38,6 +42,7 @@ export default function MergeView() {
       <div className="view-head">
         <div className="vh-title">🧬 智能合成 <span className="wip">建设中</span></div>
         <div className="spacer" />
+        <RefreshBar />
         <button className="btn" onClick={upload}>📁 上传文件…</button>
         <button className="btn" onClick={() => setPicker(true)}>🗂 从资料库选择</button>
       </div>

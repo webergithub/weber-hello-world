@@ -4,6 +4,7 @@ import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import { TagInput } from './TagEditor';
 import { StatCards } from './DrillDialog';
+import { usePageData } from '../usePageData';
 
 /** 词条编辑：分类 + 中文同义词 + 英文同义词（小块输入，回车 / 逗号添加） */
 function GlossaryForm({ init, categories, onSubmit, onClose }) {
@@ -38,13 +39,12 @@ const MEMO = { filter: 'all' };
  */
 export default function GlossarySettings() {
   const app = useApp();
-  const [data, setData] = useState(null);
+  const pd = usePageData('set.glossary', () => api.glossaryList(), { light: true, onError: (e) => app.toast(e.message, 'error', { cat: '词条' }) });
+  const data = pd.data, setData = pd.setData;
   const [sel, setSel] = useState(() => new Set());
   const [form, setForm] = useState(null);
   const [filter, setFilterState] = useState(MEMO.filter);
   const setFilter = (f) => { MEMO.filter = f; setFilterState(f); setSel(new Set()); };
-  const load = () => api.glossaryList().then(setData).catch((e) => app.toast(e.message, 'error', { cat: '词条' }));
-  useEffect(() => { load(); }, []);
   const rows = useMemo(() => (data ? data.rows : []), [data]);
   const counts = useMemo(() => ({
     all: rows.length, builtin: rows.filter((r) => r.builtin).length, custom: rows.filter((r) => !r.builtin).length,

@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, THEME_LABEL } from '../api';
 import { useApp } from '../ctx';
 import SlidePreview from './SlidePreview';
+import RefreshBar from './RefreshBar';
+import { usePageData } from '../usePageData';
 
 const dayOf = (t) => { if (!t) return ''; const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const NONE = '_none';
@@ -13,8 +15,8 @@ const MEM = { dim: 'group', key: '', q: '' };
 export default function BasketView() {
   const app = useApp();
   const { items, meta, remove, clear } = app.basket;
-  const [slides, setSlides] = useState([]);
-  useEffect(() => { Promise.all(items.map((id) => api.slideDetail(id).catch(() => null))).then((l) => setSlides(l.filter(Boolean))); }, [items]);
+  const pd = usePageData('basket.slides', () => Promise.all(items.map((id) => api.slideDetail(id).catch(() => null))).then((l) => l.filter(Boolean)), { light: true, deps: [items] });
+  const slides = useMemo(() => (pd.data || []).filter((s) => items.includes(s.id)), [pd.data, items]);
   const [dim, setDimS] = useState(MEM.dim);
   const [gkey, setGkeyS] = useState(MEM.key);
   const [q, setQS] = useState(MEM.q);
@@ -84,6 +86,7 @@ export default function BasketView() {
       <div className="view-head">
         <div className="vh-title">🧺 导出篮 <span className="muted small">{items.length} 页</span></div>
         <div className="spacer" />
+        <RefreshBar />
         <label className="muted small" htmlFor="bk-cur">加入到</label>
         <select id="bk-cur" className="input bk-cur" value={curGroup} onChange={(e) => app.basket.setCur(e.target.value)}>
           <option value="">📅 按加入日期自动归类</option>

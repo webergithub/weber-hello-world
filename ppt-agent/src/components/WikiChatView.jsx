@@ -5,6 +5,10 @@ import { AskPanel, Md, useSideFold, FoldedSide } from './LlmWikiView';
 import { LibraryPicker } from './MergeView';
 import { Stepper, PipeActions, DocPanel, CheckPanel, PageProgress, SkillCard, MethodPicker, OriginalPanel, UploadPagesDialog, useDrafts, useFeedWindow, STAGES } from './WorkPipeline';
 import { StylePicker, WorkSkillManager } from './WorkSkills';
+import RefreshBar from './RefreshBar';
+import { usePageData } from '../usePageData';
+
+const NO_ROWS = [];
 
 // 会话内记住模式、项目与选中的工作；项目栏折叠记在 localStorage
 const MEMO = { mode: 'ask', projectId: 1, runId: null, file: '', prompt: '', workMode: 'pipeline', method: 'auto', style: null, allProjects: false, tab: {} };
@@ -24,12 +28,13 @@ export default function WikiChatView() {
   const app = useApp();
   const [mode, setModeS] = useState(MEMO.mode);
   const setMode = (m) => { MEMO.mode = m; setModeS(m); };
-  const [projects, setProjects] = useState([]);
+  const pj = usePageData('wiki.projects', () => api.wikiProjects(), { light: true });
+  const projects = pj.data || NO_ROWS;
   const [pid, setPidS] = useState(MEMO.projectId);
   const setPid = (x) => { MEMO.projectId = x; setPidS(x); };
   const [collapsed, setCollapsed] = useState(() => readLS('ppta.wc.projCollapsed', false));
-  const loadProjects = () => api.wikiProjects().then((ps) => { setProjects(ps); if (!ps.some((p) => p.id === MEMO.projectId)) setPid(1); }).catch(() => {});
-  useEffect(() => { loadProjects(); }, []);
+  const loadProjects = () => pj.reload();
+  useEffect(() => { if (pj.data && !pj.saved && !projects.some((p) => p.id === MEMO.projectId)) setPid(1); }, [pj.data, pj.saved]);
   // 从探索页“去问”跳转：view.ask；从通知跳到某次工作：view.runId
   const v = app.view && app.view.type === 'wikichat' ? app.view : {};
   const [autoAsk, setAutoAsk] = useState(null);
@@ -43,6 +48,7 @@ export default function WikiChatView() {
         <span className="tag wc-cur" title="当前项目">🗂 {cur.name}</span>
         <div className="spacer" />
         <button className="btn ghost" onClick={() => app.go({ type: 'llmwiki' })}>⚗ LLMWiki 炼丹</button>
+        <RefreshBar />
       </div>
       <div className="tab-body pad flex-col wc-body">
         <div className={`wc ${collapsed ? 'wc-collapsed' : ''}`}>
@@ -104,7 +110,6 @@ function ProjectInput({ value, onChange, onOk, onCancel }) {
 /** 工作模式：左侧工作记录，右侧新建表单 / 过程（Agent 交互记录 + 计划 + 生成结果）与追问 */
 function WorkPanel({ projectId, projects, onChanged }) {
   const app = useApp();
-  const [runs, setRuns] = useState([]);
   const [kw, setKw] = useState('');
   const [fold, setFold] = useSideFold('work');
   const [runId, setRunIdS] = useState(MEMO.runId);
@@ -117,9 +122,11 @@ function WorkPanel({ projectId, projects, onChanged }) {
   const setAllProj = (v) => { MEMO.allProjects = v; setAllProjS(v); };
   const [shown, setShown] = useState(200);
   const runRef = useRef(null); runRef.current = runId;
-  const loadRuns = () => api.workRuns({ projectId: MEMO.allProjects ? null : projectId, q: kw }).then(setRuns).catch(() => {});
+  const rn = usePageData(`work.runs.${allProj ? 'all' : projectId}.${kw}`, () => api.workRuns({ projectId: MEMO.allProjects ? null : projectId, q: kw }), { light: true, persist: !kw });
+  const runs = rn.data || NO_ROWS;
+  const loadRuns = () => rn.reload();
   const loadRun = (id) => (id ? api.workRun(id).then((r) => { setRun(r); if (!r) setRunId(null); }) : Promise.resolve(setRun(null)));
-  useEffect(() => { loadRuns(); setShown(200); }, [projectId, kw, allProj]);
+  useEffect(() => { setShown(200); }, [projectId, kw, allProj]);
   useEffect(() => { setDelta(''); loadRun(runId); }, [runId]);
   useEffect(() => { if (run && !MEMO.allProjects && (run.project_id || 1) !== projectId) setRunId(null); }, [projectId]);
   useEffect(() => {

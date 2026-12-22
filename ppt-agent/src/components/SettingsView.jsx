@@ -13,6 +13,8 @@ import WorkSettings from './WorkSettings';
 import { LANG_NAMES } from './Panels';
 import { NotesGenSettings } from './NotesGen';
 import MenuLayoutEditor from './MenuLayoutEditor';
+import RefreshBar from './RefreshBar';
+import { usePageData } from '../usePageData';
 
 // 设置（v3.21）：左侧固定的导航卡片列出全部条目（图标列 + 文字列对齐），右侧一页滚动；当前条目随滚动高亮，点击平滑滚动
 export const SET_SECS = [
@@ -45,19 +47,23 @@ function AutoStart() {
   );
 }
 
+const NO_ROWS = [];
 export default function SettingsView({ focus }) {
   const app = useApp();
   const [closedN, setClosedN] = useState(() => dismissedCount());
   const [mailBusy, setMailBusy] = useState(false);
-  const [fbSt, setFbSt] = useState(null);
-  useEffect(() => { api.feedbackStatus().then(setFbSt).catch(() => {}); }, []);
-  const [cfg, setCfg] = useState(null);
-  const [eng, setEng] = useState(null);
-  const [stats, setStats] = useState(null);
-  const [types, setTypes] = useState([]);
-  const [dd, setDd] = useState(null);
+  // v3.34：表单直接用已读到的设置显示，其余状态先显示上次保存的
+  const fb = usePageData('set.feedback', () => api.feedbackStatus(), { light: true });
+  const fbSt = fb.data, setFbSt = fb.setData;
+  const [cfg, setCfg] = useState(() => app.config || null);
+  const en = usePageData('set.engines', () => api.engines(false), { light: true });
+  const eng = en.data, setEng = en.setData;
+  const stats = usePageData('stats', () => api.stats(), { light: true }).data;
+  const types = usePageData('set.types', () => api.docTypes(), { light: true }).data || NO_ROWS;
+  const di = usePageData('set.datadir', () => api.dataDirInfo(), { light: true });
+  const dd = di.data, setDd = di.setData;
   const [newDir, setNewDir] = useState('');
-  useEffect(() => { api.getConfig().then(setCfg); api.engines(false).then(setEng); api.stats().then(setStats); api.docTypes().then(setTypes); api.dataDirInfo().then(setDd); }, []);
+  useEffect(() => { if (!cfg) api.getConfig().then(setCfg); }, []);
   // 导航：focus 定位到条目；滚动时高亮当前条目（scroll spy），点击后保持高亮直到用户再次滚动
   const bodyRef = useRef(null);
   const [cur, setCur] = useState(() => FOCUS_SEC[focus] || focus || LAST.sec || 'types');
@@ -109,7 +115,7 @@ export default function SettingsView({ focus }) {
   const setM = (patch) => setCfg({ ...cfg, mail: { ...mail, ...patch } });
   return (
     <div className="view">
-      <div className="view-head"><div className="vh-title">⚙️ 设置</div><div className="spacer" /><button className="btn primary" onClick={save}>保存设置</button></div>
+      <div className="view-head"><div className="vh-title">⚙️ 设置</div><div className="spacer" /><RefreshBar /><button className="btn primary" onClick={save}>保存设置</button></div>
       <div className="settings-wrap">
       <nav className="set-nav">
         {secs.map(([k, icon, label, group], i) => <React.Fragment key={k}>
