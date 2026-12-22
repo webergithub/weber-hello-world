@@ -18,7 +18,7 @@ const MIC = '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-w
 UI.mic = MIC;
 UI.size = () => {
   const w = innerWidth, h = innerHeight, u = Math.min(w / 1920, h / 1080), f = (n, min) => Math.max(n * u, min).toFixed(1) + 'px', s = document.documentElement.style, tall = h > w;
-  s.setProperty('--u', u + 'px'); s.setProperty('--hero', f(104, tall ? 38 : 34)); s.setProperty('--title', f(62, tall ? 26 : 21)); s.setProperty('--body', f(34, 15)); s.setProperty('--en', f(30, 13)); s.setProperty('--small', f(26, 12)); s.setProperty('--pad', f(64, 16));
+  s.setProperty('--u', u + 'px'); s.setProperty('--hero', f(104, tall ? 38 : 34)); s.setProperty('--title', f(62, tall ? 26 : 21)); s.setProperty('--body', f(34, 15)); s.setProperty('--en', f(30, 13)); s.setProperty('--small', f(26, 12)); s.setProperty('--pad', f(96, 16)); s.setProperty('--padv', f(56, 12)); /* TVs may cut the outer 5% of the picture: 96 × 54 of 1920 × 1080 */
 };
 let sayKey = '';
 /* the line for this moment; o.hero makes it large, o.sub adds one quieter line */
@@ -26,12 +26,17 @@ UI.say = (zh, en, o = {}) => {
   const k = zh + '|' + (o.sub || ''); if (k === sayKey) return; sayKey = k; const el = $('#say');
   el.className = 'say' + (o.hero ? ' is-hero' : ''); el.innerHTML = zh ? `<div class="in"><p class="t">${bi(zh, en)}</p>${o.sub ? `<p class="s">${bi(o.sub[0], o.sub[1])}</p>` : ''}</div>` : '';
 };
-let hintKey = '';
-/* [action, key label, zh, en, main?] */
+let hintKey = '', down = { a: '', t: 0 };
+/* [action, key label, zh, en, main?, [done, needed]?] */
 UI.hints = list => {
   const k = JSON.stringify(list); if (k === hintKey) return; hintKey = k;
-  $('#hints').innerHTML = list.map(h => `<button type="button" data-act="${h[0]}" class="hint${h[4] ? ' is-main' : ''}"><kbd>${h[1]}</kbd><span>${bi(h[2], h[3])}</span></button>`).join('');
+  $('#hints').innerHTML = list.map(h => `<button type="button" data-act="${h[0]}" class="hint${h[4] ? ' is-main' : ''}"><kbd>${h[1]}</kbd><span>${bi(h[2], h[3])}</span>${h[5] ? `<i class="pips" aria-hidden="true">${Array.from({ length: h[5][1] }, (_, i) => `<b class="${i < h[5][0] ? 'on' : ''}"></b>`).join('')}</i>` : ''}</button>`).join('');
+  if (Date.now() - down.t < 250) UI.press(down.a);
 };
+/* a key on the remote answers on screen too: the button it stands for goes down for a moment */
+UI.press = a => { if (Date.now() - down.t > 250 || down.a !== a) down = { a, t: Date.now() }; const b = $(`.hint[data-act="${a}"]`); if (!b) return; b.classList.remove('down'); void b.offsetWidth; b.classList.add('down'); };
+/* nobody has done anything for a while: the next button waves */
+UI.nudge = on => $('#hints').classList.toggle('wake', !!on);
 let cueKey = '';
 UI.cues = list => {
   const k = JSON.stringify(list); if (k === cueKey) return; cueKey = k;

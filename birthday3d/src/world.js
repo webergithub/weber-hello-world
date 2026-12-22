@@ -107,7 +107,7 @@ W.tune = tune;
 /* ---------- what she does ---------- */
 /* everything ends up here: ok left right up down back, plus the gestures */
 W.act = (a, v) => {
-  Sound.wake(); const c = W.ch; if (!c) return; W.idle = 0; if (W.mode === 'watch') W.autoT = null;
+  Sound.wake(); const c = W.ch; if (!c) return; W.idle = 0; UI.press(a); if (W.mode === 'watch') W.autoT = null;
   if (a === 'cue') { gesture(v); return; }
   if (a === 'sound') { UI.sound(false); W.unmute && W.unmute(); return; }
   if (c.act && c.act(a, v)) { W.refresh(); return; }
@@ -116,6 +116,7 @@ W.act = (a, v) => {
 function joy(k) { const m = W.mochi, at = m.root.position.clone(); at.y += 2; if (k === 'heart') { W.party.burst('heart', at, 26); m.happy(1); Sound.chord(67, [0, 4, 9]); } else if (k === 'smile') { W.party.burst('ball', at, 30); W.party.burst('star', at, 14); m.happy(1.4); Sound.chord(65); } else if (k === 'arms') { W.family.forEach(b => b.happy(1.2)); W.party.burst('star', at, 26); Sound.chord(69); } else if (k === 'cry') { W.party.burst('drop', at, 10, { up: 0.2, power: 1.6 }); W.family.forEach(b => { b.hugS.to = 1; b.sad = 0.6; }); Sound.warm(); UI.toast('不哭不哭，抱一个', 'There, there — come here'); setTimeout(() => { W.family.forEach(b => { b.hugS.to = 0; b.sad = 0; }); W.party.burst('heart', at, 16); }, 1700); } }
 W.joy = joy;
 function gesture(id, dir) {
+  W.idle = 0;
   const c = W.ch; if (W.mode === 'watch') W.autoT = null; UI.cueProgress(id, 100); setTimeout(() => UI.cueProgress(id, 0), 900);
   if (c.gesture && c.gesture(id, dir)) { W.refresh(); return; }
   if (id === 'swipe') W.act(dir === 'prev' ? 'left' : 'right'); else if (id === 'palms') W.act('down'); else if (id === 'fist') W.act('up'); else joy(id);
@@ -125,6 +126,7 @@ W.gesture = gesture;
 const COMMON = [[/下一|往前|前进|走吧|next|go on/i, 'right'], [/回去|上一|往回|back/i, 'left'], [/打开|看看|凑近|open|look/i, 'down']];
 let wordCool = 0;
 function heard(text, by) {
+  W.idle = 0;
   if (!W.mode || !W.ch || W.flying()) return; const c = W.ch, list = c.words ? c.words() : [];
   if (by === 'word' && W.t < wordCool) return;
   for (const w of list) if (w[2] && w[2].test(text)) { wordCool = W.t + 1.1; w[3](text, 1); return; }
@@ -201,6 +203,8 @@ function tick(now) {
   W.handOn = Math.max(0, W.handOn - dt); c.step(dt, W.t); made.forEach(m => { if (m !== c && m.group && m.group.visible) { if (W.t - (m.goneAt || 0) > 3 && !(m.near && m.near(c))) m.group.visible = false; else if (m.rest) m.rest(dt, W.t); } });
   W.family.forEach(b => { if (!b.root.visible) return; b.sh.visible = !Q.shadow; b.sh.material.opacity = 1 - clamp(b.y.v * 0.6); if (!b.busy) b.look.copy(W.handOn > 0 ? W.hand : camera.position); b.step(dt, W.t); });
   moveFires(dt); W.party.step(dt); const a = W.arrowAt; W.arrow.visible = !!a && !W.flying() && W.mode !== 'watch'; if (a) { W.arrow.position.copy(a); W.arrow.position.y += Math.abs(Math.sin(W.t * 3.4)) * 0.28; W.arrow.rotation.y = Math.sin(W.t * 1.7) * 0.5; }
+  /* left alone for a while: Mochi waves and the next button wiggles; three times at most, then she waits */
+  const alone = W.mode === 'interactive' && !W.flying() && !W.busyVideo; W.idle = alone ? (W.idle || 0) + real : 0; UI.nudge(W.idle > 7); if (W.idle < 1) W.called = 0; else if (W.idle > 9 + W.called * 14 && W.called < 3) { W.called++; if (W.mochi.root.visible) { W.mochi.hi(2); W.mochi.hop(0.5); } if (!Voice.on) Sound.squeak(); /* the microphone would hear it */ }
   if (Voice.on) { Voice.step(dt); UI.meter(Voice.level); }
   moveCamera(dt); R.render(scene, camera);
   fps.n++; fps.t += gap; if (!document.hidden) fps.age += gap; if (fps.t > 1.5) { W.fps = fps.n / fps.t; fps.n = fps.t = 0; if (P.get('fps')) document.title = W.fps.toFixed(0) + ' fps ' + Q.level; if (!fixed && !document.hidden && fps.age > 3) { /* by the clock, not by frames: the slower the machine, the sooner it needs help */ fps.slow = W.fps < (tv ? 27 : 38) ? fps.slow + 1 : 0; if (fps.slow >= 2) { fps.slow = 0; if (W.fps < 10 && Q.level !== 'low') { setQuality('low'); applyQuality(); } else if (Q.level === 'high') { setQuality('mid'); applyQuality(); } else if (Q.level === 'mid') { setQuality('low'); applyQuality(); } else if (Q.dpr > 0.5) { Q.dpr -= 0.15; size(); R.setPixelRatio(Math.min(devicePixelRatio || 1, Q.dpr)); } } } }

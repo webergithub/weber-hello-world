@@ -35,7 +35,7 @@ export class Gift {
     UI.say('猜猜，里面是谁？', 'Guess who is inside?', { sub: ['十年前的今天，天上飘来一份礼物', 'Ten years ago today, a gift came down from the sky'] });
     W.fly(AT.clone().add(new THREE.Vector3(0, 2.0, 10.2)), AT.clone().add(new THREE.Vector3(0, 2.6, 0)), 2.8, 4);
   }
-  hints() { return this.stage === 0 ? [['ok', 'OK', '拉丝带', 'Pull the ribbon', 1]] : this.stage === 1 ? [['ok', 'OK', '掀盖子', 'Lift the lid', 1]] : [['ok', 'OK', '抱一抱', 'Hug'], ['right', '→', '出发', 'Let’s go', 1]]; }
+  hints() { return this.stage === 0 ? [['ok', 'OK', '拉丝带', 'Pull the ribbon', 1, [Math.floor(this.pulls), 3]]] : this.stage === 1 ? [['ok', 'OK', '掀盖子', 'Lift the lid', 1, [Math.floor(this.lifts), 3]]] : [['ok', 'OK', '抱一抱', 'Hug'], ['right', '→', '出发', 'Let’s go', 1]]; }
   cues() { return this.stage === 2 ? [['heart', '比个心', 'Heart hands'], ['swipe', '向左挥手', 'Swipe left']] : [['smile', '笑一笑', 'Smile'], ['swipe', '挥手拉开', 'Swipe to pull']]; }
   words() { return this.stage === 0 ? [['拉！', 'Pull!', /拉|开|pull|open/i, () => this.tug(1)]] : this.stage === 1 ? [['打开！', 'Open!', /开|open/i, () => this.tug(1)]] : [['出发！', 'Let’s go!', /出发|走|go/i, () => this.W.next(), 'strict']]; }
   gesture(id) { if (this.stage < 2 && (id === 'swipe' || id === 'smile' || id === 'arms')) { this.tug(1.5); return true; } if (id === 'heart') { this.hug(); return true; } return false; }
