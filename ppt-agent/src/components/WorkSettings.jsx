@@ -3,6 +3,7 @@ import { api } from '../api';
 import { useApp } from '../ctx';
 import { StyleSelect, WorkSkillManager } from './WorkSkills';
 import { usePageData } from '../usePageData';
+import { SEARCH_PRESETS, confirmWeb } from '../searchPresets';
 
 /** 设置 → LLMWiki 工作模式（v3.22）：联网搜集（默认关闭，打开需确认）、搜索地址、最多步数；v3.31 版面组件开关 */
 export default function WorkSettings() {
@@ -16,8 +17,9 @@ export default function WorkSettings() {
   if (!c) return <div className="muted small">加载中…</div>;
   const save = async (patch, msg = '已保存') => { try { const r = await api.workSetConfig(patch); setC(r); setUrl(r.searchUrl || ''); setSteps(r.maxSteps); app.toast(msg, 'info', { cat: '设置' }); } catch (e) { app.toast(e.message, 'error'); } };
   const toggleWeb = async (on) => {
-    if (on && !confirm('允许工作模式联网搜集？\n\n打开后，LLMWiki 工作模式的 Agent 可以访问互联网公开网页（读取网页、用下面的搜索地址搜索），访问的网址会记在工作记录与运行日志中。')) return;
-    save({ allowWeb: on }, on ? '已允许工作模式联网搜集' : '已关闭工作模式联网搜集');
+    const p = on ? confirmWeb(c) : { allowWeb: false };
+    if (!p) return;
+    save(p, on ? '已允许工作模式联网搜集' : '已关闭工作模式联网搜集');
   };
   return (
     <div className="ws-grid">
@@ -30,6 +32,10 @@ export default function WorkSettings() {
       </div>
       <div className="row ws-row">
         <span className="ws-l">搜索地址</span>
+        <select className="input ws-preset" value={(SEARCH_PRESETS.find((p) => p[1] === url) || ['', ''])[1]} disabled={!c.allowWeb} onChange={(e) => { if (e.target.value) { setUrl(e.target.value); save({ searchUrl: e.target.value }); } }}>
+          <option value="">自定义</option>
+          {SEARCH_PRESETS.map(([l, u]) => <option key={u} value={u}>{l}</option>)}
+        </select>
         <input className="input" value={url} disabled={!c.allowWeb} placeholder="https://搜索服务/search?q={q}&format=json" onChange={(e) => setUrl(e.target.value)} />
         <button className="btn" disabled={!c.allowWeb || url === (c.searchUrl || '')} onClick={() => save({ searchUrl: url })}>保存</button>
       </div>

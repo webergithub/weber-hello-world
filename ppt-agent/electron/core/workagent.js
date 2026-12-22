@@ -100,7 +100,7 @@ class WorkAgent {
   run(id) {
     const v = this.view(this.row(id), true);
     // v3.26 分步生成：当前 plan.md 中写的整体方法（界面“写作技能”卡片标出使用中的方法）
-    if (v && v.mode === 'pipeline') { try { const pl = require('./workplan').parsePlanMd(this.readDoc(this.row(id), 'plan')).plan; v.methods = pl.methods || []; v.methodTitles = pl.methodTitles || {}; } catch { v.methods = []; } }
+    if (v && v.mode === 'pipeline') { try { const pl = require('./workplan').parsePlanMd(this.readDoc(this.row(id), 'plan')).plan; v.methods = pl.methods || []; v.methodTitles = pl.methodTitles || {}; v.insight = pl.pages.some((p) => this.needResearch(p)); const le = [...(v.feed || [])].reverse().find((x) => x.type === 'stage-end'); v.lastDid = le ? le.stage || '' : ''; } catch { v.methods = []; } }
     return v;
   }
   deleteRuns(ids = []) {

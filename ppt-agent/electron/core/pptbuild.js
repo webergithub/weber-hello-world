@@ -686,8 +686,18 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
           // v3.35 按模板填充：替换提示词与案例内容，图表换成新数据
           const lay = srels.find((r) => r.type === RT.slideLayout);
           const sc = await styleCtx(pkg, lay ? lay.abs : null, fctx);
-          r0 = pf.fillSlide(await pkg.text(src), s, { ...sc, prompts: new Set(s.promptKeys || []), rename: s.rename || [],
-            chart: (id, nm, data, box) => { const h = data.series.length === 1 && data.type === 'bar' ? data.series[0].values.indexOf(Math.max(...data.series[0].values)) : null; charts.push({ data, xml: pc.chartXml(data, { colors: ['accent1', 'accent2', 'accent3', 'accent4'].map((c) => `<a:schemeClr val="${c}"/>`), hi: h, hiColor: '<a:schemeClr val="accent1"><a:lumMod val="75000"/></a:schemeClr>', tx: '<a:schemeClr val="tx1"/>', muted: '<a:schemeClr val="tx1"><a:lumMod val="65000"/><a:lumOff val="35000"/></a:schemeClr>', line: '<a:schemeClr val="bg1"><a:lumMod val="85000"/></a:schemeClr>', sz: 12 }) }); return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${esc(nm || '图表')}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${box.x}" y="${box.y}"/><a:ext cx="${box.cx}" cy="${box.cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="@chart${charts.length - 1}@"/></a:graphicData></a:graphic></p:graphicFrame>`; },
+          if (!fctx.has('#fills')) { // 整份模板里正文文字的常用颜色
+            const all = new Map();
+            for (const p of pkg.slides.slice(0, 60)) { if (!pkg.has(p)) continue; for (const f of pf.bodyFills(await pkg.text(p), sc)) { const e = all.get(f.frag) || { ...f, n: 0 }; e.n += f.n; all.set(f.frag, e); } }
+            fctx.set('#fills', [...all.values()].sort((a, b) => b.n - a.n));
+          }
+          const layO = lay && layouts.find((l) => l.part === lay.abs);
+          const own = /<p:bg>[\s\S]*?<\/p:bg>/.exec(await pkg.text(src));
+          const tone = own ? null : layO ? await toneOf(pkg, layO, tones) : null;
+          const oldCharts = new Map(); for (const r of srels) if (/\/chart$/.test(r.type) && pkg.has(r.abs)) oldCharts.set(r.id, await pkg.text(r.abs));
+          r0 = pf.fillSlide(await pkg.text(src), s, { ...sc, fills: fctx.get('#fills'), bg: own ? sc.resolve(pf.solidIn(own[0])) : tone && tone.bg, prompts: new Set(s.promptKeys || []), rename: s.rename || [],
+            chart: (id, nm, data, box, rid) => { const ox = oldCharts.get(rid) || ''; const kind = /<c:lineChart>/.test(ox) ? 'line' : /<c:barDir val="bar"/.test(ox) ? 'bar' : /<c:barChart>/.test(ox) ? 'col' : null; if (kind) data.type = kind; // 沿用模板图表的类型与标题
+              const h = data.series.length === 1 && data.type === 'bar' ? data.series[0].values.indexOf(Math.max(...data.series[0].values)) : null; charts.push({ data, xml: pc.chartXml(data, { title: data.series.length === 1 && (/<c:title\b/.test(ox) || (ox && !/<c:autoTitleDeleted val="(1|true)"/.test(ox))) ? data.series[0].name : '', colors: ['accent1', 'accent2', 'accent3', 'accent4'].map((c) => `<a:schemeClr val="${c}"/>`), hi: h, hiColor: '<a:schemeClr val="accent1"><a:lumMod val="75000"/></a:schemeClr>', tx: '<a:schemeClr val="tx1"/>', muted: '<a:schemeClr val="tx1"><a:lumMod val="65000"/><a:lumOff val="35000"/></a:schemeClr>', line: '<a:schemeClr val="bg1"><a:lumMod val="85000"/></a:schemeClr>', sz: 12 }) }); return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${esc(nm || '图表')}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${box.x}" y="${box.y}"/><a:ext cx="${box.cx}" cy="${box.cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="@chart${charts.length - 1}@"/></a:graphicData></a:graphic></p:graphicFrame>`; },
             table: (id, t, box) => tableFrame(id, t, box) });
         } else r0 = slideFromCopy(await pkg.text(src), s);
         xml = r0.xml;

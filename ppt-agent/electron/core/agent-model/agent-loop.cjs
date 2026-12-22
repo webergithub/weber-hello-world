@@ -17405,6 +17405,17 @@ function validateFetchUrl(input) {
 function isSameOrigin(a, b) {
 	return a.protocol === b.protocol && a.hostname === b.hostname && a.port === b.port;
 }
+/** Same registrable site (cn.bing.com ↔ www.bing.com, http → https): safe to follow; never https → http. */
+function isSameSite(a, b) {
+	if (a.protocol === "https:" && b.protocol !== "https:") return false;
+	if (a.port !== b.port) return false;
+	const site = (h) => {
+		const p = h.split(".");
+		if (/^[\d.]+$|:/.test(h) || p.length < 2) return h;
+		return p.slice(p.length > 2 && p[p.length - 2].length <= 3 && p[p.length - 1].length === 2 ? -3 : -2).join(".");
+	};
+	return site(a.hostname) === site(b.hostname);
+}
 function classifyContentType(contentType) {
 	const mime = (contentType ?? "").replace(/;.*$/s, "").trim().toLowerCase();
 	if (mime === "text/html" || mime === "application/xhtml+xml") return "html";
@@ -17421,7 +17432,7 @@ function decoderFor(charset) {
 		return new TextDecoder("utf-8");
 	}
 }
-/** Fetch one URL following same-origin redirects only; returns decoded body. */
+/** Fetch one URL following same-site redirects only; returns decoded body. */
 async function fetchText(input, opts, signal) {
 	let url = validateFetchUrl(input);
 	const origin = url;
@@ -17436,7 +17447,7 @@ async function fetchText(input, opts, signal) {
 		});
 		if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
 			const next = validateFetchUrl(new URL(res.headers.get("location"), url).href);
-			if (!isSameOrigin(origin, next)) throw new Error(`redirected to another origin: ${next.href} (call web_fetch again with that URL if needed)`);
+			if (!isSameOrigin(origin, next) && !isSameSite(origin, next)) throw new Error(`redirected to another origin: ${next.href} (call web_fetch again with that URL if needed)`);
 			url = next;
 			continue;
 		}
@@ -17634,10 +17645,19 @@ function webSearchTool(opts) {
 			if (!q) throw new Error("query must be a non-empty string");
 			const target = opts.searchUrl.includes("{q}") ? opts.searchUrl.replace("{q}", encodeURIComponent(q)) : opts.searchUrl + encodeURIComponent(q);
 			opts.onLog?.(`web_search ${q}`);
-			const r = await fetchText(target, {
+			let r = await fetchText(target, {
 				...opts,
 				maxRedirects: 3
 			}, ctx.signal);
+			const was = new URL(target);
+			const now = new URL(r.url);
+			if (now.hostname !== was.hostname && now.pathname === "/" && was.pathname !== "/") {
+				was.hostname = now.hostname;
+				r = await fetchText(was.href, {
+					...opts,
+					maxRedirects: 3
+				}, ctx.signal);
+			}
 			let items = [];
 			try {
 				items = parseSearchJson(JSON.parse(r.content));

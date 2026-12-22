@@ -134,6 +134,13 @@ export function validateFetchUrl(input: string): URL {
   return url
 }
 export function isSameOrigin(a: URL, b: URL): boolean { return a.protocol === b.protocol && a.hostname === b.hostname && a.port === b.port }
+/** Same registrable site (cn.bing.com ↔ www.bing.com, http → https): safe to follow; never https → http. */
+export function isSameSite(a: URL, b: URL): boolean {
+  if (a.protocol === 'https:' && b.protocol !== 'https:') return false
+  if (a.port !== b.port) return false
+  const site = (h: string) => { const p = h.split('.'); if (/^[\d.]+$|:/.test(h) || p.length < 2) return h; return p.slice(p.length > 2 && p[p.length - 2].length <= 3 && p[p.length - 1].length === 2 ? -3 : -2).join('.') }
+  return site(a.hostname) === site(b.hostname)
+}
 export function classifyContentType(contentType: string | null): 'html' | 'text' | undefined {
   const mime = (contentType ?? '').replace(/;.*$/s, '').trim().toLowerCase()
   if (mime === 'text/html' || mime === 'application/xhtml+xml') return 'html'
@@ -153,7 +160,7 @@ export type FetchLike = (url: string, init: { signal: AbortSignal; redirect: 'ma
 
 export interface WebOptions { fetchImpl: FetchLike; maxBytes?: number; maxChars?: number; maxRedirects?: number; searchUrl?: string; onLog?: (text: string) => void }
 
-/** Fetch one URL following same-origin redirects only; returns decoded body. */
+/** Fetch one URL following same-site redirects only; returns decoded body. */
 export async function fetchText(input: string, opts: WebOptions, signal: AbortSignal): Promise<{ url: string; kind: 'html' | 'text'; content: string; status: number; truncated: boolean }> {
   let url = validateFetchUrl(input)
   const origin = url
@@ -161,7 +168,7 @@ export async function fetchText(input: string, opts: WebOptions, signal: AbortSi
     const res = await opts.fetchImpl(url.href, { signal, redirect: 'manual', headers: { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) PPT-Agent', accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,application/json;q=0.8,*/*;q=0.5' } })
     if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
       const next = validateFetchUrl(new URL(res.headers.get('location') as string, url).href)
-      if (!isSameOrigin(origin, next)) throw new Error(`redirected to another origin: ${next.href} (call web_fetch again with that URL if needed)`)
+      if (!isSameOrigin(origin, next) && !isSameSite(origin, next)) throw new Error(`redirected to another origin: ${next.href} (call web_fetch again with that URL if needed)`)
       url = next
       continue
     }
@@ -288,7 +295,10 @@ export function webSearchTool(opts: WebOptions): AgentTool {
       if (!q) throw new Error('query must be a non-empty string')
       const target = opts.searchUrl.includes('{q}') ? opts.searchUrl.replace('{q}', encodeURIComponent(q)) : opts.searchUrl + encodeURIComponent(q)
       opts.onLog?.(`web_search ${q}`)
-      const r = await fetchText(target, { ...opts, maxRedirects: 3 }, ctx.signal)
+      let r = await fetchText(target, { ...opts, maxRedirects: 3 }, ctx.signal)
+      // Bing outside mainland China sends cn.bing.com/search?q=… to the www home page: repeat the same search on the new host.
+      const was = new URL(target); const now = new URL(r.url)
+      if (now.hostname !== was.hostname && now.pathname === '/' && was.pathname !== '/') { was.hostname = now.hostname; r = await fetchText(was.href, { ...opts, maxRedirects: 3 }, ctx.signal) }
       let items: { title: string; url: string; snippet: string }[] = []
       try { items = parseSearchJson(JSON.parse(r.content)) } catch (_notJson) { items = /<(rss|feed)\b/i.test(r.content.slice(0, 2000)) ? parseSearchXml(r.content) : r.kind === 'html' ? parseSearchHtml(r.content, r.url) : [] }
       items = items.slice(0, Math.max(1, Math.min(20, args.limit || 8)))

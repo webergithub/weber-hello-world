@@ -2151,6 +2151,7 @@ test('按模板提示词写洞察报告（v3.35）：识别蓝色提示词 → �
     assert.strictEqual(e.run.stage, 'done', e.run.error);
     const o = e.run.outputs[0];
     const out = await pb.analyzeTemplate(o.path);
+    if (process.env.DBG335) fs.copyFileSync(o.path, path.join(process.env.DBG335, 'fake.pptx'));
     const txt = JSON.stringify(out.slides.map((s) => s.shapes.map((x) => x.text)));
     assert.strictEqual(out.slides.length, 8);
     assert.strictEqual(out.promptCount, 0, '成品里没有提示词：' + JSON.stringify(out.slides.flatMap((s) => s.prompts)).slice(0, 300));

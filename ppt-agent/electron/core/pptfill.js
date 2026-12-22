@@ -235,18 +235,43 @@ function classify(r, s) {
 const noBlue = (rPr, resolve) => { const c = solidIn(rPr); return c && blueOf(resolve(c)) ? rPr.replace(/<a:solidFill>[\s\S]*?<\/a:solidFill>/, '').replace(/<a:rPr\b([^>]*)>\s*<\/a:rPr>/, '<a:rPr$1/>') : rPr; };
 const setAttr = (tag, k, v) => (new RegExp(`\\b${k}="[^"]*"`).test(tag) ? tag.replace(new RegExp(`\\b${k}="[^"]*"`), v == null ? '' : `${k}="${v}"`) : v == null ? tag : tag.replace(/^<([\w:]+)/, `<$1 ${k}="${v}"`));
 const rPrSet = (rPr, k, v) => { const x = rPr || '<a:rPr lang="zh-CN" altLang="en-US" dirty="0"/>'; const m = /<a:rPr\b[^>]*>/.exec(x)[0]; return x.replace(m, setAttr(m, k, v)); };
+const lum = (hex) => { if (!hex || !/^[0-9A-Fa-f]{6}$/.test(hex)) return null; const c = [0, 2, 4].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+const readable = (a, b) => { const x = lum(a), y = lum(b); return x == null || y == null ? true : (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) >= 4; };
+/** 页面里正文文字的颜色用法（不含标题、粗体、蓝色提示词）：[{ frag, hex, n }] */
+function bodyFills(xml, ctx) {
+  const got = new Map();
+  const add = (paras, n0 = 1) => { for (const p of paras) for (const r of p.runs) { if (!r.own || r.b || blueOf(r.color) || !r.text.trim()) continue; const f = solidIn(r.rPr); const e = got.get(f) || { frag: f, hex: r.color, n: 0 }; e.n += r.text.trim().length * n0; got.set(f, e); } };
+  for (const m of xml.matchAll(SP_RE)) { const ph = phType(m[0]); if (isTitle(ph) || (ph && SKIP_PH.has(ph.type)) || bodyOf(m[0]) == null) continue; add(parseParas(bodyOf(m[0]), { color: null }, ctx.resolve)); }
+  for (const m of xml.matchAll(GF_RE)) for (const [i, row] of (tableRows(m[0], ctx) || []).entries()) if (i) for (const c of row) add(c.paras);
+  return [...got.values()];
+}
+/** 去掉蓝色后没有自己的颜色：用同一份模板里正文的颜色（与底色对比足够时），避免继承形状默认的白字 */
+function withBody(rPr, base, ctx, bg) {
+  if (solidIn(rPr)) return rPr;
+  const back = bg || ctx.bg || 'FFFFFF';
+  const f = (ctx.fills || []).find((x) => readable(x.hex, back));
+  const frag = f ? f.frag : base && base.color && !blueOf(base.color) && readable(base.color, back) ? '' : `<a:schemeClr val="${lum(back) > 0.4 ? 'tx1' : 'bg1'}"/>`;
+  if (!frag) return rPr;
+  const fill = `<a:solidFill>${frag}</a:solidFill>`;
+  return /<\/a:rPr>$/.test(rPr) ? rPr.replace(/(<a:rPr\b[^>]*>)((?:<a:ln\b[^>]*\/>|<a:ln\b[\s\S]*?<\/a:ln>)?)/, `$1$2${fill}`) : rPr.replace(/\/>$/, `>${fill}</a:rPr>`);
+}
+/** 形状自己的底色 */
+const fillOf = (sp, ctx) => { const pr = (/<p:spPr\b[\s\S]*?<\/p:spPr>/.exec(sp) || [''])[0].replace(/<a:ln\b[\s\S]*?<\/a:ln>/g, ''); if (/<a:noFill\/>/.test(pr)) return null; const c = solidIn(pr); if (c) return ctx.resolve(c); const ref = /<a:fillRef idx="([1-9]\d*)">([\s\S]*?)<\/a:fillRef>/.exec(sp); return ref ? ctx.resolve(ref[2]) : null; };
 /** 填进去的文字用哪种字符格式：同一形状里没标蓝的正文 → 提示词自己的格式去掉蓝色；默认色也是蓝的就明确用正文色 */
-function plainRun(paras, base, resolve) {
+function plainRun(paras, base, ctx, bg) {
+  const { resolve } = ctx;
   const runs = paras.flatMap((p) => p.runs.filter((r) => r.text.trim()));
   const ex = paras.filter((p) => !p.prompt).flatMap((p) => p.runs).filter((r) => r.text.trim() && !blueOf(r.color));
   const src = ex.find((r) => !r.b) || runs.find((r) => blueOf(r.color)) || runs[0] || { rPr: '' };
   let x = noBlue(src.rPr || '<a:rPr lang="zh-CN" altLang="en-US" dirty="0"/>', resolve).replace(/<a:hlinkClick\b[^>]*\/>|<a:hlinkClick\b[^>]*>[\s\S]*?<\/a:hlinkClick>/g, '');
   x = rPrSet(rPrSet(rPrSet(x, 'i', null), 'u', null), 'b', (ex.length ? ex.every((r) => r.b) : src.b && !blueOf(src.color)) ? '1' : null);
-  if (!solidIn(x) && blueOf(base.color)) x = /\/>$/.test(x) && !/<\/a:rPr>$/.test(x) ? x.replace(/\/>$/, '><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:rPr>') : x.replace(/(<a:rPr\b[^>]*>)((?:<a:ln\b[\s\S]*?<\/a:ln>)?)/, '$1$2<a:solidFill><a:schemeClr val="tx1"/></a:solidFill>');
-  return x;
+  // 沿用同一形状里的正文格式时不改颜色；只有提示词（去掉蓝色）时补上正文色
+  return ex.length && src === ex.find((r) => !r.b) ? x : withBody(x, base, ctx, bg);
 }
-const paraXml = (text, pPr, rPr, { lead = null, level = 0 } = {}) => {
-  const pp = level ? (pPr ? setAttr((/<a:pPr\b[^>]*>/.exec(pPr))[0], 'lvl', level) + pPr.replace(/<a:pPr\b[^>]*>/, '') : `<a:pPr lvl="${level}"/>`) : pPr;
+const SUB = '<a:buFont typeface="Arial"/><a:buChar char="–"/>';
+const paraXml = (text, pPr, rPr, { lead = null, level = 0, own = true } = {}) => {
+  // 普通文本框没有下级样式：默认会缩进 1 英寸且没有符号，改成小缩进 + 短横
+  const pp = level && !own ? `<a:pPr marL="${171450 * level}" indent="-171450"${/\balgn="\w+"/.exec(pPr || '') ? ' ' + /\balgn="\w+"/.exec(pPr)[0] : ''}>${(/<a:lnSpc>[\s\S]*?<\/a:lnSpc>/.exec(pPr || '') || [''])[0]}${(/<a:spcBef>[\s\S]*?<\/a:spcBef>/.exec(pPr || '') || [''])[0]}${(/<a:spcAft>[\s\S]*?<\/a:spcAft>/.exec(pPr || '') || [''])[0]}${SUB}</a:pPr>` : level ? (pPr ? setAttr((/<a:pPr\b[^>]*>/.exec(pPr))[0], 'lvl', level) + pPr.replace(/<a:pPr\b[^>]*>/, '') : `<a:pPr lvl="${level}"/>`) : pPr;
   const run = (t, r) => `<a:r>${r}<a:t>${esc(t)}</a:t></a:r>`;
   return `<a:p>${pp || ''}${lead ? run(lead.text, lead.rPr) : ''}${run(text, rPr)}</a:p>`;
 };
@@ -257,6 +282,7 @@ function fillShape(sp, byId, ctx, warn) {
   const inner = bodyOf(sp);
   const base = baseStyle(sp, ph, ctx);
   const paras = ctx.mark(parseParas(inner, base, ctx.resolve), sp);
+  const bg = fillOf(sp, ctx);
   const segs = segmentsOf({ paras });
   const out = [];
   let hit = false;
@@ -269,11 +295,11 @@ function fillShape(sp, byId, ctx, warn) {
     if (!it || !lines.length) {
       // 没有写的槽位：提示词不能留在成品里
       const orig = paras.slice(g.from, g.to);
-      if (g.prompts.length) { hit = true; const rp = plainRun(orig, base, ctx.resolve); out.push({ xml: paraXml('待补充', (g.prompts[0] || {}).pPr || '', rp), text: '待补充' }); warn.push(`槽位 ${id}${g.label ? `（${g.label}）` : ''}没有内容，已写“待补充”`); } else for (const p of orig) out.push({ xml: p.xml, text: p.text, sz: null });
+      if (g.prompts.length) { hit = true; const rp = plainRun(orig, base, ctx, bg); out.push({ xml: paraXml('待补充', (g.prompts[0] || {}).pPr || '', rp), text: '待补充' }); warn.push(`槽位 ${id}${g.label ? `（${g.label}）` : ''}没有内容，已写“待补充”`); } else for (const p of orig) out.push({ xml: p.xml, text: p.text, sz: null });
     } else {
       hit = true;
       const own = paras.slice(g.from, g.to).filter((p) => p.text);
-      const rp = plainRun(own, base, ctx.resolve);
+      const rp = plainRun(own, base, ctx, bg);
       const tops = lines.filter((l) => !l.level).length;
       const leads = g.prompts.map((p) => (p.lead ? { text: p.lead, rPr: (p.runs.find((r) => r.text.trim()) || {}).rPr || rp } : null));
       let t = -1;
@@ -285,7 +311,7 @@ function fillShape(sp, byId, ctx, warn) {
         const ld = !l.level && leads.find((x) => x && flat(text).startsWith(flat(x.text).replace(/[：:]$/, '')));
         if (ld) { const m = new RegExp(`^\\s*${ld.text.replace(/[：:]\s*$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[：:]?\\s*`).exec(text); lead = ld; if (m) text = text.slice(m[0].length); } else if (!l.level && tops === leads.length && leads[t]) lead = leads[t];
         if (lead) lead = { ...lead, text: /[：:]\s*$/.test(lead.text) || !text ? lead.text : `${lead.text}：` };
-        out.push({ xml: null, lead, text, pPr: src.pPr || '', rPr: rp, level: l.level });
+        out.push({ xml: null, lead, text, pPr: src.pPr || '', rPr: rp, level: l.level, own: !!ph || src.level === l.level });
       }
     }
     pos = g.to;
@@ -302,7 +328,7 @@ function fillShape(sp, byId, ctx, warn) {
     if (f <= 9 && !fits(out, base.box)) warn.push(`“${(out.find((o) => o.text) || {}).text || ''}”所在的文本框文字偏多，请在 PPT 中检查`);
   }
   const rs = (r) => (sz ? rPrSet(r, 'sz', sz) : r);
-  const body = out.map((o) => (o.xml != null ? (sz ? o.xml.replace(/<a:rPr\b[^>]*>/g, (x) => ((Number(attr(x, 'sz')) || 1e9) > sz ? setAttr(x, 'sz', sz) : x)) : o.xml) : paraXml(o.text, o.pPr, rs(o.rPr), { lead: o.lead && { ...o.lead, rPr: rs(o.lead.rPr) }, level: o.level }))).join('');
+  const body = out.map((o) => (o.xml != null ? (sz ? o.xml.replace(/<a:rPr\b[^>]*>/g, (x) => ((Number(attr(x, 'sz')) || 1e9) > sz ? setAttr(x, 'sz', sz) : x)) : o.xml) : paraXml(o.text, o.pPr, rs(o.rPr), { lead: o.lead && { ...o.lead, rPr: rs(o.lead.rPr) }, level: o.level, own: o.own }))).join('');
   const bp = ((/<a:bodyPr\b[^>]*\/>|<a:bodyPr\b[^>]*>[\s\S]*?<\/a:bodyPr>/.exec(inner) || ['<a:bodyPr/>'])[0]).replace(/<a:normAutofit\b[^>]*\/>/, '<a:normAutofit/>').replace(/<a:spAutoFit\/>/, '<a:normAutofit/>');
   const lst = (/<a:lstStyle\/>|<a:lstStyle>[\s\S]*?<\/a:lstStyle>/.exec(inner) || ['<a:lstStyle/>'])[0];
   return sp.replace(/<p:txBody>[\s\S]*?<\/p:txBody>/, () => `<p:txBody>${bp}${lst}${body}</p:txBody>`);
@@ -310,13 +336,15 @@ function fillShape(sp, byId, ctx, warn) {
 const fits = (out, box) => fitSize(out.map((o) => ({ text: (o.lead ? o.lead.text : '') + o.text, indent: 1 + (o.level || 0), gap: 0.12 })), Math.max(box.cx - 180000, 100000), box.cy * 1.05, 9, 8.5) >= 9;
 
 /** 单元格写入文字：保留 tcPr 与对齐 / 字体，去掉蓝色 */
-function setCell(tc, text, ctx, sz) {
+function setCell(tc, text, ctx, sz, body0 = false) {
   if (/<a:tc\b[^>]*\/>$/.test(tc)) return tc;
   const paras = parseParas((/<a:txBody>([\s\S]*?)<\/a:txBody>/.exec(tc) || [])[1], { color: null }, ctx.resolve);
   const first = paras.find((p) => p.text) || paras[0] || { pPr: '', runs: [], xml: '' };
   const end = (/<a:endParaRPr\b([^>]*?)(\/>|>[\s\S]*?<\/a:endParaRPr>)/.exec(first.xml) || [''])[0].replace(/^<a:endParaRPr/, '<a:rPr').replace(/<\/a:endParaRPr>$/, '</a:rPr>');
   let rp = first.runs.length ? noBlue((first.runs.find((r) => r.text.trim() && !blueOf(r.color)) || first.runs[0]).rPr, ctx.resolve) : noBlue(end, ctx.resolve);
   rp = rp || '<a:rPr lang="zh-CN" altLang="en-US" dirty="0"/>';
+  const back = (() => { const c = solidIn((/<a:tcPr\b[\s\S]*?<\/a:tcPr>/.exec(tc) || [''])[0].replace(/<a:ln[LRTB]?\b[\s\S]*?<\/a:ln[LRTB]?>/g, '')); return c && ctx.resolve(c); })();
+  if (body0 && paras.some((p) => p.runs.some((r) => r.own && blueOf(r.color)))) rp = withBody(rp, null, ctx, back);
   if (sz) rp = rPrSet(rp, 'sz', Math.round(sz * 100));
   const body = String(text ?? '').split('\n').map((l) => (l.trim() ? paraXml(l.trim(), first.pPr, rp) : `<a:p>${first.pPr || ''}</a:p>`)).join('');
   const bp = (/<a:bodyPr\b[^>]*\/>|<a:bodyPr\b[^>]*>[\s\S]*?<\/a:bodyPr>/.exec(tc) || ['<a:bodyPr/>'])[0];
@@ -333,7 +361,7 @@ function fillTable(gf, it, ctx, warn) {
   const data = want ? want.rows.map((r) => (Array.isArray(r) ? r : [r]).map((x) => String(x ?? '').replace(/<br\s*\/?>/gi, '\n').trim())) : [];
   let out;
   // 提示词单元格没有给内容时写“待补充”
-  const clean = (tr, row) => { let k = -1; return tr.replace(TC_RE, (tc) => { k++; const c = row[k]; return c && c.paras.some((p) => ctx.isPrompt(p)) ? setCell(tc, '待补充', ctx) : tc; }); };
+  const clean = (tr, row) => { let k = -1; return tr.replace(TC_RE, (tc) => { k++; const c = row[k]; return c && c.paras.some((p) => ctx.isPrompt(p)) ? setCell(tc, '待补充', ctx, null, true) : tc; }); };
   if (!want || !data.length) { out = trs.map((tr, i) => clean(tr, rows[i])); warn.push('表格没有内容，提示词处已写“待补充”'); } else {
     const all = [rows[0].map((c) => c.text), ...data];
     const szOf = (row) => { const v = row.flatMap((c) => c.paras.flatMap((p) => p.runs.map((r) => r.sz))).filter(Boolean); return v.length ? Math.min(...v) : 14; };
@@ -346,7 +374,7 @@ function fillTable(gf, it, ctx, warn) {
     let sz = sz0; while (sz > 9 && height(sz) > avail) sz -= 0.5;
     if (height(sz) > avail * 1.12) warn.push('表格内容偏多，可能超出页面，请检查');
     const use = sz < sz0 ? sz : null;
-    const setRow = (tr, vals, row, isHead) => { let k = -1; return tr.replace(TC_RE, (tc) => { k++; const c = row[k]; if (c && c.hidden) return tc; const v = vals[k]; if (isHead && (v == null || v === '' || (c && c.text === v))) return tc; return setCell(tc, v == null || v === '' ? (c && (c.paras.some((p) => ctx.isPrompt(p)) || !isHead) ? '待补充' : c ? c.text : '') : v, ctx, isHead ? null : use); }); };
+    const setRow = (tr, vals, row, isHead) => { let k = -1; return tr.replace(TC_RE, (tc) => { k++; const c = row[k]; if (c && c.hidden) return tc; const v = vals[k]; if (isHead && (v == null || v === '' || (c && c.text === v))) return tc; return setCell(tc, v == null || v === '' ? (c && (c.paras.some((p) => ctx.isPrompt(p)) || !isHead) ? '待补充' : c ? c.text : '') : v, ctx, isHead ? null : use, !isHead); }); };
     const head = setRow(trs[0], (want.header || []).map(String), rows[0], true);
     if (merged) out = [head, ...trs.slice(1).map((tr, i) => (data[i] ? setRow(tr, data[i], rows[i + 1]) : clean(tr, rows[i + 1])))];
     else {
@@ -371,7 +399,8 @@ const noteBox = (id, name, box, text) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" na
 function fillSlide(xml, s, ctx0) {
   const warn = [], dropRids = [];
   const isPrompt = (p) => !!p.text && ctx0.prompts.has(flat(p.text));
-  const ctx = { ...ctx0, isPrompt, mark: (ps) => { for (const p of ps) { p.prompt = isPrompt(p); if (p.prompt) { const b = bluePart(p); p.ptext = p.text; p.lead = b && b.ratio < 0.98 && b.lead && b.lead.length <= 24 ? b.lead : ''; } } return ps; } };
+  const mine = bodyFills(xml, ctx0).sort((a, b) => b.n - a.n);
+  const ctx = { ...ctx0, fills: [...mine, ...(ctx0.fills || [])], isPrompt, mark: (ps) => { for (const p of ps) { p.prompt = isPrompt(p); if (p.prompt) { const b = bluePart(p); p.ptext = p.text; p.lead = b && b.ratio < 0.98 && b.lead && b.lead.length <= 24 ? b.lead : ''; } } return ps; } };
   const byId = new Map((s.fill || []).map((f) => [String(f.slot), f]));
   const hasSub = s.subtitle != null && String(s.subtitle).trim();
   xml = xml.replace(SP_RE, (sp) => {
@@ -395,7 +424,7 @@ function fillSlide(xml, s, ctx0) {
     const box = boxOf(gf) || { x: 900000, y: 1700000, cx: 7000000, cy: 3800000 };
     const t = it.table && (it.table.rows || []).length ? { header: (it.table.header || []).map(String), rows: it.table.rows } : null;
     const data = t && chartOf(t);
-    if (data) return ctx.chart(id, name, data, box);
+    if (data) return ctx.chart(id, name, data, box, rid);
     if (t) return ctx.table(id, t, box);
     warn.push('图表没有数据，已写“待补充”');
     return noteBox(id, name || '图表', box, '待补充：图表数据');
@@ -413,7 +442,7 @@ function fillWhole(sp, lines, ctx) {
   const run = first.runs && first.runs.find((r) => r.text.trim());
   const prompt = own.some((p) => ctx.prompts.has(flat(p.text)));
   let rp = run ? run.rPr || '<a:rPr lang="zh-CN" altLang="en-US" dirty="0"/>' : '<a:rPr lang="zh-CN" altLang="en-US" dirty="0"/>';
-  if (prompt) rp = plainRun(own, base, ctx.resolve);
+  if (prompt) rp = plainRun(own, base, ctx, fillOf(sp, ctx));
   const szs = own.flatMap((p) => p.runs.map((r) => r.sz)).filter(Boolean);
   const sz0 = szs.length ? Math.max(...szs) : base.sz;
   if (base.box && sz0) { const f = fitSize(lines.map((t) => ({ text: t })), Math.max(base.box.cx - 180000, 100000), Math.max(base.box.cy - 60000, sz0 * PT * 1.25), sz0, Math.max(12, sz0 * 0.55)); if (f < sz0) rp = rPrSet(rp, 'sz', Math.round(f * 100)); }
@@ -422,4 +451,4 @@ function fillWhole(sp, lines, ctx) {
   return sp.replace(/<p:txBody>[\s\S]*?<\/p:txBody>/, () => `<p:txBody>${bp}${lst}${lines.map((t) => paraXml(t, first.pPr || '', rp)).join('')}</p:txBody>`);
 }
 
-module.exports = { blueOf, scanSlides, fillSlide, bluePart, INSTR, STRONG, flat, solidIn };
+module.exports = { bodyFills, blueOf, scanSlides, fillSlide, bluePart, INSTR, STRONG, flat, solidIn };

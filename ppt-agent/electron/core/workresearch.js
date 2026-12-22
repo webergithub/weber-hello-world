@@ -178,7 +178,7 @@ const methods = {
         if (!cache.has(k)) cache.set(k, agent.webFetchTool({ ...opts, maxChars: 60000 }).execute({ url: x.url }, ctx).then((p) => (p.isError ? '' : String(p.content || ''))).catch((e) => { log.push(`读取失败 ${one(x.url, 80)}：${one(e.message, 80)}`); return ''; }));
         const body = wi.passages(await cache.get(k), query, { subject });
         const text = [x.snippet, body].filter(Boolean).join('\n');
-        return text.length < 20 ? null : { kind: '外部', title: one(x.title, 120), ref: x.url, query, text, score: x.v + (body ? 0.2 : 0) };
+        return text.length < 20 || (!body && x.v < 0.6) ? null : { kind: '外部', title: one(x.title, 120), ref: x.url, query, text, score: x.v + (body ? 0.2 : 0) };
       }));
       out.push(...pages.filter(Boolean));
       for (const x of found.slice(3, 6)) if (x.snippet && x.snippet.length > 40) out.push({ kind: '外部', title: one(x.title, 120), ref: x.url, query, text: x.snippet, score: x.v - 0.2 });

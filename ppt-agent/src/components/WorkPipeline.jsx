@@ -9,7 +9,8 @@ import { useKeymap, comboOf, isTyping, keysLabel } from '../keymap';
 
 // v3.25 工作模式分步生成：步骤条、plan.md / content.md 编辑（编辑 / 预览 / 保存 / 历史版本 / 单页重写）、生成检查
 export const STAGES = [['analyze', '拆解'], ['plan', '计划'], ['write', '撰写'], ['content', '内容'], ['done', '生成']];
-const stageIdx = (s) => { const i = STAGES.findIndex((x) => x[0] === (s === 'build' ? 'done' : s)); return i < 0 ? 0 : i; };
+export const DOC_NAME = { original: 'original.md', plan: 'plan.md', research: '资料.md', content: 'content.md' };
+const stageIdx = (s) => { if (s === 'research') s = 'write'; const i = STAGES.findIndex((x) => x[0] === (s === 'build' ? 'done' : s)); return i < 0 ? 0 : i; };
 const fileName = (p) => String(p || '').split(/[\\/]/).pop();
 // 编辑中的草稿：会话内按 工作 + 文档 记住（切换页签 / 工作不丢）
 const DRAFTS = new Map();
@@ -23,7 +24,7 @@ export function Stepper({ run, job, onTab }) {
         <React.Fragment key={k}>
           {i > 0 && <span className={`wp-line ${i <= cur ? 'on' : ''}`} />}
           <button className={`wp-step ${i < cur || (i === cur && run.stage === 'done' && !running) ? 'done' : ''} ${i === cur ? 'cur' : ''} ${i === cur && running ? 'run' : ''}`} onClick={() => onTab(k === 'plan' ? 'plan' : k === 'content' || k === 'write' ? 'content' : k === 'done' ? 'check' : 'feed')}>
-            <span className="wp-dot">{i < cur || (i === cur && run.stage === 'done' && !running) ? '✓' : i + 1}</span>{l}
+            <span className="wp-dot">{i < cur || (i === cur && run.stage === 'done' && !running) ? '✓' : i + 1}</span>{k === 'write' && run.insight ? '检索与撰写' : l}
           </button>
         </React.Fragment>
       ))}
@@ -51,7 +52,8 @@ export function PipeActions({ run, job, otherBusy, drafts, saveDraft }) {
       {st === 'analyze' && <button className="btn primary" disabled={dis} onClick={() => call(() => api.workAnalyze(run.id))}>↻ 重新拆解</button>}
       {st === 'plan' && <>
         <button className="btn" disabled={dis} onClick={() => { if (confirm('重新拆解上传的 PPT？当前的 plan.md 先存进“历史版本”。')) call(() => api.workAnalyze(run.id)); }}>↻ 重新拆解</button>
-        <button className="btn primary" disabled={dis} onClick={() => write({})}>✅ 确认计划，开始撰写</button>
+        {run.insight && <button className="btn" disabled={dis} onClick={() => call(() => api.workResearch(run.id, { redo: true }), 'plan')}>🔎 只检索资料</button>}
+        <button className="btn primary" disabled={dis} onClick={() => call(() => (drafts.research != null ? saveDraft('research') : null)).then(() => write({}))}>{run.insight ? '✅ 确认计划，检索并撰写' : '✅ 确认计划，开始撰写'}</button>
       </>}
       {st === 'write' && <>
         <button className="btn" disabled={dis} onClick={redo}>↻ 全部重写</button>
@@ -70,7 +72,7 @@ export function DocPanel({ run, kind, job, otherBusy, rev, drafts, setDraft }) {
   const app = useApp();
   const [doc, setDoc] = useState(null);
   const [err, setErr] = useState('');
-  const [mode, setMode] = useState(() => (kind === 'content' ? 'preview' : 'edit'));
+  const [mode, setMode] = useState(() => (kind === 'content' || kind === 'research' ? 'preview' : 'edit'));
   const [redoNo, setRedoNo] = useState('');
   const [extra, setExtra] = useState('');
   const draft = drafts[kind];
@@ -78,12 +80,12 @@ export function DocPanel({ run, kind, job, otherBusy, rev, drafts, setDraft }) {
   useEffect(() => { load(); }, [run.id, kind, rev]);
   const text = draft != null ? draft : doc ? doc.text : '';
   const save = async () => {
-    try { const d = await api.workDocSave(run.id, kind, draft); setDraft(kind, null); setDoc(d); app.toast(`已保存 ${kind}.md`, 'info', { cat: 'LLMWiki 工作' }); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); }
+    try { const d = await api.workDocSave(run.id, kind, draft); setDraft(kind, null); setDoc(d); app.toast(`已保存 ${DOC_NAME[kind]}`, 'info', { cat: 'LLMWiki 工作' }); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); }
   };
   const rewrite = async () => {
     const no = Number(redoNo);
     if (!no) return;
-    try { if (draft != null) await save(); await api.workWrite(run.id, { pages: [no], extra }); setExtra(''); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); }
+    try { if (draft != null) await save(); if (kind === 'research') await api.workResearch(run.id, { pages: [no] }); else await api.workWrite(run.id, { pages: [no], extra }); setExtra(''); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); }
   };
   if (err) return <div className="wp-doc"><div className="danger small pad">{err}</div></div>;
   if (!doc) return <div className="wp-doc"><div className="muted small pad">正在读取…</div></div>;
@@ -92,7 +94,7 @@ export function DocPanel({ run, kind, job, otherBusy, rev, drafts, setDraft }) {
     <div className="wp-doc">
       <div className="wp-doc-bar">
         <div className="seg">{[['edit', '✏ 编辑'], ['preview', '👁 预览']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
-        <b className="wp-doc-name">{kind}.md</b>
+        <b className="wp-doc-name">{DOC_NAME[kind]}</b>
         {draft != null && <span className="tag tiny warn">未保存</span>}
         <span className="muted small">{doc.pages.length} 页{doc.mtime ? ` · ${fmtTime(doc.mtime)}` : ''}</span>
         <div className="spacer" />
@@ -108,17 +110,17 @@ export function DocPanel({ run, kind, job, otherBusy, rev, drafts, setDraft }) {
         )}
       </div>
       {doc.warnings.length > 0 && <div className="wp-warn">{doc.warnings.slice(0, 6).map((w) => <div key={w}>⚠ {w}</div>)}</div>}
-      {kind === 'content' && doc.pages.length > 0 && (
+      {(kind === 'content' || kind === 'research') && doc.pages.length > 0 && (
         <div className="wp-redo">
           <select className="input small" value={redoNo} onChange={(e) => setRedoNo(e.target.value)}>
-            <option value="">重写某一页…</option>
-            {doc.pages.map((p) => <option key={p.no} value={p.no}>第 {p.no} 页｜{p.title}</option>)}
+            <option value="">{kind === 'research' ? '重新检索某一页…' : '重写某一页…'}</option>
+            {doc.pages.map((p) => <option key={p.no} value={p.no}>第 {p.no} 页｜{p.title}{kind === 'research' ? `（${p.items || 0} 条${p.gaps ? `，缺 ${p.gaps} 项` : ''}）` : ''}</option>)}
           </select>
-          <input className="input small" value={extra} placeholder="补充要求（可选）" onChange={(e) => setExtra(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && redoNo && !locked && !otherBusy) rewrite(); }} />
-          <button className="btn small" disabled={!redoNo || locked || otherBusy} onClick={rewrite}>↻ 重写此页</button>
+          {kind === 'content' && <input className="input small" value={extra} placeholder="补充要求（可选）" onChange={(e) => setExtra(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && redoNo && !locked && !otherBusy) rewrite(); }} />}
+          <button className="btn small" disabled={!redoNo || locked || otherBusy} onClick={rewrite}>{kind === 'research' ? '🔎 重新检索此页' : '↻ 重写此页'}</button>
         </div>
       )}
-      {!doc.exists && draft == null ? <div className="muted small pad">{kind === 'plan' ? '拆解完成后生成 plan.md' : kind === 'original' ? '在左侧选择页面后生成 original.md' : '确认计划、开始撰写后生成 content.md'}</div>
+      {!doc.exists && draft == null ? <div className="muted small pad">{kind === 'plan' ? '拆解完成后生成 plan.md' : kind === 'research' ? '检索完成后生成 资料.md' : kind === 'original' ? '在左侧选择页面后生成 original.md' : '确认计划、开始撰写后生成 content.md'}</div>
         : mode === 'edit'
           ? <textarea className="input wp-editor" spellCheck={false} value={text} readOnly={locked} onChange={(e) => setDraft(kind, e.target.value === doc.text ? null : e.target.value)}
             onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); if (draft != null && !locked) save(); } }} />
@@ -130,7 +132,7 @@ export function DocPanel({ run, kind, job, otherBusy, rev, drafts, setDraft }) {
 export function useDrafts(runId) {
   const [, force] = useState(0);
   const get = (k) => DRAFTS.get(`${runId}:${k}`) ?? null;
-  const drafts = { original: get('original'), plan: get('plan'), content: get('content') };
+  const drafts = { original: get('original'), plan: get('plan'), research: get('research'), content: get('content') };
   const setDraft = (k, v) => { if (v == null) DRAFTS.delete(`${runId}:${k}`); else DRAFTS.set(`${runId}:${k}`, v); force((x) => x + 1); };
   const saveDraft = async (k) => { const v = get(k); if (v == null) return; await api.workDocSave(runId, k, v); setDraft(k, null); };
   return { drafts, setDraft, saveDraft };

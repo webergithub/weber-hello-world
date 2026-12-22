@@ -391,7 +391,7 @@ const methods = {
       h.finish(out.status === 'failed' ? 'failed' : out.status === 'stopped' ? 'stopped' : 'done', { error: out.status === 'failed' ? out.error || '' : '', note: clip1(text) });
       try { this.writeReport(runId, null); this.appendPipeReport(runId); } catch (e) { this.svc.log.warn(`[工作] 写工作记录失败：${e.message}`); }
       this.svc.wiki.touchProject(r0.project_id || 1);
-      this.svc.emit('work', { runId, ev: { type: 'finish', reason: out.reason || 'completed', status: out.status, error: out.error || null, stage: out.stage || stage }, state: this.state(), run: this.run(runId) });
+      this.svc.emit('work', { runId, ev: { type: 'finish', reason: out.reason || 'completed', status: out.status, error: out.error || null, stage: out.stage || stage, did: stage }, state: this.state(), run: this.run(runId) });
     };
     run().catch((e) => { this.svc.log.warn(`[工作] #${runId} 异常：${e.message}`); if (this.job && this.job.h) this.job.h.finish('failed', { error: e.message }); this.job = null; });
     return { runId };
