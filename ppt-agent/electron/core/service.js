@@ -1983,7 +1983,7 @@ class AgentService extends EventEmitter {
   wikiFilterInfo() { return this.wiki.filterInfo(); }
   wikiDeleteQueries(ids) { return this.wiki.deleteQueries(ids || []); }
   craftOverview() { return this.craft.overview(); }
-  craftPages(arg = {}) { return this.pagedOut(arg, () => this.craft.list()); }
+  craftPagesPage(arg = {}) { return this.pagedOut(arg, () => this.craft.list()); }
   craftDetail(id) { return this.craft.detail(id); }
   craftToggle(a) { return this.craft.toggle(a); }
   craftProbe(topic) { return this.craft.probe(topic); }

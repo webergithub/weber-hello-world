@@ -731,7 +731,7 @@ app.whenReady().then(async () => {
     groupsPage: (a) => service.groupsPage(a),
     analyticsPage: (a) => service.analyticsPage(a),
     wikiSourcesPage: (a) => service.wikiSourcesPage(a),
-    craftOverview: () => service.craftOverview(), craftPages: (a) => service.craftPages(a), craftDetail: (id) => service.craftDetail(id), craftToggle: (a) => service.craftToggle(a), craftProbe: (t) => service.craftProbe(t), craftBuild: () => service.craftBuild(),
+    craftOverview: () => service.craftOverview(), craftPagesPage: (a) => service.craftPagesPage(a), craftDetail: (id) => service.craftDetail(id), craftToggle: (a) => service.craftToggle(a), craftProbe: (t) => service.craftProbe(t), craftBuild: () => service.craftBuild(),
     summaryListPage: (a) => service.summaryListPage(a),
     fileDetail: (id) => service.fileDetail(id),
     slideDetail: (id) => service.slideDetail(id),

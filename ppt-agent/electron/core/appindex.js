@@ -85,6 +85,9 @@ const SOURCES = [
       for (const p of (await s.wiki.scan()).list) yield { ref: p.slug, h: `${p.mtime}.${p.size}`, title: p.title, sub: `Wiki · ${NAME[p.type] || p.type}`, at: p.mtime, text: () => { try { return fs.readFileSync(path.join(s.wiki.dir, `${p.slug}.md`), 'utf8').replace(/^---\n[\s\S]*?\n---/, ''); } catch { return ''; } } };
     },
     to: (ref, r, s) => fs.existsSync(path.join(s.wiki.dir, `${ref}.md`)) && { view: { type: 'llmwiki', slug: ref }, hit: true } },
+  { part: 'gen', kind: 'craft', icon: '✍', label: '写作经验', sig: sigOf('craft_docs', 'MAX(at)'),
+    *rows(s) { for (const p of all(s, 'craft_pages', "SELECT p.id, p.title, p.doc, p.idx, p.role, p.learn, p.at FROM craft_pages p WHERE p.title != '' AND p.quality >= 60 ORDER BY p.quality DESC LIMIT 5000")) yield { ref: p.id, title: p.title, sub: `写作经验 · ${p.doc} · 第 ${p.idx} 页`, text: p.learn || '', at: p.at }; },
+    to: (ref, r, s) => one(s, 'craft_pages', 'SELECT id FROM craft_pages WHERE id = ?', ref) && { view: { type: 'llmwiki', tab: 'craft', craftId: Number(ref) } } },
   { part: 'gen', kind: 'qa', icon: '💬', label: '问答', sig: sigOf('wiki_queries', "MAX(id) || '.' || TOTAL(project_id)"),
     *rows(s) { for (const q of all(s, 'wiki_queries', 'SELECT id, q, answer, at FROM wiki_queries')) yield { ref: q.id, title: q.q, sub: 'LLMWiki 问答', text: q.answer || '', at: q.at }; },
     to: (ref, r, s) => { const q = one(s, 'wiki_queries', 'SELECT thread_id, project_id FROM wiki_queries WHERE id = ?', ref); return q && { view: { type: 'wikichat', mode: 'ask', threadId: q.thread_id, projectId: q.project_id || 1 }, hit: true }; } },

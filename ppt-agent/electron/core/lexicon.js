@@ -95,6 +95,8 @@ on('llmwiki', 'LLMWiki 炼丹', [
   ['ingest', '⚗ 炼丹', 'Distill into wiki', '开始炼丹 待炼化 重新炼化', { click: ['⚗ 炼丹'] }],
   ['explore', '🧭 探索', 'Explore', '知识地图 推荐问题', { click: ['🧭 探索'] }],
   ['browse', '📖 浏览', 'Browse wiki pages', '资料页 概念页 标签页 分类页', { click: ['📖 浏览'] }],
+  ['craft', '✍ 写作经验', 'Writing patterns', '写法 范例 故事线 页型 越炼越好 patterns', { click: ['✍ 写作经验'] }],
+  ['craftprobe', '🔍 试一个主题', 'Try a topic', '匹配度 借鉴 写作经验', { click: ['✍ 写作经验', '🔍 试一个主题'] }],
   ['records', '📚 炼化记录', 'Distillation records', '', { click: ['📚 炼化记录'] }],
   ['lint', '🩺 体检', 'Wiki health check', '断链 孤立页 修复 lint', { click: ['🩺 体检'] }],
   ['log', '📜 日志', 'Wiki log', '', { click: ['📜 日志'] }],

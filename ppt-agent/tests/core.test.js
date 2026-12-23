@@ -3385,3 +3385,71 @@ test('v3.39 全局搜索：词库覆盖所有菜单与设置；三部分索引�
     let free; const name = Object.keys(require('../electron/core/workagent').PREP).find((k) => k !== 'start'); assert.ok(name); { svc.work[name] = () => new Promise((r) => { free = r; }); const run = svc.work.step(name, 5, {}); await assert.rejects(svc.work.step('pipeWrite', 5), /完成后再继续/); free(1); assert.strictEqual(await run, 1); assert.strictEqual(svc.work.preps.size, 0); }
   } finally { svc.close(); delete process.env.PPTA_FAKE_LLM; }
 });
+
+test('v3.40 写作经验：炼丹提炼页型 / 版面 / 骨架（隐去数字与对象名）；资料越多范例越近、故事线越稳；拆解与撰写会带上；采用加分、重写减分、手工改过的页存成范例；Wiki 检索按稀有度加权', async () => {
+  const { AgentService } = require('../electron/core/service');
+  const cr = require('../electron/core/craft');
+  const wp = require('../electron/core/workplan');
+  // 页型：结论式标题里顺带出现的词不误判
+  for (const [t, l, want] of [['目标：两年内放行正常率达到行业前列', ['指标：改善 10 个百分点'], 'goal'], ['请批准首期试点范围与预算', [], 'next'], ['同类机场上线协同平台后，延误明显改善', ['挑战：割裂', '做法：平台', '结果：下降'], 'case'], ['三个阶段完成建设，首期 6 个月见效', ['一期（0-6 个月）：打通', '二期（6-12 个月）：优化'], 'roadmap'], ['信息安全保障体系', [], 'risk'], ['机场行业发展趋势', [], 'background'], ['随便一句话', [], 'other']]) assert.strictEqual(cr.scoreRole({ title: t, lines: l }), want, t);
+  assert.strictEqual(cr.scoreRole({ title: '运行情况', table: { rows: [['月份', '正常率'], ['1 月', '70%'], ['2 月', '74%']] } }), 'data', '数字表格按数据页');
+  assert.strictEqual(cr.mask('滨海机场 2023 年旅客 2850 万人次，增长 3%-5%', ['滨海机场']), '〔对象〕 N 年旅客 N 万人次，增长 N%-N%'.replace('N%-N%', cr.mask('3%-5%')));
+  assert.deepStrictEqual([cr.formOf('放行正常率提升到 88%'), cr.formOf('为什么现在做'), cr.formOf('总体架构')], ['claim', 'question', 'topic']);
+  const svc = new AgentService(path.join(tmp, 'data-v340')); svc.setConfig({ thumbnails: 'off' }); process.env.PPTA_FAKE_LLM = '1';
+  const db = svc.store.db;
+  const next = () => new Promise((res) => { const f = (e) => { if (e.ev.type === 'finish') { svc.off('work', f); res(e); } }; svc.on('work', f); });
+  const T = [['机场运行协同', '机场', '放行正常率', '航班'], ['银行信贷风控', '银行', '不良贷款率', '贷款'], ['医院信息集成', '医院', '候诊时间', '患者']];
+  let no = 0;
+  const add = (t, extra = {}) => {
+    const i = ++no; const name = `${t[0]}汇报${i}.pptx`;
+    const sl = [[`${t[0]}汇报`, '信息部'], [`${t[2]}仅 ${60 + i}%，瓶颈在${t[3]}信息不同步`, `滨海${t[1]}数据分散：分布在 5 个系统\n滨海${t[1]}响应滞后：平均 30 分钟`], [`以数据平台为核心，解决${t[3]}协同问题`, '数据：统一口径\n流程：异常自动派单\n看板：全局可视'], [`${t[0]}采用三层架构`, '接入层：对接系统\n平台层：数据中台\n应用层：协同看板'], ['三个阶段完成建设', '一期（0-6 个月）：打通数据\n二期（6-12 个月）：流程优化'], [`预计每年减少损失 ${300 + i} 万元`, `效率：${t[2]}改善\n成本：人力减少 12%`], ['谢谢', '']];
+    const fid = Number(db.prepare("INSERT INTO files(path, name, kind, status, size, mtime, slide_count) VALUES (?, ?, 'ppt', 'parsed', 1, 1, ?)").run(`/x/${name}`, name, sl.length).lastInsertRowid);
+    sl.forEach((x, k) => db.prepare("INSERT INTO slides(file_id, idx, title, text, notes, hidden) VALUES (?, ?, ?, ?, '', 0)").run(fid, k + 1, x[0], x[1]));
+    db.prepare("INSERT INTO wiki_sources(file_id, fp, slug, title, summary, points, concepts, extra, tags, category, kind, path, engine, at) VALUES (?, 'f', ?, ?, ?, ?, '[]', '{}', '[]', '', 'ppt', ?, 'x', 1)").run(fid, `sources/${fid}`, extra.title || name, extra.summary || sl[1][0], JSON.stringify(sl.slice(2, 6).map((x) => x[0])), `/x/${name}`);
+    return fid;
+  };
+  try {
+    svc.wiki.init(); svc.craft.init();
+    const pg = { no: 3, title: '放行正常率的现状与痛点', focus: '说明延误原因', layout: 'content' };
+    assert.strictEqual(svc.craft.brief(pg, { topic: '机场运行协同' }), null, '没有资料时不加内容'); assert.strictEqual(svc.craft.storyline('机场运行协同'), null);
+    add(T[1]); await svc.craft.backfill(); const far = svc.craft.brief(pg, { topic: '机场运行协同' }); assert.ok(far && /银行/.test(far.list[0].doc), '资料少：只能借鉴别的主题的同类页');
+    const p1 = svc.craft.probe('机场运行协同');
+    const a1 = add(T[0]); add(T[2]); for (let i = 0; i < 8; i++) add(T[i % 3]);
+    assert.strictEqual(svc.craft.pending().length, 10); assert.deepStrictEqual(await svc.craft.backfill(), { done: 10, total: 10 }); assert.strictEqual(svc.craft.pending().length, 0);
+    const b = svc.craft.brief(pg, { topic: '机场运行协同' });
+    assert.ok(/机场运行协同/.test(b.list[0].doc) && b.role === 'pain', '资料多了：换成同主题范例'); assert.ok(!/滨海机场/.test(b.text.split('## 范例')[1].split('\n').slice(1).join('')) && !/\d 个系统/.test(b.text) && /不得写进本页/.test(b.text), '数字与对象名已隐去');
+    assert.strictEqual(new Set(b.list.map((x) => x.file_id)).size, b.list.length); assert.ok(/同类 \d+ 页/.test(b.text));
+    const p2 = svc.craft.probe('机场运行协同'); assert.ok(p2.fit > p1.fit, `匹配度随资料上升 ${p1.fit} → ${p2.fit}`); assert.ok(p2.curve.every((x, i, l) => !i || x.fit >= l[i - 1].fit) && p2.curve[0].fit === 0, JSON.stringify(p2.curve));
+    // 模板自己不算范例；停用、进回收站的不用
+    assert.ok(!svc.craft.brief(pg, { topic: '机场运行协同', skip: new Set([cr.flat('机场运行协同汇报2')]) }).list.some((x) => x.file_id === a1));
+    const id0 = b.list[0].id; svc.craftToggle({ ids: [id0], on: false }); assert.ok(!svc.craft.brief(pg, { topic: '机场运行协同' }).ids.includes(id0)); svc.craft.put(svc.craft.detail(id0).file_id, 'f'); assert.strictEqual(svc.craft.overview().off, 1, '重新提炼后仍保持停用');
+    db.prepare("UPDATE craft_pages SET off = 0").run();
+    db.prepare("UPDATE files SET status = 'recycled' WHERE name LIKE '机场%'").run(); assert.ok(!/机场/.test(svc.craft.brief(pg, { topic: '机场运行协同' }).list.map((x) => x.doc).join())); db.prepare("UPDATE files SET status = 'parsed'").run();
+    // 故事线与空模板
+    const st = svc.craft.storyline('机场运行协同 汇报'); assert.ok(st.n >= 3 && st.docs[0].doc.startsWith('机场')); const order = svc.craft.common(st).map((x) => x.role); assert.ok(order.indexOf('pain') < order.indexOf('solution') && order.indexOf('solution') < order.indexOf('roadmap'), order.join());
+    const lp = svc.craft.pagesFrom(st, '机场运行协同'); assert.ok(lp.length >= 7 && lp[0].layout === 'title' && lp[lp.length - 1].layout === 'end');
+    const plan = wp.heuristicDecompose({ name: 'x', slides: [], layouts: [], slideCount: 0 }, { topic: '机场', learned: lp }); assert.deepStrictEqual(wp.parsePlanMd(wp.planToMd(plan)).plan.pages.map((p) => p.title), plan.pages.map((p) => p.title));
+    // 整条流程：空模板 → 按故事线规划 → 撰写时带范例 → 手工改过的页存成范例 → 重写减分
+    const seen = []; const ask = svc.work.askAi; svc.work.askAi = function (job, task, input, ms) { seen.push([task, input]); return ask.call(this, job, task, input, ms); };
+    const steps = []; const as = svc.ai.agentStep; svc.ai.agentStep = function (o) { steps.push(o.messages[0].text); return as.call(this, o); };
+    const tpl = path.join(__dirname, 'fixtures', 'tpl-blank.pptx');
+    let fin = next(); const { runId } = await svc.workStart({ prompt: '机场运行协同汇报\n面向高层', template: tpl }); let e = await fin; assert.strictEqual(e.ev.status, 'review', JSON.stringify(e.ev));
+    assert.deepStrictEqual(seen.map((x) => x[0]), ['workOutline', 'workFramework']); assert.ok(/常见故事线/.test(seen[0][1].craft) && seen[0][1].hint.length === lp.length);
+    assert.ok(e.run.feed.some((x) => /参考了 \d+ 份同类 PPT 的故事线/.test(x.text || ''))); const n = svc.work.doc(runId, 'plan').pages.length; assert.strictEqual(n, lp.length);
+    fin = next(); await svc.work.pipeWrite(runId, {}); e = await fin; assert.strictEqual(e.ev.status, 'review', JSON.stringify(e.ev));
+    assert.ok(steps.some((x) => /# 同类页面的写法/.test(x)) && e.run.feed.some((x) => /借鉴 《/.test(x.text || ''))); assert.ok(svc.craft.overview().uses > 0);
+    const use = db.prepare("SELECT * FROM craft_use WHERE run_id = ? AND no = 2").all(runId); assert.ok(use.length);
+    fin = next(); await svc.work.pipeWrite(runId, { pages: [2] }); await fin; const w0 = db.prepare('SELECT weight, redo FROM craft_pages WHERE id = ?').get(use[0].craft_id); assert.ok(w0.weight < 0 && w0.redo === 1, '重写 → 减分');
+    const c = svc.work.doc(runId, 'content'); const cp = wp.parseContentMd(c.text).content.pages[2]; cp.title = '三项数据断点拖慢放行'; cp.bullets = [{ text: '计划断点：航班计划靠人工录入', level: 0 }, { text: '保障断点：节点时间靠电话上报', level: 0 }, { text: '放行断点：排序规则不透明', level: 0 }]; cp.visual = 'cards';
+    svc.work.docSave(runId, 'content', wp.replacePageBlock(c.text, cp));
+    fin = next(); await svc.work.pipeBuild(runId, {}); e = await fin; assert.strictEqual(e.ev.status, 'done', JSON.stringify(e.ev));
+    const o = svc.craft.overview(); assert.strictEqual(o.own, 1, '只有手工改过的页存成范例'); assert.ok(o.kept > 0);
+    const mine = svc.craft.list().find((x) => x.run_id === runId); assert.strictEqual(mine.title, '三项数据断点拖慢放行'); assert.ok(svc.craft.match({ title: '放行的数据断点', focus: '航班计划人工录入', layout: 'content', topic: '机场' }).slice(0, 3).some((x) => x.id === mine.id));
+    assert.ok(svc.craft.detail(use[0].craft_id).runs.some((x) => x.run_id === runId));
+    // Wiki 检索：到处都有的词不压过少见的词
+    for (let i = 0; i < 40; i++) add(T[0], { title: `系统建设汇报 ${i}`, summary: '机场系统建设汇报' }); const rare = add(T[0], { title: '行李错运', summary: '错运率下降的办法' });
+    assert.strictEqual((await svc.wiki.retrieve('机场系统建设 错运', 5))[0].file_id, rare);
+    // 移出资料库 → 写法一并移除；后台任务
+    svc.craft.dropFile(a1); assert.ok(!svc.craft.list().some((x) => x.file_id === a1)); const r = await svc.craftBuild(); assert.ok(r.done === r.total && svc.jobs.list().rows.some((j) => j.kind === 'craft' && j.status === 'done'));
+  } finally { svc.close(); delete process.env.PPTA_FAKE_LLM; }
+});

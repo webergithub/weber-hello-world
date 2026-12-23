@@ -172,6 +172,8 @@ class DeckAgent {
    * 规划：desc = 用户需求；opts = { skillId, pages（目标页数，0 = 按 Skill）, theme（any / light / dark） }
    * 返回 { title, rows（每行一页：section / title / purpose / items[0] 为选中页，其余为可替换的页）, sources（引用的 Wiki 资料）, ... }
    */
+/** v3.40 同类 PPT 的常见故事线（写作经验） */
+  story(need) { try { return this.svc.craft.storyText(this.svc.craft.storyline(need)); } catch (e) { this.svc.log.warn(`[写作经验] 读取故事线失败：${e.message}`); return ''; } }
   async plan(desc, opts = {}) {
     if (this.job) throw new Error('正在生成中');
     const need = String(desc || '').trim();
@@ -232,7 +234,7 @@ class DeckAgent {
       const list = cands.map((s) => `[S${s.id}] 《${clip(fileOf(s.file_id).name, 30)}》第${s.idx}页｜${clip(s.title, 40) || '（无标题）'}｜${s.theme === 'dark' ? '黑底' : '白底'}${s.notes ? '｜有讲解词' : ''}｜${clip(s.text, 90)}`).join('\n');
       const know = sources.map((x) => `《${x.title}》：${x.summary}${x.points.length ? `；要点：${x.points.slice(0, 5).join('；')}` : ''}`).join('\n');
       this.step('debug', 'send', `发送给大模型：Skill「${skill.name}」、${sources.length} 份 Wiki 资料、${cands.length} 页候选，约 ${Math.round((list.length + know.length + skill.body.length) / 100) / 10} 千字`);
-      const pr = await this.svc.ai.run('deckPlan', { description: need, pages: Number(opts.pages) || 0, theme: opts.theme || 'any', skill: skill.body, knowledge: know, candidates: list }, { timeoutMs: 300000, signal });
+      const pr = await this.svc.ai.run('deckPlan', { description: need, pages: Number(opts.pages) || 0, theme: opts.theme || 'any', skill: skill.body, craft: this.story(need), knowledge: know, candidates: list }, { timeoutMs: 300000, signal });
       if (await stopped()) return this.stop(t0);
       if (!pr.ok) throw new Error(`大模型规划失败：${pr.error}`);
       const plan = require('./ai').parseJson(pr.text);

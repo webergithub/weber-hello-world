@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, fmtTime, on, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
+import CraftPanel from './CraftPanel';
 import EtaLine from './Eta';
 import { StatCards } from './DrillDialog';
 import { useSnapshot } from '../useSnapshot';
@@ -11,7 +12,7 @@ import { WaitBtn, WaitTip, firstWait, jobWait, pending, useJobs, usePending } fr
 import { CopyBtn, RunCtl, activeMs, selIn } from '../copy';
 import { LastBar, findLast } from '../lastrun';
 
-const TABS = [['ingest', '⚗ 炼丹'], ['explore', '🧭 探索'], ['browse', '📖 浏览'], ['records', '📚 炼化记录'], ['lint', '🩺 体检'], ['log', '📜 日志'], ['schema', '📐 规则']];
+const TABS = [['ingest', '⚗ 炼丹'], ['explore', '🧭 探索'], ['browse', '📖 浏览'], ['craft', '✍ 写作经验'], ['records', '📚 炼化记录'], ['lint', '🩺 体检'], ['log', '📜 日志'], ['schema', '📐 规则']];
 const NO_ROWS = [];
 const TYPE_LABEL = { source: '资料', concept: '概念', tag: '标签', topic: '分类', query: '问答', index: '总目录', log: '日志', schema: '规则' };
 const LINT_LABEL = { removed: '已移出资料库', stale: '资料已更新', missing: '未炼化', broken: '断开的链接', orphan: '孤立页面', weak: '单一来源概念' };
@@ -118,6 +119,7 @@ export default function LlmWikiView() {
         {tab === 'browse' && <BrowsePanel job={!!job} slug={slug} onOpen={open} typeFilter={typeFilter} setTypeFilter={(t) => { MEMO.typeFilter = t; setTypeFilterState(t); }} onBack={() => { const h = MEMO.hist; if (h.length) { const s = h[h.length - 1]; MEMO.hist = h.slice(0, -1); open(s, false); } }} canBack={MEMO.hist.length > 0} />}
         {tab === 'explore' && <ExplorePanel onOpen={open} onAsk={askNow} onIngest={() => setTab('ingest')} />}
         {tab === 'lint' && <LintPanel onOpen={open} wait={wait} />}
+        {tab === 'craft' && <CraftPanel wait={wait} onIngest={() => setTab('ingest')} />}
         {tab === 'records' && <RecordsPanel onOpen={open} />}
         {tab === 'log' && <LogPanel onOpen={open} />}
         {tab === 'schema' && <SchemaPanel />}

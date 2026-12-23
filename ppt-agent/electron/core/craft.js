@@ -114,10 +114,16 @@ function mask(text, names = []) {
   return t.replace(/\d[\d,]*(?:\.\d+)?/g, 'N').replace(/(?:N\s*[-~—–至到]\s*)+N/g, 'N~N');
 }
 const ORG = /^[一-鿿A-Za-z（）()]{2,14}(?:国际机场|机场|集团|公司|银行|医院|大学|航空|港口|铁路局|管理局|研究院)$/;
+// 后面直接连着文字的机构名（“滨海机场数据分散”）；“同类机场 / 智慧机场”这类泛称不是名称
+const ORG_HEAD = /^([一-鿿]{2,8}?(?:机场|集团|公司|银行|医院|大学|航空|港口|铁路局|管理局|研究院))/;
+const GENERIC = /^(同类|某|其他|其它|兄弟|国内|国外|国际|全国|全球|智慧|数字|标杆|大型|中型|小型|中小|各|多个|多家|行业|目标|部分|周边|典型|枢纽|支线|商业|综合|三甲|公立|民营|分|子|母|本|该|我们|头部|领先|传统|现代|未来|新型|平安|绿色|人文|四型|建设|提升|支撑|服务|面向|覆盖|打造)/;
 function namesOf(slides, doc) {
   const all = slides.map((s) => `${s.title || ''}\n${s.text || ''}`).join('\n');
   const c = new Map();
-  for (const seg of `${doc}\n${all}`.split(/[\s，,。；;：:、（）()【】《》“”|｜/→\-—–·]+|的|与|和|及|为|在|对/)) if (ORG.test(seg)) c.set(seg, (c.get(seg) || 0) + 1);
+  for (const seg of `${doc}\n${all}`.split(/[\s，,。；;：:、（）()【】《》“”|｜/→\-—–·]+|的|与|和|及|为|在|对/)) {
+    if (ORG.test(seg)) { if (!GENERIC.test(seg)) c.set(seg, (c.get(seg) || 0) + 1); continue; }
+    const m = ORG_HEAD.exec(seg); if (m && !GENERIC.test(m[1])) c.set(m[1], (c.get(m[1]) || 0) + 1);
+  }
   const out = [...c.keys()].filter((x) => all.split(x).length > 2 || flat(doc).includes(flat(x)));
   for (const x of [...out]) { const b = x.replace(/(国际)?(机场|集团|公司|银行|医院|大学|航空)$/, ''); if (b.length >= 2 && b.length < x.length && all.split(b).length > 3) out.push(b); }
   return [...new Set(out)].slice(0, 12);
@@ -259,7 +265,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS craft_fts USING fts5(terms, content='', conte
     if (!total) throw new Error('还没有炼化过 PPT，请先炼丹');
     const h = this.job = track(this.svc, 'craft', { title: `重新提炼：${total} 份 PPT`, total, label: '提炼写作经验' });
     try {
-      const r = await this.backfill({ all: true, onStep: async (d, n) => { h.progress(d, n, '提炼写作经验'); return h.gate(); } });
+      const r = await this.backfill({ all: true, onStep: async (d, n) => { h.update(d, n, '提炼写作经验'); return h.gate(); } });
       h.finish(r.done < r.total ? 'stopped' : 'done', { note: `${r.done} 份` });
       return r;
     } catch (e) { h.finish('failed', { error: e.message }); throw e; } finally { this.job = null; }

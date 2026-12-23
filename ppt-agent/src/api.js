@@ -21,7 +21,7 @@ export const busy = {
 
 // v3.23：大列表分页传输——主进程一次整理好、按页（3000 行）返回，渲染端逐页接收后合并，避免一次传几十 MB 时两边同时卡住
 // 键 = 界面调用的接口名，值 = (原参数) => [分页接口名, 分页参数]
-const PAGED = { library: (a) => ['libraryPage', a || {}], taskDetail: (id) => ['taskDetailPage', { id }], groups: (a) => ['groupsPage', { ...(a || {}), limit: 3000 }], wikiSources: () => ['wikiSourcesPage', {}], summaryList: () => ['summaryListPage', {}], analytics: (a) => ['analyticsPage', a || {}] };
+const PAGED = { library: (a) => ['libraryPage', a || {}], taskDetail: (id) => ['taskDetailPage', { id }], groups: (a) => ['groupsPage', { ...(a || {}), limit: 3000 }], wikiSources: () => ['wikiSourcesPage', {}], craftPages: () => ['craftPagesPage', {}], summaryList: () => ['summaryListPage', {}], analytics: (a) => ['analyticsPage', a || {}] };
 // v3.25 分块逐步加载：第一页只取 FIRST_PAGE 行（很快到达，界面先显示），之后每页 3000 行；
 // 调用方可传第二个参数 { onPage(部分结果, { loaded, total, ms, done }) }，每收到一页就拿到“目前为止”的结果，逐步显示
 const FIRST_PAGE = 500;
