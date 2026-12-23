@@ -259,6 +259,7 @@ test('任务扫描清单单独存放：旧数据自动搬迁，列表不带清�
   const a = st.createTask('/a', '甲'), b = st.createTask('/b', '乙');
   // 旧版本：清单直接写在 tasks 行里
   st.db.prepare('UPDATE tasks SET scan_list = ?, roots = ? WHERE id = ?').run('["/a/1.pptx"]', '["/a"]', a);
+  st.updateTask(a, { status: 'done' });
   st.updateTask(b, { scan_list: '["/b/1.pptx"]', status: 'running' });
   assert.strictEqual(st.db.prepare('SELECT scan_list s FROM tasks WHERE id = ?').get(b).s, null, '新写入的清单不进 tasks 行');
   assert.strictEqual(st.getTask(a).scan_list, '["/a/1.pptx"]', '搬迁前也能读到旧清单');
