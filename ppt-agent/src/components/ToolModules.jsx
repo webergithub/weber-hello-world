@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api, fmtTime, on } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
@@ -24,8 +25,9 @@ export function ToolButtons({ mode, open: ask }) {
     <>
       <button className="btn small tm-skill" onClick={() => setDlg('skills')}>🧩 技能{st ? <span className={`tag tiny ${n < l.length ? 'warn' : ''}`}>{n}/{l.length}</span> : null}</button>
       <button className="btn small tm-mcp" onClick={() => setDlg('mcp')}>🔌 MCP{m && m.on > 0 ? <span className="tag tiny ok">{m.on}</span> : null}</button>
-      {dlg === 'skills' && <SkillPicker mode={mode} onClose={() => setDlg(null)} />}
-      {dlg === 'mcp' && <McpManager onClose={() => setDlg(null)} />}
+      {/* 页头是毛玻璃层（自成层叠上下文），弹窗挂到 body 才不会被侧栏盖住 */}
+      {dlg === 'skills' && createPortal(<SkillPicker mode={mode} onClose={() => setDlg(null)} />, document.body)}
+      {dlg === 'mcp' && createPortal(<McpManager onClose={() => setDlg(null)} />, document.body)}
     </>
   );
 }
@@ -127,7 +129,8 @@ export function McpManager({ onClose }) {
     try { const r = await api.mcpTest(id); app.toast(`已连接「${r.name}」：${r.tools.length} 个工具`, 'info', CAT); return r; } catch (e) { if (!/已中止/.test(e.message)) err(e); return null; } finally { setTesting((t) => { const n = new Set(t); n.delete(id); return n; }); load(); }
   };
   const enable = async (l, on1) => {
-    const todo = l.filter((x) => x.enabled !== on1);
+    const todo = l.filter((x) => x.enabled !== on1 && !(on1 && x.missing.length)); const miss = on1 ? l.filter((x) => x.missing.length) : [];
+    if (miss.length) app.toast(`请先填写：${miss.map((x) => `${x.name}（${x.missing.join('、')}）`).join('；')}`, 'warn', CAT);
     if (!todo.length || (on1 && !askOpen(todo))) return;
     const ok = [];
     for (const x of todo) { try { await api.mcpEnable(x.id, on1, x.target); ok.push(x.id); } catch (e) { err(e); } } // eslint-disable-line no-await-in-loop
@@ -161,7 +164,7 @@ export function McpManager({ onClose }) {
     { key: 'okAt', label: '上次连接', type: 'date', className: 'nowrap', hidden: true, render: (x) => (x.okAt ? fmtTime(x.okAt) : '') },
   ];
   const tcols = [
-    { key: 'name', label: '工具', render: (t) => <span title={t.name}>{t.title || t.name}{t.risk && <span className="tag tiny warn">会修改数据</span>}</span> },
+    { key: 'name', label: '工具', render: (t) => <span title={t.name}>{t.title || t.name}{t.risk && ' '}{t.risk && <span className="tag tiny warn">会修改数据</span>}</span> },
     { key: 'description', label: '说明', className: 'small', render: (t) => <span className="tm-desc" title={t.description}>{t.description}</span> },
     { key: 'risk', label: '会修改数据', hidden: true, filterValue: (t) => (t.risk ? '是' : '否'), render: (t) => (t.risk ? '是' : '否') },
   ];
@@ -199,7 +202,7 @@ export function McpManager({ onClose }) {
                   {s && <button className={`btn small ${s.enabled ? '' : 'primary'}`} disabled={dirty} onClick={() => enable([s], !s.enabled)}>{s.enabled ? '关闭' : '打开'}</button>}
                 </div>
                 {s && s.missing.length > 0 && <div className="notice warn">还没有填写：{s.missing.join('、')}</div>}
-                {s && s.error && <div className="notice warn mcp-err">{s.error}</div>}
+                {s && s.error && <div className="notice danger mcp-err">{s.error}</div>}
                 {s && tab === 'tools' ? (
                   <div className="mcp-tools"><DataTable key={s.id} id="mcpTools" sessionKey={`mcpTools.${s.id}`} columns={tcols} rows={s.tools} rowKey={(t) => t.name} empty={s.enabled ? '没有工具' : '打开服务后显示它的工具'} selectable keepHidden selected={onTools} onSelect={setTools} rowClass={(t) => (t.on ? '' : 'tm-off')} /></div>
                 ) : (
@@ -268,7 +271,7 @@ function McpImport({ onClose, onDone }) {
           {err && <div className="notice warn">{err}</div>}
           {rows.length > 0 && <div className="mcp-prev"><DataTable id="mcpPreview" columns={cols} rows={rows} rowKey={(r) => r.i} selectable selectableRow={(r) => !r.error && !r.exists} selected={sel} onSelect={setSel} /></div>}
           <div className="row"><div className="spacer" /><button className="btn ghost" onClick={onClose}>取消</button>
-            <button className="btn primary" disabled={!sel.size} onClick={() => api.mcpImport(src, [...sel]).then((r) => { app.toast(`已导入 ${r.ids.length} 个 MCP 服务`, 'info', CAT); onDone(r.ids); }).catch((e) => setErr(e.message))}>导入 {sel.size || ''} 个</button></div>
+            <button className="btn primary" disabled={!sel.size} onClick={() => api.mcpImport(src, [...sel]).then((r) => { app.toast(`已导入 ${r.ids.length} 个 MCP 服务`, 'info', CAT); onDone(r.ids); }).catch((e) => setErr(e.message))}>{sel.size ? `导入 ${sel.size} 个` : '导入'}</button></div>
         </div>
       </div>
     </div>

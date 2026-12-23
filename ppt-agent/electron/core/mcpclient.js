@@ -90,7 +90,7 @@ class StdioLink {
     c.once('close', (code, sig) => { if (!this.closed) { this.closed = true; this.o.onClose(new Error(`程序已退出（${sig || `代码 ${code}`}）${this.tail()}`)); } });
   }
   missing() { return new Error(`找不到命令“${this.o.command}”：请先安装它，或填写程序的完整路径${/^(npx|npm|node)$/i.test(this.o.command) ? '（需要 Node.js）' : /^(uvx|uv)$/i.test(this.o.command) ? '（需要 uv）' : ''}`); }
-  tail() { const t = this.err.trim().split(/\r?\n/).slice(-6).join('\n').slice(-600); return t ? `：${t}` : ''; }
+  tail() { const t = this.err.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).filter((l) => l.trim() && !/^npm (notice|warn)|A complete log of this run/i.test(l.trim())).slice(-6).join('\n').slice(-600); return t ? `：${t}` : ''; }
   async send(m) { if (this.closed || !this.child) throw new Error('程序没有在运行'); this.child.stdin.write(`${JSON.stringify(m)}\n`); }
   close(why) {
     if (this.closed) return;

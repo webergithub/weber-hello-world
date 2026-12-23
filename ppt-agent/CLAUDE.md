@@ -146,6 +146,7 @@
 - 加载提示（v3.39，用户要求“只在对应的UI界面进行绑定展示，不要遗留展示到全局”）：`api.js` 记录每个调用的页面 / 页签 / 弹窗，`BusyHint` 只显示当前界面自己的。页内有页签的页面在渲染时调用 `setBusyTab(tab)`；与页面无关的后台读取用 `quietly()`。
 - 写作经验（v3.40，用户要求“喂的 ppt 炼丹数据越多，ppt 生成效果应该越好”）：`electron/core/craft.js`。提炼（`distill`，炼丹时 `put`）→ 检索（`match` / `brief` / `storyline` / `related`）→ 使用反馈（`used` / `redo` / `settle`）。范例只给写法：骨架必须经过 `mask`（数字 → N、机构名 → 〔对象〕），提示中注明不是事实。**新增会写 PPT 内容的功能要接入 `craft.brief` 或 `craft.storyText`**；改动页型规则或排序后跑合成资料对比，资料增多时故事线覆盖与同主题范例不能下降。
 - 启动不黑屏（v3.40.1，用户反馈“启动时卡死，应用框为黑屏”）：主进程一忙，窗口就不能绘制。顺序固定为 建窗口 → 界面发 `ui-mounted` → 才 `new AgentService`；新增的启动工作放在界面显示之后并分块让出。`store.getTask` 含扫描清单（数 MB），只在要用清单时调用，其余一律 `getTaskLite` / `listTasksLite` / `taskNames`；大字段不放在经常整行读取的表里。窗口底色跟随主题。界面显示不出来走 `uiStuck`（系统对话框），图形加速开关是 `gpuSet`。
+- 选用技能与 MCP（v3.41，用户要求“skill 模块可手工多选、默认全选；mcp 模块可导入 mcp server”）：选用状态只存“不用的”（`config.wikiWork.skillsOff`），取技能一律走 `work.usedSkills / pageCatalog / askCatalog / methodSkills / styleSkills`，不要直接读技能库；影响结果的选择要进 `work.selKey()`（lastrun）。MCP：`mcpclient.js`（协议）+ `mcp.js`（管理），服务工具统一从 `svc.mcp.agentTools()` 取；导入后默认关闭、打开须确认且与命令摘要绑定、启动时不连接、密钥只在主进程解密（不进界面 / 日志 / 回收站 / 导出 / 崩溃报告，新增带密钥的接口要加进 main.js 的 `SECRET_IPC`）；工具结果只作数据。问答的工具循环在 `askagent.js`，失败回退到一次性提问。页头是毛玻璃层，里面打开的弹窗必须 `createPortal` 到 body。
 
 ## 结构
 

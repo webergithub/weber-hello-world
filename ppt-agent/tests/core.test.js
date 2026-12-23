@@ -3505,6 +3505,8 @@ test('v3.41 MCP：导入各种配置、密钥不外露、确认后才连接、st
   try {
     const M = svc.mcp; const row = (n) => M.list().find((x) => x.name === n);
     const cfg = JSON.stringify({ mcpServers: { 天气: { command: node, args: [FX], env: { ELECTRON_RUN_AS_NODE: '1', DEMO_KEY: 'TOPSECRET1' } }, miss: { command: 'no-such-cmd-341' } } });
+    const hole = M.preview({ text: '{"mcpServers":{"a":{"command":"x","args":["--dir","/p/<你的目录>"],"env":{"API_KEY":"<YOUR_KEY>","T":"your-token","OK":"yourname"}},"b":{"url":"https://h/mcp","headers":{"Authorization":"Bearer ${input:tk}"}},"c":{"command":"x","args":["a<b"]}}}' });
+    assert.deepStrictEqual(hole.map((x) => x.missing), [['/p/<你的目录>', 'API_KEY', 'T'], ['input:tk'], []], '示例配置中没替换的占位要先填写');
     const pv = M.preview({ text: cfg }); assert.deepStrictEqual(pv.map((x) => x.name), ['天气', 'miss']); assert.ok(!JSON.stringify(pv).includes('TOPSECRET1'));
     assert.throws(() => M.preview({ path: '/etc/hostname' }), /请先选择文件/);
     assert.strictEqual(M.importFrom({ text: cfg }).ids.length, 2); assert.strictEqual(M.importFrom({ text: cfg }).ids.length, 0, '重复的不再导入');
@@ -3562,5 +3564,28 @@ test('v3.41 手工选用技能：默认全选、只记不用的；方法 / 风�
     const t = W.skillTemplate('ask'); const s = W.skillSave({ text: t.text, category: t.category }); assert.strictEqual(s.kind, 'ask'); assert.ok(s.used && W.askCatalog().length === 4);
     W.setConfig({ skillsOff: [s.name] }); const s2 = W.skillSave({ text: t.text.replace(s.name, 'my-ask-two'), category: t.category, orig: s.name }); assert.ok(!s2.used, '改名后仍是不用');
     W.setConfig({ style: 'hwppt' }); assert.deepStrictEqual(W.cfg().skillsOff, ['my-ask-two'], '改其他设置不影响选用');
+  } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
+});
+
+test('v3.41 工作模式：分步与一次生成都能用选用的技能与 MCP 工具，来源记入依据；连不上不影响', { timeout: 90000 }, async () => {
+  const { AgentService } = require('../electron/core/service'); process.env.PPTA_FAKE_LLM = '1';
+  const svc = new AgentService(path.join(tmp, 'data-v341w')); svc.setConfig({ thumbnails: 'off' });
+  try {
+    const M = svc.mcp; const add = (c) => { const x = M.save({ type: 'stdio', args: [], ...c }); M.setEnabled(x.id, true, x.target); return x; };
+    add({ name: '天气', command: process.execPath, args: [path.join(__dirname, 'fixtures/mcp-server.cjs')], env: [{ k: 'ELECTRON_RUN_AS_NODE', v: '1' }] }); add({ name: '坏的', command: 'no-such-cmd-341' });
+    svc.work.setConfig({ skillsOff: ['prompt-answering'] });
+    const seen = []; const orig = svc.ai.agentStep.bind(svc.ai); let used = 0;
+    svc.ai.agentStep = async (o) => { seen.push({ sys: o.system, tools: (o.tools || []).map((t) => t.name) }); const t = (o.tools || []).find((x) => /get_weather/.test(x.name)); if (t && !o.messages.some((m) => (m.toolCalls || []).some((c) => c.name === t.name))) { used++; return { ok: true, text: '', toolCalls: [{ id: `m${used}`, name: t.name, arguments: '{"city":"广州"}' }], model: 't' }; } return orig(o); };
+    const fin = () => new Promise((res) => { const f = (e) => { if (e.ev.type === 'finish') { svc.off('work', f); res(e); } }; svc.on('work', f); }); const evs = []; svc.on('work', (e) => evs.push(e.ev));
+    let f = fin(); const { runId } = await svc.workStart({ prompt: '生成一份机场数字化洞察报告', template: path.join(__dirname, 'fixtures/insight/模板-客户洞察.pptx') }); let e = await f; assert.strictEqual(e.run.stage, 'plan', e.run.error);
+    f = fin(); svc.work.pipeWrite(runId, {}).catch(() => {}); e = await f; assert.strictEqual(e.run.stage, 'content', e.run.error); assert.ok(used > 0);
+    const page = seen.filter((x) => x.tools.some((t) => /^mcp__/.test(t))); assert.ok(page.length && page.every((x) => /# MCP 工具/.test(x.sys) && !x.sys.includes('prompt-answering')));
+    const feed = evs.filter((x) => x.type === 'feed').map((x) => x.item);
+    assert.ok(feed.some((x) => x.type === 'tool' && /^MCP · 天气/.test(x.label)), '过程中显示服务名'); assert.strictEqual(feed.filter((x) => x.type === 'stage' && /坏的/.test(x.text)).length, 1, '连不上只提示一次');
+    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((x) => (x.isDirectory() ? walk(path.join(d, x.name)) : [path.join(d, x.name)]));
+    const srcOf = () => walk(path.join(tmp, 'data-v341w')).filter((n) => /\.(md|json)$/.test(n) && /MCP：天气/.test(fs.readFileSync(n, 'utf8'))).map((n) => path.basename(n)); assert.ok(srcOf().length, '依据中列出 MCP 来源');
+    // 一次生成
+    seen.length = 0; used = 0; f = fin(); await svc.workStart({ prompt: '生成一份机场汇报', template: path.join(__dirname, 'fixtures/insight/模板-客户洞察.pptx'), mode: 'agent' }); e = await f; assert.strictEqual(e.run.status, 'done', e.run.error);
+    assert.ok(seen[0].tools.includes('skill') && seen[0].tools.some((t) => /^mcp__/.test(t)) && /pyramid-principle/.test(seen[0].sys) && !seen[0].sys.includes('prompt-answering')); assert.strictEqual(used, 1);
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
 });

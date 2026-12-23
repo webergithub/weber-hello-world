@@ -535,6 +535,7 @@ app.whenReady().then(async () => {
   service.on('panoLang', (d) => send('panoLang', d));
   service.on('jobs', (d) => send('jobs', d));
   service.on('work', (d) => send('work', d));
+  service.on('mcp', (d) => send('mcp', d));
   service.on('notesGen', (d) => send('notesGen', d));
   service.on('trash', (d) => send('trash', d));
   service.on('trashRestore', (d) => send('trashRestore', d));

@@ -128,7 +128,10 @@ function parseConfig(text) {
 }
 /** ${NAME} / ${env:NAME} → 本机环境变量；${input:xxx} 等需要用户填写 */
 const expand = (v) => String(v).replace(/\$\{(?:env:)?([A-Za-z_]\w*)\}/g, (m, k) => (process.env[k] != null ? process.env[k] : m)).replace(/\$\{userHome\}/g, os.homedir());
-const unfilled = (s) => [s.command, s.url, ...s.args, ...Object.values(s.env), ...Object.values(s.headers)].map(expand).map((v) => (/\$\{([^}]+)\}/.exec(v || '') || [])[1]).filter(Boolean);
+/** 示例配置里没有替换的占位：<YOUR_KEY>、your-api-key、YOUR_TOKEN_HERE、xxxx */
+const HOLDER = /^(?:Bearer\s+)?(?:<[^<>\n]{2,60}>|\{\{[^{}\n]{2,60}\}\}|\[YOUR[^\]\n]{1,60}\]|your[-_ ][\w -]{2,60}|x{4,}|\*{4,}|\.{3}|…)$/i;
+const holes = (v, name) => { const t = expand(v || ''); const m = /\$\{([^}]+)\}/.exec(t); return m ? m[1] : HOLDER.test(t.trim()) ? name || t.trim() : /[/=]<[^<>\n]{2,60}>/.test(t) ? t.trim() : ''; };
+const unfilled = (s) => [...[s.command, s.url, ...s.args].map((v) => holes(v, '')), ...Object.entries({ ...s.env, ...s.headers }).map(([k, v]) => holes(v, k))].filter(Boolean);
 
 /** 本机其他应用的 MCP 配置文件（只在用户点“查找”时读取） */
 function knownFiles(env = process.env, home = os.homedir(), plat = process.platform) {

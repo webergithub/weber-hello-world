@@ -2,8 +2,8 @@
 
 把电脑上的 PPT（以及 Word、PDF 文档） **按页解析 → 归档入库 → 中英文智能检索（RAG）→ 多选页面编排导出新 PPT** 的桌面工具（Windows 便携版 exe，Electron 构建）。
 
-> 下载：[`download/PPT-Agent-3.40.1-win-x64-portable.exe`](download/PPT-Agent-3.40.1-win-x64-portable.exe)（免安装，双击运行）。
-> 直接下载链接：<https://github.com/webergithub/weber-hello-world/raw/claude/trusting-dijkstra-6yrvoy/ppt-agent/download/PPT-Agent-3.40.1-win-x64-portable.exe>
+> 下载：[`download/PPT-Agent-3.41.0-win-x64-portable.exe`](download/PPT-Agent-3.41.0-win-x64-portable.exe)（免安装，双击运行）。
+> 直接下载链接：<https://github.com/webergithub/weber-hello-world/raw/claude/trusting-dijkstra-6yrvoy/ppt-agent/download/PPT-Agent-3.41.0-win-x64-portable.exe>
 > 也可在 GitHub Actions 的 **PPT Agent Windows Build** 工作流里下载在 Windows 上构建的同版本产物。
 
 ## v1.6 新增
@@ -14,6 +14,7 @@
 - **侧栏模块**：任务详情（蓝）、总览分析（绿，含智能搜索与相似分组）、智能模块（紫，含导出篮）、维护（橙）以不同颜色的卡片区分；子菜单再次点击可收起。
 - **最小化到图标栏**：关闭窗口可最小化到右下角系统托盘，单击图标恢复，右击可完全退出；侧栏新增“维护”模块（回收站、运行日志），设置移到侧栏右下角 ⚙，左下角预留用户信息。
 - **页面帮助图标**：每个页面右上角的“?”展开当前页面的操作指导；逐页浏览 / 对比窗口的快捷键提示也收在其中。
+- **选用技能 / 接入 MCP**：“LLMWiki 问答与工作”页头可勾选大模型使用的技能（默认全选），并可导入 MCP 服务（本机程序、HTTP、SSE），让问答与工作调用外部工具；导入后默认关闭，确认后才连接。
 - **启动不黑屏**：先显示界面再打开资料库；显卡驱动导致黑屏时，可在右下角图标菜单或“设置 → 开机启动与后台处理”关闭图形加速。
 - **启动简介 / 帮助指南 / 新手指引**：首次打开显示简介（可选下次是否继续显示），左下角“❓ 帮助指南”查看功能详解，8 步新手指引逐步高亮讲解。
 - **列表 Excel 式筛选**：所有列表每列可按文本 / 数字 / 日期条件或按值勾选筛选，另有全列表关键字搜索。
@@ -119,7 +120,7 @@ Electron 主进程 (electron/main.js)
 
 ## 使用
 
-1. 运行 `PPT-Agent-3.40.1-win-x64-portable.exe`（未签名，第一次运行时 Windows SmartScreen 提示请选择“更多信息 → 仍要运行”；之后程序会自动解除下载锁定，不再每次提示）。
+1. 运行 `PPT-Agent-3.41.0-win-x64-portable.exe`（未签名，第一次运行时 Windows SmartScreen 提示请选择“更多信息 → 仍要运行”；之后程序会自动解除下载锁定，不再每次提示）。
 2. 点击左上角 **＋ 添加目录解析**（可多选目录），任务在左侧列表中显示进度。
 3. 解析完成后在任务的三个页签中查看页面 / 文件统计 / 日志；或进入「智能搜索」「资料库浏览」「相似分组」。
 4. 多选页面 → **导出为新 PPT** 或加入 **导出篮**。
