@@ -151,6 +151,7 @@ class AgentService extends EventEmitter {
     this.trash = new (require('./trash').Trash)({ db: this.store.db, root: path.join(dataDir, 'recycle-bin'), log: this.log }); // 应用回收站（v3.24）
     this.trash.onChange = () => this.emit('trash', { count: this.trash.count() });
     this.registerTrashKinds();
+    this.gs = new (require('./appindex').AppIndex)(this); // 全局搜索（v3.39）
     this.jobs = new (require('./jobs').Jobs)(this); // 异步任务中心（v3.34）
     this.registerJobs();
     try { glossary.configure(this.config.glossary); } catch (e) { this.log.warn('词条设置读取失败，使用内置词表', e); }

@@ -38,6 +38,7 @@ export default function GenerateView({ state, setState }) {
   const making = usePending('gen.make');
   const unifying = usePending('gen.unify');
   const busy = !!planning || regroup;
+  useEffect(() => { if (app.view && app.view.type === 'generate' && app.view.hist) set({ showHist: true }); else if (app.view && app.view.at && showHist) set({ showHist: false }); }, [app.view && app.view.at]); // eslint-disable-line react-hooks/exhaustive-deps
   const planWait = firstWait([mode === 'ai' && deck.job && { text: deck.job.cancelling ? '正在中止规划' : '正在规划大纲', view: null }, planning, regroup && { text: '正在重新匹配页面' }]);
   const runNo = useRef(0);
   const timer = useRef(null);

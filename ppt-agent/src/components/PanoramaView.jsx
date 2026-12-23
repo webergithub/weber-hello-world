@@ -49,6 +49,9 @@ export default function PanoramaView() {
   const [fold, setFold] = useSideFold('pano');
   const [sel, setSel] = useState(() => new Set());
   const setId = (v) => { MEM.id = v; setIdS(v); setManage(false); };
+  // 全局搜索定位到某份全景图（v3.39）：view.id
+  const sent = app.view && app.view.type === 'panorama' ? app.view : {};
+  useEffect(() => { if (sent.id) { setId(sent.id); setBlankOnly(false); setNewOnly(false); } }, [sent.id, sent.at]); // eslint-disable-line react-hooks/exhaustive-deps
   const setTab = (v) => { MEM.tab = v; setTabS(v); };
   const setLang = (v) => { MEM.lang = v; setLangS(v); saveLang(v); };
   const setInput = (v) => { MEM.input = v; setInputS(v); };

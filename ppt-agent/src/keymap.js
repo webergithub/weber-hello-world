@@ -25,6 +25,7 @@ export const ACTIONS = [
   { key: 'zoomIn', label: '放大页面（也可 Ctrl + 滚轮）', group: '窗口' },
   { key: 'zoomOut', label: '缩小页面', group: '窗口' },
   { key: 'zoomFit', label: '页面恢复到适配窗口', group: '窗口' },
+  { key: 'find', label: '打开全局搜索', group: '其他' },
   { key: 'back', label: '返回（点击推荐跳转前的页面）', group: '其他' },
   { key: 'basket', label: '加入 / 移出导出篮', group: '其他' },
   { key: 'close', label: '还原 / 关闭', group: '其他' },
@@ -39,6 +40,7 @@ export const ACTIONS = [
 ];
 
 export const DEFAULT_KEYMAP = {
+  find: ['Ctrl+K'],
   next: ['ArrowRight', 'PageDown'],
   prev: ['ArrowLeft', 'PageUp'],
   next5: ['Shift+ArrowRight'],

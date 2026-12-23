@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flash, rowDone, useRowTarget } from '../locate';
 
 // ---------- 列筛选（参考 Excel）：文本条件 / 数字条件 / 日期条件 + 值清单 ----------
 const DAY = 86400000;
@@ -284,6 +285,22 @@ export default function DataTable({ id, sessionKey, columns, rows, rowKey = (r, 
     const i = sorted.findIndex((r, k) => String(rowKey(r, k)) === String(lastRow));
     if (i >= limit) setLimit(i + 50);
   }, [sorted]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 全局搜索定位到某一行（v3.39）：清除筛选 → 分批显示到那一行 → 滚动并高亮
+  const target = useRowTarget(id);
+  const seen = useRef(null);
+  useEffect(() => {
+    if (!target || seen.current === target || !rows.some((r, i) => String(rowKey(r, i)) === target.key)) return;
+    seen.current = target;
+    setFilters({}); setKw(''); setLastRow(target.key); SESSION.set(sk, { ...(SESSION.get(sk) || {}), last: target.key });
+  }, [target, rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!target || seen.current !== target || !wrapRef.current) return;
+    const i = sorted.findIndex((r, k) => String(rowKey(r, k)) === target.key);
+    if (i < 0) return;
+    if (i >= limit) { setLimit(i + 50); return; }
+    const el = wrapRef.current.querySelector(`tr[data-rk="${CSS.escape(target.key)}"]`);
+    if (el) { rowDone(target); requestAnimationFrame(() => { el.scrollIntoView({ block: 'center' }); flash(el); }); }
+  }); // eslint-disable-line react-hooks/exhaustive-deps
   const page = sorted.length > limit ? sorted.slice(0, limit) : sorted;
   const more = sorted.length - page.length;
   const onScrollMore = (el) => { if (more > 0 && el.scrollTop + el.clientHeight > el.scrollHeight - 600) setLimit((n) => n + PAGE * 2); };

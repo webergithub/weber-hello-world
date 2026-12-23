@@ -87,7 +87,7 @@ export default function LlmWikiView() {
   const browseType = (t) => { MEMO.typeFilter = t; setTypeFilterState(t); setTab('browse'); };
   // 从文件详情“📖 Wiki”跳转（v3.14）：view.slug
   const sent = app.view && app.view.type === 'llmwiki' ? app.view.slug : null;
-  useEffect(() => { if (sent) open(sent); }, [sent]);
+  useEffect(() => { if (sent) open(sent); }, [sent, app.view && app.view.at]); // eslint-disable-line react-hooks/exhaustive-deps
   const sentTab = app.view && app.view.type === 'llmwiki' ? app.view.tab : null;
   useEffect(() => { if (sentTab) setTab(sentTab === 'ask' ? 'ingest' : sentTab); }, [sentTab, app.view]);
   useEffect(() => { if (!TABS.some(([k]) => k === tab)) setTab('ingest'); }, []);
@@ -289,6 +289,8 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
   const tidRef = React.useRef(ASK_MEMO.threadId);
   const setTid = (x) => { ASK_MEMO.threadId = x; tidRef.current = x; setTidS(x); };
   const td = usePageData(`ask.threads.${projectId}.${filter === 'archived' ? 'a' : ''}.${kw}`, () => api.wikiThreads({ archived: filter === 'archived' ? true : null, q: kw, projectId }), { light: true, persist: !kw });
+  const sentAsk = app.view && app.view.type === 'wikichat' ? app.view : {}; // 全局搜索定位到某个会话（v3.39）
+  useEffect(() => { if (sentAsk.threadId) setTid(sentAsk.threadId); }, [sentAsk.threadId, sentAsk.at]); // eslint-disable-line react-hooks/exhaustive-deps
   const threads = td.data || NO_ROWS;
   const loadThreads = () => td.reload();
   const loadThread = (id) => (id ? api.wikiThread(id).then((t) => { setThread(t); if (!t) setTid(null); }) : Promise.resolve(setThread(null)));

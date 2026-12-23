@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { pending } from './waits';
+import GlobalSearch from './components/GlobalSearch';
+import { buildLookup, comboOf, keysLabel, resolveKeymap } from './keymap';
 import { api, on, STATUS_LABEL, isActive, fmtSize } from './api';
 import { AppCtx } from './ctx';
 import { appendLog, reloadLogs, logStore, liveStore } from './liveStore';
@@ -410,6 +412,21 @@ export default function App() {
     setModal(null);
     setCompare({ fileIds: ids.slice(0, COMPARE_MAX), starts });
   };
+  // 全局搜索（v3.39）：帮助按钮下方的搜索框，Ctrl+K（可在快捷键设置中修改）
+  const [finding, setFinding] = useState(false);
+  const globalKeys = useMemo(() => buildLookup(resolveKeymap(config && config.keymap)), [config && config.keymap]);
+  const findRef = useRef(null);
+  findRef.current = (e) => {
+    if (globalKeys.get(comboOf(e)) !== 'find' || e.defaultPrevented) return;
+    e.preventDefault();
+    if (finding) { setFinding(false); return; }
+    if (!modal && !compare && !tour && !document.querySelector('.overlay')) setFinding(true);
+  };
+  useEffect(() => { const f = (e) => findRef.current(e); window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f); }, []);
+  const findPush = () => ({
+    notice: notices.map((n) => ({ ref: n.id, title: n.msg || n.text || '', sub: n.cat || '通知', at: n.at })),
+    folder: (basketMeta.groups || []).map((g) => ({ ref: g.id || g.name, title: g.name, sub: '导出篮' })),
+  });
   // 帮助按钮：第一次点击打开帮助指南，再次点击收起并回到打开帮助前的界面（不论从哪里打开的帮助）
   const toggleHelp = () => {
     if (view.type === 'help') { const p = helpPrev.current; setViewState(p && p.type !== 'help' ? p : { type: 'search' }); return; }
@@ -519,6 +536,7 @@ export default function App() {
             <div className="spacer" />
             <button className="icon-btn" title={collapsed ? '展开菜单' : '折叠菜单'} onClick={() => setCollapsed(!collapsed)}>{collapsed ? '»' : '«'}</button>
           </div>
+          <button className="sb-find" data-tour="find" title={`全局搜索：菜单、设置、列表与生成内容（${keysLabel(resolveKeymap(config && config.keymap), 'find', 1)}）`} onClick={() => setFinding(true)}><span>🔎</span>{!collapsed && <><span className="sb-find-t">搜索</span><kbd>{keysLabel(resolveKeymap(config && config.keymap), 'find', 1)}</kbd></>}</button>
           <div className="add-wrap" data-tour="add">
             <button className="btn primary add-btn" onClick={addAllLocal} title="添加整机目录：扫描本机全部磁盘的目录结构，在右侧“📂 目录”中选择文件夹开始解析">＋{collapsed ? '' : ' 添加整机目录'}</button>
             {!collapsed && <button className="btn primary add-more" onClick={() => setAddMenu(!addMenu)} title="更多添加方式">▾</button>}
@@ -606,6 +624,7 @@ export default function App() {
             </div>
           </div>
         )}
+        {finding && <GlobalSearch app={{ go: (v) => { setDrill(null); setView(v); }, toast, openFeedback: () => setFeedback(true) }} push={findPush()} onClose={() => setFinding(false)} />}
         {drill && <DrillDialog spec={drill} onClose={() => setDrill(null)} />}
         <BusyHint />
         {feedback && <FeedbackDialog onClose={() => setFeedback(false)} />}
@@ -650,7 +669,7 @@ const MainArea = React.memo(function MainArea({ jobsActive, view, curId, curName
           {view.type === 'settings' && <SettingsView focus={view.focus} />}
           {view.type === 'help' && <HelpView focus={view.focus} onTour={fns.startTour} onWelcome={() => setWelcome(true)} />}
           {view.type === 'logs' && <div className="view"><div className="view-head"><div className="vh-title">{view.tab === 'jobs' ? '⏱ 异步任务' : '📜 运行日志'}</div><div className="seg log-tabs"><button className={view.tab !== 'jobs' ? 'on' : ''} onClick={() => setViewState({ type: 'logs', tab: 'log' })}>📜 运行日志</button><button className={view.tab === 'jobs' ? 'on' : ''} onClick={() => setViewState({ type: 'logs', tab: 'jobs' })}>⏱ 异步任务{jobsActive ? `（${jobsActive}）` : ''}</button></div><div className="spacer" /><RefreshBar /></div><div className={`tab-body${view.tab === 'jobs' ? ' pad flex-col' : ''}`}>{view.tab === 'jobs' ? <JobsView /> : <LogView />}</div></div>}
-          {view.type === 'file' && <FileView id={view.id} onBack={() => { fns.setView(view.back || { type: 'search' }); if (view.backDrill) fns.setDrill(view.backDrill); }} />}
+          {view.type === 'file' && <FileView key={`${view.id}-${view.at || ''}`} id={view.id} slideId={view.slideId} onBack={() => { fns.setView(view.back || { type: 'search' }); if (view.backDrill) fns.setDrill(view.backDrill); }} />}
           </ErrorBoundary>
     </main>
   );
@@ -660,13 +679,13 @@ function NoTask() {
   return <div className="view"><div className="empty-tip">还没有解析任务。点击左上角“＋ 添加目录”添加要解析的文件夹，然后在左侧选择该任务。</div></div>;
 }
 
-function FileView({ id, onBack }) {
+function FileView({ id, slideId, onBack }) {
   const [file, setFile] = useState(null);
   useEffect(() => { api.fileDetail(id).then((d) => setFile(d && d.file)); }, [id]);
   return (
     <div className="view">
       <div className="view-head"><button className="btn" onClick={onBack}>← 返回</button><div className="vh-title">{file ? file.name : ''}</div><div className="muted small">{file && file.path}</div></div>
-      <div className="tab-body">{file && <SlideWorkspace files={[file]} initialFileId={file.id} />}</div>
+      <div className="tab-body">{file && <SlideWorkspace files={[file]} initialFileId={file.id} initialSlideId={slideId} />}</div>
     </div>
   );
 }

@@ -41,7 +41,7 @@ export default function WikiChatView() {
   // 从探索页“去问”跳转：view.ask；从通知跳到某次工作：view.runId
   const v = app.view && app.view.type === 'wikichat' ? app.view : {};
   const [autoAsk, setAutoAsk] = useState(null);
-  useEffect(() => { if (v.mode) setMode(v.mode); if (v.ask) setAutoAsk(v.ask); if (v.runId) { MEMO.runId = v.runId; setMode('work'); } if (v.projectId) setPid(v.projectId); }, [v.askAt, v.runId, v.mode]);
+  useEffect(() => { if (v.mode) setMode(v.mode); if (v.ask) setAutoAsk(v.ask); if (v.runId) { MEMO.runId = v.runId; setMode('work'); } if (v.projectId) setPid(v.projectId); }, [v.askAt, v.runId, v.mode, v.projectId, v.at]);
   const cur = projects.find((p) => p.id === pid) || { id: 1, name: 'default' };
   return (
     <div className="view">
