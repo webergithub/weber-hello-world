@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Notice, { restoreNotices, dismissedCount } from './Notice';
-import { api } from '../api';
+import { api, isActive } from '../api';
 import { useApp } from '../ctx';
 import KeymapEditor from './KeymapEditor';
 import WatchSettings from './WatchSettings';
@@ -14,6 +14,7 @@ import { LANG_NAMES } from './Panels';
 import { NotesGenSettings } from './NotesGen';
 import MenuLayoutEditor from './MenuLayoutEditor';
 import RefreshBar from './RefreshBar';
+import { WaitBtn, WaitTip, firstWait, jobWait, pending, useJobs, usePending } from '../waits';
 import { usePageData } from '../usePageData';
 
 // 设置（v3.21）：左侧固定的导航卡片列出全部条目（图标列 + 文字列对齐），右侧一页滚动；当前条目随滚动高亮，点击平滑滚动
@@ -50,6 +51,11 @@ function AutoStart() {
 const NO_ROWS = [];
 export default function SettingsView({ focus }) {
   const app = useApp();
+  // 切换数据目录会重启程序：有任务在进行时不能切换（v3.39）
+  const live = useJobs();
+  const parsing = (app.tasks || []).find((t) => isActive(t));
+  const repairing = usePending('repair');
+  const dirWait = firstWait([parsing && { text: `正在解析「${parsing.name}」`, view: { type: 'tmonitor', tab: 'live', taskId: parsing.id } }, jobWait(live.find((x) => ['running', 'pausing', 'stopping'].includes(x.status)))]);
   const [closedN, setClosedN] = useState(() => dismissedCount());
   const [mailBusy, setMailBusy] = useState(false);
   // v3.34：表单直接用已读到的设置显示，其余状态先显示上次保存的
@@ -184,7 +190,7 @@ export default function SettingsView({ focus }) {
           <h3>相似分组与维护</h3>
           <div className="row"><label>内容相似阈值</label><input className="input" type="number" step="0.01" min="0.5" max="0.99" value={cfg.similarityThreshold} onChange={(e) => set({ similarityThreshold: Number(e.target.value) })} /></div>
           <div className="row"><label /><button className="btn" onClick={async () => { await save(); await api.rebuild(); app.bump(); app.toast('已重新计算标签、分组与黑白底对应关系'); }}>重新计算标签 / 分组 / 黑白底对应</button></div>
-                  <div className="row"><label /><button className="btn" onClick={async () => { try { const r = await api.repairText(); app.bump(); app.toast(r.files || r.slides ? `已修复乱码：文件名 / 标题 / 作者 ${r.files} 个，页面文字 ${r.slides} 页` : `检查了 ${r.checked} 个文档，没有发现乱码`); } catch (e) { app.toast(e.message, 'error'); } }}>🔤 修复乱码文字</button></div>
+                  <div className="row"><label /><WaitBtn className="btn" waits={repairing} onClick={async () => { try { const r = await pending('repair', '正在检查并修复', () => api.repairText()); app.bump(); app.toast(r.files || r.slides ? `已修复乱码：文件名 / 标题 / 作者 ${r.files} 个，页面文字 ${r.slides} 页` : `检查了 ${r.checked} 个文档，没有发现乱码`); } catch (e) { app.toast(e.message, 'error'); } }}>🔤 修复乱码文字</WaitBtn></div>
         </section>
           <section {...sec('langs')}>
             <h3>讲解词小语种</h3>
@@ -263,15 +269,16 @@ export default function SettingsView({ focus }) {
           <div className="row"><label>新目录</label><input className="input wide" value={newDir} placeholder="选择或输入目录路径" onChange={(e) => setNewDir(e.target.value)} />
             <button className="btn" onClick={async () => { const r = await api.selectDir('选择数据保存目录', true); if (r && r[0]) setNewDir(r[0]); }}>浏览…</button></div>
           <div className="row"><label />
-            <button className="btn primary" disabled={!newDir} onClick={async () => {
+            <button className="btn primary" disabled={!newDir || !!dirWait} onClick={async () => {
               if (!confirm(`把现有数据（数据库、Markdown、截图、日志）迁移到：\n${newDir}\n\n完成后程序将自动重启。`)) return;
               try { await api.setDataDir(newDir, 'migrate'); app.toast('正在迁移并重启…'); } catch (e) { app.toast(e.message, 'error'); }
             }}>迁移数据到新目录</button>
-            <button className="btn" disabled={!newDir} onClick={async () => {
+            <button className="btn" disabled={!newDir || !!dirWait} onClick={async () => {
               if (!confirm(`直接使用目录：\n${newDir}\n（若该目录已有本工具的数据则沿用，否则从空库开始；原目录数据保留不动）`)) return;
               try { await api.setDataDir(newDir, 'use'); app.toast('正在切换并重启…'); } catch (e) { app.toast(e.message, 'error'); }
             }}>直接使用该目录</button>
-            {dd && dd.bootstrap && <button className="btn ghost" onClick={() => confirm('恢复为默认数据目录并重启？') && api.resetDataDir()}>恢复默认</button>}
+            {dd && dd.bootstrap && <button className="btn ghost" disabled={!!dirWait} onClick={() => confirm('恢复为默认数据目录并重启？') && api.resetDataDir().catch((e) => app.toast(e.message, 'error'))}>恢复默认</button>}
+            <WaitTip w={dirWait} />
           </div>
           {dd && (
             <>
@@ -284,7 +291,7 @@ export default function SettingsView({ focus }) {
                       <code className="ellipsis" title={h.dir}>{h.dir}</code>
                       {h.current ? <span className="tag ok">当前</span> : !h.exists ? <span className="tag warn">已不存在</span> : h.hasData ? <span className="tag">有数据</span> : <span className="tag">空</span>}
                       <div className="spacer" />
-                      {!h.current && h.exists && <button className="btn tiny" onClick={async () => { if (!confirm(`切换到数据目录：\n${h.dir}\n\n程序将自动重启。`)) return; try { await api.setDataDir(h.dir, 'use'); app.toast('正在切换并重启…'); } catch (err) { app.toast(err.message, 'error'); } }}>切换到此目录</button>}
+                      {!h.current && h.exists && <button className="btn tiny" disabled={!!dirWait} onClick={async () => { if (!confirm(`切换到数据目录：\n${h.dir}\n\n程序将自动重启。`)) return; try { await api.setDataDir(h.dir, 'use'); app.toast('正在切换并重启…'); } catch (err) { app.toast(err.message, 'error'); } }}>切换到此目录</button>}
                       {!h.current && <button className="btn tiny ghost" onClick={async () => { await api.removeDataDirHistory(h.dir); setDd(await api.dataDirInfo()); }}>移除记录</button>}
                     </div>
                   ))}

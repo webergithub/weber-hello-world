@@ -3,7 +3,8 @@ import { api, fmtTime, on } from '../api';
 import { useApp } from '../ctx';
 import { AskPanel, Md, useSideFold, FoldedSide } from './LlmWikiView';
 import { LibraryPicker } from './MergeView';
-import { Stepper, PipeActions, DocPanel, CheckPanel, PageProgress, SkillCard, MethodPicker, OriginalPanel, UploadPagesDialog, useDrafts, useFeedWindow, STAGES } from './WorkPipeline';
+import { Stepper, PipeActions, DocPanel, CheckPanel, PageProgress, SkillCard, MethodPicker, OriginalPanel, UploadPagesDialog, useDrafts, useFeedWindow, workWait, STAGES } from './WorkPipeline';
+import { WaitBtn, firstWait } from '../waits';
 import { StylePicker, WorkSkillManager } from './WorkSkills';
 import RefreshBar from './RefreshBar';
 import { usePageData } from '../usePageData';
@@ -155,7 +156,6 @@ function WorkPanel({ projectId, projects, onChanged }) {
     });
   }, []);
   const job = st && st.job;
-  const busy = !!job;
   const remove = async (id) => { if (!confirm('把这条工作记录移到回收站？工作文件夹（上传的文件、生成的 PPT）一并移入，可在回收站还原。')) return; try { await api.workDeleteRuns([id]); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
   const move = async (id, p) => { setMoving(null); try { await api.wikiMoveToProject({ runs: [id], projectId: p }); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
   const start = async (o) => {
@@ -196,7 +196,7 @@ function WorkPanel({ projectId, projects, onChanged }) {
         </div>
       </aside>)}
       <section className="qa-main">
-        {!run ? <NewWork st={st} busy={busy} onStart={start} /> : <RunView run={run} job={job && job.runId === run.id ? job : null} otherBusy={busy && (!job || job.runId !== run.id)} delta={delta} onFollow={(prompt) => start({ runId: run.id, prompt })} onRun={(r) => r && setRun((x) => (x && x.id === r.id ? { ...x, style: r.style } : x))} />}
+        {!run ? <NewWork st={st} job={job} onStart={start} /> : <RunView run={run} job={job && job.runId === run.id ? job : null} other={job && job.runId !== run.id ? job : null} prep={((st && st.prep) || []).map((p) => ({ ...p, prep: true })).find((p) => p.runId === run.id || !p.runId) || null} delta={delta} onFollow={(prompt) => start({ runId: run.id, prompt })} onRun={(r) => r && setRun((x) => (x && x.id === r.id ? { ...x, style: r.style } : x))} />}
       </section>
     </div>
   );
@@ -244,7 +244,7 @@ export function RefFiles({ value, onAdd, onUse, onRemove, busy, disabled }) {
 const KIND_IC = (n) => (/\.docx$/i.test(n) ? '📝' : /\.pdf$/i.test(n) ? '📕' : /\.(md|markdown|txt)$/i.test(n) ? '📄' : '📊');
 
 /** 新的工作：上传 PPT 文档 / 模板（本机文件或资料库）+ 要求 */
-function NewWork({ st, busy, onStart }) {
+function NewWork({ st, job, onStart }) {
   const app = useApp();
   const [file, setFileS] = useState(MEMO.file);
   const setFile = (f) => { MEMO.file = f; setFileS(f); };
@@ -253,10 +253,10 @@ function NewWork({ st, busy, onStart }) {
   const [prompt, setPromptS] = useState(MEMO.prompt);
   const setPrompt = (t) => { MEMO.prompt = t; setPromptS(t); };
   const [pick, setPick] = useState(false);
-  const [sending, setSending] = useState(false);
   const [pages, setPagesS] = useState(() => (MEMO.pagesFor === MEMO.file ? MEMO.pages : null));
   const setPages = (v) => { MEMO.pages = v; MEMO.pagesFor = MEMO.file; setPagesS(v); };
   const [pagePick, setPagePick] = useState(false);
+  const [sending, setSending] = useState(false);
   useEffect(() => {
     setInfo(null); setErr('');
     if (MEMO.pagesFor !== file) setPages(null);
@@ -268,19 +268,24 @@ function NewWork({ st, busy, onStart }) {
   // v3.36 参考附件
   const [refs, setRefsS] = useState(MEMO.refs || []);
   const setRefs = (fn) => setRefsS(() => { MEMO.refs = fn(MEMO.refs || []); return MEMO.refs; });
-  const [refBusy, setRefBusy] = useState(false);
+  const [refN, setRefN] = useState(0); // 正在读取的批次
+  const refBusy = refN > 0;
   const addRefs = async (ps) => {
     const add = ps.filter((p) => !(MEMO.refs || []).some((x) => x.path === p) && p !== file);
     if (!add.length) return;
     setRefs((l) => [...l, ...add.map((p) => ({ path: p, name: fileName(p) }))]);
-    setRefBusy(true);
+    await probe(add);
+  };
+  const probe = async (add) => {
+    setRefN((n) => n + 1);
     try { const got = await api.workRefProbe({ files: add, template: file || '' }); setRefs((l) => l.map((x) => got.find((g) => g.path === x.path) || x)); } catch (e) { setRefs((l) => l.map((x) => (add.includes(x.path) && !x.n ? { ...x, error: e.message } : x))); }
-    setRefBusy(false);
+    setRefN((n) => n - 1);
   };
   // 换模板后重新判断没有手工改过的附件是案例还是资料
-  useEffect(() => { const auto = (MEMO.refs || []).filter((x) => !x.error && !x.set && x.n); if (!file || !info || !auto.length) return; api.workRefProbe({ files: auto.map((x) => x.path), template: file }).then((got) => setRefs((l) => l.map((x) => (x.set ? x : got.find((g) => g.path === x.path) || x)))).catch(() => {}); }, [file, info]);
+  useEffect(() => { const auto = (MEMO.refs || []).filter((x) => !x.error && !x.set && x.n); if (!file || !info || !auto.length) return; setRefN((n) => n + 1); api.workRefProbe({ files: auto.map((x) => x.path), template: file }).then((got) => setRefs((l) => l.map((x) => (x.set ? x : got.find((g) => g.path === x.path) || x)))).catch(() => {}).finally(() => setRefN((n) => n - 1)); }, [file, info]);
+  // 读取到一半时离开了页面：回来后重新读取
+  useEffect(() => { const left = (MEMO.refs || []).filter((x) => !x.error && !x.n).map((x) => x.path); if (left.length) probe(left); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const goodRefs = refs.filter((x) => !x.error);
-  const ok = !refBusy && file && info && prompt.trim() && st && st.engine && st.engine.ok && !busy;
   const [wmode, setWmodeS] = useState(MEMO.workMode);
   const setWmode = (m) => { MEMO.workMode = m; setWmodeS(m); };
   const [method, setMethodS] = useState(MEMO.method);
@@ -290,13 +295,18 @@ function NewWork({ st, busy, onStart }) {
   const [skillMgr, setSkillMgr] = useState(null);
   // v3.35 模板里的蓝色提示词：预览；没有手工选风格时默认在模板原页上填充
   const [pr, setPr] = useState(null);
+  const [prBusy, setPrBusy] = useState(false);
   const [prOpen, setPrOpen] = useState(false);
-  useEffect(() => { let off = false; setPr(null); if (file && info) api.workTemplatePrompts({ file }).then((x) => { if (!off) setPr(x); }).catch(() => {}); return () => { off = true; }; }, [file, info]);
+  useEffect(() => { let off = false; setPr(null); setPrBusy(!!(file && info)); if (file && info) api.workTemplatePrompts({ file }).then((x) => { if (!off) setPr(x); }).catch(() => {}).finally(() => { if (!off) setPrBusy(false); }); return () => { off = true; }; }, [file, info]);
   const prs = pr && pr.count ? pr.slides.filter((s) => s.prompts.length && (!pages || pages.includes(s.no))) : [];
   const [cfg, setCfg] = useState(null);
   const web = cfg || (st && st.config) || {};
   const toggleWeb = async (on) => { const p = on ? confirmWeb(web) : { allowWeb: false }; if (!p) return; try { setCfg(await api.workSetConfig(p)); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); } };
   const useStyle = style || (pr && pr.count ? 'template' : null);
+  // 开始之前要等的（v3.39）：模板分析、提示词识别（决定默认风格）、附件读取、正在准备或进行的工作
+  const waits = [file && !info && !err && { text: '正在分析 PPT' }, prBusy && { text: '正在识别模板中的提示词' }, refBusy && { text: '正在读取参考附件', done: refs.filter((x) => x.n || x.error).length, total: refs.some((x) => !x.n && !x.error) ? refs.length : 0 },
+    (st && (st.prep || []).find((p) => !p.runId)) || (sending && { text: '正在准备' }), workWait(job, true)];
+  const ok = !firstWait(waits) && file && info && prompt.trim() && st && st.engine && st.engine.ok;
   const go = async () => { setSending(true); await onStart({ template: file, prompt, refs: goodRefs.length ? goodRefs.map((x) => ({ path: x.path, use: x.use })) : undefined, mode: wmode, method: wmode === 'pipeline' ? method : undefined, style: useStyle || undefined, pages: wmode === 'pipeline' && pages ? pages : undefined }); setSending(false); };
   return (
     <div className="wk-new">
@@ -337,9 +347,8 @@ function NewWork({ st, busy, onStart }) {
         <div className="wk-scope"><label className="chk"><input type="checkbox" checked readOnly disabled /> 🏠 内部：Wiki + 资料库</label><label className="chk"><input type="checkbox" checked={!!web.allowWeb} onChange={(e) => toggleWeb(e.target.checked)} /> 🌐 外部：联网搜索</label>{web.allowWeb && <button className="btn tiny ghost" onClick={() => app.go({ type: 'settings', focus: 'wikiwork' })}>{web.searchUrl ? (() => { try { return new URL(web.searchUrl.replace('{q}', 'x')).host; } catch { return '搜索地址'; } })() : '填写搜索地址'}</button>}</div>
         <EngineTags st={st && { ...st, config: web }} />
         <div className="wk-actions">
-          {busy && <span className="muted small">另一项工作正在进行</span>}
           <div className="spacer" />
-          <button className="btn primary" disabled={!ok || sending} onClick={go}>{wmode === 'pipeline' ? '▶ 拆解并生成计划' : '▶ 开始工作'}</button>
+          <WaitBtn before className="btn primary" waits={waits} disabled={!ok} onClick={go}>{wmode === 'pipeline' ? '▶ 拆解并生成计划' : '▶ 开始工作'}</WaitBtn>
         </div>
       </div>
       {skillMgr && <WorkSkillManager pick={skillMgr.pick} onClose={() => setSkillMgr(null)} />}
@@ -350,7 +359,7 @@ function NewWork({ st, busy, onStart }) {
 }
 
 /** 会话的参考附件：可随时增减、改用途，重新检索 / 撰写时生效 */
-function RunRefs({ run }) {
+function RunRefs({ run, prep }) {
   const app = useApp();
   const [list, setList] = useState(run.refs || []);
   const [busy, setBusy] = useState(false);
@@ -359,7 +368,7 @@ function RunRefs({ run }) {
   return (
     <div className="wk-card">
       <div className="wk-card-h">📚 参考附件 {list.length ? <span className="muted small">{list.length} 份</span> : null}</div>
-      <RefFiles value={list.map((x) => ({ ...x, path: x.src }))} busy={busy} disabled={run.status === 'running'}
+      <RefFiles value={list.map((x) => ({ ...x, path: x.src }))} busy={busy || !!prep} disabled={run.status === 'running'}
         onAdd={(ps) => act(() => api.workRefAdd(run.id, ps.map((p) => ({ path: p }))))}
         onUse={(f, use) => act(() => api.workRefSet(run.id, f.path, { use }))}
         onRemove={(f) => act(() => api.workRefSet(run.id, f.path, { remove: true }))} />
@@ -368,8 +377,9 @@ function RunRefs({ run }) {
 }
 
 /** 一次工作：进度、交互记录（工具调用默认折叠）、计划、生成结果、追问；分步生成（v3.25）另有步骤条与 plan.md / content.md / 检查页签 */
-function RunView({ run, job, otherBusy, delta, onFollow, onRun }) {
+function RunView({ run, job, other, prep, delta, onFollow, onRun }) {
   const app = useApp();
+  const wait = firstWait([workWait(job), prep, workWait(other, true)]); // 下一步要等的（v3.39）
   const pipe = run.mode === 'pipeline';
   const [input, setInput] = useState('');
   const [now, setNow] = useState(Date.now());
@@ -410,7 +420,7 @@ function RunView({ run, job, otherBusy, delta, onFollow, onRun }) {
         <div className="wp-head">
           <Stepper run={run} job={job} onTab={setTab} />
           <div className="spacer" />
-          <PipeActions run={run} job={job} otherBusy={otherBusy} drafts={drafts} saveDraft={saveDraft} />
+          <PipeActions run={run} job={job} wait={wait} drafts={drafts} saveDraft={saveDraft} />
         </div>
       )}
       {job && (
@@ -438,15 +448,15 @@ function RunView({ run, job, otherBusy, delta, onFollow, onRun }) {
             {job && (!delta || job.paused) && <div className="qa-thinking"><span className="qa-avatar">🛠</span> {job.paused ? `⏸ ${job.pausing ? '正在暂停' : '已暂停'}` : `${job.label}…`}</div>}
           </div>
         )}
-        {pipe && (tab === 'plan' || tab === 'content' || tab === 'research') && <DocPanel key={tab} run={run} kind={tab} job={job} otherBusy={otherBusy} rev={rev} drafts={drafts} setDraft={setDraft} />}
+        {pipe && (tab === 'plan' || tab === 'content' || tab === 'research') && <DocPanel key={tab} run={run} kind={tab} job={job} wait={wait} rev={rev} drafts={drafts} setDraft={setDraft} />}
         {pipe && tab === 'check' && <CheckPanel run={run} />}
-        {pipe && tab === 'original' && <OriginalPanel run={run} job={job} otherBusy={otherBusy} rev={rev} drafts={drafts} setDraft={setDraft} />}
-        <RunSide onRun={onRun} run={run} job={job} onTab={pipe ? setTab : null} />
+        {pipe && tab === 'original' && <OriginalPanel run={run} job={job} wait={wait} rev={rev} drafts={drafts} setDraft={setDraft} />}
+        <RunSide onRun={onRun} run={run} job={job} prep={prep} onTab={pipe ? setTab : null} />
       </div>
       <div className="qa-input">
         <textarea className="input" rows={2} value={input} placeholder={job ? '工作进行中，可先写好，完成后发送' : pipe ? '补充要求（Enter 发送，Shift + Enter 换行）' : '继续追问或修改（Enter 发送，Shift + Enter 换行）'} onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!job && !otherBusy) send(); } }} />
-        <button className="btn primary" disabled={!input.trim() || !!job || otherBusy} onClick={send}>{pipe ? '补充' : '追问'}</button>
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!wait) send(); } }} />
+        <WaitBtn before className="btn primary" waits={wait} disabled={!input.trim()} onClick={send}>{pipe ? '补充' : '追问'}</WaitBtn>
       </div>
     </div>
   );
@@ -509,7 +519,7 @@ function feedText(it) {
 }
 const fmtArgs = (s) => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch { return s; } };
 
-function RunSide({ run, job, onTab, onRun }) {
+function RunSide({ run, job, prep, onTab, onRun }) {
   const [outline, setOutline] = useState(null);
   const todos = run.todos || [];
   const outs = [...(run.outputs || [])].reverse();
@@ -545,7 +555,7 @@ function RunSide({ run, job, onTab, onRun }) {
         <div className="wk-out-t" title={run.upload ? `已存入会话：${run.upload}\n原文件：${run.template}` : run.template}>{run.template_name}{run.upload && <span className="tag tiny ok">已存入会话</span>}</div>
         <div className="wk-out-ops"><button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => (run.upload ? api.workUploadSlides({ runId: run.id }).then((d) => api.showItem(d.path)) : api.showItem(run.template))}>📂</button><button className="btn tiny" onClick={() => (run.upload ? api.workUploadSlides({ runId: run.id }).then((d) => api.openPath(d.path)) : api.openPath(run.template))}>打开</button>{onTab && <button className="btn tiny ghost" onClick={() => onTab('original')}>📑 选页</button>}</div>
       </div>
-      <RunRefs run={run} />
+      <RunRefs run={run} prep={prep} />
     </aside>
   );
 }

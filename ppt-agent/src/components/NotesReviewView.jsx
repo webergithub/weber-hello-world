@@ -4,6 +4,7 @@ import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import RefreshBar from './RefreshBar';
 import { usePageData } from '../usePageData';
+import { WaitBtn, pending, usePending } from '../waits';
 
 // 字符级差异（LCS）；文本很长时退化为按行比较，避免卡顿
 function diff(a, b) {
@@ -40,7 +41,7 @@ export default function NotesReviewView() {
   const rows = rd.data || NO_ROWS, hist = hd.data || NO_ROWS;
   const [sel, setSel] = useState(() => new Set());
   const [cur, setCur] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const writing = usePending('notes.write');
   const load = () => { rd.reload(); hd.reload(); };
   useEffect(() => { if (rd.data) setSel((s) => new Set([...s].filter((k) => rows.some((x) => x.key === k)))); }, [rd.data]);
   const curRow = rows.find((r) => r.key === cur) || rows[0] || null;
@@ -50,12 +51,11 @@ export default function NotesReviewView() {
   const writeBack = async () => {
     const bad = picked.filter((r) => !r.writable);
     if (!confirm(`把 ${picked.length - bad.length} 处讲解词写入 ${new Set(picked.filter((r) => r.writable).map((r) => r.path)).size} 个 PPT 文件对应页的备注？\n\n写入前每个文件都会自动备份到数据目录的 backup 文件夹；修正讲解词会替换该页备注，译文以“【语言】”段落追加。${bad.length ? `\n\n其中 ${bad.length} 处不能写回（Word / PDF / 旧版 .ppt / 原文件不存在），会跳过。` : ''}`)) return;
-    setBusy(true);
     try {
-      const r = await api.writeBackNotesBatch(picked.filter((x) => x.writable).map((x) => x.key));
+      const r = await pending('notes.write', '正在写入 PPT 备注', () => api.writeBackNotesBatch(picked.filter((x) => x.writable).map((x) => x.key)));
       app.toast(`已写回 ${r.ok} 处讲解词（${r.files} 个文件，已备份原文件）${r.errors.length ? `；${r.errors.length} 个文件失败：${r.errors.map((e) => `${e.path.split(/[\\/]/).pop()}（${e.error}）`).join('；')}` : ''}`, r.errors.length ? 'error' : 'info', { label: '查看记录', link: { type: 'view', view: { type: 'notesreview' } }, cat: '讲解词' });
       setSel(new Set()); load(); app.bump();
-    } catch (e) { app.toast(e.message, 'error'); } finally { setBusy(false); }
+    } catch (e) { app.toast(e.message, 'error'); }
   };
   const cols = [
     { key: 'type', label: '类型', sort: typeLabel, filterValue: typeLabel, className: 'nowrap', render: (c) => <span className={`tag ${c.type === 'final' ? 'accent' : ''}`}>{typeLabel(c)}</span> },
@@ -87,7 +87,7 @@ export default function NotesReviewView() {
           <button className={tab === 'pending' ? 'on' : ''} onClick={() => setTab('pending')}>待写回（{rows.length}）</button>
           <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')}>写回记录（{hist.length}）</button>
         </div>
-        {tab === 'pending' && <button className="btn primary" disabled={!picked.length || busy} onClick={writeBack}>{busy ? '写入中…' : `✍ 批量写入 PPT 备注（${picked.length}${picked.length ? ` 处 · ${files.size} 个文件` : ''}）`}</button>}
+        {tab === 'pending' && <WaitBtn before className="btn primary" waits={writing} disabled={!picked.length} onClick={writeBack}>{`✍ 批量写入 PPT 备注（${picked.length}${picked.length ? ` 处 · ${files.size} 个文件` : ''}）`}</WaitBtn>}
       </div>
       {tab === 'pending' ? (
         <div className="notes-review">

@@ -191,7 +191,7 @@ class AgentService extends EventEmitter {
     const J = this.jobs;
     this.pano.registerJobs(J);
     J.register('wikiIngest', { restart: (a, row) => this.wikiIngest(this.wiki.resumeOpts(a, row)) });
-    J.register('wikiLint', { restart: () => this.wiki.lint() });
+    J.register('wikiLint', { restart: () => this.wikiLint() });
     J.register('notesGen', { restart: (a, row) => {
       // 没做完的从断点继续：跳过这次已经生成过的页
       const doneAt = row.status === 'done' ? null : new Set(this.store.db.prepare('SELECT DISTINCT slide_id FROM notes_gen WHERE file_id = ? AND at >= ?').all(a.fileId, row.started_at || row.created_at).map((x) => x.slide_id));
@@ -1916,8 +1916,16 @@ class AgentService extends EventEmitter {
   // ---------- LLMWiki 炼丹（v3.13）：资料库 → 持续维护的 Markdown 知识库（见 llmwiki.js） ----------
   wikiState() { return this.wiki.state(); }
   wikiSetConfig(patch) { return this.wiki.setConfig(patch || {}); }
+  /** 炼丹与体检 / 修复会读写同一批页面：一个没做完时不能开始另一个（v3.39） */
+  wikiFree() { if (this.wiki.job) throw new Error('炼丹正在进行中，完成后再继续'); if (this.wiki.fixing) throw new Error('正在修复 Wiki，完成后再继续'); if (this.wiki.linting) throw new Error('体检正在进行中，完成后再继续'); }
+  /** 会重启程序的操作：有任务在进行时不能做（已暂停的可以，之后能继续） */
+  assertIdle(what) {
+    if (this.running) throw new Error(`有任务正在解析，请等待完成或取消后再${what}`);
+    const j = this.jobs.liveRows().find((x) => ['running', 'pausing', 'stopping'].includes(x.status));
+    if (j) throw new Error(`「${j.kindLabel}：${j.title}」还在进行，请等待完成或中止后再${what}`);
+  }
   wikiIngest(opts = {}) {
-    if (this.wiki.job) throw new Error('炼丹正在进行中');
+    this.wikiFree();
     this.wiki.ingest(opts).then((r) => this.emit('notice', { kind: 'info', cat: 'LLMWiki', label: '查看 LLMWiki', msg: `${r.cancelled ? '炼丹已中止' : '炼丹完成'}：新增 / 更新 ${r.ok} 份资料${r.failed ? `，失败 ${r.failed} 份` : ''}${r.removed ? `，移除 ${r.removed} 份` : ''}`, link: { type: 'view', view: { type: 'llmwiki' } } }))
       .catch((e) => { this.log.warn('[LLMWiki] 炼丹失败', e); this.emit('notice', { kind: 'error', cat: 'LLMWiki', msg: `炼丹失败：${e.message}` }); });
     return this.wiki.state();
@@ -1929,7 +1937,7 @@ class AgentService extends EventEmitter {
   wikiQueueRemove(keys) { return this.wiki.queueRemove(keys || []); }
   wikiQueueClear() { return this.wiki.queueClear(); }
   wikiIngestQueue() {
-    if (this.wiki.job) throw new Error('炼丹正在进行中');
+    this.wikiFree();
     this.wiki.ingestQueue().then((r) => this.emit('notice', { kind: 'info', cat: 'LLMWiki', label: '查看 LLMWiki', msg: `${r.cancelled ? '炼丹已中止' : '队列炼化完成'}：新增 / 更新 ${r.ok} 份资料${r.failed ? `，失败 ${r.failed} 份` : ''}`, link: { type: 'view', view: { type: 'llmwiki' } } }))
       .catch((e) => this.emit('notice', { kind: 'error', cat: 'LLMWiki', msg: `炼丹失败：${e.message}` }));
     return this.wiki.state();
@@ -1954,7 +1962,7 @@ class AgentService extends EventEmitter {
   wikiProjectDelete(id) { return this.wiki.projectDelete(id); }
   wikiMoveToProject(o) { return this.wiki.moveToProject(o || {}); }
   workState() { return this.work.state(); }
-  workStart(o) { return this.work.start(o || {}); }
+  workStart(o) { return this.work.step('start', (o || {}).runId, o || {}); }
   workCancel() { return this.work.cancel(); }
   workPause() { return this.work.pause(); }
   workResume() { return this.work.resume(); }
@@ -1966,12 +1974,12 @@ class AgentService extends EventEmitter {
   async workOutline(file) { return require('./pptbuild').outline(file); }
   wikiFilterInfo() { return this.wiki.filterInfo(); }
   wikiDeleteQueries(ids) { return this.wiki.deleteQueries(ids || []); }
-  wikiLint() { return this.wiki.lint(); }
+  async wikiLint() { if (!this.wiki.linting) this.wikiFree(); return this.wiki.lint(); }
   wikiLastLint() { return this.wiki.lastLint(); }
   wikiSources() { return this.wiki.sourcesList(); }
   wikiSourceDetail(id) { return this.wiki.sourceDetail(id); }
   wikiRuns() { return this.wiki.runs(); }
-  async wikiFix(kinds) { if (this.wiki.job) throw new Error('炼丹正在进行中'); return this.wiki.fix(kinds || []); }
+  async wikiFix(kinds) { this.wikiFree(); this.wiki.fixing = true; try { return await this.wiki.fix(kinds || []); } finally { this.wiki.fixing = false; } }
   wikiLogs(opts) { return this.wiki.logs(opts || {}); }
   wikiSchema() { return this.wiki.schema(); }
   wikiSaveSchema(text) { return this.wiki.saveSchema(text); }

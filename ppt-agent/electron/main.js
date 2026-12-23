@@ -606,15 +606,15 @@ app.whenReady().then(async () => {
     workDocSave: (id, kind, text) => service.work.docSave(id, kind, text),
     workUploadSlides: (o) => service.work.uploadSlides(o || {}),
     workUploadSlide: (o) => service.work.uploadSlide(o || {}),
-    workOriginal: (id, nos) => service.work.makeOriginal(id, nos),
-    workAnalyze: (id) => service.work.pipeAnalyze(id),
-    workResearch: (id, o) => service.work.pipeResearch(id, o || {}),
+    workOriginal: (id, nos) => service.work.step('makeOriginal', id, nos),
+    workAnalyze: (id) => service.work.step('pipeAnalyze', id),
+    workResearch: (id, o) => service.work.step('pipeResearch', id, o || {}),
     workTemplatePrompts: (o) => service.work.templatePrompts(o || {}),
     workRefProbe: (o) => service.work.refProbe(o || {}),
-    workRefAdd: (id, files) => service.work.refAdd(id, files),
-    workRefSet: (id, src, p) => service.work.refSet(id, src, p || {}),
-    workWrite: (id, o) => service.work.pipeWrite(id, o || {}),
-    workBuild: (id, o) => service.work.pipeBuild(id, o || {}),
+    workRefAdd: (id, files) => service.work.step('refAdd', id, files),
+    workRefSet: (id, src, p) => service.work.step('refSet', id, src, p || {}),
+    workWrite: (id, o) => service.work.step('pipeWrite', id, o || {}),
+    workBuild: (id, o) => service.work.step('pipeBuild', id, o || {}),
     workSkills: () => service.work.skillList(),
     workSkillGet: (n) => service.work.skillGet(n),
     workSkillTemplate: (k) => service.work.skillTemplate(k),
@@ -706,7 +706,7 @@ app.whenReady().then(async () => {
       const cur = path.resolve(service.dataDir);
       if (dir === cur) return { changed: false };
       if (dir.startsWith(cur + path.sep)) throw new Error('新目录不能位于当前数据目录内部');
-      if (service.running) throw new Error('有任务正在解析，请等待完成或取消后再切换目录');
+      service.assertIdle('切换目录');
       logger.child('app').info(`数据目录切换：${cur} → ${dir}（${mode === 'migrate' ? '迁移数据' : '使用目标目录'}）`);
       if (mode === 'migrate') {
         if (fs.existsSync(path.join(dir, 'ppt-agent.db'))) throw new Error('目标目录已有数据库，请选择“直接使用该目录”或换一个空目录');
@@ -717,7 +717,7 @@ app.whenReady().then(async () => {
       setTimeout(() => { app.relaunch(); app.exit(0); }, 300);
       return { changed: true, restarting: true };
     },
-    resetDataDir: () => { const b = readBootstrap(); delete b.dataDir; b.skipAskOnce = true; writeBootstrap(b); setTimeout(() => { app.relaunch(); app.exit(0); }, 300); return true; },
+    resetDataDir: () => { service.assertIdle('切换目录'); const b = readBootstrap(); delete b.dataDir; b.skipAskOnce = true; writeBootstrap(b); setTimeout(() => { app.relaunch(); app.exit(0); }, 300); return true; },
     rerunTask: (id) => service.rerunTask(id),
     cancelTask: (id) => service.cancelTask(id),
     deleteTask: (id, removeFiles) => service.deleteTask(id, removeFiles),

@@ -6,6 +6,7 @@ import DataTable from './DataTable';
 import PanelGrid from './PanelGrid';
 import ZoomStage, { FIT, zoomBy } from './ZoomStage';
 import ExportMenu from './ExportMenu';
+import { firstWait, pending } from '../waits';
 
 // 全景图的业务 / 技术架构（v3.30）：四模块视图——🏗 架构图（分层方块，点击驱动详情与来源）、💬 架构解读、📋 详情、📚 来源。
 // 只显示资料中有依据的组件（每个都有来源编号）；没有资料的层显示虚线“待补充（留白）”；增量补充的组件带红色“新”。
@@ -39,7 +40,7 @@ function svgToPng(svg, w, h, scale = 2) {
   });
 }
 
-export default function ArchView({ p, kind, lang, onRead }) {
+export default function ArchView({ p, kind, lang, waits = null, onRead }) {
   const app = useApp();
   const a = (p.arch && p.arch[kind]) || { layers: [], notes: [] };
   const pre = PRE[kind];
@@ -134,7 +135,7 @@ export default function ArchView({ p, kind, lang, onRead }) {
     try {
       let data = null;
       if (fmt === 'png') { const r = await api.panoArchSvg(p.id, kind, lang, { exportMode: true }); data = await svgToPng(r.svg, r.w, r.h); }
-      const r = await api.panoExport(p.id, { format: fmt, kind, lang, out, data });
+      const r = await pending('pano.export', `正在导出 ${label}`, () => api.panoExport(p.id, { format: fmt, kind, lang, out, data }));
       app.toast(`已导出${NAME[kind]}（${label}）：${String(r.path).split(/[\\/]/).pop()}`, 'info', { cat: '全景图', label: '在资源管理器中显示', link: { type: 'reveal', path: r.path } });
     } catch (e) { app.toast(e.message || String(e), 'error', { cat: '全景图' }); }
   };
@@ -229,7 +230,7 @@ export default function ArchView({ p, kind, lang, onRead }) {
     diagram: { icon: '🏗', title: NAME[kind], body: diagram, actions: <>
       <span className="muted small">{layers.length} 层 · {nItems} 个组件{nBlank ? ` · ${nBlank} 层待补充` : ''}</span>
       {unreadIds.length > 0 && <button className="btn tiny ghost arch-readall" onClick={() => onRead(unreadIds)}>✓ 全部已读</button>}
-      <ExportMenu items={IMG_EXPORTS} onExport={doExportImg} disabled={!svg} label="⇩ 导出图 ▾" className="tiny ghost arch-exp" />
+      <ExportMenu items={IMG_EXPORTS} onExport={doExportImg} disabled={!svg || !!firstWait(waits)} waits={waits} label="⇩ 导出图 ▾" className="tiny ghost arch-exp" />
     </> },
     notes: { icon: '💬', title: '架构解读', body: notesBody, actions: notes.length ? <span className="muted small">{notes.length}</span> : null },
     detail: { icon: '📋', title: '详情', body: detail, actions: sel ? <button className="btn tiny ghost arch-clear" onClick={() => setSel(null)}>✕</button> : null },

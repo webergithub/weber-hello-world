@@ -5,6 +5,7 @@ import DataTable from './DataTable';
 import { LibraryPicker } from './MergeView';
 import RefreshBar from './RefreshBar';
 import { usePageRefresh } from '../usePageData';
+import { WaitBtn, WaitTip, firstWait, pending, usePending } from '../waits';
 
 // 导出 Markdown（v3.26）：选择文件（整份）或其中的页面，合并为一份 .md / 每个文件一份 / 每页一份
 // 列表：files = [{ id, name, path, kind, slides: [{ id, idx, title, hidden, theme, edited }] }]，pick[fileId] = Set(页面 id)
@@ -30,7 +31,9 @@ export default function MdExportView() {
   const setOpts = (p) => setOptsS((o) => { const n = { ...o, ...p }; try { localStorage.setItem(OPT_KEY, JSON.stringify(n)); } catch { /* ignore */ } return n; });
 
   // 加入文件：fileIds 整份选中；slideGroups = [{ fileId, slideIds }] 只选这些页
-  const add = async ({ fileIds = [], slideGroups = [] }) => {
+  const add = (o) => pending('mdexport.add', '正在读取文件', () => addNow(o));
+  const resolve = (ids) => pending('mdexport.add', '正在整理所选页面', () => api.mdExportResolve(ids));
+  const addNow = async ({ fileIds = [], slideGroups = [] }) => {
     const want = [...new Set([...fileIds, ...slideGroups.map((g) => g.fileId)].map(Number))];
     if (!want.length) return;
     const rows = await api.mdExportFiles(want);
@@ -58,12 +61,16 @@ export default function MdExportView() {
     if (!v || (!v.fileIds && !v.slideIds) || MEM.seen === v) return;
     MEM.seen = v;
     (async () => {
-      const slideGroups = v.slideIds && v.slideIds.length ? await api.mdExportResolve(v.slideIds) : [];
+      const slideGroups = v.slideIds && v.slideIds.length ? await resolve(v.slideIds) : [];
       await add({ fileIds: v.fileIds || [], slideGroups });
     })().catch((e) => app.toast(e.message, 'error', { cat: '导出 Markdown' }));
   }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => on('mdExport', (e) => setBusy((b) => (b ? { done: e.done, total: e.total } : b))), []);
+  useEffect(() => on('mdExport', (e) => setBusy({ done: e.done, total: e.total })), []);
+  // 文件没读完、上一次导出没做完时不能导出（离开页面再回来也知道，v3.39）
+  const running = usePending('mdexport.run');
+  const adding = usePending('mdexport.add');
+  const wait = firstWait([adding, running && { ...running, ...(busy || {}) }]);
 
   const cur = files.find((f) => f.id === curId) || null;
   const picked = (f) => (pick[f.id] ? f.slides.filter((s) => pick[f.id].has(s.id)).length : 0);
@@ -88,7 +95,7 @@ export default function MdExportView() {
     if (!out) return;
     setBusy({ done: 0, total });
     try {
-      const r = await api.mdExport(items, { mode: opts.mode, out, notes: opts.notes, source: opts.source, title });
+      const r = await pending('mdexport.run', '正在导出', () => api.mdExport(items, { mode: opts.mode, out, notes: opts.notes, source: opts.source, title }));
       const row = { id: Date.now(), at: Date.now(), path: r.path, index: r.index || null, mode: r.mode, pages: r.pages, files: r.files, fileCount: r.fileCount };
       MEM.results = [row, ...MEM.results].slice(0, 50); setResults(MEM.results);
       app.toast(`已导出 Markdown：${r.fileCount} 个文件 ${r.pages} 页${r.mode === 'one' ? '' : `，共 ${r.files} 份`}`, 'info', { cat: '导出 Markdown', label: '在资源管理器中显示', link: { type: 'reveal', path: r.index || r.path } });
@@ -117,12 +124,12 @@ export default function MdExportView() {
         <div className="vh-title">📝 导出 Markdown <span className="muted small">{files.length} 个文件 · 已选 {total} 页</span></div>
         <div className="spacer" />
         <RefreshBar />
-        <button className="btn" disabled={!!busy} onClick={() => setPicker(true)}>🗂 从资料库选择文件</button>
-        <button className="btn" disabled={!!busy || !app.basket.items.length} onClick={() => api.mdExportResolve(app.basket.items).then((g) => add({ slideGroups: g }))}>🧺 加入导出篮的页面（{app.basket.items.length}）</button>
+        <button className="btn" disabled={!!wait} onClick={() => setPicker(true)}>🗂 从资料库选择文件</button>
+        <button className="btn" disabled={!!wait || !app.basket.items.length} onClick={() => resolve(app.basket.items).then((g) => add({ slideGroups: g }))}>🧺 加入导出篮的页面（{app.basket.items.length}）</button>
       </div>
       {picker && <LibraryPicker id="mdPicker" title="🗂 选择要导出 Markdown 的文件" okLabel="加入" exclude={new Set(files.map((f) => f.path))} onClose={() => setPicker(false)} onPick={(rows) => { setPicker(false); add({ fileIds: rows.map((r) => r.id) }); }} />}
       {!files.length ? (
-        <div className="empty-tip"><button className="btn primary" onClick={() => setPicker(true)}>🗂 从资料库选择文件</button>{app.basket.items.length > 0 && <> <button className="btn" onClick={() => api.mdExportResolve(app.basket.items).then((g) => add({ slideGroups: g }))}>🧺 加入导出篮的页面（{app.basket.items.length}）</button></>}</div>
+        <div className="empty-tip"><button className="btn primary" disabled={!!wait} onClick={() => setPicker(true)}>🗂 从资料库选择文件</button>{app.basket.items.length > 0 && <> <button className="btn" onClick={() => resolve(app.basket.items).then((g) => add({ slideGroups: g }))} disabled={!!wait}>🧺 加入导出篮的页面（{app.basket.items.length}）</button></>} <WaitTip w={wait} /></div>
       ) : (
         <>
           <div className="mdx-bar">
@@ -131,8 +138,7 @@ export default function MdExportView() {
             <label className="chk"><input type="checkbox" checked={opts.source} onChange={(e) => setOpts({ source: e.target.checked })} /> 来源</label>
             <input className="input mdx-title" placeholder="标题（默认按文件名）" value={opts.title} onChange={(e) => setOpts({ title: e.target.value })} />
             <div className="spacer" />
-            {busy && <span className="muted small">导出中 {busy.done} / {busy.total}…</span>}
-            <button className="btn primary" disabled={!total || !!busy} onClick={run}>⇩ 导出 Markdown（{usedFiles.length} 个文件 {total} 页）</button>
+            <WaitBtn before className="btn primary" waits={wait} disabled={!total} onClick={run}>⇩ 导出 Markdown（{usedFiles.length} 个文件 {total} 页）</WaitBtn>
           </div>
           <div className="groups-split mdx-split">
             <div className="gs-list">

@@ -7,6 +7,7 @@ import { StatCards } from './DrillDialog';
 import { useSnapshot } from '../useSnapshot';
 import RefreshBar from './RefreshBar';
 import { usePageData } from '../usePageData';
+import { WaitBtn, WaitTip, firstWait, jobWait, pending, useJobs, usePending } from '../waits';
 import { CopyBtn, RunCtl, activeMs, selIn } from '../copy';
 
 const TABS = [['ingest', '⚗ 炼丹'], ['explore', '🧭 探索'], ['browse', '📖 浏览'], ['records', '📚 炼化记录'], ['lint', '🩺 体检'], ['log', '📜 日志'], ['schema', '📐 规则']];
@@ -93,6 +94,12 @@ export default function LlmWikiView() {
   // v3.22：问答移到“LLMWiki 问答与工作”
   const askNow = (q) => app.go({ type: 'wikichat', mode: 'ask', ask: q, askAt: Date.now() });
   const job = st.job;
+  // 炼丹、体检、修复读写同一批页面：一个没做完时另一个不能开始（v3.39）
+  const live = useJobs();
+  const fixing = usePending('wiki.fix');
+  const linting = live.find((x) => x.kind === 'wikiLint');
+  const counting = usePending('wiki.cfg');
+  const wait = firstWait([job && { text: job.cancelling ? '正在中止炼丹' : job.label || '正在炼丹', done: job.done, total: job.total, paused: !!live.find((x) => x.kind === 'wikiIngest' && x.status === 'paused') }, fixing, linting && jobWait(linting, '正在体检')]);
   return (
     <div className="view">
       <div className="view-head">
@@ -105,10 +112,10 @@ export default function LlmWikiView() {
       </div>
       <div className="tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{k === 'lint' && MEMO.lint && MEMO.lint.issues.filter((i) => i.level === 'warn').length ? <span className="badge">{MEMO.lint.issues.filter((i) => i.level === 'warn').length}</span> : null}</button>)}</div>
       <div className="tab-body pad flex-col wiki-body">
-        {tab === 'ingest' && <IngestPanel st={st} onBrowse={browseType} onOpen={open} refresh={refresh} />}
+        {tab === 'ingest' && <IngestPanel st={st} wait={firstWait([wait, counting, st.counts.pending == null && sd.busy && { text: '正在统计待炼化资料' }])} onBrowse={browseType} onOpen={open} refresh={refresh} />}
         {tab === 'browse' && <BrowsePanel job={!!job} slug={slug} onOpen={open} typeFilter={typeFilter} setTypeFilter={(t) => { MEMO.typeFilter = t; setTypeFilterState(t); }} onBack={() => { const h = MEMO.hist; if (h.length) { const s = h[h.length - 1]; MEMO.hist = h.slice(0, -1); open(s, false); } }} canBack={MEMO.hist.length > 0} />}
         {tab === 'explore' && <ExplorePanel onOpen={open} onAsk={askNow} onIngest={() => setTab('ingest')} />}
-        {tab === 'lint' && <LintPanel onOpen={open} busy={!!job} />}
+        {tab === 'lint' && <LintPanel onOpen={open} wait={wait} />}
         {tab === 'records' && <RecordsPanel onOpen={open} />}
         {tab === 'log' && <LogPanel onOpen={open} />}
         {tab === 'schema' && <SchemaPanel />}
@@ -117,12 +124,12 @@ export default function LlmWikiView() {
   );
 }
 
-function IngestPanel({ st, onBrowse, onOpen, refresh }) {
+function IngestPanel({ st, wait, onBrowse, onOpen, refresh }) {
   const app = useApp();
   const tasks = (app.tasks || []).filter((t) => !t.parent_id && (t.parsed || t.duplicate || t.finished_at));
   const c = st.counts;
   const scopes = new Set(st.config.scopes || []);
-  const setCfg = (p) => api.wikiSetConfig(p).then(refresh).catch((e) => app.toast(e.message, 'error'));
+  const setCfg = (p) => pending('wiki.cfg', '正在统计待炼化资料', () => api.wikiSetConfig(p).then(refresh)).catch((e) => app.toast(e.message, 'error'));
   const start = (force) => {
     if (force && !confirm(`全部重新炼化 ${c.candidates} 份资料？\n\n已有的资料页、概念页会按当前规则重新生成（问答页保留）。`)) return;
     api.wikiIngest({ force }).then((s) => { app.toast(`开始炼丹：${force ? c.candidates : c.pending} 份资料`, 'info', { cat: 'LLMWiki' }); refresh(s); }).catch((e) => app.toast(e.message, 'error'));
@@ -153,9 +160,10 @@ function IngestPanel({ st, onBrowse, onOpen, refresh }) {
         <div className="row"><label />
           {st.job ? <button className="btn danger-outline" disabled={st.job.cancelling} onClick={() => api.wikiCancel().then(refresh)}>{st.job.cancelling ? '正在中止…' : '⏹ 中止'}</button>
             : <>
-              <button className="btn primary" disabled={!c.pending} onClick={() => start(false)}>⚗ 开始炼丹（{c.pending == null ? '…' : c.pending}）</button>
-              <button className="btn" disabled={!c.candidates} onClick={() => start(true)}>↻ 全部重新炼化</button>
+              <button className="btn primary" disabled={!!wait || !c.pending} onClick={() => start(false)}>⚗ 开始炼丹（{c.pending == null ? '…' : c.pending}）</button>
+              <button className="btn" disabled={!!wait || !c.candidates} onClick={() => start(true)}>↻ 全部重新炼化</button>
               <button className="btn ghost" onClick={() => onOpen('index')}>📖 总目录</button>
+              <WaitTip w={wait} />
             </>}
           {st.lastIngest && <span className="muted small">上次炼丹 {fmtTime(st.lastIngest)}</span>}
         </div>
@@ -167,7 +175,7 @@ function IngestPanel({ st, onBrowse, onOpen, refresh }) {
           </div>
         )}
       </div>
-      <QueuePanel queue={st.queue} job={st.job} refresh={refresh} />
+      <QueuePanel queue={st.queue} wait={wait} refresh={refresh} />
       <IngestFeed feed={st.feed || []} job={st.job} onOpen={onOpen} />
     </div>
   );
@@ -234,6 +242,14 @@ function SourceFileBar({ text }) {
   );
 }
 
+/** 上一个问题没答完时的等待项（v3.39） */
+const askWait = (a) => a && { text: a.cancelling ? '正在中止上一个问题' : '上一个问题还在回答', paused: a.paused && !a.pausing };
+/** 正在回答的问题（探索页的提问按钮用） */
+function useAsking() {
+  const [a, setA] = useState(null);
+  useEffect(() => { api.wikiAskState().then(setA).catch(() => {}); return on('wikiAsk', (e) => setA(e.ask)); }, []);
+  return a;
+}
 const ASK_MEMO = { threadId: null, filter: 'all', q: '' };
 
 /** 左侧“新的提问 / 历史 / 归档”栏可折叠（v3.24），按 key 记住 */
@@ -389,7 +405,7 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
         <div className="qa-input">
           <textarea className="input" rows={2} value={input} placeholder={thread ? '继续追问（Enter 发送，Shift + Enter 换行）' : '输入问题（Enter 发送，Shift + Enter 换行）'} onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); ask(input); } }} />
-          <button className="btn primary" disabled={!input.trim() || busy} onClick={() => ask(input)}>{thread ? '追问' : '发送'}</button>
+          <WaitBtn before className="btn primary" waits={askWait(asking)} disabled={!input.trim()} onClick={() => ask(input)}>{thread ? '追问' : '发送'}</WaitBtn>
         </div>
       </section>
     </div>
@@ -428,16 +444,17 @@ function LogPanel({ onOpen }) {
 
 /** 探索（v3.14）：炼丹之后的入口——向 Wiki 提问、推荐问题、知识地图（概念及其相关概念）、分类、最近炼化的资料 */
 function ExplorePanel({ onOpen, onAsk, onIngest }) {
+  const w = askWait(useAsking());
   const sx = useSnapshot('wikiExplore', {}); // v3.24：先显示上次的探索统计
   const d = sx.data;
   const [q, setQ] = useState('');
-  if (!d) return <div className="wiki-explore"><div className="wx-ask"><input className="input grow" value={q} placeholder="向 Wiki 提问" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && q.trim() && onAsk(q.trim())} /><button className="btn primary" disabled={!q.trim()} onClick={() => onAsk(q.trim())}>💬 提问</button></div><div className="empty-tip">正在统计…</div></div>;
+  if (!d) return <div className="wiki-explore"><div className="wx-ask"><input className="input grow" value={q} placeholder="向 Wiki 提问" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !w && q.trim() && onAsk(q.trim())} /><WaitBtn before className="btn primary" waits={w} disabled={!q.trim()} onClick={() => onAsk(q.trim())}>💬 提问</WaitBtn></div><div className="empty-tip">正在统计…</div></div>;
   if (!d.sources) return <div className="empty-tip"><p>Wiki 还是空的。</p><button className="btn primary" onClick={onIngest}>⚗ 去炼丹</button></div>;
   return (
     <div className="wiki-explore">
       <div className="wx-ask">
-        <input className="input grow" value={q} placeholder="向 Wiki 提问" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && q.trim() && onAsk(q.trim())} />
-        <button className="btn primary" disabled={!q.trim()} onClick={() => onAsk(q.trim())}>💬 提问</button>
+        <input className="input grow" value={q} placeholder="向 Wiki 提问" onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !w && q.trim() && onAsk(q.trim())} />
+        <WaitBtn before className="btn primary" waits={w} disabled={!q.trim()} onClick={() => onAsk(q.trim())}>💬 提问</WaitBtn>
       </div>
       {d.questions.length > 0 && <div className="wx-qs">{d.questions.map((x) => <span key={x} className="chip drill" onClick={() => onAsk(x)}>💡 {x}</span>)}</div>}
       <div className="wx-grid">
@@ -574,7 +591,7 @@ function LogDetail({ entry, onClose, onOpen }) {
 }
 
 /** 待炼化队列（v3.17）：从任务的目录树 / 文件清单多选后加入的文件夹与文件，可移除、清空、一键炼化 */
-function QueuePanel({ queue, job, refresh }) {
+function QueuePanel({ queue, wait, refresh }) {
   const app = useApp();
   const [sel, setSel] = useState(() => new Set());
   if (!queue || !queue.items.length) return null;
@@ -586,7 +603,7 @@ function QueuePanel({ queue, job, refresh }) {
     { key: 'pending', label: '待炼化', type: 'number' },
     { key: 'done', label: '已炼化', type: 'number' },
     { key: 'path', label: '位置', className: 'small muted', render: (x) => <span title={x.path}>{x.path}</span> },
-    { key: 'ops', label: '操作', nosort: true, nofilter: true, className: 'nowrap', render: (x) => <><button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(x.path)}>📂</button><button className="btn tiny" disabled={!!job} onClick={() => api.wikiQueueRemove([x.key]).then(refresh)}>移除</button></> },
+    { key: 'ops', label: '操作', nosort: true, nofilter: true, className: 'nowrap', render: (x) => <><button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(x.path)}>📂</button><button className="btn tiny" disabled={!!wait} onClick={() => api.wikiQueueRemove([x.key]).then(refresh)}>移除</button></> },
   ];
   return (
     <div className="wiki-queue">
@@ -594,9 +611,10 @@ function QueuePanel({ queue, job, refresh }) {
         <b>📥 待炼化队列</b>
         <span className="small">{queue.items.length} 项 · {queue.total} 份资料{pending ? ` · ${pending} 份待炼化` : ''}</span>
         <div className="spacer" />
-        <button className="btn primary small" disabled={!!job || !queue.total} onClick={() => api.wikiIngestQueue().then(() => { app.toast(`开始炼化队列：${queue.total} 份资料`, 'info', { cat: 'LLMWiki' }); refresh(); }).catch((e) => app.toast(e.message, 'error'))}>⚗ 炼化队列（{queue.total}）</button>
-        <button className="btn small" disabled={!!job || !sel.size} onClick={() => api.wikiQueueRemove([...sel]).then(() => { setSel(new Set()); refresh(); })}>移除所选</button>
-        <button className="btn ghost small" disabled={!!job} onClick={() => confirm('清空待炼化队列？') && api.wikiQueueClear().then(refresh)}>清空</button>
+        <WaitTip w={wait} />
+        <button className="btn primary small" disabled={!!wait || !queue.total} onClick={() => api.wikiIngestQueue().then(() => { app.toast(`开始炼化队列：${queue.total} 份资料`, 'info', { cat: 'LLMWiki' }); refresh(); }).catch((e) => app.toast(e.message, 'error'))}>⚗ 炼化队列（{queue.total}）</button>
+        <button className="btn small" disabled={!!wait || !sel.size} onClick={() => api.wikiQueueRemove([...sel]).then(() => { setSel(new Set()); refresh(); })}>移除所选</button>
+        <button className="btn ghost small" disabled={!!wait} onClick={() => confirm('清空待炼化队列？') && api.wikiQueueClear().then(refresh)}>清空</button>
       </div>
       <DataTable id="wikiQueue" columns={cols} rows={queue.items} rowKey={(x) => x.key} selectable selected={sel} onSelect={setSel} maxHeight={200} />
     </div>
@@ -607,16 +625,16 @@ function QueuePanel({ queue, job, refresh }) {
  * 体检（v3.19 重写）：打开时只显示上次体检的结果，点“开始体检”才执行（分片执行、显示进度，不卡界面）；
  * 每类问题最多列 1000 条，修复按钮处理全部。
  */
-function LintPanel({ onOpen, busy }) {
+function LintPanel({ onOpen, wait }) {
   const app = useApp();
   const [r, setR] = useState(MEMO.lint);
-  const [running, setRunning] = useState(false);
   const [prog, setProg] = useState(null);
+  const own = usePending('wiki.lint', 'wiki.fix');
+  const running = !!own;
   useEffect(() => { if (!r) api.wikiLastLint().then((x) => { if (x) { MEMO.lint = x; setR(x); } }).catch(() => {}); return on('wikiLint', setProg); }, []);
-  const run = async () => { setRunning(true); setProg(null); try { const x = await api.wikiLint(); MEMO.lint = x; setR(x); } catch (e) { app.toast(e.message, 'error'); } finally { setRunning(false); setProg(null); } };
+  const run = async () => { setProg(null); try { const x = await pending('wiki.lint', '正在体检', () => api.wikiLint()); MEMO.lint = x; setR(x); } catch (e) { app.toast(e.message, 'error'); } finally { setProg(null); } };
   const fix = async (kind) => {
-    setRunning(true);
-    try { const x = await api.wikiFix([kind]); MEMO.lint = x.lint; setR(x.lint); app.toast(`已修复：${LINT_LABEL[kind]}`, 'info', { cat: 'LLMWiki' }); } catch (e) { app.toast(e.message, 'error'); } finally { setRunning(false); setProg(null); }
+    try { const x = await pending('wiki.fix', `正在修复：${LINT_LABEL[kind]}`, () => api.wikiFix([kind])); MEMO.lint = x.lint; setR(x.lint); app.toast(`已修复：${LINT_LABEL[kind]}`, 'info', { cat: 'LLMWiki' }); } catch (e) { app.toast(e.message, 'error'); } finally { setProg(null); }
   };
   const cols = [
     { key: 'kind', label: '问题', className: 'nowrap', sort: (i) => i.kind, filterValue: (i) => LINT_LABEL[i.kind], render: (i) => <span className={`tag ${i.level === 'warn' ? 'warn' : ''}`}>{LINT_LABEL[i.kind]}</span> },
@@ -628,8 +646,9 @@ function LintPanel({ onOpen, busy }) {
   return (
     <div className="wiki-lint">
       <div className="wiki-lint-bar">
-        <button className="btn primary" disabled={running || busy} onClick={run}>{running ? '体检中…' : r ? '🩺 重新体检' : '🩺 开始体检'}</button>
-        {Object.keys(FIXABLE).filter((k) => sum[k]).map((k) => <button key={k} className="btn small" disabled={running || busy} onClick={() => fix(k)}>🔧 {FIXABLE[k]}：{LINT_LABEL[k]}（{sum[k]}）</button>)}
+        <button className="btn primary" disabled={running || !!wait} onClick={run}>{r ? '🩺 重新体检' : '🩺 开始体检'}</button>
+        {Object.keys(FIXABLE).filter((k) => sum[k]).map((k) => <button key={k} className="btn small" disabled={running || !!wait} onClick={() => fix(k)}>🔧 {FIXABLE[k]}：{LINT_LABEL[k]}（{sum[k]}）</button>)}
+        <WaitTip w={[wait, own]} />
         <div className="spacer" />
         {running && prog && <span className="small">{prog.label} {prog.done}/{prog.total}</span>}
         {running && prog && <div className="progress" style={{ width: 160 }}><div style={{ width: `${prog.total ? (prog.done / prog.total) * 100 : 0}%` }} /></div>}

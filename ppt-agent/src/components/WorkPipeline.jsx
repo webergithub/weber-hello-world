@@ -6,6 +6,7 @@ import DataTable from './DataTable';
 import SlidePreview from './SlidePreview';
 import { useWorkSkills, StyleSelect, WorkSkillManager } from './WorkSkills';
 import { CopyBtn } from '../copy';
+import { WaitBtn, WaitTip } from '../waits';
 import { useKeymap, comboOf, isTyping, keysLabel } from '../keymap';
 
 // v3.25 工作模式分步生成：步骤条、plan.md / content.md 编辑（编辑 / 预览 / 保存 / 历史版本 / 单页重写）、生成检查
@@ -33,10 +34,17 @@ export function Stepper({ run, job, onTab }) {
   );
 }
 
-/** 当前步骤的主操作 */
-export function PipeActions({ run, job, otherBusy, drafts, saveDraft }) {
+/** 工作进行中的等待项：正在做的步骤与进度（v3.39） */
+const DOING = { analyze: '正在拆解 PPT', research: '正在检索资料', write: '正在撰写', build: '正在生成 PPT' };
+export const workWait = (job, other = false) => job && { text: `${other ? '另一项工作：' : ''}${job.cancelling ? '正在中止' : DOING[job.stage] || '工作进行中'}`, done: job.done, total: job.total, paused: job.paused && !job.pausing, view: other ? { type: 'wikichat', mode: 'work', runId: job.runId } : null };
+
+/** 当前步骤的主操作；进行中时显示下一步的按钮（不能点），旁边提示正在等什么 */
+export function PipeActions({ run, job, wait, drafts, saveDraft }) {
   const app = useApp();
-  if (job) return null;
+  if (job) {
+    const next = job.stage === 'analyze' || job.stage === 'research' ? (run.insight ? '✅ 确认计划，检索并撰写' : '✅ 确认计划，开始撰写') : '📊 生成 PPT';
+    return <div className="wp-acts"><WaitTip w={wait} /><button className="btn primary" disabled>{next}</button></div>;
+  }
   const st = run.stage || 'analyze';
   const call = async (fn, kind) => {
     try {
@@ -47,9 +55,10 @@ export function PipeActions({ run, job, otherBusy, drafts, saveDraft }) {
   const write = (o) => call(() => api.workWrite(run.id, o), 'plan');
   const build = () => call(() => api.workBuild(run.id, {}), 'content');
   const redo = () => { if (confirm('按 plan.md 全部重写？当前的 content.md 先存进“历史版本”。')) write({ redo: true }); };
-  const dis = otherBusy;
+  const dis = !!wait;
   return (
     <div className="wp-acts">
+      <WaitTip w={wait} />
       {st === 'analyze' && <button className="btn primary" disabled={dis} onClick={() => call(() => api.workAnalyze(run.id))}>↻ 重新拆解</button>}
       {st === 'plan' && <>
         <button className="btn" disabled={dis} onClick={() => { if (confirm('重新拆解上传的 PPT？当前的 plan.md 先存进“历史版本”。')) call(() => api.workAnalyze(run.id)); }}>↻ 重新拆解</button>
@@ -69,7 +78,7 @@ export function PipeActions({ run, job, otherBusy, drafts, saveDraft }) {
 }
 
 /** plan.md / content.md：编辑 / 预览，保存，历史版本，content 可单页重写 */
-export function DocPanel({ run, kind, job, otherBusy, rev, drafts, setDraft }) {
+export function DocPanel({ run, kind, job, wait, rev, drafts, setDraft }) {
   const app = useApp();
   const [doc, setDoc] = useState(null);
   const [err, setErr] = useState('');
@@ -90,7 +99,7 @@ export function DocPanel({ run, kind, job, otherBusy, rev, drafts, setDraft }) {
   };
   if (err) return <div className="wp-doc"><div className="danger small pad">{err}</div></div>;
   if (!doc) return <div className="wp-doc"><div className="muted small pad">正在读取…</div></div>;
-  const locked = !!job;
+  const locked = !!job || !!(wait && wait.prep);
   return (
     <div className="wp-doc">
       <div className="wp-doc-bar">
@@ -118,8 +127,8 @@ export function DocPanel({ run, kind, job, otherBusy, rev, drafts, setDraft }) {
             <option value="">{kind === 'research' ? '重新检索某一页…' : '重写某一页…'}</option>
             {doc.pages.map((p) => <option key={p.no} value={p.no}>第 {p.no} 页｜{p.title}{kind === 'research' ? `（${p.items || 0} 条${p.gaps ? `，缺 ${p.gaps} 项` : ''}）` : ''}</option>)}
           </select>
-          {kind === 'content' && <input className="input small" value={extra} placeholder="补充要求（可选）" onChange={(e) => setExtra(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && redoNo && !locked && !otherBusy) rewrite(); }} />}
-          <button className="btn small" disabled={!redoNo || locked || otherBusy} onClick={rewrite}>{kind === 'research' ? '🔎 重新检索此页' : '↻ 重写此页'}</button>
+          {kind === 'content' && <input className="input small" value={extra} placeholder="补充要求（可选）" onChange={(e) => setExtra(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && redoNo && !wait) rewrite(); }} />}
+          <WaitBtn className="btn small" waits={wait} disabled={!redoNo} onClick={rewrite}>{kind === 'research' ? '🔎 重新检索此页' : '↻ 重写此页'}</WaitBtn>
         </div>
       )}
       {!doc.exists && draft == null ? <div className="muted small pad">{kind === 'plan' ? '拆解完成后生成 plan.md' : kind === 'research' ? '检索完成后生成 资料.md' : kind === 'original' ? '在左侧选择页面后生成 original.md' : '确认计划、开始撰写后生成 content.md'}</div>
@@ -246,7 +255,7 @@ export function useFeedWindow(feed, step = 300) {
 // ---------- v3.27 上传的 PPT：页面列表（查看、多选）→ original.md ----------
 const flagsOf = (s) => [s.hidden ? '隐藏页' : '', s.theme === 'dark' ? '黑底' : '', s.notes ? '有讲解词' : '', !s.chars ? '无文字' : ''].filter(Boolean);
 /** src = { runId } | { file }；value = Set(页码)；onInfo(列表数据) */
-export function UploadPages({ src, value, onChange, onInfo, actions = null }) {
+export function UploadPages({ src, value, onChange, onInfo, onFail = null, actions = null }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
   const [viewNo, setViewNo] = useState(null);
@@ -254,7 +263,7 @@ export function UploadPages({ src, value, onChange, onInfo, actions = null }) {
   useEffect(() => {
     let off = false;
     setData(null); setErr('');
-    api.workUploadSlides(src).then((d) => { if (off) return; setData(d); if (onInfo) onInfo(d); }).catch((e) => { if (!off) setErr(e.message); });
+    api.workUploadSlides(src).then((d) => { if (off) return; setData(d); if (onInfo) onInfo(d); }).catch((e) => { if (off) return; setErr(e.message); if (onFail) onFail(); });
     return () => { off = true; };
   }, [key, src.rev]); // eslint-disable-line react-hooks/exhaustive-deps
   if (err) return <div className="danger small pad">{err}</div>;
@@ -323,21 +332,18 @@ export function UploadSlideViewer({ src, no, total, title, picked, onToggle, onN
 }
 
 /** 原始内容页签：左侧上传 PPT 的页面（多选、查看）→ 生成 original.md；右侧编辑 original.md */
-export function OriginalPanel({ run, job, otherBusy, rev, drafts, setDraft }) {
+export function OriginalPanel({ run, job, wait, rev, drafts, setDraft }) {
   const app = useApp();
   const [sel, setSel] = useState(() => new Set());
   const [info, setInfo] = useState(null);
   const [myRev, setMyRev] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const locked = !!job || otherBusy || busy;
+  const locked = !!wait;
   const make = async (all) => {
     const nos = all ? [] : [...sel].sort((a, b) => a - b);
     if (!all && !nos.length) return;
     if (drafts.original != null && !confirm('original.md 有未保存的修改，重新生成会放弃这些修改。继续？')) return;
     if (drafts.original == null && !confirm(`用${all ? '全部' : `所选 ${nos.length} 个`}页面重新生成 original.md？当前的 original.md 先存进“历史版本”。`)) return;
-    setBusy(true);
     try { await api.workOriginal(run.id, nos); setDraft('original', null); setMyRev((x) => x + 1); app.toast(`已生成 original.md（${all ? `全部 ${info ? info.total : ''} 页` : `${nos.length} 页`}）`, 'info', { cat: 'LLMWiki 工作' }); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); }
-    finally { setBusy(false); }
   };
   const reanalyze = async () => {
     if (!confirm('按 original.md 重新拆解？当前的 plan.md 先存进“历史版本”。')) return;
@@ -358,9 +364,9 @@ export function OriginalPanel({ run, job, otherBusy, rev, drafts, setDraft }) {
             <button className="btn small primary" disabled={locked || !sel.size} onClick={() => make(false)}>📑 用所选 {sel.size} 页生成 original.md</button>
             <button className="btn small ghost" disabled={locked} onClick={() => make(true)}>全部页面</button>
           </>} />
-        <div className="wp-orig-foot"><div className="spacer" /><button className="btn small" disabled={locked} onClick={reanalyze}>↻ 按 original.md 重新拆解</button></div>
+        <div className="wp-orig-foot"><WaitTip w={wait} /><div className="spacer" /><button className="btn small" disabled={locked} onClick={reanalyze}>↻ 按 original.md 重新拆解</button></div>
       </div>
-      <DocPanel key={`original-${myRev}`} run={run} kind="original" job={job} otherBusy={otherBusy} rev={rev + myRev} drafts={drafts} setDraft={setDraft} />
+      <DocPanel key={`original-${myRev}`} run={run} kind="original" job={job} wait={wait} rev={rev + myRev} drafts={drafts} setDraft={setDraft} />
     </div>
   );
 }
@@ -369,12 +375,13 @@ export function OriginalPanel({ run, job, otherBusy, rev, drafts, setDraft }) {
 export function UploadPagesDialog({ file, value, onClose, onOk }) {
   const [sel, setSel] = useState(() => new Set(value || []));
   const [info, setInfo] = useState(null);
+  const [reading, setReading] = useState(true);
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal drill-modal" onClick={(e) => e.stopPropagation()}>
         <div className="detail-head"><div className="dh-title">📑 选择页面：{fileName(file)}</div>{info && <span className="muted small">共 {info.total} 页</span>}<div className="spacer" /><button className="icon-btn" onClick={onClose}>✕</button></div>
-        <div className="drill-body"><UploadPages src={{ file }} value={sel} onChange={setSel} onInfo={(d) => { setInfo(d); if (!value) setSel(new Set(d.slides.map((x) => x.no))); }} /></div>
-        <div className="detail-head"><span className="muted small">已选 {sel.size}{info ? ` / ${info.total}` : ''} 页</span><div className="spacer" /><button className="btn" onClick={onClose}>取消</button><button className="btn primary" disabled={!sel.size} onClick={() => onOk([...sel].sort((a, b) => a - b), info ? info.total : null)}>确定</button></div>
+        <div className="drill-body"><UploadPages src={{ file }} value={sel} onChange={setSel} onFail={() => setReading(false)} onInfo={(d) => { setInfo(d); setReading(false); if (!value) setSel(new Set(d.slides.map((x) => x.no))); }} /></div>
+        <div className="detail-head"><span className="muted small">已选 {sel.size}{info ? ` / ${info.total}` : ''} 页</span><div className="spacer" /><button className="btn" onClick={onClose}>取消</button><WaitBtn before className="btn primary" waits={reading && { text: '正在读取页面' }} disabled={!sel.size} onClick={() => onOk([...sel].sort((a, b) => a - b), info ? info.total : null)}>确定</WaitBtn></div>
       </div>
     </div>
   );

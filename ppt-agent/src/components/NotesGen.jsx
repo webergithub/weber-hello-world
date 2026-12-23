@@ -6,6 +6,7 @@ import EtaLine from './Eta';
 import { emitSlide } from './Panels';
 import { parseSkillText, skillText } from '../skillMd';
 import { usePageData } from '../usePageData';
+import { WaitBtn, pending, usePending } from '../waits';
 
 /**
  * 讲解词生成（v3.24）：选择讲解技能（自动 = 大模型经 skill 工具选择）、是否用 LLMWiki 资料、补充要求、本页 / 整份文件；
@@ -72,7 +73,8 @@ export function NotesGenDialog({ slide, onClose, onGenerated }) {
   const [opts, setOpts] = useState(() => lastOpts || null);
   const [scope, setScope] = useState('slide');
   const [skipExisting, setSkipExisting] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const gen = usePending(`notesgen.${slide.id}`); // 关闭对话框再打开也知道还在生成（v3.39）
+  const busy = !!gen;
   const [steps, setSteps] = useState([]);
   const [hist, setHist] = useState([]);
   const [cur, setCur] = useState(null);
@@ -103,14 +105,14 @@ export function NotesGenDialog({ slide, onClose, onGenerated }) {
       return;
     }
     pid.current = `ng-${Date.now()}`;
-    setSteps([]); setBusy(true);
+    setSteps([]);
     try {
-      const r = await api.generateNotes(slide.id, { skill: opts.skill, useWiki: opts.useWiki, extra: opts.extra, progressId: pid.current });
+      const r = await pending(`notesgen.${slide.id}`, '正在生成本页讲解词', () => api.generateNotes(slide.id, { skill: opts.skill, useWiki: opts.useWiki, extra: opts.extra, progressId: pid.current }));
       emitSlide(await api.slideDetail(slide.id));
       await loadHist(r.record.id);
       if (onGenerated) onGenerated();
       app.toast(`已生成讲解词（${r.record.skillTitle}，${r.text.length} 字）`, 'info', { cat: '讲解词' });
-    } catch (e) { err(e); setSteps((x) => [...x, { k: 'error', text: e.message }]); } finally { setBusy(false); }
+    } catch (e) { err(e); setSteps((x) => [...x, { k: 'error', text: e.message }]); }
   };
   const adopt = async (rec) => {
     try { const s = await api.updateSlideText(slide.id, { notes: rec.text }); emitSlide(s); app.toast('已采用为修正讲解词'); } catch (e) { err(e); }
@@ -141,7 +143,7 @@ export function NotesGenDialog({ slide, onClose, onGenerated }) {
             {scope === 'file' && <label className="chk"><input type="checkbox" checked={skipExisting} onChange={(e) => setSkipExisting(e.target.checked)} /> 跳过已有生成讲解词的页面</label>}
             <div className="spacer" />
             {job ? <button className="btn" disabled={job.cancelling} onClick={() => api.notesGenCancel()}>{job.cancelling ? '中止中…' : '■ 中止'}</button>
-              : <button className="btn primary" disabled={running || !aiOk} title={aiOk ? app.config.ai.model : '需要在“设置 → PPT_Agent”中配置大模型'} onClick={run}>{busy ? '生成中…' : hist.length && scope === 'slide' ? '↻ 重新生成' : '🤖 生成'}</button>}
+              : <WaitBtn before className="btn primary" waits={gen} disabled={!aiOk} title={aiOk ? app.config.ai.model : '需要在“设置 → PPT_Agent”中配置大模型'} onClick={run}>{hist.length && scope === 'slide' ? '↻ 重新生成' : '🤖 生成'}</WaitBtn>}
           </div>
         )}
         {!aiOk && <div className="notice warn" style={{ margin: '0 14px' }}>需要大模型 <span className="link" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>去设置</span></div>}

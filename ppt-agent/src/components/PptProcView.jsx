@@ -10,6 +10,7 @@ import { RunCtl } from '../copy';
 import { LibraryPicker } from './MergeView';
 import { UploadSlideViewer } from './WorkPipeline';
 import { RulesDialog, RulesSummary } from './ConvertRules';
+import { WaitTip, firstWait, pending, usePending } from '../waits';
 
 export const canProcess = (f) => !!f && (f.kind || 'ppt') === 'ppt';
 
@@ -196,7 +197,7 @@ export default function PptProcView() {
   usePageRefresh(async () => { THUMBS.clear(); for (const f of S.files) await loadFile(f.path, true); });
   useEffect(() => on('pptProc', (d) => { if (d.path) put({ state: { ...S.state, [d.path]: d }, prog: { i: d.i + (d.status === 'running' ? 0 : 1), n: d.n, pct: d.status === 'running' ? d.pct || 0 : 0, label: d.label || '' }, job: d.job ? { ...(S.job || {}), id: d.job } : S.job }); }), []);
   useEffect(() => on('jobs', (d) => { const j = S.job && (d.live || []).find((x) => x.id === S.job.id); if (j && j.status !== S.job.status) put({ job: { ...S.job, status: j.status } }); }), []);
-  const addIds = async (ids) => { const r = await api.procResolve(ids); if (r.skipped) app.toast(`${r.skipped} 页不是 PPT 页面，已跳过`, 'info', { cat: 'PPT 处理' }); put({ seq: [...S.seq.filter((x) => !r.seq.some((y) => y.path === x.path && y.no === x.no)), ...r.seq] }); addFiles(r.files); };
+  const addIds = async (ids) => { const r = await pending('pptproc.add', '正在整理所选页面', () => api.procResolve(ids)); if (r.skipped) app.toast(`${r.skipped} 页不是 PPT 页面，已跳过`, 'info', { cat: 'PPT 处理' }); put({ seq: [...S.seq.filter((x) => !r.seq.some((y) => y.path === x.path && y.no === x.no)), ...r.seq] }); addFiles(r.files); };
   const v = app.view;
   useEffect(() => {
     if (!v || S.seen === v || !(v.path || v.paths || v.slideIds || v.op)) return;
@@ -229,12 +230,16 @@ export default function PptProcView() {
   const tr = set.tr, trTo = tr.to === 'other' ? tr.other.trim() : tr.to;
   const ai = app.config && app.config.ai; const aiOk = !!(ai && ai.ok);
   const setTr = (p) => setSet({ tr: { ...S.set.tr, ...p } });
-  const can = !s.busy && total > 0 && !s.files.some((f) => f.loading) && (!set.ops.translate || (aiOk && !!trTo)) && (set.ops.translate || (set.ops.convert && willTurn > 0) || (set.ops.font && fontOk)) && (out.mode === 'merge' || out.where === 'same' || out.dir);
+  // 文件没读完时不能开始：读完才知道有哪些页（v3.39）
+  const adding = usePending('pptproc.add');
+  const reading = s.files.filter((f) => f.loading).length;
+  const wait = !s.busy && firstWait([adding, reading > 0 && { text: '正在读取 PPT', done: s.files.length - reading, total: s.files.length }]);
+  const can = !s.busy && !wait && total > 0 && (!set.ops.translate || (aiOk && !!trTo)) && (set.ops.translate || (set.ops.convert && willTurn > 0) || (set.ops.font && fontOk)) && (out.mode === 'merge' || out.where === 'same' || out.dir);
 
   const upload = async (folder) => {
     const ps = folder ? await api.selectDir('选择包含 PPT 的文件夹（会包含子文件夹）') : await api.selectFiles('选择 PPT（可多选）');
     if (!ps || !ps.length) return;
-    const l = await api.listPptx(ps);
+    const l = await pending('pptproc.add', '正在查找 PPT 文件', () => api.listPptx(ps));
     if (!l.length) app.toast('所选位置中没有 PPT 文件', 'error', { cat: 'PPT 处理' }); else addFiles(l.map((f) => ({ path: f.path })));
   };
   const run = async () => {
@@ -396,6 +401,7 @@ export default function PptProcView() {
               </section>
             </div>
             {s.busy && s.prog && <div className="pp-prog"><div className="pp-prog-bar"><i style={{ width: `${Math.round(((s.prog.i + (s.prog.pct || 0)) / Math.max(1, s.prog.n)) * 100)}%` }} /></div><div className="small muted ellipsis" title={s.prog.label}>{s.job && s.job.status === 'paused' ? '已暂停 · ' : ''}{s.prog.label || '准备中…'}</div></div>}
+            {wait && <div className="pp-wait"><WaitTip w={wait} /></div>}
             <div className="pp-run">
               <button className="btn primary" disabled={!can} onClick={run}>{s.busy ? `处理中 ${s.prog ? `${s.prog.i} / ${s.prog.n}` : ''}…` : `▶ 开始处理（${total} 页）`}</button>
               {s.busy && s.job && <RunCtl job={{ paused: ['paused', 'pausing'].includes(s.job.status), cancelling: s.job.status === 'stopping' }} onPause={() => jobAct('pause')} onResume={() => jobAct('resume')} onStop={() => jobAct('stop')} />}

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, fmtSize, fmtTime, isActive } from '../api';
 import { useApp } from '../ctx';
 import { usePageData } from '../usePageData';
+import { WaitBtn, WaitTip } from '../waits';
 
 const SORTS = [['name', '盘符 / 名称'], ['files', '文档数'], ['bytes', '大小'], ['mtime', '最近修改']];
 const STATE_LABEL = { same: '未变化', changed: '有变化', new: '未处理' };
@@ -26,6 +27,7 @@ export default function DirTree({ task }) {
   const [sel, setSel] = useState(() => new Set());
   const [limit, setLimit] = useState(STEP);
   const busy = isActive(task);
+  const wait = busy && { text: task.status === 'pending' ? '任务排队中' : task.status === 'pausing' ? '任务正在暂停' : task.phase === 'scan' || !task.total ? '正在扫描目录' : '正在解析文档', done: (task.parsed || 0) + (task.skipped || 0) + (task.duplicate || 0) + (task.failed || 0), total: task.total || 0, view: { type: 'tmonitor', tab: 'live', taskId: task.id } };
   const load = () => pd.reload();
   useEffect(() => { if (tree && (!MEMO.has(task.id) || !(MEMO.get(task.id).open || []).length)) setOpen(new Set(tree.roots.concat(tree.nodes.filter((n) => n.depth <= 1).map((n) => n.path)))); }, [task.id, tree]);
   useEffect(() => { if (tree) MEMO.set(task.id, { open: [...open], sort, dir, q, onlyChanged }); }, [tree, open, sort, dir, q, onlyChanged]);
@@ -71,7 +73,7 @@ export default function DirTree({ task }) {
     return (
       <div className="empty-tip">
         <p>还没有扫描目录。</p>
-        <button className="btn primary" disabled={busy} onClick={() => api.startTask(task.id, { scanOnly: true }).then(app.refreshTasks).catch((e) => app.toast(e.message, 'error'))}>🔍 扫描目录</button>
+        <WaitBtn className="btn primary" waits={wait} onClick={() => api.startTask(task.id, { scanOnly: true }).then(app.refreshTasks).catch((e) => app.toast(e.message, 'error'))}>🔍 扫描目录</WaitBtn>
       </div>
     );
   }
@@ -97,6 +99,7 @@ export default function DirTree({ task }) {
         <label className="chk"><input type="checkbox" checked={onlyChanged} onChange={(e) => setOnlyChanged(e.target.checked)} /> 只看有变化 / 未处理</label>
         <span className="muted small">{tree.nodes.length} 个文件夹 · {tot.files} 个文档 · {fmtSize(tot.bytes)}{tot.changed ? ` · ${tot.changed} 个文件夹有变化或未处理` : ''}{tree.scannedAt ? ` · 扫描于 ${fmtTime(tree.scannedAt)}` : ''}</span>
         <div className="spacer" />
+        <WaitTip w={wait} />
         <button className="btn small ghost" disabled={busy} onClick={() => api.startTask(task.id, { scanOnly: true }).then(app.refreshTasks).catch((e) => app.toast(e.message, 'error'))}>🔍 重新扫描目录</button>
         {picked.length > 0 && <span className="badge">已选 {picked.length} 个文件夹 · {pickedFiles} 个文档</span>}
         <button className="btn small primary" disabled={busy || !picked.length} onClick={() => run(false)}>▶ 分析所选</button>

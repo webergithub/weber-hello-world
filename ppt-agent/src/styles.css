@@ -2318,3 +2318,13 @@ tr.row-click { cursor: pointer; }
 .qa-elsewhere > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .wk-prog > .muted, .wk-run > .qa-head > .muted { white-space: nowrap; flex: none; }
 .wk-prog-bar { flex: 0 1 160px; min-width: 60px; }
+
+/* v3.39 按钮等待异步动作：旁边的提示 */
+.wait-btn { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.wait-btn > .btn { flex: none; }
+.wait-tip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 340px; font-size: 12px; line-height: 18px; color: var(--fg2); }
+.wait-tip .spin { flex: none; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: busy-spin .8s linear infinite; display: inline-block; }
+.wait-tip .link { flex: none; }
+.wait-tip-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wait-tip.paused { color: var(--warn-fg); }
+.pp-wait { padding: 8px 10px 0; border-top: 1px solid var(--line); } .pp-wait + .pp-run { border-top: 0; } .pp-wait .wait-tip { max-width: 100%; }

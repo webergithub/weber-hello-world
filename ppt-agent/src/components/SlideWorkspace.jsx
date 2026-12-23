@@ -3,6 +3,7 @@ import Notice from './Notice';
 import { useIncremental } from '../useIncremental';
 import { api, fmtSize, THEME_LABEL, unitOf, slideRatio } from '../api';
 import { useApp } from '../ctx';
+import { WaitTip, usePending } from '../waits';
 import { FileTagsBar } from './TagEditor';
 import { canProcess } from './PptProcView';
 import { renderMarkdown } from '../md';
@@ -26,6 +27,7 @@ const WS_LAYOUT = { mode: 'tb', slots: ['slide', 'notes', 'md'], main: 58, sub: 
 // 主视图：左 文件列表 · 中 页面列表（可多选）· 右 PPT 原始页 + 备注讲解词 + 解析 Markdown
 export default function SlideWorkspace({ files, initialFileId, initialSlideId, emptyText = '暂无已解析的 PPT', highlight = [] }) {
   const app = useApp();
+  const exporting = usePending('export');
   const keys = useKeymap();
   const root = useRef(null);
   const [filter, setFilter] = useState('');
@@ -163,8 +165,9 @@ export default function SlideWorkspace({ files, initialFileId, initialSlideId, e
         <div className="spacer" />
         <span className="badge">已选 {selected.size} 页</span>
         <button className="btn" disabled={!selected.size} onClick={() => { app.basket.add(selIds); setSelected(new Set()); }}>＋ 加入导出篮</button>
-        <button className="btn primary" disabled={!selected.size} onClick={() => app.exportSlides(selIds, 'pptx')}>⇩ 导出为新 PPT</button>
-        <button className="btn" disabled={!selected.size} onClick={() => app.exportSlides(selIds, 'md')}>⇩ 导出 Markdown</button>
+        <WaitTip w={exporting} />
+        <button className="btn primary" disabled={!selected.size || !!exporting} onClick={() => app.exportSlides(selIds, 'pptx')}>⇩ 导出为新 PPT</button>
+        <button className="btn" disabled={!selected.size || !!exporting} onClick={() => app.exportSlides(selIds, 'md')}>⇩ 导出 Markdown</button>
         <button className="btn ghost" disabled={!selected.size} onClick={() => setSelected(new Set())}>清空选择</button>
         <button className="btn ghost" title="折叠 / 展开文件列与页面列，最大化显示原始内容" onClick={() => { const v = maximized; setCols({ files: v, slides: v }); try { localStorage.setItem('ppta.cols', JSON.stringify({ files: v, slides: v })); } catch { /* ignore */ } }}>{maximized ? '⇤ 还原列' : '⛶ 最大化内容'}</button>
       </div>

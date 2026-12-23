@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { WaitTip } from '../waits';
 
 // 共用导出菜单（全景图、架构图）：items = [[格式, 名称, 扩展名], …]
 /** 导出菜单：按视口定位（不会被容器裁掉），点外面 / 滚动 / 改变窗口大小时关闭 */
-export default function ExportMenu({ disabled, onExport, items, label = '⇩ 导出 ▾', className = '' }) {
+export default function ExportMenu({ disabled, waits = null, onExport, items, label = '⇩ 导出 ▾', className = '' }) {
   const [pos, setPos] = useState(null);
   const btn = useRef(null);
   const pop = useRef(null);
@@ -21,6 +22,7 @@ export default function ExportMenu({ disabled, onExport, items, label = '⇩ 导
   };
   return (
     <>
+      <WaitTip w={waits} />
       <button ref={btn} className={`btn pano-exp-btn ${className} ${pos ? 'on' : ''}`} disabled={disabled} onClick={toggle}>{label}</button>
       {pos && (
         <div ref={pop} className="pano-exp-pop" style={{ top: pos.top, left: pos.left }}>

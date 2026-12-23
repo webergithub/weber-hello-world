@@ -42,8 +42,27 @@ const SYSTEM = (o) => `你是“PPT智能体”的工作模式 Agent。用户上
 - 页数按用户要求；未说明时 8~15 页；语言与用户的要求一致。
 ${o.skill ? `\n# PPT Skill（结构与风格规则，用户当前选用的“${o.skill.name}”）\n${clip(o.skill.body, 5000)}\n` : ''}${o.look ? `\n# 视觉风格（生成程序按它画版面，写内容时遵守其中的写法要求；页面一律用 layout，不要用 from 复用原页，以保持整份一致）\n${clip(o.look.body, 5000)}\n` : ''}`;
 
+// 开始下一步之前要做完的准备动作（v3.39）
+const PREP = { start: '正在准备（保存上传的文件、读取附件）', makeOriginal: '正在生成 original.md', refAdd: '正在读取参考附件' };
+const NOT_START = new Set(['refAdd', 'refSet', 'makeOriginal']); // 不会开始新的工作：别的工作在准备时也可以做
 class WorkAgent {
-  constructor(service) { this.svc = service; this.job = null; this.inited = false; }
+  constructor(service) { this.svc = service; this.job = null; this.inited = false; this.preps = new Map(); this.prepSeq = 0; }
+  /**
+   * 界面调用的入口（v3.39）：上一步的准备动作（保存上传的文件、读取参考附件、生成 original.md）没做完时，不能开始下一步。
+   * runId 为空 = 新建工作；PREP 中的动作进行时登记到 state().prep，界面据此禁用按钮并提示
+   */
+  async step(name, runId, ...args) {
+    const id = Number(runId) || null;
+    const starts = !NOT_START.has(name);
+    const p = [...this.preps.values()].find((x) => (x.runId && x.runId === id) || (!x.runId && starts));
+    if (p) throw new Error(`${p.text}，完成后再继续`);
+    const go = () => (name === 'start' ? this.start(...args) : this[name](id, ...args));
+    if (!PREP[name]) return go();
+    const k = ++this.prepSeq;
+    this.preps.set(k, { runId: id, text: PREP[name] });
+    this.emit({ type: 'state' });
+    try { return await go(); } finally { this.preps.delete(k); this.emit({ type: 'state' }); }
+  }
   get db() { return this.svc.store.db; }
   cfg() { return { ...DEFAULTS, ...(this.svc.config.wikiWork || {}) }; }
   setConfig(patch = {}) {
@@ -127,7 +146,7 @@ class WorkAgent {
 
   state() {
     const j = this.job;
-    return { job: j ? { runId: j.runId, started: j.started, label: j.label, paused: !!(j.h && j.h.paused), pausing: !!(j.h && j.h.status === 'pausing'), pausedMs: (j.h && j.h.pausedMs) || 0, pausedAt: (j.h && j.h.pausedAt) || 0, step: j.step, maxSteps: j.maxSteps, cancelling: !!j.cancel, stage: j.stage || null, done: j.done || 0, total: j.total || 0, eta: j.eta || null } : null, config: this.cfg(), engine: this.engineInfo() };
+    return { prep: [...this.preps.values()], job: j ? { runId: j.runId, started: j.started, label: j.label, paused: !!(j.h && j.h.paused), pausing: !!(j.h && j.h.status === 'pausing'), pausedMs: (j.h && j.h.pausedMs) || 0, pausedAt: (j.h && j.h.pausedAt) || 0, step: j.step, maxSteps: j.maxSteps, cancelling: !!j.cancel, stage: j.stage || null, done: j.done || 0, total: j.total || 0, eta: j.eta || null } : null, config: this.cfg(), engine: this.engineInfo() };
   }
   engineInfo() {
     const s = this.svc.ai.llm.status();

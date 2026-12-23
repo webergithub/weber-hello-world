@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, on, fmtSize, fmtTime, THEME_LABEL } from '../api';
 import SearchProgress from './SearchProgress';
 import { useApp } from '../ctx';
+import { WaitBtn, usePending } from '../waits';
 import { useSnapshot } from '../useSnapshot';
 import RefreshBar from './RefreshBar';
 import { usePageData, usePageRefresh } from '../usePageData';
@@ -32,6 +33,7 @@ let LAST_PROG = null;
 
 export default function SearchView({ state, setState, taskId, taskName, defaultAll = false }) {
   const app = useApp();
+  const exporting = usePending('export');
   const { q = '', result = null, tab = 'light' } = state;
   const [input, setInput] = useState(q);
   const [busy, setBusy] = useState(false);
@@ -226,7 +228,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
                 <span className="badge">已选 {sel.size}</span>
                 <button className="btn small" onClick={() => setSel(new Set([...sel, ...slidesFiltered.map((s) => s.id)]))}>全选</button>
                 <button className="btn small" disabled={!sel.size} onClick={() => { app.basket.add([...sel]); setSel(new Set()); }}>＋ 加入导出篮</button>
-                <button className="btn small primary" disabled={!sel.size} onClick={() => app.exportSlides([...sel], 'pptx')}>⇩ 导出为新 PPT</button>
+                <WaitBtn before className="btn small primary" waits={exporting} disabled={!sel.size} onClick={() => app.exportSlides([...sel], 'pptx')}>⇩ 导出为新 PPT</WaitBtn>
                 {selFiles.length >= 2 && <button className="btn small" disabled={selFiles.length > 4} title="所选页面来自 2–4 个文件时，可并排对比这些文件（从所选页开始）" onClick={() => app.openCompare(selFiles, Object.fromEntries(selFiles.map((f) => [f, allHits.find((h) => h.file_id === f && sel.has(h.id)).id])))}>⧉ 对比所选页所在文件（{selFiles.length}）</button>}
                 {llmOn && <button className="btn small" onClick={ask}>🤖 RAG 回答</button>}
               </div>

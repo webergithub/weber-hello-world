@@ -5,6 +5,7 @@ import { useApp } from '../ctx';
 import SlidePreview from './SlidePreview';
 import RefreshBar from './RefreshBar';
 import { usePageData } from '../usePageData';
+import { WaitBtn, WaitTip, firstWait, pending, usePending } from '../waits';
 
 const NO_ROWS = [];
 
@@ -30,44 +31,50 @@ export default function GenerateView({ state, setState }) {
   const loadSkills = () => sk.reload();
   useEffect(() => { api.deckState().then(setDeck).catch(() => {}); return on('deck', setDeck); }, []);
   const activeSkill = skills.find((x) => x.active) || skills[0];
-  const [unifying, setUnifying] = useState(null);
   const [input, setInput] = useState(desc);
-  const [busy, setBusy] = useState(false);
-  const [making, setMaking] = useState(false);
+  // 没做完的动作（离开页面再回来也知道，v3.39）：重新匹配 / 规划没完成时不能生成，生成、转换没完成时不能再点
+  const [regroup, setRegroup] = useState(false); // 拖动阈值后等待重新匹配
+  const planning = usePending('gen.plan');
+  const making = usePending('gen.make');
+  const unifying = usePending('gen.unify');
+  const busy = !!planning || regroup;
+  const planWait = firstWait([mode === 'ai' && deck.job && { text: deck.job.cancelling ? '正在中止规划' : '正在规划大纲', view: null }, planning, regroup && { text: '正在重新匹配页面' }]);
+  const runNo = useRef(0);
   const timer = useRef(null);
   const set = (patch) => setState((s) => ({ ...s, ...patch }));
 
   const run = async (text = input, th = threshold, th2 = theme, fresh = true) => {
     if (!text.trim()) return;
-    setBusy(true);
+    const no = ++runNo.current;
     try {
-      const d = await api.smartCandidates(text.trim(), { threshold: th, theme: th2 });
+      const d = await pending('gen.plan', '正在匹配页面', () => api.smartCandidates(text.trim(), { threshold: th, theme: th2 }));
+      if (no !== runNo.current) return; // 又调整了阈值：以最后一次为准
       const rws = d.rows.map((r) => ({ ...r, on: true, picks: [r.pick] }));
       set({ desc: text.trim(), data: d, rows: rws, made: null, showHist: false });
       // 调整阈值 / 底色自动重新分组时更新同一条历史，主动匹配时新建一条
       saveHist(fresh ? { mode: 'match', desc: text.trim(), title: d.intent.topic || text.trim().slice(0, 40), data: { data: d, rows: rws, threshold: th, theme: th2 } } : { data: { data: d, rows: rws, threshold: th, theme: th2 } }, fresh);
-    } catch (e) { app.toast('匹配失败：' + e.message, 'error'); } finally { setBusy(false); }
+    } catch (e) { app.toast('匹配失败：' + e.message, 'error'); }
   };
   // 调整相似阈值 / 底色偏好后自动重新分组
   const onThreshold = (v) => {
     set({ threshold: v });
     clearTimeout(timer.current);
-    if (desc) timer.current = setTimeout(() => run(desc, v, theme, false), 350);
+    if (desc) { setRegroup(true); timer.current = setTimeout(() => { setRegroup(false); run(desc, v, theme, false); }, 350); }
   };
   const onTheme = (v) => { set({ theme: v }); if (desc && mode !== 'ai') run(desc, threshold, v, false); };
   // 大模型生成（v3.18）：PPT Skill + Wiki 资料 + 页面库 → 大纲与每页的选页（结果沿用下面的逐页挑选界面）
   const planAi = async (text = input) => {
     if (!text.trim()) return;
-    setBusy(true); set({ made: null });
+    set({ made: null });
     try {
-      const p = await api.deckPlan(text.trim(), { skillId: activeSkill && activeSkill.id, pages: Number(pages) || 0, theme });
+      const p = await pending('gen.plan', '正在规划大纲', () => api.deckPlan(text.trim(), { skillId: activeSkill && activeSkill.id, pages: Number(pages) || 0, theme }));
       if (p.cancelled) { app.toast('已中止智能生成', 'info', { cat: '智能生成' }); return; }
       const dd = { intent: { topic: p.title, formats: [] }, candidates: p.candidates, threshold: null, ai: p };
       const rws = p.rows.map((r) => ({ ...r, on: true, picks: [r.pick] }));
       set({ desc: text.trim(), data: dd, rows: rws, showHist: false });
       saveHist({ mode: 'ai', desc: text.trim(), title: p.title, skill: p.skill.name, engine: p.engine, data: { data: stripAi(dd), rows: rws, pages } }, true);
       app.toast(`大纲已生成：${p.rows.length} 页（${p.skill.name}）`, 'info', { cat: '智能生成' });
-    } catch (e) { app.toast(e.message, 'error', { cat: '智能生成', label: aiOk ? undefined : '去设置', link: aiOk ? undefined : { type: 'view', view: { type: 'settings', focus: 'agent' } } }); } finally { setBusy(false); }
+    } catch (e) { app.toast(e.message, 'error', { cat: '智能生成', label: aiOk ? undefined : '去设置', link: aiOk ? undefined : { type: 'view', view: { type: 'settings', focus: 'agent' } } }); }
   };
   useEffect(() => () => clearTimeout(timer.current), []);
 
@@ -89,7 +96,9 @@ export default function GenerateView({ state, setState }) {
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-T:]/g, '');
     const out = await api.saveFile(`智能生成_${((data && data.ai && data.ai.title) || desc || 'PPT').slice(0, 20).replace(/[\\/:*?"<>|\s]+/g, '_')}_${stamp}.pptx`, 'pptx', 'generate');
     if (!out) return;
-    setMaking(true);
+    await pending('gen.make', `正在生成 PPT（${chosen.length} 页）`, () => makeNow(out));
+  };
+  const makeNow = async (out) => {
     try {
       // 第一步只生成新 PPT（保持原样）；之后在生成结果中逐页查看，并可另存统一为白底 / 黑底的版本
       const r = await api.generateDeck(chosen, out, { sections: bySection ? sectionMap() : null });
@@ -104,18 +113,17 @@ export default function GenerateView({ state, setState }) {
       set({ made: { path: out, size: r.size, slides: r.slides, ids: chosen, pages, outputs: {}, report, sections: secCount } });
       saveHist({ out_path: out, report: report || null, slides: r.slides, sections: secCount, made_at: Date.now(), data: { data: stripAi(data), rows: list, pages: state.pages, threshold, theme, bySection } });
       app.toast(`已生成 PPT：${r.slides} 页 → ${out}${r.size ? '（' + fmtSize(r.size) + '）' : ''}`, 'info', { label: '打开', link: { type: 'open', path: out }, cat: '智能生成' });
-    } catch (e) { app.toast('生成失败：' + e.message, 'error'); } finally { setMaking(false); }
+    } catch (e) { app.toast('生成失败：' + e.message, 'error'); }
   };
   const unify = async (to) => {
     if (!made) return;
-    setUnifying(to);
     try {
-      const r = await api.unifyDeck(made.path, made.ids, to);
+      const r = await pending('gen.unify', `正在转换为${to === 'light' ? '白底' : '黑底'}`, () => api.unifyDeck(made.path, made.ids, to));
       const outputs = { ...made.outputs, [to]: { path: r.path, size: r.size, converted: r.converted, slides: r.slides } };
       set({ made: { ...made, outputs } });
       if (histId) api.genHistorySave({ id: histId, outputs }).catch(() => {});
       app.toast(`已另存${to === 'light' ? '白底' : '黑底'}版本：${r.path}（转换 ${r.converted}/${r.slides} 页）`, 'info', { label: '打开', link: { type: 'open', path: r.path }, cat: '智能生成' });
-    } catch (e) { app.toast('转换失败：' + e.message, 'error'); } finally { setUnifying(null); }
+    } catch (e) { app.toast('转换失败：' + e.message, 'error'); }
   };
   const fileName = (p) => String(p || '').split(/[\\/]/).pop();
   const step = made ? 3 : chosen.length ? 2 : 1;
@@ -149,10 +157,10 @@ export default function GenerateView({ state, setState }) {
       {!showHist && <>
       <div className="search-bar">
         <textarea className="input big gen-input" rows={2} placeholder={mode === 'ai' ? '例如：给集团领导做一份航班过站保障年度汇报，约 12 页，突出准点率提升和下一步计划' : '例如：做一份航班过站保障介绍，包含封面、关键里程碑、KPI 统计和优化建议；或：需要一个对比格式的模板页面'} value={input}
-          onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) (mode === 'ai' ? planAi() : run()); }} />
+          onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !planWait) (mode === 'ai' ? planAi() : run()); }} />
         {mode === 'ai'
           ? (deck.job ? <button className="btn big danger-outline" disabled={deck.job.cancelling} onClick={() => api.deckCancel()}>{deck.job.cancelling ? '正在中止…' : '⏹ 中止'}</button>
-            : <button className="btn primary big" disabled={busy || !aiOk} onClick={() => planAi()}>🤖 生成大纲</button>)
+            : <button className="btn primary big" disabled={!!planWait || !aiOk} onClick={() => planAi()}>🤖 生成大纲</button>)
           : <button className="btn primary big" disabled={busy} onClick={() => run()}>{busy ? '匹配中…' : '🔎 智能匹配'}</button>}
       </div>
       {mode === 'ai' && !made && (
@@ -180,8 +188,9 @@ export default function GenerateView({ state, setState }) {
           <div className="gm-head">
             <div className="gm-title">✅ 已生成 <b title={made.path}>{fileName(made.path)}</b><span className="muted small"> · {made.slides} 页{made.sections ? ` · ${made.sections} 节` : ''}{made.size ? ` · ${fmtSize(made.size)}` : ''}</span></div>
             <div className="spacer" />
-            <button className="btn primary" disabled={!!unifying} onClick={() => unify('light')}>{unifying === 'light' ? '转换中…' : '⬜ 统一为白底'}</button>
-            <button className="btn primary" disabled={!!unifying} onClick={() => unify('dark')}>{unifying === 'dark' ? '转换中…' : '⬛ 统一为黑底'}</button>
+            <WaitTip w={unifying} />
+            <button className="btn primary" disabled={!!unifying} onClick={() => unify('light')}>⬜ 统一为白底</button>
+            <button className="btn primary" disabled={!!unifying} onClick={() => unify('dark')}>⬛ 统一为黑底</button>
             <button className="btn small ghost" title="在资源管理器中显示并选中该文件" onClick={() => { api.showItem(made.path); }}>📂</button><button className="btn" onClick={() => api.openPath(made.path)}>打开</button>
             <button className="btn ghost" onClick={() => set({ made: null })}>← 返回继续挑选</button>
           </div>
@@ -212,7 +221,7 @@ export default function GenerateView({ state, setState }) {
               <div><b className="dp-title">📑 {data.ai.title}</b>{data.ai.summary ? <span className="muted small"> · {data.ai.summary}</span> : null}</div>
               <div className="small muted">PPT Skill：{data.ai.skill.name} · 大模型：{data.ai.engine} · 候选 {data.ai.candidates} 页 · 用时 {(data.ai.ms / 1000).toFixed(1)} 秒{data.ai.keywords.length ? ` · 关键词：${data.ai.keywords.join('、')}` : ''}</div>
               {data.ai.sources.length > 0 && <div className="dp-src"><span className="muted small">参考 Wiki 资料</span>{data.ai.sources.map((x) => <span key={x.slug} className="chip link" onClick={() => app.go({ type: 'llmwiki', slug: x.slug })}>📖 {x.title}</span>)}</div>}
-              <div className="dp-ops"><button className="btn small" onClick={() => planAi(desc)}>↻ 重新规划</button><button className="btn small ghost" onClick={() => set({ data: null, rows: null })}>✎ 修改需求</button></div>
+              <div className="dp-ops"><WaitBtn before className="btn small" waits={[planWait, making]} onClick={() => planAi(desc)}>↻ 重新规划</WaitBtn><button className="btn small ghost" onClick={() => set({ data: null, rows: null })}>✎ 修改需求</button></div>
             </div>
           ) : (
           <div className="analysis">
@@ -258,8 +267,8 @@ export default function GenerateView({ state, setState }) {
             <label className="chk" title="生成的 PPT 中，同一组的页面放在同一节"><input type="checkbox" checked={bySection} onChange={(e) => set({ bySection: e.target.checked })} /> 按组分节</label>
             <button className="btn" onClick={() => set({ rows: allPicked ? list.map((r) => ({ ...r, on: true, picks: [r.items[0].id], pick: r.items[0].id })) : list.map((r) => ({ ...r, on: true, picks: r.items.map((it) => it.id), pick: r.items[0].id })) })}>{allPicked ? '↩ 每组只选一页' : '✅ 全选所有页面'}</button>
             <button className="btn" onClick={() => set({ rows: list.map((r) => ({ ...r, on: true, picks: r.picks.length ? r.picks : [r.items[0].id] })) })}>每组都选上</button>
-            <button className="btn" disabled={!chosen.length} onClick={() => app.basket.add(chosen)}>＋ 加入导出篮</button>
-            <button className="btn primary" disabled={!chosen.length || making} onClick={make}>{making ? '生成中…' : '📄 生成新 PPT'}</button>
+            <button className="btn" disabled={!chosen.length || !!planWait} onClick={() => app.basket.add(chosen)}>＋ 加入导出篮</button>
+            <WaitBtn before className="btn primary" waits={[planWait, making]} disabled={!chosen.length} onClick={make}>📄 生成新 PPT</WaitBtn>
           </div>
         </>
       )}

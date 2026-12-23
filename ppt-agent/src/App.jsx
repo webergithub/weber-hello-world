@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { pending } from './waits';
 import { api, on, STATUS_LABEL, isActive, fmtSize } from './api';
 import { AppCtx } from './ctx';
 import { appendLog, reloadLogs, logStore, liveStore } from './liveStore';
@@ -308,7 +309,7 @@ export default function App() {
     if (!out) return;
     setExporting({ n: ids.length });
     try {
-      const r = await api.exportSlides(ids, out, { includeNotes: true });
+      const r = await pending('export', `正在导出 ${ids.length} 页`, () => api.exportSlides(ids, out, { includeNotes: true }));
       toast(`导出完成：${r.slides} 页 → ${out}${r.size ? '（' + fmtSize(r.size) + '）' : ''}${r.skippedWord ? `；${r.skippedWord} 个 Word / PDF 页面不能放入 PPT，已跳过（可导出 Markdown）` : ''}`, 'info', { label: '打开', link: { type: 'open', path: out }, cat: '导出' });
     } catch (e) { toast('导出失败：' + e.message, 'error'); } finally { setExporting(null); }
   };

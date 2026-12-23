@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, THEME_LABEL } from '../api';
 import { useApp } from '../ctx';
+import { WaitTip, usePending } from '../waits';
 import SlidePreview from './SlidePreview';
 import RefreshBar from './RefreshBar';
 import { usePageData } from '../usePageData';
@@ -14,6 +15,7 @@ const MEM = { dim: 'group', key: '', q: '' };
 // 导出篮：跨文件、跨任务收集页面，按归类 / 加入日期 / 来源任务归类与查询，调整顺序后导出为新的 PPT / Markdown
 export default function BasketView() {
   const app = useApp();
+  const exporting = usePending('export');
   const { items, meta, remove, clear } = app.basket;
   const pd = usePageData('basket.slides', () => Promise.all(items.map((id) => api.slideDetail(id).catch(() => null))).then((l) => l.filter(Boolean)), { light: true, deps: [items] });
   const slides = useMemo(() => (pd.data || []).filter((s) => items.includes(s.id)), [pd.data, items]);
@@ -94,10 +96,11 @@ export default function BasketView() {
         </select>
         <button className="btn" onClick={() => setNaming({ id: null, name: dayOf(Date.now()) })}>＋ 新建归类</button>
         <button className="btn ghost" disabled={!items.length} onClick={() => confirm('清空导出篮？') && clear()}>清空</button>
-        <button className="btn" disabled={!scopeIds.length} onClick={() => app.exportSlides(scopeIds, 'md')}>⇩ 导出 Markdown{scopeTip}</button>
+        <WaitTip w={exporting} />
+        <button className="btn" disabled={!scopeIds.length || !!exporting} onClick={() => app.exportSlides(scopeIds, 'md')}>⇩ 导出 Markdown{scopeTip}</button>
         <button className="btn" disabled={!scopeIds.length} onClick={() => app.go({ type: 'mdexport', slideIds: scopeIds, at: Date.now() })}>📝 按页导出 Markdown…</button>
         <button className="btn" disabled={!scopeIds.length} onClick={() => app.go({ type: 'pptproc', slideIds: scopeIds, at: Date.now() })}>🎛 PPT 处理…</button>
-        <button className="btn primary" disabled={!scopeIds.length} onClick={() => app.exportSlides(scopeIds, 'pptx')}>⇩ 导出为新 PPT{scopeTip}</button>
+        <button className="btn primary" disabled={!scopeIds.length || !!exporting} onClick={() => app.exportSlides(scopeIds, 'pptx')}>⇩ 导出为新 PPT{scopeTip}</button>
       </div>
       {naming && (
         <div className="row bk-naming">

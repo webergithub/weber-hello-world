@@ -8,6 +8,7 @@ import ArchView from './ArchView';
 import ExportMenu from './ExportMenu';
 import RefreshBar from './RefreshBar';
 import { usePageData } from '../usePageData';
+import { JOBS_VIEW, WaitBtn, WaitTip, firstWait, pending, usePending } from '../waits';
 import { cacheSet } from '../pageCache';
 
 // 全景图（v3.29）：输入主题词 → 从资料库检索 → 按维度整理（每条注明来源，没有资料的维度留白）→ 中文 / English 切换（两种语言的文字在生成后就由后台任务翻译好存进数据库，切换只换显示，v3.34）
@@ -123,7 +124,7 @@ export default function PanoramaView() {
     const out = await api.saveFile(name, ext, 'panorama');
     if (!out) return;
     try {
-      const r = await api.panoExport(cur.id, { format: fmt, lang, out });
+      const r = await pending('pano.export', `正在导出 ${label}`, () => api.panoExport(cur.id, { format: fmt, lang, out }));
       app.toast(`已导出 ${label}：${String(r.path).split(/[\\/]/).pop()}`, 'info', { cat: '全景图', label: '在资源管理器中显示', link: { type: 'reveal', path: r.path } });
     } catch (e) { app.toast(e.message, 'error', { cat: '全景图' }); }
   };
@@ -271,6 +272,11 @@ function PanoDetail({ p, tr, onRetryTr, lang, tab, setTab, st, running, blankOnl
     return m;
   }, [p]);
   const mine = running && st && st.id === p.id;
+  // 生成没完成时不能再生成；当前语言没译完时不能导出（会混有原文），译完自动恢复（v3.39）
+  const genWait = running && { text: mine || !st || !st.topic ? '正在生成' : `正在生成「${st.topic}」` };
+  const t = tr || p.tr;
+  const expWait = usePending('pano.export');
+  const waits = [genWait, !p.langs.includes(lang) && t && t.lang === lang && t.total > t.done && ['running', 'queued', 'paused'].includes(t.status) && { text: `正在翻译${lang === 'en' ? '英文' : '中文'}`, done: t.done, total: t.total, paused: t.status === 'paused', view: JOBS_VIEW }, expWait];
   const unread = s.unreadMap || 0;
   const srcUnread = (p.sources || []).filter((x) => x.unread).length;
   const dims = (p.dims || []).map((d, k) => ({ d, k })).filter(({ d }) => (!blankOnly || !(d.items || []).length) && (!newOnly || (d.items || []).some((it) => it.unread)));
@@ -300,9 +306,10 @@ function PanoDetail({ p, tr, onRetryTr, lang, tab, setTab, st, running, blankOnl
         <div className="seg">{[['zh', '中文'], ['en', 'English']].map(([k, l]) => <button key={k} className={lang === k ? 'on' : ''} onClick={() => onLang(k)}>{l}</button>)}</div>
         <TrChip tr={tr} onRetry={onRetryTr} />
         <div className="spacer" />
+        <WaitTip w={waits} />
         <button className="btn" disabled={running} onClick={onUpdate}>↻ 增量补充</button>
         <button className="btn" disabled={running} onClick={onRebuild}>⟳ 全部重建</button>
-        <ExportMenu disabled={running} onExport={onExport} items={EXPORTS} />
+        <ExportMenu disabled={!!firstWait(waits)} onExport={onExport} items={EXPORTS} />
         <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(p.dir)}>📂</button>
         <button className="btn tiny ghost" title="删除" disabled={running} onClick={onDelete}>🗑</button>
       </div>
@@ -346,10 +353,10 @@ function PanoDetail({ p, tr, onRetryTr, lang, tab, setTab, st, running, blankOnl
           </div>
         </div>
       )}
-      {(tab === 'biz' || tab === 'tech') && (s.hasArch ? <div className="pano-arch"><ArchView p={p} kind={tab} lang={lang} onRead={onRead} /></div> : (
+      {(tab === 'biz' || tab === 'tech') && (s.hasArch ? <div className="pano-arch"><ArchView p={p} kind={tab} lang={lang} waits={waits} onRead={onRead} /></div> : (
         <div className="pano-noarch">
           <div className="pano-blank">{L.blank}</div>
-          <button className="btn primary" disabled={running} onClick={onArch}>🏗 生成架构图</button>
+          <WaitBtn className="btn primary" waits={genWait} onClick={onArch}>🏗 生成架构图</WaitBtn>
         </div>
       ))}
       {tab === 'src' && <DataTable id="panoSrc" sessionKey={`panoSrc-${p.id}`} key={p.id} columns={srcCols} rows={p.sources || []} rowKey={(x) => x.ref} rowClass={(x) => (x.unread ? 'pano-row-new' : '')} onRowClick={openSrc} empty="没有来源" />}
