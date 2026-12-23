@@ -3,6 +3,7 @@ import { api, on, fmtSize, fmtTime, THEME_LABEL } from '../api';
 import SearchProgress from './SearchProgress';
 import { useApp } from '../ctx';
 import { WaitBtn, usePending } from '../waits';
+import { LastBar, findLast } from '../lastrun';
 import { useSnapshot } from '../useSnapshot';
 import RefreshBar from './RefreshBar';
 import { usePageData, usePageRefresh } from '../usePageData';
@@ -82,8 +83,10 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
     setState({ q, result: r, tab: state.tab === 'viewer' ? 'viewer' : firstTab(r) });
     setInput(q); setAnswer(null); setFileFilter(null); setSel(new Set()); setCmpSel(new Set());
   };
-  const run = async (text = input, scope = curScope()) => {
+  const run = async (text = input, scope = curScope(), force = false) => {
     if (!text.trim()) return;
+    // 资料库没有变化时，相同的搜索直接显示上次的结果
+    if (!force) { const l = await findLast('search', { q: text.trim(), taskIds: scope.taskIds || [], useLlm: scope.useLlm }); if (l) { await viewHistory(l.data.historyId); return; } }
     setBusy(true);
     const pid = `sp-${Date.now()}-${Math.round(Math.random() * 1e6)}`;
     progId.current = pid;
@@ -91,11 +94,11 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
     setProg(LAST_PROG);
     try { show(text.trim(), await api.search(text.trim(), { useLlm: scope.useLlm, taskIds: scope.taskIds || [], progressId: pid })); } catch (e) { app.toast('检索失败：' + e.message, 'error'); } finally { setBusy(false); }
   };
-  usePageRefresh(() => run(state.q || input), { on: !!result }); // 有结果时 ↻ 刷新 = 重新检索一次
+  usePageRefresh(() => run(state.q || input, curScope(), true), { on: !!result }); // 有结果时 ↻ 刷新 = 重新检索一次
   const enqueue = () => { if (!input.trim()) return; searchQueue.add(input, curScope()); app.toast(`已加入搜索队列：${input.trim()}`); setTasksOpen(true); };
   // 查看历史 / 队列中某次搜索的结果
   const viewHistory = async (id) => { try { const r = await api.searchHistoryResult(id); show(r.analysis.raw || input, r); } catch (e) { app.toast(e.message, 'error'); } };
-  const rerun = (h) => run(h.q, { useLlm: !!h.use_llm, taskIds: h.task_ids || [] });
+  const rerun = (h) => run(h.q, { useLlm: !!h.use_llm, taskIds: h.task_ids || [] }, true);
   const busyQ = qs.items.filter((x) => x.status === 'queued' || x.status === 'running').length;
   const tasksBtn = <button className={`btn ${tasksOpen ? 'primary' : ''}`} onClick={() => setTasksOpen(!tasksOpen)}>🗂 搜索任务与历史{busyQ ? `（${busyQ}）` : ''}</button>;
   const terms = result ? [...result.analysis.zh, ...result.analysis.en] : [];
@@ -133,10 +136,12 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
       setTimeout(() => setFlash(null), 2500);
     } else app.openSlide(cp.id);
   };
-  const ask = async () => {
+  const ask = async (force = false) => {
     setAnswer({ loading: true });
     try {
       const ids = [...result.slides.light, ...result.slides.dark].sort((a, b) => b.score - a.score).slice(0, 8).map((s) => s.id);
+      const l = force !== true && await findLast('answer', { q: result.analysis.raw, ids });
+      if (l) { setAnswer({ ...l.data, last: { at: l.at } }); return; }
       setAnswer(await api.answer(result.analysis.raw, ids));
     } catch (e) { setAnswer({ error: e.message }); }
   };
@@ -185,6 +190,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
       {result && prog && <SearchProgress prog={prog} />}
       {result && (
         <div className="search-result">
+          {result.historyAt && <LastBar r={{ at: result.historyAt }} disabled={busy} onRerun={() => run(result.analysis.raw || state.q || input, curScope(), true)} />}
           <div className="analysis">
             <span className="muted">查询解析（{result.analysis.lang === 'mixed' ? '中英混合' : result.analysis.lang === 'zh' ? '中文' : result.analysis.lang === 'en' ? '英文' : '未知'}）：</span>
             {result.analysis.groups.map((g, i) => (
@@ -196,7 +202,6 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
             {result.analysis.intent && <span className="muted">意图：{result.analysis.intent}</span>}
             {result.analysis.llmError && <span className="tag warn" title={result.analysis.llmError}>大模型不可用，已使用内置词表</span>}
             <span className="muted small">召回 {result.retrievers.join(' · ')} · {result.timing.total}ms</span>
-            {result.historyAt && <span className="tag warn" title="这是搜索历史中保存的结果，资料库变化后可重新搜索">历史结果 · {fmtTime(result.historyAt)} <span className="link" onClick={() => run(q)}>↻ 重新搜索</span></span>}
           </div>
           <div className="sr-body">
             <div className="sr-files">
@@ -230,12 +235,13 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
                 <button className="btn small" disabled={!sel.size} onClick={() => { app.basket.add([...sel]); setSel(new Set()); }}>＋ 加入导出篮</button>
                 <WaitBtn before className="btn small primary" waits={exporting} disabled={!sel.size} onClick={() => app.exportSlides([...sel], 'pptx')}>⇩ 导出为新 PPT</WaitBtn>
                 {selFiles.length >= 2 && <button className="btn small" disabled={selFiles.length > 4} title="所选页面来自 2–4 个文件时，可并排对比这些文件（从所选页开始）" onClick={() => app.openCompare(selFiles, Object.fromEntries(selFiles.map((f) => [f, allHits.find((h) => h.file_id === f && sel.has(h.id)).id])))}>⧉ 对比所选页所在文件（{selFiles.length}）</button>}
-                {llmOn && <button className="btn small" onClick={ask}>🤖 RAG 回答</button>}
+                {llmOn && <button className="btn small" disabled={!!(answer && answer.loading)} onClick={ask}>🤖 RAG 回答</button>}
               </div>
               {answer && tab !== 'viewer' && (
                 <div className="answer">
                   {answer.loading ? '正在基于检索结果生成回答…' : answer.error ? <span className="danger">{answer.error}</span> : (
                     <>
+                      <LastBar r={answer.last} onRerun={() => ask(true)} />
                       <div className="answer-text">{answer.text}</div>
                       <div className="small muted">出处：{answer.sources.map((s) => <span key={s.id} className="chip link" onClick={() => app.openSlide(s.id)}>[{s.n}] {s.file} 第{s.idx}页</span>)}</div>
                     </>

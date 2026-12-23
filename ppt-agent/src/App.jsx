@@ -26,6 +26,7 @@ import WikiChatView from './components/WikiChatView';
 import TagsView from './components/TagsView';
 import PluginView from './components/PluginView';
 import BusyHint from './components/BusyHint';
+import { quietly, setBusyPage } from './api';
 import EtaLine from './components/Eta';
 import AnalyticsView from './components/AnalyticsView';
 import RecycleView from './components/Recycle';
@@ -105,6 +106,7 @@ export default function App() {
   );
   const [view, setViewState] = useState({ type: 'search' });
   const [subOpen, setSubOpen] = useState({});
+  setBusyPage(`${view.type}|${view.id || view.taskId || view.sub || ''}|${view.tab || ''}`); // 加载提示只在发起它的页面显示（v3.39）：在子组件读取数据之前更新
   // 崩溃报告用：记录打开的页面（不写日志，只进“最近操作”）
   useEffect(() => { api.clientLog('trace', `打开页面 ${view.type}${view.tab ? `/${view.tab}` : ''}${view.mode ? `/${view.mode}` : ''}`).catch(() => {}); }, [view.type, view.tab, view.mode]);
   const [feedback, setFeedback] = useState(false);
@@ -208,7 +210,7 @@ export default function App() {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 8000 : 5000);
     setNotices((n) => [{ id: `${Date.now()}-${Math.round(id * 1e6)}`, at: Date.now(), msg, kind, link, label: action && action.label, cat: (action && action.cat) || noticeCat(msg), read: false }, ...n].slice(0, 500));
   }, []);
-  const refreshTasks = useCallback(() => api.tasks().then((t) => { tasksLoaded.current = true; setTasks(t); }), []);
+  const refreshTasks = useCallback(() => quietly(() => api.tasks()).then((t) => { tasksLoaded.current = true; setTasks(t); }), []);
   const tasksRef = useRef([]);
   useEffect(() => { tasksRef.current = allTasks; }, [allTasks]);
   useEffect(() => { if (tasks.length && !tasks.some((t) => t.id === curTask)) setCurTask(tasks[0].id); if (!tasks.length && curTask) setCurTask(null); }, [tasks]);

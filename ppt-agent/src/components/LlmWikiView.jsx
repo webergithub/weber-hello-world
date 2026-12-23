@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { api, fmtTime, on } from '../api';
+import { api, fmtTime, on, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import EtaLine from './Eta';
@@ -9,6 +9,7 @@ import RefreshBar from './RefreshBar';
 import { usePageData } from '../usePageData';
 import { WaitBtn, WaitTip, firstWait, jobWait, pending, useJobs, usePending } from '../waits';
 import { CopyBtn, RunCtl, activeMs, selIn } from '../copy';
+import { LastBar, findLast } from '../lastrun';
 
 const TABS = [['ingest', '⚗ 炼丹'], ['explore', '🧭 探索'], ['browse', '📖 浏览'], ['records', '📚 炼化记录'], ['lint', '🩺 体检'], ['log', '📜 日志'], ['schema', '📐 规则']];
 const NO_ROWS = [];
@@ -76,6 +77,7 @@ export function Md({ text, onLink }) {
 export default function LlmWikiView() {
   const app = useApp();
   const [tab, setTabState] = useState(MEMO.tab);
+  setBusyTab(tab); // 加载提示只在这个页签显示
   const setTab = (t) => { MEMO.tab = t; setTabState(t); };
   const sd = usePageData('wiki.state', () => api.wikiState(), { light: true, keep: (s) => s && ({ ...s, job: null, feed: [] }), onError: (e) => app.toast(e.message, 'error') });
   const st = sd.data || NO_STATE, setSt = sd.setData;
@@ -315,10 +317,16 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
     });
   }, []);
   const onChangedRef = React.useRef(onChanged); onChangedRef.current = onChanged;
-  const ask = async (text, newThread = false) => {
+  const [last, setLastS] = useState(ASK_MEMO.last || null); // 相同问题显示的上次回答：{ threadId, q, at, changed }
+  const setLast = (x) => { ASK_MEMO.last = x; setLastS(x); };
+  const ask = async (text, newThread = false, force = false) => {
     const q = String(text || '').trim();
     if (!q) return;
     if (busy) { app.toast('上一个问题还在回答，请等待完成或先中止', 'warn', { cat: 'LLMWiki' }); return; }
+    if (!force && (newThread || !tid)) {
+      const l = await findLast('ask', { q, projectId });
+      if (l) { setLast({ threadId: l.data.threadId, q, at: l.at, changed: l.changed }); setTid(l.data.threadId); setInput(''); return; }
+    }
     if (newThread) { setTid(null); setThread(null); }
     const threadId = newThread ? null : tid;
     setAsking({ q, threadId, started: Date.now(), step: '查阅 Wiki' }); setInput('');
@@ -373,6 +381,7 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
             <button className="btn small" onClick={() => archive(thread.id, !thread.archived)}>{thread.archived ? '↩ 取消归档' : '📦 归档到 Wiki'}</button>
           </div>
         )}
+        {thread && last && last.threadId === thread.id && !askHere && <LastBar r={last} waits={askWait(asking)} onRerun={() => ask(last.q, true, true)} />}
         <div className="qa-body" ref={bodyRef}>
           {!thread && !askHere && (
             <div className="qa-welcome">
@@ -387,7 +396,7 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
               <div className="qa-a">
                 <div className="qa-a-head"><span className="qa-avatar">⚗</span><span className="tag">{t.engine}</span>{t.ms ? <span className="muted small">{(t.ms / 1000).toFixed(1)} 秒</span> : null}<span className="muted small">{fmtTime(t.at)}</span><div className="spacer" />
                   <CopyBtn title="复制答案" text={t.answer} />
-                  <button className="icon-btn" title="重新提问" disabled={busy} onClick={() => ask(t.q)}>↻</button>
+                  <button className="icon-btn" title="重新提问" disabled={busy} onClick={() => ask(t.q, false, true)}>↻</button>
                 </div>
                 <Md text={t.answer} onLink={onOpen} />
                 {t.pages.length > 0 && <div className="qa-cites"><span className="muted small">引用</span>{t.pages.map((p, k) => <span key={p.slug} className="qa-cite" onClick={() => onOpen(p.slug)}><b>{k + 1}</b>{p.title}</span>)}</div>}

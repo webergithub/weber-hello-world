@@ -3,7 +3,7 @@ import RefreshBar from './RefreshBar';
 import { useSnapshot } from '../useSnapshot';
 import { recall, remember, useLoadProgress } from '../lastNums';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { api, fmtSize, fmtTime, KIND_LABEL, unitOf } from '../api';
+import { api, fmtSize, fmtTime, KIND_LABEL, unitOf, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import { RecycleButton } from './Recycle';
@@ -28,6 +28,7 @@ let MEMO = { tab: 'recent', recent: '7d', recentBy: 'any', stale: '365d', drill:
 export default function AnalyticsView() {
   const app = useApp();
   const [tab, setTab] = useState(MEMO.tab);
+  setBusyTab(tab); // 加载提示只在这个页签显示
   const [recent, setRecent] = useState(MEMO.recent);
   const [recentBy, setRecentBy] = useState(MEMO.recentBy);
   const [stale, setStale] = useState(MEMO.stale);

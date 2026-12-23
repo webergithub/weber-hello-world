@@ -761,7 +761,8 @@ app.whenReady().then(async () => {
     panoList: () => service.pano.list(),
     panoGet: (id) => service.pano.get(id),
     panoState: () => service.pano.state(),
-    panoBuild: (opts) => service.pano.build(opts || {}),
+    panoBuild: (opts) => service.panoBuild(opts || {}),
+    lastRun: (kind, o) => service.lastRun(kind, o),
     panoCancel: () => service.pano.cancel(),
     panoTranslate: (id, opts) => { service.pano.translateLater(id, opts || {}); return service.pano.trState(service.pano.load(id)); }, // 只加入后台队列，不等翻译完成（v3.34）
     // 异步任务中心（v3.34）
@@ -834,7 +835,7 @@ app.whenReady().then(async () => {
   const SLOW_IPC = Number(process.env.PPTA_SLOW_IPC) || 0; // 测试用：模拟主进程很慢（毫秒），检查界面不等数据也能打开
   const PERF = process.env.PPTA_PERF === '1' ? (global.__pptaPerf = []) : null;
   // 崩溃报告中的“最近操作”：轮询类接口不记
-  const QUIET_IPC = new Set(['userActivity', 'clientLog', 'memInfo', 'wikiState', 'workState', 'summaryState', 'notesGenState', 'trashCount', 'snapInfo', 'logTail', 'getConfig', 'jobsList', 'gsSync', 'gsSearch', 'gsOpen', 'dataRev', 'slideDetail', 'readMedia', 'thumb']);
+  const QUIET_IPC = new Set(['lastRun', 'userActivity', 'clientLog', 'memInfo', 'wikiState', 'workState', 'summaryState', 'notesGenState', 'trashCount', 'snapInfo', 'logTail', 'getConfig', 'jobsList', 'gsSync', 'gsSearch', 'gsOpen', 'dataRev', 'slideDetail', 'readMedia', 'thumb']);
   const argBrief = (a) => { if (!a || !a.length) return ''; try { const t = JSON.stringify(a); return `(${t.length > 120 ? t.slice(0, 120) + '…' : t.slice(1, -1)})`; } catch { return ''; } };
   ipcMain.handle('api', async (_e, method, args) => {
     const fn = api[method];

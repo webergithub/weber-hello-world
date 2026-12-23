@@ -6,6 +6,7 @@ import { LibraryPicker } from './MergeView';
 import RefreshBar from './RefreshBar';
 import { usePageRefresh } from '../usePageData';
 import { WaitBtn, WaitTip, firstWait, pending, usePending } from '../waits';
+import { LastBar, findLast } from '../lastrun';
 
 // 导出 Markdown（v3.26）：选择文件（整份）或其中的页面，合并为一份 .md / 每个文件一份 / 每页一份
 // 列表：files = [{ id, name, path, kind, slides: [{ id, idx, title, hidden, theme, edited }] }]，pick[fileId] = Set(页面 id)
@@ -86,9 +87,16 @@ export default function MdExportView() {
   const setFilePick = (fid, set) => setPick({ ...pick, [fid]: set });
   const allFiles = (on2) => { const np = {}; for (const f of files) np[f.id] = on2 ? new Set(f.slides.map((s) => s.id)) : new Set(); setPick(np); };
 
-  const run = async () => {
+  const [last, setLast] = useState(null); // 相同内容的上次导出
+  useEffect(() => { setLast(null); }, [files, pick, opts]);
+  const run = async (force = false) => {
     const items = usedFiles.map((f) => { const n = picked(f); return { fileId: f.id, slideIds: n === f.slides.length ? null : f.slides.filter((s) => pick[f.id].has(s.id)).map((s) => s.id) }; });
     const title = opts.title.trim() || (usedFiles.length === 1 ? base(usedFiles[0].name).replace(/\.[^.]+$/, '') : `导出_${usedFiles.length}个文件_${total}页`);
+    if (force !== true) {
+      const l = await findLast('mdexport', { items, mode: opts.mode, notes: opts.notes, source: opts.source, title });
+      if (l) { const row = { ...l.data, id: Date.now(), at: l.at, index: l.data.index || null }; MEM.results = [row, ...MEM.results.filter((x) => x.path !== row.path)].slice(0, 50); setResults(MEM.results); setLast({ at: l.at, changed: l.changed }); return; }
+    }
+    setLast(null);
     let out;
     if (opts.mode === 'one') out = await api.saveFile(`${title.replace(/[\\/:*?"<>|]/g, '_')}.md`, 'md', 'mdexport');
     else { const d = await api.selectDir('选择保存 Markdown 的文件夹', true); out = d && d[0]; }
@@ -167,6 +175,7 @@ export default function MdExportView() {
       )}
       {results.length > 0 && (
         <div className="mdx-results">
+          <LastBar r={last} onRerun={() => run(true)} />
           {results.slice(0, 5).map((r) => (
             <div key={r.id} className="mdx-res">
               <span className="tag">{MODES.find(([k]) => k === r.mode)[1]}</span>

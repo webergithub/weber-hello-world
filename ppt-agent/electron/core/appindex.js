@@ -103,7 +103,7 @@ const SOURCES = [
     to: (ref, r, s) => one(s, 'gen_history', 'SELECT id FROM gen_history WHERE id = ?', ref) && row({ type: 'generate', hist: true }, 'genHistory', ref) },
   { part: 'gen', kind: 'proc', icon: '🎛', label: 'PPT 处理结果', sig: sigOf('convert_history'),
     *rows(s) { for (const h of all(s, 'convert_history', 'SELECT id, out_path, sources, at FROM convert_history')) yield { ref: h.id, title: base(h.out_path), sub: h.out_path, text: words(h.sources), at: h.at }; },
-    to: (ref, r, s) => one(s, 'convert_history', 'SELECT id FROM convert_history WHERE id = ?', ref) && { ...row({ type: 'pptproc' }, 'procHistory', ref), click: ['处理记录'] } },
+    to: (ref, r, s) => one(s, 'convert_history', 'SELECT id FROM convert_history WHERE id = ?', ref) && { ...row({ type: 'pptproc' }, 'procHistory', ref), click: ['处理历史'] } },
   { part: 'gen', kind: 'summary', icon: '🧠', label: '文档总结', sig: sigOf('doc_summaries', 'MAX(at)'),
     *rows(s) { for (const d of all(s, 'doc_summaries', "SELECT d.file_id id, d.summary, d.at, f.name FROM doc_summaries d JOIN files f ON f.id = d.file_id WHERE f.status != 'recycled'")) yield { ref: d.id, title: d.name, sub: 'PPT_Agent · 文档总结', text: d.summary || '', at: d.at }; },
     to: (ref, r, s) => fileOk(s, ref) && { ...row({ type: 'plugins' }, 'summaryList', ref), click: ['已生成的总结'] } },

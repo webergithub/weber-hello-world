@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { api, fmtTime, on } from '../api';
+import { api, fmtTime, on, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import { StatCards } from './DrillDialog';
@@ -49,6 +49,7 @@ function TagForm({ title, init, names, onSubmit, onClose, nameOnly }) {
 export default function TagsView() {
   const app = useApp();
   const [tab, setTabState] = useState(app.view && app.view.tab ? app.view.tab : MEMO.tab);
+  setBusyTab(tab); // 加载提示只在这个页签显示
   const setTab = (t) => { MEMO.tab = t; setTabState(t); };
   useEffect(() => { if (app.view && app.view.tab) setTab(app.view.tab); }, [app.view]);
   const snapT = useSnapshot('tagCatalog', {}); // v3.24：先显示上次的标签统计，点“刷新”或修改标签后重算

@@ -7,9 +7,16 @@ const inflight = new Map();
 let callSeq = 0;
 const busySubs = new Set();
 const busyEmit = () => { for (const f of busySubs) f(); };
+// v3.39：加载提示只属于发起它的界面——记下发起时的页面（page，含页内页签）与最上层弹窗（layer）；离开后即使还没返回也不再显示
+let page = '', sub = '';
+export const topLayer = () => { const l = document.querySelectorAll('.overlay'); return l.length ? l[l.length - 1] : null; };
+export const setBusyPage = (p) => { if (p !== page) { page = p; sub = ''; } };
+export const setBusyTab = (t) => { sub = String(t || ''); };
+const here = () => `${page}|${sub}`;
 export const busy = {
   subscribe: (f) => { busySubs.add(f); return () => busySubs.delete(f); },
-  oldest: () => { let o = null; for (const c of inflight.values()) if (!o || c.t0 < o.t0) o = c; return o; },
+  /** 当前界面自己发起、还没返回的最早一个 */
+  oldest: () => { let o = null; const p = here(), l = topLayer(); for (const c of inflight.values()) if (c.page === p && c.layer === l && (!o || c.t0 < o.t0)) o = c; return o; },
 };
 
 // v3.23：大列表分页传输——主进程一次整理好、按页（3000 行）返回，渲染端逐页接收后合并，避免一次传几十 MB 时两边同时卡住
@@ -46,7 +53,7 @@ export const api = new Proxy({}, {
     if (!bridge) return Promise.reject(new Error('请在 PPT智能体 桌面程序中运行'));
     const track = !hush && !NO_BUSY.has(method);
     const id = ++callSeq;
-    if (track) { inflight.set(id, { method, t0: Date.now() }); busyEmit(); }
+    if (track) { inflight.set(id, { method, t0: Date.now(), page: here(), layer: topLayer() }); busyEmit(); }
     // 去掉 Electron 附加的“Error invoking remote method …”前缀，只保留可读的错误信息
     return bridge.call(method, ...args).catch((e) => { throw new Error(String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); })
       .finally(() => { if (track) { inflight.delete(id); busyEmit(); } });

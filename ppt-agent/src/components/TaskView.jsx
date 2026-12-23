@@ -3,7 +3,7 @@ import { useLoadProgress } from '../lastNums';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import EtaLine from './Eta';
 import Notice from './Notice';
-import { api, fmtSize, fmtTime, THEME_LABEL, ACTION_LABEL, STATUS_LABEL, isActive, KIND_LABEL, unitOf } from '../api';
+import { api, fmtSize, fmtTime, THEME_LABEL, ACTION_LABEL, STATUS_LABEL, isActive, KIND_LABEL, unitOf, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import { useLive } from '../liveStore';
 import SlideWorkspace from './SlideWorkspace';
@@ -28,6 +28,7 @@ const BACK_LABEL = { monitor: '全部任务与历史', alllib: '所有资料库'
 export default function TaskView({ taskId, back, onBack }) {
   const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const [tab, setTabState] = useState(() => TAB_MEMO.get(taskId) || 'tree');
+  setBusyTab(tab); // 加载提示只在这个页签显示
   const setTab = (t) => { TAB_MEMO.set(taskId, t); setTabState(t); };
   const [focusFile, setFocusFile] = useState(null);
   const [dupes, setDupes] = useState(null);

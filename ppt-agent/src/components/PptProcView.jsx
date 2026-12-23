@@ -11,6 +11,7 @@ import { LibraryPicker } from './MergeView';
 import { UploadSlideViewer } from './WorkPipeline';
 import { RulesDialog, RulesSummary } from './ConvertRules';
 import { WaitTip, firstWait, pending, usePending } from '../waits';
+import { LastBar, findLast } from '../lastrun';
 
 export const canProcess = (f) => !!f && (f.kind || 'ppt') === 'ppt';
 
@@ -242,24 +243,26 @@ export default function PptProcView() {
     const l = await pending('pptproc.add', '正在查找 PPT 文件', () => api.listPptx(ps));
     if (!l.length) app.toast('所选位置中没有 PPT 文件', 'error', { cat: 'PPT 处理' }); else addFiles(l.map((f) => ({ path: f.path })));
   };
-  const run = async () => {
+  const showDone = (rows, l = null) => { const res = rows.filter((x) => x.path && x.historyId); if (res.length) put({ view: 'res', last: l, res: { id: res[0].historyId, ids: res.map((x) => x.historyId), names: Object.fromEntries(res.map((x) => [x.historyId, x.name])) } }); };
+  const run = async (force = false) => {
     const items = ready.map((f) => ({ path: f.path, pages: s.pick[f.path].size === f.slides.length ? null : [...s.pick[f.path]], dirs: s.dirs[f.path], roles: s.roles[f.path] }));
+    const picked = new Set(ready.flatMap((f) => [...s.pick[f.path]].map((n) => `${f.path}|${n}`)));
+    const seq = s.seq.filter((x) => picked.has(`${x.path}|${x.no}`));
+    const o = { items, seq: seq.length === picked.size ? seq : [], translate: set.ops.translate ? { to: trTo, notes: tr.notes, terms: tr.terms, fresh: !tr.reuse, fix: tr.fix } : null, convert: set.ops.convert ? { direction: set.direction } : null, font: set.ops.font ? set.font : null,
+        out: { mode: out.mode, keep: out.keep, dir: out.mode === 'each' && out.where === 'dir' ? out.dir : '', library: !!out.lib[out.mode] } };
+    if (force !== true) { const l = await findLast('proc', o); if (l) { showDone(l.data.rows, { at: l.at, changed: l.changed }); return; } }
     let file = '';
     if (out.mode === 'merge') {
       const base = ready[0].name.replace(/\.[^.]+$/, '');
       file = await api.saveFile(`${base}${ready.length > 1 ? `等${ready.length}个文件` : ''}${set.ops.translate ? `_${langName(tr)}` : ''}${set.ops.convert ? { auto: '_黑白互转', toLight: '_白底', toDark: '_黑底' }[set.direction] : ''}${set.ops.font ? '_字体统一' : ''}.pptx`, 'pptx', 'convert');
       if (!file) return;
     }
-    const picked = new Set(ready.flatMap((f) => [...s.pick[f.path]].map((n) => `${f.path}|${n}`)));
-    const seq = s.seq.filter((x) => picked.has(`${x.path}|${x.no}`));
     put({ busy: true, state: {}, job: null, prog: { i: 0, n: out.mode === 'merge' ? 1 : items.length } });
     try {
-      const r = await quietly(() => api.procRun({ items, seq: seq.length === picked.size ? seq : [], translate: set.ops.translate ? { to: trTo, notes: tr.notes, terms: tr.terms, fresh: !tr.reuse, fix: tr.fix } : null, convert: set.ops.convert ? { direction: set.direction } : null, font: set.ops.font ? set.font : null,
-        out: { mode: out.mode, keep: out.keep, dir: out.mode === 'each' && out.where === 'dir' ? out.dir : '', file, library: !!out.lib[out.mode] } }));
+      const r = await quietly(() => api.procRun({ ...o, out: { ...o.out, file } }));
       const done = r.rows.filter((x) => x.path);
       hist.reload();
-      const res = done.filter((x) => x.historyId);
-      if (res.length) put({ view: 'res', res: { id: res[0].historyId, ids: res.map((x) => x.historyId), names: Object.fromEntries(res.map((x) => [x.historyId, x.name])) } });
+      showDone(done);
       app.toast(`PPT 处理完成：${done.length === 1 ? done[0].name : `${r.ok} 份`}${r.failed ? `，失败 ${r.failed} 份` : ''}`, r.failed ? 'error' : 'info', { cat: 'PPT 处理', ...(done[0] ? { label: '在资源管理器中显示', link: { type: 'reveal', path: done[0].path } } : {}) });
     } catch (e) { if (S.job && S.job.status === 'stopping') app.toast('已中止 PPT 处理', 'info', { cat: 'PPT 处理' }); else app.toast(e.message, 'error', { cat: 'PPT 处理' }); } finally { put({ busy: false, prog: null, job: null }); }
   };
@@ -292,6 +295,7 @@ export default function PptProcView() {
         <RefreshBar />
       </div>
       {s.view === 'hist' && (s.hist ? <ProcResult key={s.hist} id={s.hist} onBack={() => put({ hist: null })} /> : <History hist={hist} />)}
+      {s.view === 'res' && s.res && s.last && <LastBar r={s.last} waits={wait} disabled={!can} onRerun={() => run(true)} />}
       {s.view === 'res' && s.res && <ProcResult id={s.res.id} ids={s.res.ids} names={s.res.names} onPick={(id) => put({ res: { ...S.res, id } })} onBack={() => put({ view: 'work' })} />}
       {s.view === 'work' && !s.files.length && <div className="pp-empty"><div className="pp-empty-ic">🎛</div><div className="row">{sources(true)}</div></div>}
       {s.view === 'work' && s.files.length > 0 && (

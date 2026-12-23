@@ -92,7 +92,10 @@ class PptProc {
     const n = items.length;
     const ops = [o.translate && `翻译为${langOf(o.translate.to).name}`, o.convert && '黑白底互转', o.font && '字体统一'].filter(Boolean).join(' + ');
     const title = `${ops}：${n === 1 ? path.basename(items[0].path) : `${n} 个文件`}`;
-    return this.svc.jobs.run('pptProc', { title, args: o, total: n, note: (r) => (r && r.rows[0] ? r.rows.filter((x) => x.path).map((x) => x.path).slice(0, 3).join('；') : '') }, (h) => this.runNow(o, h));
+    return this.svc.jobs.run('pptProc', { title, args: o, total: n, note: (r) => (r && r.rows[0] ? r.rows.filter((x) => x.path).map((x) => x.path).slice(0, 3).join('；') : '') }, (h) => this.runNow(o, h)).then((r) => {
+      if (r && r.ok && !r.failed && this.svc.last) this.svc.last.save('proc', o, { ok: r.ok, failed: 0, rows: r.rows.map((x) => ({ path: x.path, name: x.name, historyId: x.historyId })) });
+      return r;
+    });
   }
   async runNow(o, h) {
     const t0 = Date.now();

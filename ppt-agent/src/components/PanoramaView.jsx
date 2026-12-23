@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { api, on } from '../api';
+import { api, on, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import { useSideFold, FoldedSide } from './LlmWikiView';
@@ -10,6 +10,7 @@ import RefreshBar from './RefreshBar';
 import { usePageData } from '../usePageData';
 import { JOBS_VIEW, WaitBtn, WaitTip, firstWait, pending, usePending } from '../waits';
 import { cacheSet } from '../pageCache';
+import { LastBar, findLast } from '../lastrun';
 
 // 全景图（v3.29）：输入主题词 → 从资料库检索 → 按维度整理（每条注明来源，没有资料的维度留白）→ 中文 / English 切换（两种语言的文字在生成后就由后台任务翻译好存进数据库，切换只换显示，v3.34）
 // 左侧历史（可折叠），右侧：未选中时为居中的大输入框；选中后为顶部工具栏 + 页签（全景图 / 来源 / 过程）
@@ -39,6 +40,7 @@ export default function PanoramaView() {
   const setCur = (p) => { if (p) cd.setData(p); };
   const [st, setSt] = useState(null);
   const [tab, setTabS] = useState(MEM.tab);
+  setBusyTab(tab); // 加载提示只在这个页签显示
   const [lang, setLangS] = useState(MEM.lang || readLang());
   const [input, setInputS] = useState(MEM.input);
   const [newLang, setNewLang] = useState(readLang());
@@ -79,9 +81,13 @@ export default function PanoramaView() {
   useEffect(() => { if (wasRunning.current && !running) { loadList(); if (MEM.id) loadCur(MEM.id); } wasRunning.current = running; }, [running]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toastErr = (e) => app.toast(e.message, 'error', { cat: '全景图', label: aiOk ? undefined : '去设置', link: aiOk ? undefined : { type: 'view', view: { type: 'settings', focus: 'agent' } } });
+  const [last, setLastS] = useState(MEM.last || null); // 相同主题显示的上次结果
+  const setLast = (x) => { MEM.last = x; setLastS(x); };
   const generate = async (topic = input) => {
     const t = String(topic || '').trim();
     if (!t || running) return;
+    const l = await findLast('pano', { topic: t });
+    if (l) { setLast({ id: l.data.id, at: l.at, changed: l.changed }); setInput(''); setTab('map'); setId(l.data.id); return; }
     setInput(t);
     setId(null);
     try {
@@ -100,7 +106,7 @@ export default function PanoramaView() {
       const before = cur.stats.unread || 0;
       const p = await api.panoBuild({ id: cur.id, mode, lang });
       if (p) {
-        setCur(p); loadList();
+        setLast(null); setCur(p); loadList();
         if (mode === 'update') {
           const last = (p.runs || [])[p.runs.length - 1];
           const n = Math.max(0, (p.stats.unread || 0) - before);
@@ -209,8 +215,8 @@ export default function PanoramaView() {
       </div>
     );
   } else {
-    main = <PanoDetail p={cur} lang={lang} tr={tr && tr.id === cur.id ? tr : null} onRetryTr={retryTr} tab={tab} setTab={setTab} st={st} running={running} blankOnly={blankOnly} setBlankOnly={setBlankOnly} newOnly={newOnly} setNewOnly={setNewOnly} onRead={markRead}
-      onLang={switchLang} onUpdate={() => rebuild('update')} onRebuild={() => rebuild('rebuild')} onExport={doExport} onDelete={() => remove([cur.id])} onArch={genArch} />;
+    main = <>{last && last.id === cur.id && !running && <LastBar r={last} onRerun={() => rebuild('rebuild')} />}<PanoDetail p={cur} lang={lang} tr={tr && tr.id === cur.id ? tr : null} onRetryTr={retryTr} tab={tab} setTab={setTab} st={st} running={running} blankOnly={blankOnly} setBlankOnly={setBlankOnly} newOnly={newOnly} setNewOnly={setNewOnly} onRead={markRead}
+      onLang={switchLang} onUpdate={() => rebuild('update')} onRebuild={() => rebuild('rebuild')} onExport={doExport} onDelete={() => remove([cur.id])} onArch={genArch} /></>;
   }
 
   return (

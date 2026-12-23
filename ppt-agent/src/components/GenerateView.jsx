@@ -6,6 +6,7 @@ import SlidePreview from './SlidePreview';
 import RefreshBar from './RefreshBar';
 import { usePageData } from '../usePageData';
 import { WaitBtn, WaitTip, firstWait, pending, usePending } from '../waits';
+import { LastBar, findLast } from '../lastrun';
 
 const NO_ROWS = [];
 
@@ -64,16 +65,25 @@ export default function GenerateView({ state, setState }) {
   };
   const onTheme = (v) => { set({ theme: v }); if (desc && mode !== 'ai') run(desc, threshold, v, false); };
   // 大模型生成（v3.18）：PPT Skill + Wiki 资料 + 页面库 → 大纲与每页的选页（结果沿用下面的逐页挑选界面）
-  const planAi = async (text = input) => {
+  const openHist = (h, more = {}) => {
+    const d = h.data || {};
+    const dd = d.data && d.data.ai ? { ...d.data, ai: { ...d.data.ai, rows: d.rows } } : d.data;
+    setInput(h.desc || '');
+    set({ showHist: false, histId: h.id, mode: h.mode === 'match' ? 'match' : 'ai', desc: h.desc, data: dd, rows: d.rows || [], threshold: d.threshold || threshold, theme: d.theme || theme, pages: d.pages || 0, bySection: d.bySection !== false,
+      made: h.out_path && h.exists ? { path: h.out_path, size: 0, slides: h.slides, ids: [], pages: [], outputs: h.outputs || {}, report: h.report, sections: h.sections } : null, last: null, ...more });
+  };
+  const planAi = async (text = input, force = false) => {
     if (!text.trim()) return;
-    set({ made: null });
+    const input0 = { desc: text.trim(), skillId: activeSkill && activeSkill.id, pages: Number(pages) || 0, theme };
+    if (!force) { const l = await findLast('deck', input0); if (l) { openHist(l.data, { pages, theme, last: { at: l.at, changed: l.changed } }); return; } }
+    set({ made: null, last: null });
     try {
       const p = await pending('gen.plan', '正在规划大纲', () => api.deckPlan(text.trim(), { skillId: activeSkill && activeSkill.id, pages: Number(pages) || 0, theme }));
       if (p.cancelled) { app.toast('已中止智能生成', 'info', { cat: '智能生成' }); return; }
       const dd = { intent: { topic: p.title, formats: [] }, candidates: p.candidates, threshold: null, ai: p };
       const rws = p.rows.map((r) => ({ ...r, on: true, picks: [r.pick] }));
       set({ desc: text.trim(), data: dd, rows: rws, showHist: false });
-      saveHist({ mode: 'ai', desc: text.trim(), title: p.title, skill: p.skill.name, engine: p.engine, data: { data: stripAi(dd), rows: rws, pages } }, true);
+      saveHist({ mode: 'ai', desc: text.trim(), title: p.title, skill: p.skill.name, engine: p.engine, data: { data: stripAi(dd), rows: rws, pages, theme }, last: input0 }, true);
       app.toast(`大纲已生成：${p.rows.length} 页（${p.skill.name}）`, 'info', { cat: '智能生成' });
     } catch (e) { app.toast(e.message, 'error', { cat: '智能生成', label: aiOk ? undefined : '去设置', link: aiOk ? undefined : { type: 'view', view: { type: 'settings', focus: 'agent' } } }); }
   };
@@ -134,7 +144,7 @@ export default function GenerateView({ state, setState }) {
     <div className="view">
       <div className="view-head">
         <div className="vh-title">✨ 智能生成</div>
-        <div className="seg">{[['ai', '🤖 大模型生成'], ['match', '🧩 按页匹配（离线）']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => set({ mode: k, data: null, rows: null, made: null })}>{l}</button>)}</div>
+        <div className="seg">{[['ai', '🤖 大模型生成'], ['match', '🧩 按页匹配（离线）']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => set({ mode: k, data: null, rows: null, made: null, last: null })}>{l}</button>)}</div>
         <button className={`btn small ${showHist ? 'primary' : 'ghost'}`} onClick={() => set({ showHist: !showHist })}>🕘 生成历史</button>
         <div className="spacer" />
         <RefreshBar compact />
@@ -148,13 +158,7 @@ export default function GenerateView({ state, setState }) {
           <div className="seg small">{[['any', '不限'], ['light', '白底'], ['dark', '黑底']].map(([k, v]) => <button key={k} className={theme === k ? 'on' : ''} onClick={() => onTheme(k)}>{v}</button>)}</div>
         </div>
       </div>
-      {showHist && <GenHistory onClose={() => set({ showHist: false })} onOpen={(h) => {
-        const d = h.data || {};
-        const dd = d.data && d.data.ai ? { ...d.data, ai: { ...d.data.ai, rows: d.rows } } : d.data;
-        setInput(h.desc || '');
-        set({ showHist: false, histId: h.id, mode: h.mode === 'match' ? 'match' : 'ai', desc: h.desc, data: dd, rows: d.rows || [], threshold: d.threshold || threshold, theme: d.theme || theme, pages: d.pages || 0, bySection: d.bySection !== false,
-          made: h.out_path && h.exists ? { path: h.out_path, size: 0, slides: h.slides, ids: [], pages: [], outputs: h.outputs || {}, report: h.report, sections: h.sections } : null });
-      }} />}
+      {showHist && <GenHistory onClose={() => set({ showHist: false })} onOpen={(h) => openHist(h)} />}
       {!showHist && <>
       <div className="search-bar">
         <textarea className="input big gen-input" rows={2} placeholder={mode === 'ai' ? '例如：给集团领导做一份航班过站保障年度汇报，约 12 页，突出准点率提升和下一步计划' : '例如：做一份航班过站保障介绍，包含封面、关键里程碑、KPI 统计和优化建议；或：需要一个对比格式的模板页面'} value={input}
@@ -175,6 +179,7 @@ export default function GenerateView({ state, setState }) {
           {activeSkill && <span className="muted small ellipsis deck-skill-desc" title={activeSkill.description}>{activeSkill.description}</span>}
         </div>
       )}
+      {mode === 'ai' && state.last && !deck.job && <LastBar r={state.last} waits={planWait} disabled={!aiOk} onRerun={() => planAi(desc, true)} />}
       {mode === 'ai' && !made && (deck.job || (deck.feed.length > 0 && !data)) && <DeckFeed deck={deck} />}
       {skillMgr && <SkillManager onClose={() => { setSkillMgr(false); loadSkills(); }} />}
       {mode === 'match' && !data && (

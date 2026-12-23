@@ -73,7 +73,9 @@ export async function locate(target, app, q = '') {
   const text = target.hit ? q.trim().split(/\s+/)[0] : target.find;
   if (!text) return true;
   const el = await until(() => findText(text, inSec() || (target.view && target.view.type === 'settings' ? document.createElement('i') : null)), target.hit ? 4000 : 6000);
-  if (!el) return !!target.hit;
+  if (!el && target.hit) return true;
+  // 要有数据才出现的设置（如还没加入文件时的处理选项）：高亮所在页面的标题
+  if (!el) { flash(document.querySelector('main.main .vh-title')); return false; }
   flash(el);
   // 上方内容读取完后位置会变：用户没有滚动、点击之前保持在可见区域中间
   let moved = false;

@@ -197,6 +197,7 @@ class WorkAgent {
       const dir = path.join(this.root, `${id}_${safeName(title)}`);
       fs.mkdirSync(dir, { recursive: true });
       this.save(id, { dir: path.relative(this.svc.dataDir, dir) });
+      if (this.svc.last) this.svc.last.save('work', opts, id); // 相同内容默认显示上次结果（v3.39）
       r = this.row(id);
       this.svc.wiki.touchProject(pid);
       // v3.27 上传的 PPT 保存到会话（工作文件夹“上传/”），之后都用这份副本；分步生成时按所选页面生成 original.md
@@ -452,5 +453,5 @@ class WorkAgent {
   }
 }
 
-module.exports = { WorkAgent, TOOL_LABEL };
+module.exports = { WorkAgent, TOOL_LABEL, PREP };
 Object.assign(WorkAgent.prototype, require('./workpipe').methods);

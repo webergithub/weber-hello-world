@@ -83,7 +83,7 @@ on('pptproc', 'PPT 处理', [
   ['upload', '📁 上传 PPT…', 'Upload PPT', '选择文件'],
   ['folder', '🗀 文件夹…', 'Add a folder of PPT files', ''],
   ['out', '结果加入资料库', 'Add results to the library', ''],
-  ['history', '🕘 处理记录', 'Processing history', '转换历史', { click: ['处理记录'], find: '处理记录' }],
+  ['history', '🕘 处理历史', 'Processing history', '处理记录 转换历史', { click: ['处理历史'], find: '处理历史' }],
 ]);
 on('generate', '智能生成', [
   ['make', '🤖 生成大纲', 'Generate outline', '规划 AI 生成', { click: ['🤖 大模型生成'] }],
@@ -138,6 +138,7 @@ setting('watch', '定时监测更新', [
   ['time', '每天扫描时间', 'Daily scan time', '定时'],
   ['miss', '错过时', 'Catch up missed scans', '补扫'],
 ]);
+setting('procs', '后台 Office 进程', [['', '后台 Office 进程', 'Background Office processes', 'word powerpoint wps 进程 结束 process kill']]);
 setting('perf', '资源与优先级', [
   ['', '资源与优先级', 'Resources and priority', '性能 卡顿 慢 performance'],
   ['mem', '内存上限', 'Memory limit', 'memory RAM'],

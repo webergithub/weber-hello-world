@@ -7,6 +7,7 @@ import { emitSlide } from './Panels';
 import { parseSkillText, skillText } from '../skillMd';
 import { usePageData } from '../usePageData';
 import { WaitBtn, pending, usePending } from '../waits';
+import { LastBar, findLast } from '../lastrun';
 
 /**
  * 讲解词生成（v3.24）：选择讲解技能（自动 = 大模型经 skill 工具选择）、是否用 LLMWiki 资料、补充要求、本页 / 整份文件；
@@ -99,9 +100,17 @@ export function NotesGenDialog({ slide, onClose, onGenerated }) {
     }
   }), [slide.id]);
   const err = (e) => app.toast(e.message, 'error', { cat: '讲解词', label: /大模型/.test(e.message) ? '去设置' : undefined, link: /大模型/.test(e.message) ? { type: 'view', view: { type: 'settings', focus: 'agent' } } : undefined });
-  const run = async () => {
+  // 内容、技能与要求都没变：默认显示上次生成的，按钮变成“重新执行”
+  const [last, setLast] = useState(null);
+  const [fileLast, setFileLast] = useState(null);
+  useEffect(() => { setFileLast(null); if (!opts || gen) return undefined; let off = false; const t = setTimeout(() => findLast('notes', { slideId: slide.id, skill: opts.skill, useWiki: opts.useWiki, extra: opts.extra }).then((l) => { if (!off) { setLast(l); if (l) setCur((c) => hist.find((h) => h.id === l.data.id) || c); } }), 200); return () => { off = true; clearTimeout(t); }; }, [slide.id, slide.md, opts, hist, !!gen, scope]);
+  const run = async (force = false) => {
     if (scope === 'file') {
-      try { setFileDone(null); setJob(await api.notesGenFile(slide.file_id, { skill: opts.skill, useWiki: opts.useWiki, extra: opts.extra, skipExisting })); } catch (e) { err(e); }
+      try {
+        setFileDone(null); setFileLast(null);
+        const r = await api.notesGenFile(slide.file_id, { skill: opts.skill, useWiki: opts.useWiki, extra: opts.extra, skipExisting: skipExisting && !force, reuse: !force });
+        if (r && r.reused) setFileLast(r); else setJob(r);
+      } catch (e) { err(e); }
       return;
     }
     pid.current = `ng-${Date.now()}`;
@@ -143,7 +152,7 @@ export function NotesGenDialog({ slide, onClose, onGenerated }) {
             {scope === 'file' && <label className="chk"><input type="checkbox" checked={skipExisting} onChange={(e) => setSkipExisting(e.target.checked)} /> 跳过已有生成讲解词的页面</label>}
             <div className="spacer" />
             {job ? <button className="btn" disabled={job.cancelling} onClick={() => api.notesGenCancel()}>{job.cancelling ? '中止中…' : '■ 中止'}</button>
-              : <WaitBtn before className="btn primary" waits={gen} disabled={!aiOk} title={aiOk ? app.config.ai.model : '需要在“设置 → PPT_Agent”中配置大模型'} onClick={run}>{hist.length && scope === 'slide' ? '↻ 重新生成' : '🤖 生成'}</WaitBtn>}
+              : <WaitBtn before className="btn primary" waits={gen} disabled={!aiOk} title={aiOk ? app.config.ai.model : '需要在“设置 → PPT_Agent”中配置大模型'} onClick={() => run(false)}>{last && scope === 'slide' ? '↻ 重新执行' : '🤖 生成'}</WaitBtn>}
           </div>
         )}
         {!aiOk && <div className="notice warn" style={{ margin: '0 14px' }}>需要大模型 <span className="link" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>去设置</span></div>}
@@ -155,6 +164,7 @@ export function NotesGenDialog({ slide, onClose, onGenerated }) {
             <EtaLine eta={job.eta} compact unit="页" />
           </div>
         )}
+        {!job && fileLast && <div style={{ margin: '0 14px' }}><LastBar r={fileLast} disabled={!aiOk} onRerun={() => run(true)}><span className="muted">{fileLast.reused} 页</span></LastBar></div>}
         {!job && fileDone && <div className="notice" style={{ margin: '0 14px' }}>整份生成{fileDone.cancelled ? '已中止' : '完成'}：成功 {fileDone.done} / {fileDone.total} 页{fileDone.failed ? `，失败 ${fileDone.failed} 页（见运行日志）` : ''}</div>}
         <div className="ng-body">
           <div className="ng-hist">

@@ -279,6 +279,7 @@ class NotesGen {
     const id = Number(this.db().prepare('INSERT INTO notes_gen (slide_id, file_id, idx, skill, skill_title, pick, keywords, sources, draft, sections, result, extra, model, ms, at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(slideId, s.file_id, s.idx, sv.name, sv.title, d.pick, JSON.stringify(d.keywords), JSON.stringify(sources.map((x) => ({ ...x, used: used.includes(x.slug) }))), d.draft, JSON.stringify(sections), result, String(extra || ''), r.model, ms, Date.now()).lastInsertRowid);
     this.svc.log.info(`[讲解词] 生成：${f.name} 第 ${s.idx} 页，技能「${sv.title}」（${sv.name}，${d.pick}），关键词 ${d.keywords.length} 个，Wiki 资料 ${sources.length} 份，${result.length} 字（${r.model}，${ms}ms）`);
+    if (this.svc.last) this.svc.last.save('notes', { slideId, skill, useWiki, extra }, id);
     step('done', `完成：${result.length} 字`);
     return this.record(id);
   }
@@ -295,13 +296,17 @@ class NotesGen {
   jobState() { const j = this.job; return j ? { fileId: j.fileId, fileName: j.fileName, done: j.done, total: j.total, failed: j.failed, current: j.current, started: j.started, paused: !!(j.h && j.h.paused), cancelling: !!j.cancel, eta: { elapsed: Date.now() - j.started, remainingMs: j.done ? Math.round(((Date.now() - j.started) / j.done) * (j.total - j.done)) : null } } : null; }
   emit(extra = {}) { this.svc.emit('notesGen', { job: this.jobState(), ...extra }); }
   /** 同步检查并登记任务（重复启动、没有页面等错误直接抛出），返回整份生成的 Promise */
-  generateFile(fileId, { skill = null, useWiki = null, extra = '', skipExisting = false, ids = null } = {}) {
+  generateFile(fileId, { skill = null, useWiki = null, extra = '', skipExisting = false, ids = null, reuse = false } = {}) {
     if (this.job) throw new Error('正在为「' + this.job.fileName + '」生成讲解词，请等待完成或中止');
     const f = this.svc.store.getFile(fileId);
     if (!f) throw new Error('文件不存在');
     let slides = this.svc.store.db.prepare('SELECT id, idx, title, notes_ai FROM slides WHERE file_id = ? ORDER BY idx').all(fileId);
     if (Array.isArray(ids) && ids.length) { const want = new Set(ids.map(Number)); slides = slides.filter((x) => want.has(x.id)); }
     if (skipExisting) slides = slides.filter((x) => !String(x.notes_ai || '').trim());
+    // v3.39 内容、技能与要求都没变的页面沿用上次的结果；全部都没变时不启动任务
+    let kept = 0, keptAt = 0;
+    if (reuse && this.svc.last) slides = slides.filter((x) => { const l = String(x.notes_ai || '').trim() && this.svc.last.find('notes', { slideId: x.id, skill, useWiki, extra }); if (l) { kept++; keptAt = Math.max(keptAt, l.at); } return !l; });
+    if (!slides.length && kept) return { reused: kept, at: keptAt };
     if (!slides.length) throw new Error('没有需要生成讲解词的页面');
     const abort = new AbortController();
     this.job = { fileId, fileName: f.name, done: 0, total: slides.length, failed: 0, current: null, started: Date.now(), cancel: false, abort };

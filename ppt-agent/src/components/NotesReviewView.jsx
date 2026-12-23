@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { api, fmtTime } from '../api';
+import { api, fmtTime, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import RefreshBar from './RefreshBar';
@@ -36,6 +36,7 @@ const NO_ROWS = [];
 export default function NotesReviewView() {
   const app = useApp();
   const [tab, setTab] = useState('pending');
+  setBusyTab(tab); // 加载提示只在这个页签显示
   const rd = usePageData('notes.changes', () => api.notesChanges(), { deps: [app.taskTick], ver: 'lib' });
   const hd = usePageData('notes.history', () => api.notesWritebackHistory(), { deps: [app.taskTick], light: true });
   const rows = rd.data || NO_ROWS, hist = hd.data || NO_ROWS;

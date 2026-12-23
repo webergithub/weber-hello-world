@@ -791,7 +791,7 @@ class LlmWiki {
     let done = { cancelled: true, q: question };
     try {
       const r = await this.answer(question, opts, { h: a.h, signal: abort.signal, step: (x) => { a.step = x; a.h.update(null, null, x); this.emitAsk(); } });
-      if (r) done = { threadId: r.thread_id, q: question };
+      if (r) { done = { threadId: r.thread_id, q: question }; if (!opts.threadId && this.svc.last) this.svc.last.save('ask', { q: question, projectId: opts.projectId }, r.thread_id); }
       a.h.finish(r ? 'done' : 'stopped');
       return r || { cancelled: true, q: question };
     } catch (e) { done = { error: e.message, q: question }; a.h.finish('failed', { error: e.message }); throw e; } finally { this.asking = null; this.emitAsk({ id: a.id, ...done }); }

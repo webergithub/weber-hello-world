@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import EtaLine from './Eta';
-import { api, on, fmtTime, KIND_LABEL, STATUS_LABEL } from '../api';
+import { api, on, fmtTime, KIND_LABEL, STATUS_LABEL, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import RefreshBar from './RefreshBar';
@@ -24,6 +24,7 @@ export default function PluginView() {
   const sd = usePageData('plugin.state', () => api.pluginState(), { light: true, keep: (s) => s && ({ ...s, jobs: (s.jobs || []).filter((j) => j.status !== 'running'), eta: null }) });
   const st = sd.data || NO_STATE, setSt = sd.setData;
   const [tab, setTabState] = useState(TAB);
+  setBusyTab(tab); // 加载提示只在这个页签显示
   const setTab = (t) => { TAB = t; setTabState(t); };
   const [sel, setSel] = useState(() => new Set());
   const [force, setForce] = useState(false);

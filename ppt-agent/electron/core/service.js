@@ -153,6 +153,7 @@ class AgentService extends EventEmitter {
     this.registerTrashKinds();
     this.gs = new (require('./appindex').AppIndex)(this); // 全局搜索（v3.39）
     this.jobs = new (require('./jobs').Jobs)(this); // 异步任务中心（v3.34）
+    this.last = new (require('./lastrun').LastRun)(this); // 相同内容默认显示上次结果（v3.39）
     this.registerJobs();
     try { glossary.configure(this.config.glossary); } catch (e) { this.log.warn('词条设置读取失败，使用内置词表', e); }
     this.search = new SearchEngine(this.store, () => this.config, logger.child('search'), () => this.ai);
@@ -1650,7 +1651,7 @@ class AgentService extends EventEmitter {
         if (file) { r.files.push({ file: { ...file, terms: undefined }, tier: 4, tierLabel: '总结命中', nameScore: 0, tagScore: 0, contentScore: 0, hits: 0, matched: h.matched, summary: h.md_path, summaryHit: true }); have.add(h.file_id); }
       }
     } catch (e) { this.log.warn('关联文档总结失败', e); }
-    if (opts.record !== false) r.historyId = this.recordSearch(q, opts, useLlm, r);
+    if (opts.record !== false) { r.historyId = this.recordSearch(q, opts, useLlm, r); if (r.historyId) this.last.save('search', { q, taskIds: opts.taskIds, useLlm: opts.useLlm }, r.historyId); }
     return r;
   }
 
@@ -1733,7 +1734,7 @@ class AgentService extends EventEmitter {
   }
   searchHistoryClear() { return this.searchHistoryDelete(this.store.db.prepare('SELECT id FROM search_history').all().map((x) => x.id)); }
 
-  async ragAnswer(q, ids) { return this.search.answer(q, ids); }
+  async ragAnswer(q, ids) { const r = await this.search.answer(q, ids); if (r && r.text) this.last.save('answer', { q, ids }, r); return r; }
 
   /** sels: [{slideId}] → 导出 PPTX */
   async exportSlides(slideIds, outPath, opts = {}) {
@@ -1792,7 +1793,8 @@ class AgentService extends EventEmitter {
   /** items: [{ fileId, slideIds | null（整份） }]，opts: { mode: one|file|page, out, notes, source, title } */
   mdExport(items = [], opts = {}) {
     const n = (items || []).length;
-    return this.jobs.run('mdExport', { title: `${opts.title || '导出 Markdown'}（${n} 个文件）`, args: { items, opts }, note: (r) => (r ? `${r.pages} 页 → ${r.path}` : '') }, (h) => this.mdExportRun(items, opts, h));
+    return this.jobs.run('mdExport', { title: `${opts.title || '导出 Markdown'}（${n} 个文件）`, args: { items, opts }, note: (r) => (r ? `${r.pages} 页 → ${r.path}` : '') }, (h) => this.mdExportRun(items, opts, h))
+      .then((r) => { if (r && r.path) this.last.save('mdexport', { ...opts, items }, r); return r; });
   }
   async mdExportRun(items, opts, h) {
     const log = logger.child('export');
@@ -1879,6 +1881,9 @@ class AgentService extends EventEmitter {
 
   // ---------- AI 智能生成 PPT（v3.18，见 deckagent.js） ----------
   deckState() { return this.deck.state(); }
+  /** 相同内容的上次结果 → { at, changed, data } | null（v3.39） */
+  lastRun(kind, o) { return this.last.find(kind, o || {}); }
+  async panoBuild(o = {}) { const p = await this.pano.build(o); if (p && o.mode !== 'arch') this.last.save('pano', { topic: p.topic }, p.id); return p; }
   deckPlan(desc, opts) { return this.deck.plan(desc, opts || {}); }
   deckCancel() { return this.deck.cancel(); }
   deckSkills() { return this.deck.skills(); }
@@ -1890,7 +1895,7 @@ class AgentService extends EventEmitter {
   deckSetSkill(id) { return this.deck.setActive(id); }
   deckImportSkill(file) { return this.deck.importSkill(file); }
   deckReport(pptPath, info) { return this.deck.writeReport(pptPath, info || {}); }
-  genHistorySave(h) { return this.deck.historySave(h || {}); }
+  genHistorySave(h = {}) { const { last, ...x } = h || {}; const id = this.deck.historySave(x); if (last && id) this.last.save('deck', last, id); return id; }
   genHistory() { return this.deck.history(); }
   genHistoryGet(id) { return this.deck.historyGet(id); }
   genHistoryDelete(ids) { return this.deck.historyDelete(ids || []); }
@@ -2340,6 +2345,7 @@ class AgentService extends EventEmitter {
     const e = this.ai.engine();
     if (!e.ok) throw new Error(`生成讲解词需要大模型：${e.reason}`);
     const p = this.notesGen.generateFile(fileId, opts || {}); // 重复启动 / 没有页面等在这里同步抛出
+    if (p.reused) return p; // 内容都没变：沿用上次的结果
     p.catch((err) => this.log.warn(`[讲解词] 整份生成出错：${err.message}`)); // 进度与结果经 notesGen 事件推送
     return this.notesGen.jobState();
   }

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, fmtSize, fmtTime, KIND_LABEL, on } from '../api';
+import { api, fmtSize, fmtTime, KIND_LABEL, on, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import RefreshBar from './RefreshBar';
@@ -51,6 +51,7 @@ const NO_ROWS = [];
 const RB_MEMO = { tab: 'docs' };
 export default function RecycleView() {
   const [tab, setTab] = useState(RB_MEMO.tab);
+  setBusyTab(tab); // 加载提示只在这个页签显示
   const [counts, setCounts] = useState({ docs: null, other: null });
   return (
     <div className="view">

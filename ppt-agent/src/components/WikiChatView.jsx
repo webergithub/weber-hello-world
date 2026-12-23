@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { api, fmtTime, on } from '../api';
+import { api, fmtTime, on, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import { AskPanel, Md, useSideFold, FoldedSide } from './LlmWikiView';
 import { LibraryPicker } from './MergeView';
@@ -9,6 +9,7 @@ import { StylePicker, WorkSkillManager } from './WorkSkills';
 import RefreshBar from './RefreshBar';
 import { usePageData } from '../usePageData';
 import { confirmWeb } from '../searchPresets';
+import { LastBar, findLast } from '../lastrun';
 import { CopyBtn, RunCtl, activeMs, selIn, toggleUnlessSelecting, useSelHold } from '../copy';
 
 const NO_ROWS = [];
@@ -30,6 +31,7 @@ const secs = (ms) => (ms >= 60000 ? `${Math.floor(ms / 60000)} 分 ${Math.round(
 export default function WikiChatView() {
   const app = useApp();
   const [mode, setModeS] = useState(MEMO.mode);
+  setBusyTab(mode); // 加载提示只在这个模式显示
   const setMode = (m) => { MEMO.mode = m; setModeS(m); };
   const pj = usePageData('wiki.projects', () => api.wikiProjects(), { light: true });
   const projects = pj.data || NO_ROWS;
@@ -131,6 +133,9 @@ function WorkPanel({ projectId, projects, onChanged }) {
   const loadRun = (id) => (id ? api.workRun(id).then((r) => { setRun(r); if (!r) setRunId(null); }) : Promise.resolve(setRun(null)));
   useEffect(() => { setShown(200); }, [projectId, kw, allProj]);
   useEffect(() => { setDelta(''); loadRun(runId); }, [runId]);
+  // 全局搜索 / 通知定位到某次工作：已经在工作模式时也要切换过去
+  const sentRun = app.view && app.view.type === 'wikichat' ? app.view : {};
+  useEffect(() => { if (sentRun.runId) setRunId(sentRun.runId); }, [sentRun.runId, sentRun.at]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (run && !MEMO.allProjects && (run.project_id || 1) !== projectId) setRunId(null); }, [projectId]);
   useEffect(() => {
     api.workState().then(setSt).catch(() => {});
@@ -158,7 +163,13 @@ function WorkPanel({ projectId, projects, onChanged }) {
   const job = st && st.job;
   const remove = async (id) => { if (!confirm('把这条工作记录移到回收站？工作文件夹（上传的文件、生成的 PPT）一并移入，可在回收站还原。')) return; try { await api.workDeleteRuns([id]); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
   const move = async (id, p) => { setMoving(null); try { await api.wikiMoveToProject({ runs: [id], projectId: p }); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
-  const start = async (o) => {
+  const [last, setLastS] = useState(MEMO.last || null); // 相同内容显示的上次工作：{ runId, o, at, changed }
+  const setLast = (x) => { MEMO.last = x; setLastS(x); };
+  const start = async (o, force = false) => {
+    if (!force) {
+      const l = await findLast('work', { ...o, projectId });
+      if (l) { setLast({ runId: l.data.runId, o, at: l.at, changed: l.changed }); setRunId(l.data.runId); return true; }
+    }
     try { const r = await api.workStart({ ...o, projectId }); setRunId(r.runId); MEMO.prompt = ''; MEMO.refs = []; await loadRun(r.runId); loadRuns(); return true; } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); return false; }
   };
   const groups = [];
@@ -196,7 +207,7 @@ function WorkPanel({ projectId, projects, onChanged }) {
         </div>
       </aside>)}
       <section className="qa-main">
-        {!run ? <NewWork st={st} job={job} onStart={start} /> : <RunView run={run} job={job && job.runId === run.id ? job : null} other={job && job.runId !== run.id ? job : null} prep={((st && st.prep) || []).map((p) => ({ ...p, prep: true })).find((p) => p.runId === run.id || !p.runId) || null} delta={delta} onFollow={(prompt) => start({ runId: run.id, prompt })} onRun={(r) => r && setRun((x) => (x && x.id === r.id ? { ...x, style: r.style } : x))} />}
+        {!run ? <NewWork st={st} job={job} onStart={start} /> : <RunView last={last && last.runId === run.id && !(job && job.runId === run.id) ? last : null} onRerun={() => start(last.o, true)} run={run} job={job && job.runId === run.id ? job : null} other={job && job.runId !== run.id ? job : null} prep={((st && st.prep) || []).map((p) => ({ ...p, prep: true })).find((p) => p.runId === run.id || !p.runId) || null} delta={delta} onFollow={(prompt) => start({ runId: run.id, prompt })} onRun={(r) => r && setRun((x) => (x && x.id === r.id ? { ...x, style: r.style } : x))} />}
       </section>
     </div>
   );
@@ -377,7 +388,7 @@ function RunRefs({ run, prep }) {
 }
 
 /** 一次工作：进度、交互记录（工具调用默认折叠）、计划、生成结果、追问；分步生成（v3.25）另有步骤条与 plan.md / content.md / 检查页签 */
-function RunView({ run, job, other, prep, delta, onFollow, onRun }) {
+function RunView({ last, onRerun, run, job, other, prep, delta, onFollow, onRun }) {
   const app = useApp();
   const wait = firstWait([workWait(job), prep, workWait(other, true)]); // 下一步要等的（v3.39）
   const pipe = run.mode === 'pipeline';
@@ -423,6 +434,7 @@ function RunView({ run, job, other, prep, delta, onFollow, onRun }) {
           <PipeActions run={run} job={job} wait={wait} drafts={drafts} saveDraft={saveDraft} />
         </div>
       )}
+      <LastBar r={last} waits={wait} onRerun={onRerun} />
       {job && (
         <div className="wk-prog">
           <div className="wk-prog-bar"><i style={{ width: `${Math.min(100, pct)}%` }} /></div>

@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useApp } from '../ctx';
-import { api } from '../api';
+import { api, setBusyTab } from '../api';
 import { useKeymap, keysLabel } from '../keymap';
 import { changelog, mdBlocks } from '../docs';
 import Markdown, { Inline, headingId } from './Markdown';
@@ -296,6 +296,7 @@ function RequirementsDoc({ app }) {
 export function HelpView({ onTour, onWelcome, focus }) {
   const tabFor = (f) => (f === 'versions' || f === 'reqdoc' ? f : f ? 'guide' : helpTabCache);
   const [tab, setTabState] = useState(() => tabFor(focus));
+  setBusyTab(tab); // 加载提示只在这个页签显示
   const setTab = (t) => { helpTabCache = t; setTabState(t); };
   useEffect(() => { if (focus) setTab(tabFor(focus)); }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
   const [appVersion, setAppVersion] = useState('');
