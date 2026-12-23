@@ -350,17 +350,22 @@ CREATE VIRTUAL TABLE IF NOT EXISTS craft_fts USING fts5(terms, content='', conte
     return [vs.length ? `常用版面 ${vs.map(([v, n]) => `${v}×${n}`).join('、')}` : '', f.length ? `标题写成结论的占 ${Math.round((c / f.length) * 100)}%` : '', med('lines') ? `正文约 ${med('lines')} 行、${med('chars')} 字` : ''].filter(Boolean).join('；');
   }
 
-  /** 与主题最像的 PPT 的常见故事线 → { n, docs, roles:[{ role, label, freq, pos, times, titles, visual }] } 或 null */
-  storyline(topic, { skip = null, limit = 12, maxFile = 0 } = {}) {
+  /** 同主题的 PPT：按整份 PPT 的用词判断（少见的词权重高），明显不如最像的那份的不算 */
+  related(topic, { skip = null } = {}) {
     this.init();
     const q = [...new Set(tokenize(topic || ''))].filter((x) => !/^\d+$/.test(x)).slice(0, 40);
-    if (!q.length) return null;
-    const rows = this.db.prepare(`SELECT d.file_id, d.doc, d.story, d.note, d.terms, d.n FROM craft_docs d JOIN files f ON f.id = d.file_id WHERE f.status != 'recycled' AND d.n >= 4${maxFile ? ` AND d.file_id <= ${Number(maxFile)}` : ''}`).all().filter((d) => !(skip && skip.has(flat(d.doc))));
-    const df = new Map(); const hits = rows.map((d) => { const s = new Set(d.terms.split(' ')); const h = q.filter((t) => s.has(t)); for (const t of h) df.set(t, (df.get(t) || 0) + 1); return h; });
+    if (!q.length) return [];
+    const rows = this.db.prepare("SELECT d.file_id, d.doc, d.story, d.note, d.terms, d.n FROM craft_docs d JOIN files f ON f.id = d.file_id WHERE f.status != 'recycled' AND d.n >= 4").all().filter((d) => !(skip && skip.has(flat(d.doc))));
+    const df = new Map(); const hits = rows.map((d) => { const x = new Set(d.terms.split(' ')); const h = q.filter((t) => x.has(t)); for (const t of h) df.set(t, (df.get(t) || 0) + 1); return h; });
     const w = (t) => Math.log(1 + (rows.length + 1) / ((df.get(t) || 0) + 0.5)); const sum = q.reduce((a, t) => a + w(t), 0) || 1;
+    const all = rows.map((d, i) => ({ ...d, rel: hits[i].reduce((a, t) => a + w(t), 0) / sum })).sort((a, b) => b.rel - a.rel);
+    const min = all.length ? Math.max(0.12, all[0].rel * 0.6) : 1;
+    return all.filter((d) => d.rel >= min);
+  }
+  /** 与主题最像的 PPT 的常见故事线 → { n, docs, roles:[{ role, label, freq, pos, times, titles, visual }] } 或 null */
+  storyline(topic, { skip = null, limit = 12 } = {}) {
     const seen = new Set();
-    const top = rows.map((d, i) => ({ ...d, rel: hits[i].reduce((a, t) => a + w(t), 0) / sum })).filter((d) => d.rel >= 0.12).sort((a, b) => b.rel - a.rel)
-      .filter((d) => { const k = d.story + d.n + flat(d.doc).replace(/(v|版|副本|copy|final|终稿)?\d*$/, ''); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, limit);
+    const top = this.related(topic, { skip }).filter((d) => { const k = d.story + d.n + flat(d.doc.replace(/[\s_\-（(]*(v\d[\d.]*|第?\d+版|副本|copy|final|终稿|[（(]\d+[)）])[)）\s\d]*$/i, '')); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, limit); // 同一份的不同版本只算一次
     if (!top.length) return null;
     const acc = new Map();
     for (const d of top) {
@@ -454,10 +459,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS craft_fts USING fts5(terms, content='', conte
     this.init();
     topic = one(topic, 200); if (!topic) throw new Error('请输入主题');
     const st = this.storyline(topic);
-    const rs = CORE.map((k) => ({ k, R: ROLE.get(k) }));
+    const rs = CORE.map((k) => ({ k, R: ROLE.get(k) })); const kin = new Set(this.related(topic).map((d) => d.file_id));
     const at = (maxFile) => { let sum = 0, have = 0; const items = rs.map(({ k, R }) => { const near = this.match({ title: `${topic} ${R.title}`, topic: '', role: k, maxFile }).filter((x) => x.same); const b = this.pick(near, 1)[0];
       // 匹配度 = 最像的一页有多像、多好（一半）+ 同主题同页型有多少份可比（一半，越多越稳，增量递减）
-      const n = new Set(near.filter((x) => x.rel >= 0.35).map((x) => x.file_id || `r${x.run_id}`)).size; const s = b ? 0.5 * Math.min(1, 0.6 * b.rel + 0.4 * b.quality / 100) + 0.5 * (1 - Math.exp(-n / 4)) : 0; sum += s; if (b) have++; return { role: k, label: R.label, best: b ? { id: b.id, doc: b.doc, idx: b.idx, title: b.title, visual: VN(b.visual), file_id: b.file_id } : null, near: n, fit: Math.round(s * 100) }; }); return { fit: Math.round((sum / rs.length) * 100), have, items }; };
+      const n = new Set(near.filter((x) => (x.file_id ? kin.has(x.file_id) : x.rel >= 0.35)).map((x) => x.file_id || `r${x.run_id}`)).size; const s = b ? 0.5 * Math.min(1, 0.6 * b.rel + 0.4 * b.quality / 100) + 0.5 * (1 - Math.exp(-n / 4)) : 0; sum += s; if (b) have++; return { role: k, label: R.label, best: b ? { id: b.id, doc: b.doc, idx: b.idx, title: b.title, visual: VN(b.visual), file_id: b.file_id } : null, near: n, fit: Math.round(s * 100) }; }); return { fit: Math.round((sum / rs.length) * 100), have, items }; };
     const files = this.db.prepare("SELECT d.file_id FROM craft_docs d JOIN files f ON f.id = d.file_id WHERE f.status != 'recycled' ORDER BY d.file_id").all().map((x) => x.file_id);
     const full = at(0);
     const steps = [...new Set([0.1, 0.25, 0.5, 1].map((x) => Math.max(1, Math.round(files.length * x))))].filter((n) => n <= files.length);
