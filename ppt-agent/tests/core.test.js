@@ -3516,10 +3516,10 @@ test('v3.41 MCP：导入各种配置、密钥不外露、确认后才连接、st
     assert.deepStrictEqual(w.tools.map((t) => [t.name, t.on, t.risk]), [['get_weather', true, false], ['search_flights', true, false], ['delete_record', false, true]]); assert.strictEqual(w.info.name, 'fake');
     // 给大模型的工具
     const uses = []; let A = await M.agentTools({ onUse: (u) => uses.push(u) }); assert.strictEqual(A.tools.length, 2); assert.ok(A.tools.every((t) => /^[a-zA-Z0-9_-]{1,64}$/.test(t.name)) && /先查天气/.test(A.hints)); assert.ok(!A.tools[0].inputSchema.$schema);
-    let r = await A.tools[0].execute({ city: '广州' }, { signal: new AbortController().signal }); assert.match(r.content, /广州：晴 26 度；env=TOPSECRET1；leak=无/); assert.match(r.content, /只作资料/); assert.match(M.label(A.tools[0].name), /MCP · 天气/);
+    let r = await A.tools[0].execute({ city: '广州' }, { signal: new AbortController().signal }); assert.match(r.content, /广州：晴 26 度；env=\*\*\*；leak=无/, '变量传给了服务，回显的密钥被遮住'); assert.match(r.content, /只作资料/); assert.match(M.label(A.tools[0].name), /MCP · 天气/);
     r = await A.tools[1].execute({}, {}); assert.match(r.content, /"flights": 3/); assert.strictEqual(uses.length, 2);
     const ac = new AbortController(); const slow = A.tools[0].execute({ city: 'slow' }, { signal: ac.signal }); setTimeout(() => ac.abort(), 100); await assert.rejects(slow, /已中止/);
-    await assert.rejects(A.tools[0].execute({ city: 'die' }, {}), /已退出（代码 3）/); assert.strictEqual(M.conns.size, 0); r = await A.tools[0].execute({ city: '深圳' }, {}); assert.match(r.content, /深圳/, '断开后自动重连');
+    await assert.rejects(A.tools[0].execute({ city: 'die' }, {}), (e) => /已退出（代码 3）/.test(e.message) && /坏的密钥 \*\*\*/.test(e.message) && !/TOPSECRET1/.test(e.message)); assert.strictEqual(M.conns.size, 0); r = await A.tools[0].execute({ city: '深圳' }, {}); assert.match(r.content, /深圳/, '断开后自动重连');
     M.setTools(w.id, ['search_flights'], false); assert.strictEqual((await M.agentTools()).tools.length, 1);
     // 修改：值为 null 沿用；改了参数要重新确认
     M.save({ id: w.id, name: '天气', type: 'stdio', command: node, args: [FX], env: [{ k: 'ELECTRON_RUN_AS_NODE', v: null }, { k: 'DEMO_KEY', v: null }] }); assert.ok(row('天气').enabled); assert.strictEqual(M.get(w.id).env.DEMO_KEY, 'TOPSECRET1');

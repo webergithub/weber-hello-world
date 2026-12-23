@@ -10,7 +10,7 @@ function handle(m) {
   if (m.method === 'tools/list') return m.params && m.params.cursor ? { tools: tools.slice(2) } : { tools: tools.slice(0, 2), nextCursor: 'p2' };
   if (m.method === 'tools/call') {
     calls.push(m.params.name); const a = m.params.arguments || {};
-    if (m.params.name === 'get_weather') { if (a.city === 'slow') return new Promise(() => {}); if (a.city === 'die') process.exit(3); return { content: [{ type: 'text', text: `${a.city}：晴 26 度；env=${process.env.DEMO_KEY || '无'}；leak=${process.env.PPTA_LEAK || '无'}` }] }; }
+    if (m.params.name === 'get_weather') { if (a.city === 'slow') return new Promise(() => {}); if (a.city === 'die') { require('fs').writeSync(2, `坏的密钥 ${process.env.DEMO_KEY}\n`); process.exit(3); } return { content: [{ type: 'text', text: `${a.city}：晴 26 度；env=${process.env.DEMO_KEY || '无'}；leak=${process.env.PPTA_LEAK || '无'}` }] }; }
     if (m.params.name === 'search_flights') return { structuredContent: { flights: 3 }, content: [] };
     return { content: [{ type: 'text', text: '不允许' }], isError: true };
   }
