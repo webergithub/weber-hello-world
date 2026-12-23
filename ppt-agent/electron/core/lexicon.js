@@ -133,6 +133,7 @@ setting('startup', '开机启动与后台处理', [
   ['', '开机启动与后台处理', 'Startup and background work', '自启动 autostart'],
   ['auto', '开机时自动启动', 'Start with the computer', '开机自启 boot'],
   ['tray', '开机启动时最小化到右下角图标栏', 'Start minimized to tray', '托盘 tray'],
+  ['gpu', '使用图形加速', 'Use hardware acceleration', '黑屏 花屏 显卡 GPU 硬件加速 black screen'],
   ['resume', '启动后自动继续后台处理', 'Resume background work after start', '自动继续 解析 总结'],
 ]);
 setting('watch', '定时监测更新', [

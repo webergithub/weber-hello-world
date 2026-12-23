@@ -195,6 +195,8 @@ export default function App() {
 
   const theme = themeMode === 'system' ? sysTheme : themeMode;
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  // 界面框架画出来之后主进程才打开资料库（v3.40.1）
+  useEffect(() => { const f = () => window.ppta && window.ppta.mounted && window.ppta.mounted(); requestAnimationFrame(() => setTimeout(() => { f(); if (window.ppta && window.ppta.painted) window.ppta.painted(); }, 0)); setTimeout(f, 500); }, []); // 最小化启动时没有画面刷新，由定时器通知
   const setTheme = (m) => { setThemeMode(m); try { localStorage.setItem('ppta.theme', m); } catch { /* ignore */ } api.setUiTheme(m).then(setConfig).catch(() => {}); };
 
   // 通知：每条提示都记入“维护 → 通知管理”（本机保存最近 500 条）；action.link 为可序列化的跳转目标，点击通知可再次跳转

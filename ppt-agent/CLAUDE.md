@@ -145,6 +145,7 @@
 - 上次结果（v3.39，用户要求“任务内容是一样的，默认选择展示上次的执行结果，可以允许手动点击重新执行”）：`electron/core/lastrun.js` 的 KINDS 定义每种任务“相同内容”的判断，执行完 `service.last.save()`，界面先 `findLast()`，有就显示并放 `<LastBar>`。后端执行接口不拦截（重新启动、重新执行都会真正再做）。新增耗时任务要加一种 KIND。
 - 加载提示（v3.39，用户要求“只在对应的UI界面进行绑定展示，不要遗留展示到全局”）：`api.js` 记录每个调用的页面 / 页签 / 弹窗，`BusyHint` 只显示当前界面自己的。页内有页签的页面在渲染时调用 `setBusyTab(tab)`；与页面无关的后台读取用 `quietly()`。
 - 写作经验（v3.40，用户要求“喂的 ppt 炼丹数据越多，ppt 生成效果应该越好”）：`electron/core/craft.js`。提炼（`distill`，炼丹时 `put`）→ 检索（`match` / `brief` / `storyline` / `related`）→ 使用反馈（`used` / `redo` / `settle`）。范例只给写法：骨架必须经过 `mask`（数字 → N、机构名 → 〔对象〕），提示中注明不是事实。**新增会写 PPT 内容的功能要接入 `craft.brief` 或 `craft.storyText`**；改动页型规则或排序后跑合成资料对比，资料增多时故事线覆盖与同主题范例不能下降。
+- 启动不黑屏（v3.40.1，用户反馈“启动时卡死，应用框为黑屏”）：主进程一忙，窗口就不能绘制。顺序固定为 建窗口 → 界面发 `ui-mounted` → 才 `new AgentService`；新增的启动工作放在界面显示之后并分块让出。`store.getTask` 含扫描清单（数 MB），只在要用清单时调用，其余一律 `getTaskLite` / `listTasksLite` / `taskNames`；大字段不放在经常整行读取的表里。窗口底色跟随主题。界面显示不出来走 `uiStuck`（系统对话框），图形加速开关是 `gpuSet`。
 
 ## 结构
 

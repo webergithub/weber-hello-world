@@ -164,8 +164,9 @@ class AgentService extends EventEmitter {
     this.cancelled = new Set();
     this.groupsCache = null;
     // 上次异常退出时未完成的任务标记为中断
-    for (const t of this.store.listTasks()) {
-      if (t.status === 'running' || t.status === 'pending' || t.status === 'pausing') this.store.updateTask(t.id, { status: 'interrupted', message: t.status !== 'pending' ? '程序关闭（或异常退出）时任务未完成，可点击“继续”从断点继续' : '程序关闭时仍在排队，可点击“继续”' });
+    const stale = this.store.activeTasks();
+    for (const t of stale) {
+      this.store.updateTask(t.id, { status: 'interrupted', message: t.status !== 'pending' ? '程序关闭（或异常退出）时任务未完成，可点击“继续”从断点继续' : '程序关闭时仍在排队，可点击“继续”' });
     }
     this.resumeFlags = new Map();
     this.incrementalRuns = new Map();
@@ -185,7 +186,7 @@ class AgentService extends EventEmitter {
       this.log.info('[PPT_Agent] 启动时不自动总结：轮询已暂停，可在 PPT_Agent 页面点“继续”');
     }
     this.search.prewarm(5000); // 启动后在后台读取检索缓存，第一次检索不用等待（v3.11）
-    for (const t of this.store.listTasks()) if (!t.parent_id && this.store.children(t.id).length) this.refreshParent(t.id, { quiet: true });
+    for (const id of new Set(stale.map((t) => (this.store.getTaskLite(t.id) || {}).parent_id || t.id))) this.refreshParent(id, { quiet: true }); // 只重算上次没做完的总任务
     this.log.info(`服务启动，数据目录 ${dataDir}`);
   }
 
@@ -319,12 +320,12 @@ class AgentService extends EventEmitter {
 
   // ================= 定时监测更新（增量扫描） =================
   setTaskWatch(id, on) {
-    if (!this.store.getTask(id)) throw new Error('任务不存在');
+    if (!this.store.getTaskLite(id)) throw new Error('任务不存在');
     this.store.updateTask(id, { watch: on ? 1 : 0 });
     if (on && !this.config.watch.enabled) this.setConfig({ watch: { enabled: true } });
     this.log.info(`[任务#${id}] ${on ? '开启' : '关闭'}定时监测更新`);
     this.emitTask(id, { quiet: true });
-    return this.store.getTask(id);
+    return this.store.getTaskLite(id);
   }
 
   /** 最近一次应执行的定时时间点（不晚于 now） */
@@ -338,7 +339,7 @@ class AgentService extends EventEmitter {
 
   watchInfo() {
     const w = this.config.watch;
-    const tasks = this.store.listTasks().filter((t) => t.watch);
+    const tasks = this.store.listTasksLite().filter((t) => t.watch);
     return { ...w, next: w.enabled ? AgentService.nextSlot(w.time) : null, tasks: tasks.map((t) => ({ id: t.id, name: t.name, dir: t.dir, status: t.status, last_watch_at: t.last_watch_at, watch_summary: t.watch_summary, finished_at: t.finished_at, neverRun: !t.run_started })) };
   }
 
@@ -347,6 +348,8 @@ class AgentService extends EventEmitter {
 
   /** 每 30 秒检查一次是否到了定时扫描时间（由主进程启动；测试中可直接调用 checkSchedule） */
   startScheduler() {
+    // v3.40.1：旧版本存在任务行里的扫描清单搬到单独的表（只做一次，一条一条来），以后启动不再读它们
+    setTimeout(() => { this.store.moveTaskLists(() => this.closed).then((n) => { if (n) this.log.info(`任务清单已整理：${n} 个任务，以后启动更快`); }).catch((e) => { if (!this.closed) this.log.warn('整理任务清单失败', e); }); }, 12000);
     if (this.autoProcess()) setTimeout(() => { const n = this.jobs.requeueInterrupted(); if (n) this.log.info(`[异步任务] 自动继续上次没做完的任务 ${n} 个`); }, 8000);
     this.schedStart = Date.now();
     const auto = this.autoProcess();
@@ -400,7 +403,7 @@ class AgentService extends EventEmitter {
 
   /** 对所有开启监测的任务做增量扫描（排队执行）；从未手动开始过的任务不自动开始 */
   runWatch(reason = '手动增量扫描', ids = null) {
-    const list = this.store.listTasks().filter((t) => t.watch && !t.parent_id && (!ids || ids.includes(t.id)));
+    const list = this.store.listTasksLite().filter((t) => t.watch && !t.parent_id && (!ids || ids.includes(t.id)));
     const started = [];
     for (const t of list) {
       if (!t.run_started) { this.log.info(`[任务#${t.id}] ${reason}：该任务还没有手动开始过首次解析，跳过`); continue; }
@@ -543,8 +546,8 @@ class AgentService extends EventEmitter {
   }
 
   startAll() {
-    const ids = this.store.listTasks().filter((t) => !t.parent_id && ['draft', 'interrupted', 'paused', 'cancelled', 'failed'].includes(t.status)).map((t) => t.id).reverse();
-    for (const id of ids) { const t = this.store.getTask(id); this.startTask(id, { resume: ['interrupted', 'paused'].includes(t.status) }); }
+    const ids = this.store.listTasksLite().filter((t) => !t.parent_id && ['draft', 'interrupted', 'paused', 'cancelled', 'failed'].includes(t.status)).map((t) => t.id).reverse();
+    for (const id of ids) { const t = this.store.getTaskLite(id); this.startTask(id, { resume: ['interrupted', 'paused'].includes(t.status) }); }
     return ids.length;
   }
 
@@ -948,7 +951,7 @@ class AgentService extends EventEmitter {
     log.info(`${tag} 发现 ${files.length} 个文档（${Object.entries(byKind).map(([k, n]) => `${DOC_TYPES[k].label} ${n}`).join('，')}）`);
     this.emitProgress(id, { stage: 'scanned', total: files.length, byKind });
     this.emitTask(id);
-    const prev = this.store.getTask(id);
+    const prev = this.store.getTaskLite(id);
     const counts = resume ? { parsed: prev.parsed || 0, skipped: prev.skipped || 0, duplicate: prev.duplicate || 0, failed: prev.failed || 0 } : { parsed: 0, skipped: 0, duplicate: 0, failed: 0 };
     const handled = resume ? this.store.handledSince(id, task.run_started) : new Set();
     let bytesDone = resume ? prev.bytes_done || 0 : 0;
@@ -1491,7 +1494,7 @@ class AgentService extends EventEmitter {
   }
 
   async taskDetail(id) {
-    const task = this.store.getTask(id);
+    const task = this.store.getTaskLite(id);
     if (!task) return null;
     // 精简行、分页读取，避免上万条记录拖慢界面；同一个文件只按最后一次处理结果统计（v3.12.1）
     const files = [...new Map((await this.store.taskFilesLiteAsync(id)).map((f) => [f.link_path, f])).values()];
@@ -1711,7 +1714,7 @@ class AgentService extends EventEmitter {
     return id;
   }
   searchHistory({ limit = 300 } = {}) {
-    const tasks = new Map(this.store.listTasks().map((t) => [t.id, t.name]));
+    const tasks = this.store.taskNames(); // 不读扫描清单（以前这里会让窗口黑屏）
     return this.store.db.prepare('SELECT * FROM search_history ORDER BY id DESC LIMIT ?').all(limit)
       .map((h) => {
         let ids = []; try { ids = JSON.parse(h.task_ids || '[]'); } catch { /* ignore */ }
@@ -2110,7 +2113,7 @@ class AgentService extends EventEmitter {
 
   /** 把本工具生成的文件（转换结果等）解析进资料库，归入同名的固定任务 */
   async importOutput(file, taskName) {
-    let task = this.store.listTasks().find((t) => t.name === taskName && t.dir === '（本工具生成）');
+    let task = this.store.listTasksLite().find((t) => t.name === taskName && t.dir === '（本工具生成）');
     const id = task ? task.id : this.store.createTask('（本工具生成）', taskName);
     const log = logger.child('task');
     const engines = await this.office.detect();
@@ -3140,7 +3143,7 @@ class AgentService extends EventEmitter {
       WHERE tf.task_id IN (SELECT id FROM tasks WHERE (id = ? OR parent_id = ?) AND (deleted IS NULL OR deleted = 0)) ${where} LIMIT 20000`).all(taskId, taskId).map(this.store.liteRow);
   }
 
-  close() { if (this.jobs) this.jobs.close(); clearInterval(this.schedTimer); clearInterval(this.statTimer); if (this.summary) this.summary.close(); this.store.close(); }
+  close() { this.closed = true; if (this.jobs) this.jobs.close(); clearInterval(this.schedTimer); clearInterval(this.statTimer); if (this.summary) this.summary.close(); this.store.close(); }
 }
 
 /** 移动文件（跨磁盘时复制后删除） */

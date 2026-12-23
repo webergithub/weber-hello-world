@@ -32,6 +32,15 @@ const topOf = (box, el) => el.getBoundingClientRect().top - box.getBoundingClien
 
 const fmtGB = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.round((n || 0) / 1048576)} MB`);
 
+// 图形加速（v3.40.1）：保存在 bootstrap.json，重启后生效
+function GpuSwitch() {
+  const app = useApp();
+  const [st, setSt] = useState(null);
+  useEffect(() => { api.gpuInfo().then(setSt).catch(() => {}); }, []);
+  if (!st) return null;
+  return <label className="chk"><input type="checkbox" checked={st.on} onChange={(e) => api.gpuSet(e.target.checked).then((r) => { setSt(r); app.toast('重启后生效'); }).catch((x) => app.toast(x.message, 'error'))} /> 使用图形加速</label>;
+}
+
 // 开机启动（v3.28）：登记在系统中（主进程 autoStartInfo / autoStartSet），不在 config 中
 function AutoStart() {
   const app = useApp();
@@ -152,6 +161,7 @@ export default function SettingsView({ focus }) {
         <section {...sec('startup')}>
           <h3>开机启动与后台处理</h3>
           <AutoStart />
+          <GpuSwitch />
           <label className="chk"><input type="checkbox" checked={!!(cfg.startup || {}).autoProcess} onChange={(e) => saveNow({ startup: { autoProcess: e.target.checked } }, e.target.checked ? '下次启动后自动继续后台处理' : '启动时不自动处理文档')} /> 启动后自动继续后台处理</label>
           <div className="row"><button className="btn" onClick={async () => { try { await api.computeRelationsNow(); app.toast('正在后台计算页面关联', 'info', { label: '查看运行日志', link: { type: 'view', view: { type: 'logs' } } }); } catch (e) { app.toast(e.message, 'error'); } }}>🔗 补算页面关联</button></div>
         </section>

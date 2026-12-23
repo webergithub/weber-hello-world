@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS files (
   task_id INTEGER, parsed_at INTEGER, parse_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_files_fp ON files(fingerprint);
+-- 任务的扫描清单 / 子任务文件清单（v3.40.1）：每份可达数 MB，不能放在 tasks 行里——读任务列表时会把全部清单从磁盘读一遍，启动时黑屏
+CREATE TABLE IF NOT EXISTS task_lists (task_id INTEGER PRIMARY KEY, scan_list TEXT, roots TEXT);
 CREATE TABLE IF NOT EXISTS task_files (
   task_id INTEGER, file_id INTEGER, path TEXT, action TEXT, message TEXT, at INTEGER
 );
@@ -114,6 +116,7 @@ class Store {
     if (!t.has('bytes_done')) this.db.exec('ALTER TABLE tasks ADD COLUMN bytes_done INTEGER DEFAULT 0');
     if (!t.has('space_need')) this.db.exec('ALTER TABLE tasks ADD COLUMN space_need INTEGER DEFAULT 0');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_files_ver ON files(status, parsed_at)'); // v3.40.1：“数据有没有更新”只读索引，不扫描整张 files 表
     // 智能总结与原文件 / 解析 Markdown 的关联（v3.9）
     const ds = cols('doc_summaries');
     if (!ds.has('src_path')) this.db.exec('ALTER TABLE doc_summaries ADD COLUMN src_path TEXT');
@@ -154,20 +157,48 @@ class Store {
     const r = this.q('INSERT INTO tasks(dir, name, status, created_at) VALUES (?, ?, ?, ?)').run(dir, name, 'pending', Date.now());
     return Number(r.lastInsertRowid);
   }
-  updateTask(id, f) { this.update('tasks', id, f); }
-  getTask(id) { return this.q('SELECT * FROM tasks WHERE id = ?').get(id) || null; }
-  listTasks() { return this.q('SELECT * FROM tasks WHERE deleted IS NULL OR deleted = 0 ORDER BY id DESC').all(); }
+  updateTask(id, f) {
+    if ('scan_list' in f || 'roots' in f) {
+      f = { ...f };
+      for (const k of ['scan_list', 'roots']) if (k in f) { this.q(`INSERT INTO task_lists(task_id, ${k}) VALUES (?, ?) ON CONFLICT(task_id) DO UPDATE SET ${k} = excluded.${k}`).run(id, f[k] ?? null); f[k] = null; }
+    }
+    this.update('tasks', id, f);
+  }
+  /** 旧版本存在 tasks 行里的清单搬到 task_lists：一次一条、之间让出主进程（启动后在后台做一次） */
+  async moveTaskLists(stop = () => false) {
+    const ids = this.db.prepare('SELECT id FROM tasks WHERE scan_list IS NOT NULL OR roots IS NOT NULL').all();
+    let n = 0;
+    for (const { id } of ids) {
+      if (stop()) break;
+      this.tx(() => {
+        this.q('INSERT INTO task_lists(task_id, scan_list, roots) SELECT id, scan_list, roots FROM tasks WHERE id = ? ON CONFLICT(task_id) DO UPDATE SET scan_list = COALESCE(excluded.scan_list, scan_list), roots = COALESCE(excluded.roots, roots)').run(id);
+        this.q('UPDATE tasks SET scan_list = NULL, roots = NULL WHERE id = ?').run(id);
+      });
+      n++; await new Promise((r) => setTimeout(r, 15));
+    }
+    return n;
+  }
+  /** 含扫描清单（可能很大）：只在真正要用清单时调用，其余用 getTaskLite */
+  getTask(id) {
+    const t = this.q('SELECT * FROM tasks WHERE id = ?').get(id); if (!t) return null;
+    const l = this.q('SELECT scan_list, roots FROM task_lists WHERE task_id = ?').get(id);
+    if (l) { t.scan_list = t.scan_list ?? l.scan_list; t.roots = t.roots ?? l.roots; }
+    return t;
+  }
+  /** 有活动状态的任务（启动时标记中断用；status 在行首，不读清单） */
+  activeTasks() { return this.q("SELECT id, status FROM tasks WHERE status IN ('running', 'pending', 'pausing') AND (deleted IS NULL OR deleted = 0)").all(); }
+  taskNames() { return new Map(this.q('SELECT id, name FROM tasks').all().map((t) => [t.id, t.name])); }
   // 给界面用的任务行：不含 scan_list（上万个文件时有数 MB，逐文件推送会拖垮主进程与界面）
   taskCols() {
     if (!this._taskCols) this._taskCols = this.db.prepare('PRAGMA table_info(tasks)').all().map((c) => c.name).filter((n) => n !== 'scan_list' && n !== 'roots').map((n) => `"${n}"`).join(', '); // v3.11：roots（子任务的文件清单 + 大小）也不带，refreshParent 每次都读全部子任务
     return this._taskCols;
   }
-  getTaskLite(id) { return this.q(`SELECT ${this.taskCols()}, scan_list IS NOT NULL AS has_scan FROM tasks WHERE id = ?`).get(id) || null; }
-  listTasksLite() { return this.q(`SELECT ${this.taskCols()}, scan_list IS NOT NULL AS has_scan FROM tasks WHERE deleted IS NULL OR deleted = 0 ORDER BY id DESC`).all(); }
+  getTaskLite(id) { return this.q(`SELECT ${this.taskCols()}, (scan_list IS NOT NULL OR EXISTS (SELECT 1 FROM task_lists l WHERE l.task_id = tasks.id AND l.scan_list IS NOT NULL)) AS has_scan FROM tasks WHERE id = ?`).get(id) || null; }
+  listTasksLite() { return this.q(`SELECT ${this.taskCols()}, (scan_list IS NOT NULL OR EXISTS (SELECT 1 FROM task_lists l WHERE l.task_id = tasks.id AND l.scan_list IS NOT NULL)) AS has_scan FROM tasks WHERE deleted IS NULL OR deleted = 0 ORDER BY id DESC`).all(); }
   // 软删除：任务从列表移除，但解析历史保留
   deleteTask(id) { this.q('UPDATE tasks SET deleted = 1 WHERE id = ?').run(id); }
   /** 子任务（按拆分顺序；不含已删除的旧拆分） */
-  children(pid) { return this.q(`SELECT ${this.taskCols()}, scan_list IS NOT NULL AS has_scan FROM tasks WHERE parent_id = ? AND (deleted IS NULL OR deleted = 0) ORDER BY part_no, id`).all(pid); }
+  children(pid) { return this.q(`SELECT ${this.taskCols()}, (scan_list IS NOT NULL OR EXISTS (SELECT 1 FROM task_lists l WHERE l.task_id = tasks.id AND l.scan_list IS NOT NULL)) AS has_scan FROM tasks WHERE parent_id = ? AND (deleted IS NULL OR deleted = 0) ORDER BY part_no, id`).all(pid); }
   /** 任务及其全部子任务（含重新拆分前的旧子任务，解析历史完整保留） */
   familyIds(id) { return this.q('SELECT id FROM tasks WHERE id = ? OR parent_id = ?').all(id, id).map((r) => r.id); }
 
@@ -401,13 +432,15 @@ class Store {
   async paged(sql, params, map, idCol = 'id', size = 2000, onPage = null) {
     const stmt = this.db.prepare(`${sql} AND ${idCol} > ? ORDER BY ${idCol} LIMIT ?`);
     const out = [];
-    let last = -1;
+    let last = -1, n = Math.min(size, 200); // 每块按时间自动调整到 40 毫秒以内（v3.40.1），电脑慢、每行很大时也不占住主进程
     for (;;) {
-      const rows = stmt.all(...params, last, size);
+      const t0 = Date.now();
+      const rows = stmt.all(...params, last, n);
       for (const r of rows) out.push(map(r));
       if (onPage) onPage(out.length);
-      if (rows.length < size) break;
+      if (rows.length < n) break;
       last = rows[rows.length - 1].id;
+      const ms = Date.now() - t0; if (ms > 40) n = Math.max(50, Math.round(n * 30 / ms)); else if (ms < 15) n = Math.min(size, n * 2);
       await new Promise((r) => setImmediate(r));
     }
     return out;

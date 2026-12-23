@@ -4,9 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PPT智能体</title>
+    <style>
+      html { background: #0f1115; color: #9aa1b1; } html[data-theme="light"] { background: #f5f6f8; color: #6b7280; }
+      .boot-splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; font: 14px "Microsoft YaHei", "PingFang SC", sans-serif; }
+      .boot-splash i { width: 26px; height: 26px; border: 3px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: boot-spin .9s linear infinite; } @keyframes boot-spin { to { transform: rotate(360deg); } }
+    </style>
+    <script>
+      (function () { var m = 'system'; try { m = localStorage.getItem('ppta.theme') || m; } catch (e) { /* ignore */ } if (m === 'system') m = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; document.documentElement.dataset.theme = m; })();
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot-splash"><i></i>正在启动 PPT智能体…</div></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

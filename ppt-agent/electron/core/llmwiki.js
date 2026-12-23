@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS wiki_sources (
   file_id INTEGER PRIMARY KEY, fp TEXT, slug TEXT, title TEXT, summary TEXT, points TEXT, concepts TEXT, extra TEXT,
   tags TEXT, category TEXT, kind TEXT, path TEXT, engine TEXT, at INTEGER
 );
+CREATE INDEX IF NOT EXISTS idx_ws_at ON wiki_sources(at);
 CREATE TABLE IF NOT EXISTS wiki_queries (id INTEGER PRIMARY KEY AUTOINCREMENT, q TEXT, answer TEXT, pages TEXT, engine TEXT, slug TEXT, at INTEGER);
 CREATE TABLE IF NOT EXISTS wiki_meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS wiki_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, op TEXT, title TEXT, detail TEXT);

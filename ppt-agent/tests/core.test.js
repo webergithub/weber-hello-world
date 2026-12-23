@@ -252,6 +252,26 @@ test('不复制原文件：页面图片不写入数据目录，按需从原 PPT 
   svc.store.close();
 });
 
+test('任务扫描清单单独存放：旧数据自动搬迁，列表不带清单（v3.40.1）', async () => {
+  const { Store } = require('../electron/core/db');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ppta-tl-')), 't.db');
+  let st = new Store(file);
+  const a = st.createTask('/a', '甲'), b = st.createTask('/b', '乙');
+  // 旧版本：清单直接写在 tasks 行里
+  st.db.prepare('UPDATE tasks SET scan_list = ?, roots = ? WHERE id = ?').run('["/a/1.pptx"]', '["/a"]', a);
+  st.updateTask(b, { scan_list: '["/b/1.pptx"]', status: 'running' });
+  assert.strictEqual(st.db.prepare('SELECT scan_list s FROM tasks WHERE id = ?').get(b).s, null, '新写入的清单不进 tasks 行');
+  assert.strictEqual(st.getTask(a).scan_list, '["/a/1.pptx"]', '搬迁前也能读到旧清单');
+  assert.ok(st.listTasksLite().every((x) => x.has_scan === 1 && !('scan_list' in x)));
+  assert.strictEqual(await st.moveTaskLists(), 1);
+  assert.strictEqual(await st.moveTaskLists(), 0, '只搬一次');
+  st.close(); st = new Store(file);
+  assert.deepStrictEqual([st.getTask(a).scan_list, st.getTask(a).roots, st.getTask(b).scan_list, st.getTaskLite(a).has_scan], ['["/a/1.pptx"]', '["/a"]', '["/b/1.pptx"]', 1]);
+  assert.deepStrictEqual(st.activeTasks().map((x) => x.id), [b]);
+  st.updateTask(b, { scan_list: null }); assert.strictEqual(st.getTask(b).scan_list, null); assert.strictEqual(st.getTaskLite(b).has_scan, 0);
+  st.close();
+});
+
 test('Markdown 只保留文字，不含图片', async () => {
   const { parsePptx } = require('../electron/core/pptx');
   const { slideToMd } = require('../electron/core/markdown');

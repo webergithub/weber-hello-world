@@ -16,6 +16,21 @@ let logger = null;
 let tray = null;
 let trayHinted = false;
 
+// 图形加速（v3.40.1）：显卡驱动异常会让窗口一直黑屏。GPU 进程反复退出时自动关闭（写在 bootstrap.json 的 gpuOff），也可在设置或右下角图标菜单中切换，重启后生效
+const T0 = Date.now();
+let gpuOff = false; try { gpuOff = !!JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'bootstrap.json'), 'utf8')).gpuOff; } catch { /* 第一次运行 */ }
+if (gpuOff) app.disableHardwareAcceleration();
+function gpuSet(on) {
+  const b = readBootstrap(); if (on) delete b.gpuOff; else b.gpuOff = true; writeBootstrap(b);
+  if (logger) logger.child('app').info(`图形加速：${on ? '开启' : '关闭'}（重启后生效）`);
+  updateTrayMenu();
+  return gpuInfo();
+}
+const gpuInfo = () => ({ on: !readBootstrap().gpuOff, active: !gpuOff });
+
+// 主进程接口在资料库打开后才可用；界面先显示，先到的调用在这里等（v3.40.1）
+let apiReadyResolve; const apiReady = new Promise((r) => { apiReadyResolve = r; });
+
 // 只允许运行一个实例：再次启动时恢复已有窗口（包括已最小化到系统托盘的窗口）
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
@@ -37,7 +52,7 @@ if (gotLock) {
       if (!service) return { ...c, 阶段: '启动中（资料库尚未打开）' };
       try {
         c.数据目录 = service.dataDir;
-        const run = [...service.runningSet]; if (run.length) c.正在解析的任务 = run.map((id) => { const t = service.store.getTask(id); return t ? `#${id} ${t.name}（${t.done || 0}/${t.total || 0}）` : `#${id}`; }).join('，');
+        const run = [...service.runningSet]; if (run.length) c.正在解析的任务 = run.map((id) => { const t = service.store.getTaskLite(id); return t ? `#${id} ${t.name}（${t.done || 0}/${t.total || 0}）` : `#${id}`; }).join('，');
         if (service.queue && service.queue.length) c.排队任务 = service.queue.join('，');
         const wj = service.wiki && service.wiki.job; if (wj) c.LLMWiki炼丹 = `${wj.label || '进行中'} ${wj.done || 0}/${wj.total || 0}`;
         const w = service.work && service.work.job; if (w) c.工作模式 = `#${w.runId} ${w.label || '进行中'}`;
@@ -51,9 +66,19 @@ if (gotLock) {
     },
     notify: (msg) => send('appNotice', { msg, kind: 'error', label: '查看日志', link: { type: 'view', view: { type: 'logs' } }, cat: '系统' }),
   });
+  let gpuGone = 0; const uiGone = [];
+  app.on('child-process-gone', (_e, d) => {
+    if (d.type !== 'GPU' || d.reason === 'clean-exit' || quitting || gpuOff) return;
+    if (++gpuGone < 2 || readBootstrap().gpuOff) return;
+    gpuSet(false);
+    send('appNotice', { msg: '显卡图形加速反复出错，已改为下次启动时关闭，避免界面黑屏', kind: 'warn', label: '查看设置', link: { type: 'view', view: { type: 'settings', focus: 'startup' } }, cat: '系统' });
+  });
   // 界面进程意外退出（崩溃 / 内存耗尽 / 被结束）：记录后自动重新加载，不让窗口停在白屏
   app.on('render-process-gone', (_e, wc, d) => {
     if (d.reason === 'clean-exit' || !win || win.isDestroyed() || wc !== win.webContents) return;
+    // 1 分钟内第 3 次退出：不再反复重新加载（窗口会一直黑着），让用户选择怎么处理
+    uiGone.push(Date.now()); while (uiGone.length && Date.now() - uiGone[0] > 60000) uiGone.shift();
+    if (uiGone.length >= 3) { uiGone.length = 0; uiStuck(`界面在 1 分钟内反复退出（${d.reason}）`); return; }
     setTimeout(() => { try { if (win && !win.isDestroyed()) win.reload(); } catch (e) { logger.child('app').error('重新加载界面失败', e); } }, 1000);
   });
 }
@@ -81,12 +106,13 @@ function createTray() {
 }
 function updateTrayMenu() {
   if (!tray) return;
-  const running = service && service.running ? service.store.getTask(service.running) : null;
+  const running = service && service.running ? service.store.getTaskLite(service.running) : null;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '显示主窗口', click: showWindow },
     ...(running ? [{ label: `正在解析：${running.name}`, enabled: false }] : []),
     { type: 'separator' },
     ...(autoStartSupported() ? [{ label: '开机时自动启动', type: 'checkbox', checked: loginItemOn(), click: (mi) => { try { autoStartSet({ enabled: mi.checked }); } catch (e) { if (logger) logger.child('app').warn('开机启动设置失败', e); } } }, { type: 'separator' }] : []),
+    { label: '使用图形加速（界面黑屏时取消勾选，重启后生效）', type: 'checkbox', checked: gpuInfo().on, click: (mi) => { try { gpuSet(mi.checked); } catch (e) { if (logger) logger.child('app').warn('保存图形加速设置失败', e); } } },
     { label: '完全退出', click: () => { showWindow(); confirmQuit(); } },
   ]));
   tray.setToolTip(running ? `PPT智能体 · 正在解析：${running.name}` : 'PPT智能体');
@@ -121,15 +147,21 @@ function resolveDataDir() {
   return path.join(app.getPath('userData'), 'data');
 }
 
-function createWindow(hidden = false) {
+function createWindow(hidden = false, dataDir = service && service.dataDir) {
+  // 底色跟随主题（以前固定为近黑色，内容没出来时看起来就是黑屏）；画出第一屏后再显示窗口，最多等 1.5 秒
+  let theme = 'system'; try { theme = JSON.parse(fs.readFileSync(path.join(dataDir, 'config.json'), 'utf8')).uiTheme || 'system'; } catch { /* 新的数据目录 */ }
+  const dark = theme === 'dark' || (theme !== 'light' && nativeTheme.shouldUseDarkColors);
   win = new BrowserWindow({
-    width: 1480, height: 920, minWidth: 1100, minHeight: 680, show: !hidden,
-    title: 'PPT智能体', backgroundColor: '#0f1115', autoHideMenuBar: true,
+    width: 1480, height: 920, minWidth: 1100, minHeight: 680, show: false,
+    title: 'PPT智能体', backgroundColor: dark ? '#0f1115' : '#f5f6f8', autoHideMenuBar: true,
     // 数据目录的标识：界面保存的清单 / 数字按数据目录区分（v3.34）
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: [`--ppta-data=${service ? crypto.createHash('sha1').update(path.resolve(service.dataDir)).digest('hex').slice(0, 10) : ''}`] },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, additionalArguments: [`--ppta-data=${dataDir ? crypto.createHash('sha1').update(path.resolve(dataDir)).digest('hex').slice(0, 10) : ''}`] },
   });
+  const w = win, showNow = () => { if (!hidden && !w.isDestroyed() && !w.isVisible()) w.show(); };
+  w.once('ready-to-show', showNow); setTimeout(showNow, 1500);
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) win.loadURL(devUrl); else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  win.webContents.on('did-fail-load', (_e, code, desc, url, main) => { if (main && logger && code !== -3) logger.child('app').error(`界面加载失败：${desc}（${code}）${url}`); });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.on('closed', () => { win = null; });
   // 关闭窗口：询问“完全退出”还是“最小化到系统托盘”，可记住选择
@@ -165,6 +197,7 @@ async function handleClose() {
 }
 
 async function confirmQuit(skipAsk = false) {
+  if (!service) { quitting = true; app.quit(); return; }
   if (service.running && !skipAsk) {
     const r = await dialog.showMessageBox(win, { type: 'warning', title: '退出', message: '有解析任务正在运行，确定退出？', detail: '退出后任务会中断，下次启动可点击“继续”从断点继续。', buttons: ['退出', '取消'], defaultId: 1, cancelId: 1, noLink: true });
     if (r.response !== 0) return;
@@ -293,7 +326,7 @@ function chooseDataDirAtStartup(current) {
       done = true;
       ipcMain.removeHandler('boot');
       resolve(dir);
-      if (!bw.isDestroyed()) bw.close();
+      if (!bw.isDestroyed()) bw.destroy(); // 立即消失（close 要等主进程空下来，期间是一个没有内容的框）
     };
     ipcMain.handle('boot', async (_e, method, args = []) => {
       if (method === 'info') {
@@ -326,6 +359,83 @@ function chooseDataDirAtStartup(current) {
   });
 }
 
+/** 界面显示不出来（v3.40.1）：用系统对话框（不依赖网页绘制）说明，并给出办法，不停在黑屏 */
+let uiAsking = false;
+async function uiStuck(why) {
+  if (uiAsking || quitting || !win || win.isDestroyed()) return;
+  uiAsking = true;
+  crashlog.report('界面显示不出来', null, { 原因: why, 图形加速: gpuOff ? '已关闭' : '开启' });
+  const off = { label: '关闭图形加速并重启', run: () => { gpuSet(false); relaunch(); } }, again = { label: '重新启动程序', run: relaunch };
+  const reload = { label: '重新加载界面', run: () => win && !win.isDestroyed() && win.reload() }, wait = { label: '继续等待', run: () => {} };
+  const list = [...(gpuOff ? [again] : [off]), reload, wait];
+  const running = service && service.running ? '\n\n重启会中断正在执行的任务，之后可点击“继续”从断点继续。' : '';
+  try {
+    const r = await dialog.showMessageBox({ type: 'warning', title: 'PPT智能体', message: '界面没有显示出来', detail: `${why}${running}\n\n运行日志：${logger.file}`, buttons: list.map((x) => x.label), defaultId: 0, cancelId: list.length - 1, noLink: true });
+    list[r.response].run();
+  } finally { uiAsking = false; }
+}
+function relaunch() {
+  if (service) for (const id of [...service.runningSet]) try { service.pauseTask(id); } catch { /* ignore */ }
+  quitting = true; app.relaunch(); app.quit();
+}
+/** 窗口在最前面、20 秒还没有画出第一帧 → 界面卡住或显卡驱动异常 */
+function watchPaint() {
+  let painted = false, n = 0; const t0 = Date.now();
+  ipcMain.on('ui-painted', () => { painted = true; });
+  const t = setInterval(() => {
+    if (painted || quitting || !win || win.isDestroyed()) { clearInterval(t); return; }
+    if (!win.isVisible() || win.isMinimized() || !win.isFocused()) { n = 0; return; } // 看不见的窗口本来就不绘制
+    if (++n >= 10) { clearInterval(t); uiStuck(`窗口打开 ${Math.round((Date.now() - t0) / 1000)} 秒仍没有画出内容`); }
+  }, 2000); // 按次数计，主进程自己停顿的时间不算在内
+}
+
+let lastCall = ''; // 最近开始执行的接口（停顿记录用）
+/** 资料库打不开：说明原因，可以重试或换一个数据目录，不再停在没有反应的窗口 */
+async function openFailed(e, dataDir) {
+  crashlog.report('打开资料库失败', e, { 数据目录: dataDir });
+  const r = await dialog.showMessageBox(win && !win.isDestroyed() ? win : undefined, { type: 'error', title: 'PPT智能体', message: '资料库打不开', detail: `${dataDir}\n\n${(e && e.message) || e}\n\n详细原因已写入运行日志：${logger.file}`, buttons: ['重试', '选择其他数据目录', '退出'], defaultId: 0, cancelId: 2, noLink: true });
+  if (r.response === 1) { const b = readBootstrap(); delete b.askDataDir; delete b.skipAskOnce; writeBootstrap(b); }
+  if (r.response !== 2) app.relaunch();
+  app.exit(0);
+}
+
+/** 本地资源协议 ppta://（截图、图片、PDF 原文件） */
+function serveFiles() {
+  protocol.handle('ppta', async (req) => {
+    await apiReady;
+    const u = new URL(req.url);
+    // PDF 原文件（只读）：ppta://src/<文件 id>，只提供资料库中 PDF 类型的文件
+    // pdf.js 的字符映射与标准字体（中文 PDF 需要 cMap）：ppta://pdfjs/cmaps/...、ppta://pdfjs/standard_fonts/...
+    if (u.host === 'pdfjs') {
+      const root = path.dirname(path.dirname(require.resolve('pdfjs-dist/build/pdf.mjs')));
+      const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
+      const p = path.normalize(path.join(root, rel));
+      if (!/^(cmaps|standard_fonts|wasm|iccs)[\\/]/.test(rel) || !p.startsWith(root) || !fs.existsSync(p)) return new Response('not found', { status: 404 });
+      return new Response(fs.readFileSync(p), { headers: { 'content-type': 'application/octet-stream', 'access-control-allow-origin': '*' } });
+    }
+    if (u.host === 'src') {
+      const f = service.store.getFile(Number(decodeURIComponent(u.pathname).replace(/^\//, '')));
+      if (!f || f.kind !== 'pdf' || !fs.existsSync(f.path)) return new Response('not found', { status: 404 });
+      return net.fetch(pathToFileURL(f.path).toString());
+    }
+    const base = u.host === 'thumb' ? service.thumbDir : u.host === 'media' ? service.mediaDir : null;
+    if (!base) return new Response('not found', { status: 404 });
+    const rel = decodeURIComponent(u.pathname);
+    const p = path.normalize(path.join(base, rel));
+    if (!p.startsWith(base)) return new Response('not found', { status: 404 });
+    if (fs.existsSync(p)) return net.fetch(pathToFileURL(p).toString());
+    // 页面图片不再复制到数据目录：按“文件 key / 部件路径”直接从原 PPT / Word 中读取（只读）
+    if (u.host === 'media') {
+      const [, key, name] = rel.split('/');
+      if (key && name) {
+        return service.readMedia(key, name).then((buf) => (buf ? new Response(buf, { headers: { 'content-type': MEDIA_TYPES[path.extname(name).toLowerCase()] || 'application/octet-stream', 'cache-control': 'max-age=3600' } })
+          : new Response('not found', { status: 404 }))).catch(() => new Response('not found', { status: 404 }));
+      }
+    }
+    return new Response('not found', { status: 404 });
+  });
+}
+
 app.whenReady().then(async () => {
   if (!logger) return; // 已有一个实例在运行：本进程正在退出，不能再打开数据库
   let dataDir = resolveDataDir();
@@ -335,8 +445,23 @@ app.whenReady().then(async () => {
   }
   booting = false;
   noteDataDir(dataDir);
-  const { AgentService } = require('./core/service');
-  service = new AgentService(dataDir);
+  const log = logger.child('app');
+  // 主进程停顿记录：卡住超过 2 秒时写明当时最后在做什么，便于分析（电脑休眠造成的长时间停顿不算）
+  let beat = Date.now();
+  setInterval(() => { const n = Date.now(), gap = n - beat - 500; beat = n; if (gap > 2000 && gap < 600000) log.warn(`主进程停顿 ${(gap / 1000).toFixed(1)} 秒${lastCall ? `（最近的接口：${lastCall}）` : ''}`); }, 500).unref();
+  // v3.40.1：先出界面再打开资料库。资料库很大时打开要几秒，以前这段时间窗口是黑的；现在界面框架与上次的数字先显示出来
+  serveFiles(); ipcMain.handle('api', async (...a) => (await apiReady)(...a));
+  const startHidden = launchedAtLogin && readBootstrap().autoStartHidden !== false;
+  if (startHidden) createTray();
+  const mounted = new Promise((r) => { ipcMain.once('ui-mounted', r); setTimeout(r, 6000); });
+  createWindow(startHidden && !!tray, dataDir); watchPaint();
+  win.once('closed', () => { if (!service) app.exit(0); });
+  await mounted; const tUi = Date.now();
+  try {
+    const { AgentService } = require('./core/service');
+    service = new AgentService(dataDir);
+  } catch (e) { await openFailed(e, dataDir); return; }
+  log.info(`启动耗时：界面显示 ${tUi - T0} 毫秒，打开资料库 ${Date.now() - tUi} 毫秒`);
   logger.adopt(path.join(dataDir, 'ppt-agent.log')); // 旧版本写在数据目录的日志合并进来，始终只有一份
   // PPT_Agent 大模型接入层（v3.11）：API Key 用系统加密保存（Windows DPAPI）；请求走 Electron 网络栈（使用系统代理）
   service.appVersion = app.getVersion();
@@ -370,39 +495,6 @@ app.whenReady().then(async () => {
       if (m.totalMB > 1536) logger.child('app').warn(`内存占用较高：合计 ${m.totalMB}MB（${m.rows.filter((r) => r.mb).map((r) => `${r.label} ${r.mb}MB`).join('，')}）；主进程 JS 堆 ${Math.round(u.heapUsed / 1048576)}MB / 外部 ${Math.round(u.external / 1048576)}MB / ArrayBuffer ${Math.round(u.arrayBuffers / 1048576)}MB；运行中任务 ${service.runningSet.size} 个，检索缓存 ${service.search.cache ? '已加载' : '无'}`);
     } catch { /* ignore */ }
   }, 60000).unref();
-
-  protocol.handle('ppta', (req) => {
-    const u = new URL(req.url);
-    // PDF 原文件（只读）：ppta://src/<文件 id>，只提供资料库中 PDF 类型的文件
-    // pdf.js 的字符映射与标准字体（中文 PDF 需要 cMap）：ppta://pdfjs/cmaps/...、ppta://pdfjs/standard_fonts/...
-    if (u.host === 'pdfjs') {
-      const root = path.dirname(path.dirname(require.resolve('pdfjs-dist/build/pdf.mjs')));
-      const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
-      const p = path.normalize(path.join(root, rel));
-      if (!/^(cmaps|standard_fonts|wasm|iccs)[\\/]/.test(rel) || !p.startsWith(root) || !fs.existsSync(p)) return new Response('not found', { status: 404 });
-      return new Response(fs.readFileSync(p), { headers: { 'content-type': 'application/octet-stream', 'access-control-allow-origin': '*' } });
-    }
-    if (u.host === 'src') {
-      const f = service.store.getFile(Number(decodeURIComponent(u.pathname).replace(/^\//, '')));
-      if (!f || f.kind !== 'pdf' || !fs.existsSync(f.path)) return new Response('not found', { status: 404 });
-      return net.fetch(pathToFileURL(f.path).toString());
-    }
-    const base = u.host === 'thumb' ? service.thumbDir : u.host === 'media' ? service.mediaDir : null;
-    if (!base) return new Response('not found', { status: 404 });
-    const rel = decodeURIComponent(u.pathname);
-    const p = path.normalize(path.join(base, rel));
-    if (!p.startsWith(base)) return new Response('not found', { status: 404 });
-    if (fs.existsSync(p)) return net.fetch(pathToFileURL(p).toString());
-    // 页面图片不再复制到数据目录：按“文件 key / 部件路径”直接从原 PPT / Word 中读取（只读）
-    if (u.host === 'media') {
-      const [, key, name] = rel.split('/');
-      if (key && name) {
-        return service.readMedia(key, name).then((buf) => (buf ? new Response(buf, { headers: { 'content-type': MEDIA_TYPES[path.extname(name).toLowerCase()] || 'application/octet-stream', 'cache-control': 'max-age=3600' } })
-          : new Response('not found', { status: 404 }))).catch(() => new Response('not found', { status: 404 }));
-      }
-    }
-    return new Response('not found', { status: 404 });
-  });
 
   // 日志批量推送
   let pending = [];
@@ -691,6 +783,8 @@ app.whenReady().then(async () => {
       const history = (b.dataDirHistory || []).map((d) => ({ dir: d, exists: fs.existsSync(d), hasData: fs.existsSync(path.join(d, 'ppt-agent.db')), current: path.resolve(d) === path.resolve(service.dataDir) }));
       return { current: service.dataDir, free: freeOf(service.dataDir), space: spaceNeed(service.dataDir), bootstrap: b.dataDir || null, env: process.env.PPTA_DATA_DIR || null, defaultDir: path.join(app.getPath('userData'), 'data'), portable: process.env.PORTABLE_EXECUTABLE_DIR || null, history, ask: b.askDataDir !== false };
     },
+    gpuInfo: () => gpuInfo(),
+    gpuSet: (on) => gpuSet(!!on),
     autoStartInfo: () => autoStartInfo(),
     autoStartSet: (opts) => autoStartSet(opts || {}),
     setDataDirAsk: (ask) => { writeBootstrap({ ...readBootstrap(), askDataDir: !!ask }); return true; },
@@ -838,10 +932,10 @@ app.whenReady().then(async () => {
   // 崩溃报告中的“最近操作”：轮询类接口不记
   const QUIET_IPC = new Set(['lastRun', 'userActivity', 'clientLog', 'memInfo', 'wikiState', 'workState', 'summaryState', 'notesGenState', 'trashCount', 'snapInfo', 'logTail', 'getConfig', 'jobsList', 'gsSync', 'gsSearch', 'gsOpen', 'dataRev', 'slideDetail', 'readMedia', 'thumb']);
   const argBrief = (a) => { if (!a || !a.length) return ''; try { const t = JSON.stringify(a); return `(${t.length > 120 ? t.slice(0, 120) + '…' : t.slice(1, -1)})`; } catch { return ''; } };
-  ipcMain.handle('api', async (_e, method, args) => {
+  apiReadyResolve(async (_e, method, args) => {
     const fn = api[method];
     if (!fn) throw new Error('未知接口 ' + method);
-    const t0 = Date.now();
+    const t0 = Date.now(); lastCall = method;
     if (SLOW_IPC) await new Promise((r) => setTimeout(r, SLOW_IPC));
     if (!QUIET_IPC.has(method)) crashlog.crumb('接口', `${method}${argBrief(args)}`);
     try {
@@ -865,9 +959,7 @@ app.whenReady().then(async () => {
     { label: '视图', submenu: [{ role: 'reload', label: '刷新' }, { role: 'toggleDevTools', label: '开发者工具' }, { type: 'separator' }, { role: 'resetZoom', label: '实际大小' }, { role: 'zoomIn', label: '放大' }, { role: 'zoomOut', label: '缩小' }, { role: 'togglefullscreen', label: '全屏' }] },
   ]));
   autoStartRefresh();
-  const startHidden = launchedAtLogin && readBootstrap().autoStartHidden !== false && !!tray;
-  createWindow(startHidden);
-  if (launchedAtLogin) logger.child('app').info(`开机自动启动${startHidden ? '（最小化到图标栏）' : ''}`);
+  if (launchedAtLogin) logger.child('app').info(`开机自动启动${startHidden && tray ? '（最小化到图标栏）' : ''}`);
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 
