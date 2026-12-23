@@ -52,13 +52,13 @@ export default function GlobalSearch({ app, push, onClose }) {
   const open = async (r) => {
     const word = q.trim();
     try { localStorage.setItem(RECENT, JSON.stringify([word, ...recent().filter((x) => x !== word)].slice(0, 8))); } catch { /* ignore */ }
+    onClose(); // 先关闭：等主进程返回再关，会把期间重新打开的面板关掉
     let to;
     try { to = await api.gsOpen({ part: r.part, kind: r.kind, ref: r.ref }); } catch (e) { app.toast(e.message, 'error', { cat: '全局搜索' }); return; }
-    if (!to) { app.toast(`「${r.title}」已不存在`, 'warn', { cat: '全局搜索' }); load(); return; }
-    onClose();
+    if (!to) { app.toast(`「${r.title}」已不存在`, 'warn', { cat: '全局搜索' }); return; }
     if (to.act === 'feedback') { app.openFeedback(); return; }
     const ok = await locate(to, app, word);
-    if (!ok) app.toast(`已打开所在页面，当前没有显示「${r.title}」`, 'info', { cat: '全局搜索' });
+    if (ok === false) app.toast(`已打开所在页面，当前没有显示「${r.title}」`, 'info', { cat: '全局搜索' });
   };
   const key = (e) => {
     if (e.nativeEvent.isComposing) return;

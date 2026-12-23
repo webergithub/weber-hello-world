@@ -140,6 +140,11 @@
 - 暂停与复制（v3.37，用户要求“问答和工作模式下可以暂停运行或复制文字”）：长的大模型请求都包一层 `jobs.js` 的 `pausable(h, signal, fn)`（暂停 = 中断请求，继续 = 重发；`h.breaks`），工作模式用 `this.askAi(job, task, input, ms)`，不要直接 `ai.require`；用时一律减 `h.idleMs()`。问答状态在主进程 `wiki.asking`（`wikiAskState / wikiAskAct('pause'|'resume'|'stop')`，事件 `wikiAsk` = `{ ask, done }`），界面只按事件更新。界面共用 `src/copy.jsx`：`CopyBtn`（走 `clipWrite`）、`RunCtl`、`activeMs`、`selIn`（选中文字时不滚动）、`toggleUnlessSelecting`（可点标题一律用它）、`useSelHold`（流式文字）。右键菜单在 main.js `web-contents-created`。测试替身变慢：`PPTA_FAKE_DELAY` 也作用于 wikiQuery / work* / agentStep。
 - PPT 翻译与新结果（v3.38，用户要求“展示处理后的新结果；翻译每一个模块的文字并填到对应位置，最后统一视觉检查，排版错乱的精简表达等修正”）：`electron/core/ppttrans.js`（`encode(p)` 段落 ↔ 带 `<r1>` / `<f1/>` 标记的文字，`slideUnits / chartUnits / looseUnits`，`Translator`：批量、去重、`ppt_tm` 译文缓存、`pausable`）→ 字体 / 底色 → `pptlayout.js` `repairLayout(译后, 译前, 输出)`（估算与原稿对照 → `pptShorten` 精简 → 缩小字号 → 复查；阈值 `TOL`、下限 `floorOf`）。AI 任务 `pptTranslate / pptShorten`。译文对照存表 `convert_pairs`（不放进 `convert_history.result`），删除历史时一起进回收站。截图在后台任务 `pptShots`（`thumbs/proc-<历史 id>`）。界面 `ProcResult.jsx`（处理完先显示“新结果”，不记住上次页签）。改排版估算后，用很满的样例对照 LibreOffice 渲染检查。
 
+- 下一步按钮等待（v3.39，用户要求“依赖的异步动作没有执行完成，则相关下一步执行按钮不能点击，在按钮旁边进行提示”）：`src/waits.jsx` 的 `<WaitBtn waits>` / `<WaitTip>`；界面发起的动作用 `pending(scope, 文字, fn)` 登记，后台任务用 `useJobs()` + `jobWait`。回车 / 快捷键也要判断同一个等待项；后端用 `service.wikiFree()`、`assertIdle()`、`work.step()` 再拦一次。
+- 全局搜索（v3.39，用户要求）：`electron/core/appindex.js` 三部分表 `gs_ui` / `gs_list` / `gs_gen`，`lexicon.js` 是应用菜单的多语言词库，`src/components/GlobalSearch.jsx`、`src/locate.js` 负责面板与定位。**新增菜单、页签、设置项必须在 lexicon.js 加条目；新增列表或生成内容必须在 appindex.js 的 SOURCES 加来源**（单元测试会检查菜单与设置）。样式前缀是 `gq`（`gs` 已被生成步骤、相似分组使用）。
+- 上次结果（v3.39，用户要求“任务内容是一样的，默认选择展示上次的执行结果，可以允许手动点击重新执行”）：`electron/core/lastrun.js` 的 KINDS 定义每种任务“相同内容”的判断，执行完 `service.last.save()`，界面先 `findLast()`，有就显示并放 `<LastBar>`。后端执行接口不拦截（重新启动、重新执行都会真正再做）。新增耗时任务要加一种 KIND。
+- 加载提示（v3.39，用户要求“只在对应的UI界面进行绑定展示，不要遗留展示到全局”）：`api.js` 记录每个调用的页面 / 页签 / 弹窗，`BusyHint` 只显示当前界面自己的。页内有页签的页面在渲染时调用 `setBusyTab(tab)`；与页面无关的后台读取用 `quietly()`。
+
 ## 结构
 
 - `electron/core/`：解析（pptx.js、docx.js、pdf.js）、检索（search.js）、导出（exporter.js）、黑白底互转（converter.js）、服务编排（service.js）、数据库（db.js）。

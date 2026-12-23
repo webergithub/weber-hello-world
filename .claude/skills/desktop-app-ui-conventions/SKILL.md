@@ -139,6 +139,18 @@ Each table must support:
 
 - **Collect-and-export baskets are organised and searchable**: every item put into a basket / clipboard-like collection records when it was added and which collection it went into. By default the collection is the day it was added (auto-named by date); the user can create named collections ("＋ 新建归类", default name = today's date, renamable) and pick which one new items go to ("加入到"). The basket page is master / detail: on the left a switch between 归类 / 加入日期 / 来源任务 with per-group counts, on the right the items of the selected group with a keyword query, multi-select, "移到归类…", and export acting on the selection or the current filter. Removing an item from a basket is not a deletion.
 
+## 3.0 Global search (every app, every release)
+
+- **Place**: a "🔎 搜索" box directly **below the help button** at the top of the sidebar (icon only when the sidebar is collapsed), shortcut Ctrl+K (remappable). It opens a palette over the page; Esc closes it and the previous page is untouched.
+- **Scope**: any keyword in the app — menu names, tabs, buttons, setting names, help chapters, every list row and every generated result. Several results are normal: group them, show counts, allow filtering by kind, mark the hit, ↑↓ + Enter.
+- **Three-part database**, kept apart so that each part can be updated on its own:
+  1. **App menu lexicon (multi-language)**: one entry per menu / tab / button / setting / help chapter with its name in every UI language, aliases, path, and how to get there (view, tabs to click, text to highlight). Any language finds the entry.
+  2. **List data**: tasks, files, pages, tags, projects, jobs, notifications, recycle bin …
+  3. **Generated data**: Q&A, reports, wiki pages, diagrams, summaries, processed files …
+  Parts 2 and 3 sync incrementally (a cheap signature per source; only changed sources are re-read) when the palette opens; results show at once from the saved index.
+- **Locate, not just open**: a click opens the page, switches to the right tab, clears list filters that hide the row, loads further rows if needed, scrolls to the target and highlights it for about 3 seconds. If the target only exists with data (or was deleted), open the page and say so.
+- **Keep it complete**: a new menu, tab, setting, list or generated result ships with its lexicon entry / source. A unit test fails when a menu or setting has no entry or an entry points at text that no longer exists; a UI test clicks every entry.
+
 ## 3.1 Tags (labels on items)
 
 - **Automatic and manual tags live side by side**: store computed tags separately from the user's edits (per item: added / hidden; per tag: rename-to, blocked, colour, note) and derive the shown tags from both, so re-processing or recomputing never wipes manual work; renames / merges / deletions are tag-level rules that also apply to tags computed later.
@@ -163,6 +175,10 @@ Each table must support:
 - Settings that drive a page's behaviour (e.g. current conversion rules) are summarised in a small block directly under the page title, with a "查看 / 修改" link.
 
 ## 5. Long-running tasks
+
+- **Next-step buttons wait for what they depend on**: while an asynchronous action a button depends on is not finished (parsing, reading attachments, a running generation, an export …), the button is **disabled** and a short hint **next to the button** says what is awaited, with progress and a "查看" link ("正在读取附件 2 / 5"). It re-enables by itself. Enter keys and shortcuts obey the same condition, and the backend rejects the call too. Block only on real dependencies, never because something unrelated is running.
+- **Same task content → show the last result**: when an asynchronous task is started with identical content (same text, options, source files by path + size + modified time), show the previous result immediately with a bar "🕘 上次结果 · time" and a "**↻ 重新执行**" button; only that button runs it again. Mark "资料已更新" when the data it was based on has changed since. Changed input, a deleted result or a failed run is a new task. Restarting from the job list always runs for real.
+- **Loading hints belong to the page that loads**: "正在加载…" is shown inside the page area, tab or dialog that started it, never as an app-wide overlay, and disappears as soon as the user leaves that page or closes the dialog, even if the request is still running. Background refreshes show no hint.
 
 - Starting / resuming a job navigates straight to its live progress view.
 - Live animations are driven by event sequence numbers, never by indexes into a capped buffer; each frame has a minimum dwell measured from when it was shown, and backlogs speed up gradually instead of skipping.

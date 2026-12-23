@@ -51,13 +51,13 @@ function findText(text, box) {
 const clickable = (text) => { const t = norm(text); for (const root of roots()) { const el = [...root.querySelectorAll('button')].find((b) => norm(b.textContent).includes(t) && visible(b)); if (el) return el; } return null; };
 
 let run = 0;
-/** 定位到目标；返回是否找到。q = 搜索的关键词（target.hit 时高亮正文中的第一处） */
+/** 定位到目标；返回是否找到；被新的定位取代时返回 null（不高亮、不提示）。q = 搜索的关键词（target.hit 时高亮正文中的第一处） */
 export async function locate(target, app, q = '') {
   const no = ++run;
   const live = () => no === run;
   const until = async (fn, ms) => { for (const end = Date.now() + ms; live() && Date.now() < end; await sleep(60)) { const v = fn(); if (v) return v; } return null; };
   if (target.view) app.go({ ...target.view, at: Date.now() });
-  if (target.flash) { const el = await until(() => { const x = document.querySelector(target.flash); return x && visible(x) ? x : null; }, 2000); flash(el); return !!el; }
+  if (target.flash) { const el = await until(() => { const x = document.querySelector(target.flash); return x && visible(x) ? x : null; }, 2000); if (!live()) return null; flash(el); return !!el; }
   await sleep(80);
   const rt = target.row ? { ...target.row } : null;
   if (rt) setRow(rt); // 列表出现时自己定位
@@ -67,12 +67,13 @@ export async function locate(target, app, q = '') {
     if (!b.disabled && !/(^| )(on|primary)( |$)/.test(b.className)) b.click();
     await sleep(60);
   }
-  if (!live()) return false;
+  if (!live()) return null;
   const inSec = () => (target.view && target.view.type === 'settings' ? document.querySelector(`[data-sec="${target.view.focus}"]`) : null);
-  if (rt) { const ok = await until(() => rt.ok, 9000); if (!ok && row === rt) row = null; return !!ok; }
+  if (rt) { const ok = await until(() => rt.ok, 9000); if (!ok && row === rt) row = null; return live() ? !!ok : null; }
   const text = target.hit ? q.trim().split(/\s+/)[0] : target.find;
   if (!text) return true;
   const el = await until(() => findText(text, inSec() || (target.view && target.view.type === 'settings' ? document.createElement('i') : null)), target.hit ? 4000 : 6000);
+  if (!live()) return null;
   if (!el && target.hit) return true;
   // 要有数据才出现的设置（如还没加入文件时的处理选项）：高亮所在页面的标题
   if (!el) { flash(document.querySelector('main.main .vh-title')); return false; }
