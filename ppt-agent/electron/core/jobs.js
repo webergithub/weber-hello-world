@@ -28,6 +28,7 @@ const KINDS = {
   deckPlan: { label: '智能生成规划', icon: '✨', view: { type: 'generate' } },
   work: { label: '工作模式', icon: '💼', view: { type: 'wikichat', mode: 'work' } },
   wikiAsk: { label: 'LLMWiki 问答', icon: '💬', view: { type: 'wikichat', mode: 'ask' } },
+  mcp: { label: '连接 MCP 服务', icon: '🔌', view: { type: 'wikichat', mcp: true } },
   library: { label: '标签、分组与关联计算', icon: '🧮', view: { type: 'groups' } },
   mdExport: { label: '导出 Markdown', icon: '📝', view: { type: 'mdexport' } },
   pptProc: { label: 'PPT 处理', icon: '🎛', view: { type: 'pptproc' } },

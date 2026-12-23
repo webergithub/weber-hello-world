@@ -17,6 +17,8 @@ const { BUILTIN_WORK_SKILLS } = require('./workskills');
 const ps = require('./pptstyle');
 const pm = require('./pptmethods');
 
+/** 技能的类型：style 视觉风格 | method 整体方法 | ask 问答 | page 页面写作 */
+const kindOf = (s) => { const k = s.metadata && s.metadata.kind; return ['method', 'style', 'ask'].includes(k) ? k : 'page'; };
 const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const one = (s, n) => clip(String(s ?? '').replace(/\s+/g, ' ').trim(), n);
@@ -236,13 +238,16 @@ const methods = {
     const n = r && r.style;
     if (!n || n === 'template' || this.cfg().design === false) return null;
     const all = this.styleSkills();
+    if (this.skillsOff().has(n)) return null; // 没有选用这个风格：跟随模板
     const s = all.find((x) => x.name === n) || all.find((x) => x.name === ps.DEFAULT_STYLE);
     return s ? { skill: s, style: ps.styleOf(s) } : null;
   },
   styleSkills() { return this.workSkills().list().filter((x) => x.metadata && x.metadata.kind === 'style'); },
   checkStyle(v) {
     const n = String(v || '').trim();
-    return n === 'template' || this.styleSkills().some((x) => x.name === n) ? n : ps.DEFAULT_STYLE;
+    const off = this.skillsOff();
+    if (n === 'template' || (!off.has(n) && this.styleSkills().some((x) => x.name === n))) return n;
+    return off.has(ps.DEFAULT_STYLE) ? 'template' : ps.DEFAULT_STYLE;
   },
   setStyle(runId, style) {
     const r = this.row(runId);
@@ -254,23 +259,23 @@ const methods = {
   // ---------- 技能管理（v3.33）：查看 / 新建 / 修改（含内置）/ 复制 / 导入 / 删除 / 恢复内置 ----------
   skillView(s) {
     const m = s.metadata || {};
-    const kind = m.kind === 'method' || m.kind === 'style' ? m.kind : 'page';
-    return { name: s.name, title: m.title || s.name, description: s.description, whenToUse: s.whenToUse, category: s.category, builtin: !!s.builtin, modified: !!s.modified, modelInvocable: s.modelInvocable, path: s.path || null, mtime: s.mtime || null, kind, mode: m.mode || '', source: m.source || '', license: m.license || '', ...(kind === 'style' ? { style: ps.styleOf(s) } : {}) };
+    const kind = kindOf(s);
+    return { name: s.name, title: m.title || s.name, description: s.description, whenToUse: s.whenToUse, category: s.category, builtin: !!s.builtin, modified: !!s.modified, modelInvocable: s.modelInvocable, path: s.path || null, mtime: s.mtime || null, kind, used: !this.skillsOff().has(s.name), selectable: kind === 'method' || kind === 'style' || s.modelInvocable, mode: m.mode || '', source: m.source || '', license: m.license || '', ...(kind === 'style' ? { style: ps.styleOf(s) } : {}) };
   },
   skillGet(name) { const s = this.workSkills().load(name); if (!s) throw new Error('技能不存在'); return { ...this.skillView(s), text: sk.skillMd(s), body: s.body, metadata: s.metadata, userInvocable: s.userInvocable }; },
   skillTemplate(kind = 'page') {
     const names = new Set(this.workSkills().list().map((x) => x.name));
-    const base = { method: 'my-method', style: 'my-style' }[kind] || 'my-page-skill';
+    const base = { method: 'my-method', style: 'my-style', ask: 'my-ask-skill' }[kind] || 'my-page-skill';
     let n = base; let k = 2;
     while (names.has(n)) n = `${base}-${k++}`;
     if (kind === 'style') { // 以默认风格为底稿
       const s = this.workSkills().load(ps.DEFAULT_STYLE);
       return { category: '视觉风格', text: sk.skillMd({ ...s, name: n, description: '我的视觉风格', metadata: { ...s.metadata, title: '我的风格' } }) };
     }
-    const t = kind === 'method'
+    const t = kind === 'ask' ? { category: '问答', title: '我的问答技能', description: '一句话说明适合哪一类问题', body: '# 我的问答技能\n\n- 先回答什么。\n- 依据怎么列、怎么注明来源。\n- 资料不足时怎么写。' } : kind === 'method'
       ? { category: '整体方法', title: '我的方法', description: '一句话说明这个方法怎样组织整份 PPT', body: '# 我的方法\n\n## 1. 结构\n- 整份 PPT 分哪几部分、顺序是什么。\n\n## 2. 每页怎么写\n- 标题写什么、正文放什么。\n\n## 3. 检查\n- 写完后核对什么。' }
       : { category: '页面写作', title: '我的页面写作', description: '一句话说明适合写哪一类页面', body: '# 我的页面写作\n\n## 1. 先定结论\n- 标题写什么。\n\n## 2. 组织要点\n- 几条、每条怎么写。\n\n## 3. 依据\n- 只写有依据的内容。' };
-    return { category: t.category, text: sk.skillMd({ name: n, description: t.description, whenToUse: '', modelInvocable: kind !== 'method', metadata: { title: t.title, ...(kind === 'method' ? { kind } : {}) }, body: t.body }) };
+    return { category: t.category, text: sk.skillMd({ name: n, description: t.description, whenToUse: '', modelInvocable: kind !== 'method', metadata: { title: t.title, ...(kind === 'method' || kind === 'ask' ? { kind } : {}) }, body: t.body }) };
   },
   skillSave({ text, fields, category, orig = null } = {}) {
     const store = this.workSkills();
@@ -284,6 +289,7 @@ const methods = {
   /** 风格技能改名后，默认设置与已有工作跟着改 */
   renameStyle(orig, name) {
     if (!orig || orig === name) return;
+    if (this.skillsOff().has(orig)) this.svc.setConfig({ wikiWork: { ...this.cfg(), skillsOff: [...this.skillsOff()].map((n) => (n === orig ? name : n)) } });
     if (this.cfg().style === orig) this.svc.setConfig({ wikiWork: { ...this.cfg(), style: name } });
     this.init(); this.db.prepare('UPDATE work_runs SET style = ? WHERE style = ?').run(name, orig);
   },
@@ -314,7 +320,19 @@ const methods = {
     return { root: path.join(this.svc.dataDir, 'work-skills'), defaultStyle: this.checkStyle(this.cfg().style), categories: this.workSkills().categories(), skills: skills.map((s) => this.skillView(s)), bad };
   },
   /** v3.26 整体方法技能（metadata.kind = method：内置 PPT Master、金字塔原理等 + 用户自己的） */
-  methodSkills() { return this.workSkills().list().filter((x) => x.metadata && x.metadata.kind === 'method'); },
+  methodSkills() { return this.usedSkills('method'); },
+  // ---------- v3.41 手工选用技能（问答与工作 → 🧩 技能）：配置里只记“不用”的，所以默认全选，新加的技能也自动选用 ----------
+  skillsOff() { return new Set(this.cfg().skillsOff || []); },
+  usedSkills(kind) { const off = this.skillsOff(); return this.workSkills().list().filter((x) => kindOf(x) === kind && !off.has(x.name)); },
+  /** 给大模型的技能目录：逐页撰写 = 页面写作技能；问答 = 问答技能 */
+  pageCatalog() { return this.usedSkills('page').filter((x) => x.modelInvocable).sort((a, b) => (a.name < b.name ? -1 : 1)); },
+  askCatalog() { return this.usedSkills('ask').filter((x) => x.modelInvocable); },
+  /** 选用的变化会不会影响结果（lastrun 判断“相同内容”）：全选且没有打开 MCP 服务时为空，与以前保存的一致 */
+  selKey(mode) {
+    const off = this.skillsOff(); const kinds = mode === 'ask' ? ['ask'] : ['style', 'method', 'page'];
+    const o = this.workSkills().list().filter((x) => off.has(x.name) && kinds.includes(kindOf(x))).map((x) => x.name).sort(); const m = this.svc.mcp ? this.svc.mcp.key() : [];
+    return o.length || m.length ? { o, m } : null;
+  },
   /** 本次使用的方法：plan.md 中写的（用户可改）> 新建时的选择（auto / 方法名）> 按主题自动选；返回 { names, titles, skills } */
   runMethods(r, text, fromPlan = null) {
     const all = this.methodSkills();
@@ -658,20 +676,21 @@ const methods = {
     }
     const checkCtx = () => ({ slots: B.slots, prompts: pg.prompts || [], evidence: `${B.evidence}\n${seen.join('\n')}`, requirement: `${plan.topic || ''}\n${plan.requirement || ''}\n${extra || ''}\n${pg.asks.join('\n')}`, caseText: B.cases, caseSubjects: plan.caseSubjects || [], subject: plan.subject, fillMode });
     const store = this.workSkills();
-    const catalog = store.modelCatalog();
-    const sources = { wiki: new Map(), files: new Map(), web: new Map() };
+    const catalog = this.pageCatalog();
+    const sources = { wiki: new Map(), files: new Map(), web: new Map(), mcp: new Map() };
+    const mcp = await this.mcpTools({ sources, signal: job.abort.signal, job, push: ctx.push });
     const loaded = [];
     let written = null;
     const T = agent.defineTool;
     const tools = [
       T({ ...sk.SKILL_TOOL, execute: async (a) => {
         const n = String((a && a.name) || '').trim();
-        const s = store.load(n, { forModel: true });
+        const s = catalog.some((x) => x.name === n) ? store.load(n, { forModel: true }) : null;
         if (!s) return { content: `没有名为「${n}」的技能。可用的技能：${catalog.map((x) => x.name).join('、')}`, isError: true };
         loaded.push(s.name);
         return { content: sk.renderSkillContent(s), meta: { name: s.name, title: (s.metadata && s.metadata.title) || s.name } };
       } }),
-      ...this.researchTools(r.id, { tpl, sources, skipFile: insight ? r.template_name : '' }).map((t) => (!insight || t.name === 'read_slides' ? t : { ...t, execute: async (a, x) => { const o = await t.execute(a, x); seen.push(typeof o === 'string' ? o : String((o && o.content) || '')); return o; } })),
+      ...[...this.researchTools(r.id, { tpl, sources, skipFile: insight ? r.template_name : '' }), ...mcp.tools].map((t) => (!insight || t.name === 'read_slides' ? t : { ...t, execute: async (a, x) => { const o = await t.execute(a, x); seen.push(typeof o === 'string' ? o : String((o && o.content) || '')); return o; } })),
       T({ ...WRITE_PAGE, execute: async (a) => {
         const next = wp.pageFromTool(a, pg);
         if (insight) {
@@ -691,7 +710,7 @@ const methods = {
     const M = this.runMethods(r, `${plan.topic || ''}\n${plan.requirement || ''}`, plan.methods);
     const idx = plan.pages.indexOf(pg);
     // 提示词页自动带上“提示词作答 / 案例仿写”技能（不靠大模型自己加载）
-    const auto = insight && (pg.prompts || []).length ? ['prompt-answering', ...(B.cases ? ['case-imitation'] : [])].map((n) => store.load(n)).filter(Boolean) : [];
+    const auto = insight && (pg.prompts || []).length ? ['prompt-answering', ...(B.cases ? ['case-imitation'] : [])].filter((n) => !this.skillsOff().has(n)).map((n) => store.load(n)).filter(Boolean) : [];
     for (const x of auto) loaded.push(x.name);
     const C = this.craftBrief(r, plan, pg); // v3.40 已炼化 PPT 中同类页面的写法
     if (C) ctx.push({ type: 'stage', stage: 'write', page: pg.no, text: `第 ${pg.no} 页借鉴 ${C.list.map((x) => `《${x.doc}》第 ${x.idx} 页`).join('、')} 的写法（${C.label}${C.n > C.list.length ? `，同类 ${C.n} 页` : ''}）`, detail: C.text });
@@ -721,7 +740,7 @@ const methods = {
     const fake = this.fakeWriteStep.bind(this, { pg, B, fillMode });
     let model = '';
     const res = await agent.runAgent({
-      system: WRITE_SYSTEM({ web: c.allowWeb }) + (insight ? INSIGHT_SYSTEM({ subject: plan.subject, fill: fillMode && B.slots.length }) : ''), messages: [{ role: 'user', text: user }], tools, maxSteps: insight ? 14 : 10, signal: job.abort.signal, finalTools: ['write_page'], stopTools: ['write_page'],
+      system: WRITE_SYSTEM({ web: c.allowWeb }) + (insight ? INSIGHT_SYSTEM({ subject: plan.subject, fill: fillMode && B.slots.length }) : '') + mcp.system, messages: [{ role: 'user', text: user }], tools, maxSteps: insight ? 14 : 10, signal: job.abort.signal, finalTools: ['write_page'], stopTools: ['write_page'],
       step: async ({ system, messages, tools: specs, signal, onDelta }) => {
         const x = await pausable(job.h, signal, (sg) => { this.emit({ type: 'delta-reset' }); return this.svc.ai.agentStep({ system, messages, tools: specs, signal: sg, onDelta: (d) => { if (!sg.aborted) onDelta(d); }, timeoutMs: 300000, label: `工作模式·撰写第 ${pg.no} 页`, fakeStep: fake }); });
         if (x.aborted) return x;
@@ -732,7 +751,7 @@ const methods = {
       onEvent: (e) => {
         if (e.type === 'step-start') { job.step++; this.emit({ type: 'state' }); }
         else if (e.type === 'assistant') { if (e.text || e.toolCalls.length) ctx.push({ type: 'assistant', page: pg.no, step: e.step, text: e.text, calls: e.toolCalls.map((x) => x.name), ms: e.ms, usage: e.usage }); }
-        else if (e.type === 'tool-start') ctx.push({ type: 'tool', page: pg.no, step: e.step, id: e.id, name: e.name, label: TOOL_LABEL2[e.name] || e.name, args: clip(JSON.stringify(e.args), e.name === 'write_page' ? 20000 : 1500), running: true });
+        else if (e.type === 'tool-start') ctx.push({ type: 'tool', page: pg.no, step: e.step, id: e.id, name: e.name, label: TOOL_LABEL2[e.name] || this.svc.mcp.label(e.name) || e.name, args: clip(JSON.stringify(e.args), e.name === 'write_page' ? 20000 : 1500), running: true });
         else if (e.type === 'tool-end') {
           const it = [...ctx.feed].reverse().find((x) => x.type === 'tool' && x.id === e.id);
           const upd = { running: false, ok: e.ok, content: clip(e.content, 30000), ms: e.ms, meta: e.meta && typeof e.meta === 'object' && JSON.stringify(e.meta).length <= 6000 ? e.meta : null };
@@ -746,7 +765,7 @@ const methods = {
     if (!written) throw new Error(`大模型没有交稿（${res.reason}）`);
     // 大模型没写 sources 时，用本页实际查到的资料补上
     if (written.visual === 'fill' && !written.ref) written.ref = pg.ref;
-    if (!written.sources.length) written.sources = [...[...sources.wiki].map(([slug, t]) => `Wiki：${t}（${slug}）`), ...[...sources.files].map(([, n]) => (/^附件《/.test(n) ? n : `资料库：${n}`)), ...[...sources.web].map(([u]) => `网页：${u}`)].slice(0, 8);
+    if (!written.sources.length) written.sources = [...[...sources.wiki].map(([slug, t]) => `Wiki：${t}（${slug}）`), ...[...sources.files].map(([, n]) => (/^附件《/.test(n) ? n : `资料库：${n}`)), ...[...sources.web].map(([u]) => `网页：${u}`), ...[...sources.mcp.keys()]].slice(0, 8);
     return { page: written, skills: loaded, model, issues, craft: C };
   },
 

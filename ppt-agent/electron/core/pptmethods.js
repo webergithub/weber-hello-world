@@ -338,10 +338,10 @@ const PICK = [
   [/案例|故事|愿景|变革|客户旅程|动员/, 'storytelling-arc'],
   [/决策|战略|规划|分析|汇报|方案/, 'pyramid-principle'],
 ];
-function pickMethod(text) {
-  const s = String(text || '');
-  for (const [re, name] of PICK) if (re.test(s)) return name;
-  return 'pyramid-principle';
+function pickMethod(text, known = null) { // known：只在选用的方法中挑（v3.41）；都没有时返回 null
+  const s = String(text || ''); const ok = (n) => !known || known.includes(n);
+  for (const [re, name] of PICK) if (ok(name) && re.test(s)) return name;
+  return ok('pyramid-principle') ? 'pyramid-principle' : (known || []).find((n) => n !== BASE) || null;
 }
 /** “ppt-master + pyramid-principle”/ 数组 → 名字数组（去重、保持顺序） */
 function parseMethods(v) {
@@ -353,8 +353,9 @@ function parseMethods(v) {
 /** 用户选择（auto / 某个方法 / 列表）+ 主题 → 实际使用的方法；auto 时 mode = 自动选的叙事方法 */
 function resolveMethods(choice, text, known = METHOD_NAMES) {
   const list = parseMethods(choice).filter((n) => known.includes(n));
-  if (list.length) return list.includes(BASE) || list.length > 1 ? list : [BASE, ...list];
-  return [BASE, pickMethod(text)];
+  const base = known.includes(BASE) ? [BASE] : [];
+  if (list.length) return list.includes(BASE) || list.length > 1 ? list : [...base, ...list];
+  return [...base, pickMethod(text, known)].filter(Boolean);
 }
 
 // 离线拆解（大模型不可用 / 测试替身）时，按方法给 plan.md 的阅读模式、沟通契约的目的、每页的方法要求

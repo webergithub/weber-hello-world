@@ -3474,3 +3474,93 @@ test('v3.40 写作经验：炼丹提炼页型 / 版面 / 骨架（隐去数字�
     svc.craft.dropFile(a1); assert.ok(!svc.craft.list().some((x) => x.file_id === a1)); const r = await svc.craftBuild(); assert.ok(r.done === r.total && svc.jobs.list().rows.some((j) => j.kind === 'craft' && j.status === 'done'));
   } finally { svc.close(); delete process.env.PPTA_FAKE_LLM; }
 });
+
+test('v3.41 MCP：导入各种配置、密钥不外露、确认后才连接、stdio / HTTP / SSE、工具开关、失败不影响', { timeout: 90000 }, async () => {
+  const { parseConfig, splitArgs, maskArgs, risky, knownFiles } = require('../electron/core/mcp');
+  const { winCommand, which, baseEnv, sseParser } = require('../electron/core/mcpclient');
+  // 解析
+  const P1 = parseConfig('{ // 注释\n "mcpServers": { "a": { "command": "npx", "args": ["-y", "x // y"], "env": { "K": "v1" }, }, "b": { "url": "https://h.example/mcp?api_key=ABC" }, "bad": { "foo": 1 } } }');
+  assert.deepStrictEqual(P1.map((x) => (x.config ? `${x.config.name}:${x.config.type}` : `${x.name}!`)), ['a:stdio', 'b:http', 'bad!']); assert.strictEqual(P1[0].config.args[1], 'x // y');
+  assert.strictEqual(parseConfig('{"servers":{"v":{"type":"sse","url":"http://x/sse"}}}')[0].config.type, 'sse');
+  assert.strictEqual(parseConfig('{"mcp":{"servers":{"v":{"command":"uvx","args":["p"]}}}}')[0].config.command, 'uvx');
+  assert.deepStrictEqual(parseConfig('npx -y @scope/server "C:\\my dir"')[0].config.args, ['-y', '@scope/server', 'C:\\my dir']);
+  assert.strictEqual(parseConfig('https://mcp.example.com/mcp')[0].config.name, 'mcp.example.com');
+  assert.throws(() => parseConfig('{"x":1}'), /没有找到/); assert.throws(() => parseConfig('{bad'), /JSON/); assert.match(parseConfig('{"url":"file:///etc/passwd"}')[0].error, /只能是 http/);
+  assert.deepStrictEqual(splitArgs(`a "" 'b c'`), ['a', '', 'b c']);
+  assert.deepStrictEqual(maskArgs(['--api-key', 'abc', '--token=x', '--dir', '/d', 'MY_SECRET=q']), ['--api-key', '***', '--token=***', '--dir', '/d', 'MY_SECRET=***']);
+  assert.deepStrictEqual([{ name: 'getWeather' }, { name: 'deleteFile' }, { name: 'send-mail' }, { name: 'updates_list' }, { name: 'run', annotations: { readOnlyHint: true } }].map(risky), [false, true, true, false, false]);
+  assert.ok(knownFiles({ APPDATA: 'C:\\A' }, 'C:\\U', 'win32').some(([, f]) => /claude_desktop_config/.test(f)));
+  // Windows：.cmd 经 cmd.exe 启动且参数转义；只传必要的环境变量
+  const wc = winCommand('C:\\n\\npx.cmd', ['-y', 'a&calc', '100%'], 'cmd.exe'); assert.strictEqual(wc.file, 'cmd.exe'); assert.ok(wc.opts.windowsVerbatimArguments && !/[^^]&/.test(wc.args[3]) && !/[^^]%/.test(wc.args[3]), wc.args[3]);
+  assert.strictEqual(winCommand('C:\\a.exe', ['x']).file, 'C:\\a.exe'); assert.strictEqual(which('nope-xyz', { PATH: '/bin' }, null, false), null);
+  assert.deepStrictEqual(Object.keys(baseEnv({ PATH: '1', AWS_SECRET: '2', HOME: '3', APPDATA: '4' })).includes('AWS_SECRET'), false);
+  const ev = []; const feed = sseParser((e) => ev.push(e.data)); for (const c of 'data: a\r\ndata: b\r\n\r\n: c\n\ndata:c\n\n') feed(c); assert.deepStrictEqual(ev, ['a\nb', 'c']);
+
+  const { AgentService } = require('../electron/core/service');
+  const { spawn } = require('child_process');
+  const FX = path.join(__dirname, 'fixtures/mcp-server.cjs'); const node = process.execPath; const NENV = { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
+  const kids = []; const serve = (mode, env = {}) => new Promise((res) => { const c = spawn(node, [FX, mode], { env: { ...NENV, ...env } }); kids.push(c); c.stdout.once('data', (d) => res(`http://127.0.0.1:${String(d).trim()}`)); });
+  process.env.PPTA_LEAK = 'SHOULD_NOT_LEAK'; process.env.PPTA_FAKE_LLM = '1';
+  const dir = path.join(tmp, 'data-v341'); let svc = new AgentService(dir); svc.setConfig({ thumbnails: 'off' });
+  try {
+    const M = svc.mcp; const row = (n) => M.list().find((x) => x.name === n);
+    const cfg = JSON.stringify({ mcpServers: { 天气: { command: node, args: [FX], env: { ELECTRON_RUN_AS_NODE: '1', DEMO_KEY: 'TOPSECRET1' } }, miss: { command: 'no-such-cmd-341' } } });
+    const pv = M.preview({ text: cfg }); assert.deepStrictEqual(pv.map((x) => x.name), ['天气', 'miss']); assert.ok(!JSON.stringify(pv).includes('TOPSECRET1'));
+    assert.throws(() => M.preview({ path: '/etc/hostname' }), /请先选择文件/);
+    assert.strictEqual(M.importFrom({ text: cfg }).ids.length, 2); assert.strictEqual(M.importFrom({ text: cfg }).ids.length, 0, '重复的不再导入');
+    let w = row('天气'); assert.ok(!w.enabled && w.status === 'idle'); assert.ok(!JSON.stringify(M.list()).includes('TOPSECRET1'), '密钥不发给界面'); assert.deepStrictEqual(w.env, [{ k: 'ELECTRON_RUN_AS_NODE', has: true }, { k: 'DEMO_KEY', has: true }]);
+    await assert.rejects(M.test(w.id), /没有打开/); assert.throws(() => M.setEnabled(w.id, true, '别的命令'), /重新确认/);
+    M.setEnabled(w.id, true, w.target); assert.strictEqual(M.conns.size, 0, '打开开关不等于连接'); w = await M.test(w.id);
+    assert.deepStrictEqual(w.tools.map((t) => [t.name, t.on, t.risk]), [['get_weather', true, false], ['search_flights', true, false], ['delete_record', false, true]]); assert.strictEqual(w.info.name, 'fake');
+    // 给大模型的工具
+    const uses = []; let A = await M.agentTools({ onUse: (u) => uses.push(u) }); assert.strictEqual(A.tools.length, 2); assert.ok(A.tools.every((t) => /^[a-zA-Z0-9_-]{1,64}$/.test(t.name)) && /先查天气/.test(A.hints)); assert.ok(!A.tools[0].inputSchema.$schema);
+    let r = await A.tools[0].execute({ city: '广州' }, { signal: new AbortController().signal }); assert.match(r.content, /广州：晴 26 度；env=TOPSECRET1；leak=无/); assert.match(r.content, /只作资料/); assert.match(M.label(A.tools[0].name), /MCP · 天气/);
+    r = await A.tools[1].execute({}, {}); assert.match(r.content, /"flights": 3/); assert.strictEqual(uses.length, 2);
+    const ac = new AbortController(); const slow = A.tools[0].execute({ city: 'slow' }, { signal: ac.signal }); setTimeout(() => ac.abort(), 100); await assert.rejects(slow, /已中止/);
+    await assert.rejects(A.tools[0].execute({ city: 'die' }, {}), /已退出（代码 3）/); assert.strictEqual(M.conns.size, 0); r = await A.tools[0].execute({ city: '深圳' }, {}); assert.match(r.content, /深圳/, '断开后自动重连');
+    M.setTools(w.id, ['search_flights'], false); assert.strictEqual((await M.agentTools()).tools.length, 1);
+    // 修改：值为 null 沿用；改了参数要重新确认
+    M.save({ id: w.id, name: '天气', type: 'stdio', command: node, args: [FX], env: [{ k: 'ELECTRON_RUN_AS_NODE', v: null }, { k: 'DEMO_KEY', v: null }] }); assert.ok(row('天气').enabled); assert.strictEqual(M.get(w.id).env.DEMO_KEY, 'TOPSECRET1');
+    M.save({ id: w.id, name: '天气', type: 'stdio', command: node, args: [FX, 'stdio'], env: [{ k: 'ELECTRON_RUN_AS_NODE', v: null }, { k: 'DEMO_KEY', v: null }] }); assert.ok(!row('天气').enabled, '改了参数后自动关闭'); M.setEnabled(w.id, true, row('天气').target);
+    // 连不上的：提示一次、不影响其他；一分钟内不重试
+    const ms = row('miss'); M.setEnabled(ms.id, true, ms.target); const notes = []; A = await M.agentTools({ note: (t) => notes.push(t) }); assert.strictEqual(A.tools.length, 1); assert.match(notes[0], /miss.*找不到命令/); assert.strictEqual(row('miss').status, 'failed');
+    // 问答：没有匹配的 Wiki 页面也能用 MCP 回答，记录用到的服务
+    svc.setConfig({ llmwiki: { ...(svc.config.llmwiki || {}), useAi: true } });
+    let a = await svc.wikiQuery('MCP 查广州天气', {}); assert.match(a.answer, /晴 26 度/); let th = svc.wiki.thread(a.thread_id); assert.strictEqual(th.turns[0].used.mcp[0].server, '天气'); assert.match(th.turns[0].used.notes[0], /miss/);
+    assert.ok(svc.last.find('ask', { q: 'MCP 查广州天气', projectId: 1 })); M.setEnabled(w.id, false); assert.strictEqual(svc.last.find('ask', { q: 'MCP 查广州天气', projectId: 1 }), null, '换了 MCP 服务不算相同内容'); M.setEnabled(ms.id, false);
+    assert.strictEqual(svc.work.selKey('ask'), null);
+    // HTTP（会话过期自动重连、同站跳转、401）与旧 SSE（自动改用）
+    const h = await serve('http', { NEED_AUTH: 'Bearer HSECRET' }); const s = await serve('sse');
+    let x = M.save({ name: 'web', type: 'http', url: `${h}/old`, headers: [{ k: 'Authorization', v: '' }] }); M.setEnabled(x.id, true, x.target); await assert.rejects(M.test(x.id), /拒绝访问（401）/);
+    M.save({ id: x.id, name: 'web', type: 'http', url: `${h}/old`, headers: [{ k: 'Authorization', v: 'Bearer HSECRET' }] }); x = await M.test(x.id); assert.strictEqual(x.tools.length, 3); assert.ok(x.enabled);
+    A = await M.agentTools(); assert.match((await A.tools[0].execute({ city: '北京' }, {})).content, /北京/); await fetch(`${h}/kill`); assert.match((await A.tools[0].execute({ city: '上海' }, {})).content, /上海/, '会话过期自动重连');
+    x = M.save({ id: x.id, name: 'web', type: 'http', url: `${s}/mcp`, headers: [{ k: 'Authorization', v: null }] }); assert.deepStrictEqual(x.lost, ['Authorization'], '换了站点不沿用旧密钥'); assert.ok(!x.enabled); M.setEnabled(x.id, true, x.target); x = await M.test(x.id); assert.strictEqual(x.tools.length, 3, '自动改用 SSE');
+    assert.match((await (await M.agentTools()).tools[0].execute({ city: '成都' }, {})).content, /成都/);
+    const aw = M.save({ name: 'away', type: 'http', url: `${h}/away` }); M.setEnabled(aw.id, true, aw.target); await assert.rejects(M.test(aw.id), /另一个站点/);
+    // 导出、回收站、日志、数据库中都没有密钥明文
+    assert.ok(!/TOPSECRET1|HSECRET/.test(M.exportJson()) && /DEMO_KEY/.test(M.exportJson()));
+    M.remove([w.id]); assert.ok(!row('天气')); const t = svc.trashList().find((y) => y.kind === 'mcpServer'); assert.ok(t && !/TOPSECRET1/.test(JSON.stringify(svc.store.db.prepare('SELECT * FROM trash_items').all()))); assert.match(t.detail, /密钥没有保留/);
+    await svc.trashRestore([t.id]); w = row('天气'); assert.ok(!w.enabled && w.env.every((e) => !e.has));
+    svc.close(); svc = new AgentService(dir); assert.strictEqual(svc.mcp.conns.size, 0, '启动时不连接'); assert.strictEqual(svc.mcp.list().length, 4);
+    for (const f of fs.readdirSync(dir).filter((y) => /log$|config/.test(y))) assert.ok(!/TOPSECRET1|HSECRET/.test(fs.readFileSync(path.join(dir, f), 'utf8')), f);
+  } finally { for (const c of kids) c.kill(); delete process.env.PPTA_FAKE_LLM; delete process.env.PPTA_LEAK; svc.close(); }
+});
+
+test('v3.41 手工选用技能：默认全选、只记不用的；方法 / 风格 / 页面写作 / 问答按选用生效', async () => {
+  const { AgentService } = require('../electron/core/service'); const pm = require('../electron/core/pptmethods');
+  assert.deepStrictEqual(pm.resolveMethods('auto', '培训教程', ['ppt-master', 'pyramid-principle']), ['ppt-master', 'pyramid-principle']);
+  assert.deepStrictEqual(pm.resolveMethods('auto', '培训教程', ['storytelling-arc']), ['storytelling-arc']); assert.deepStrictEqual(pm.resolveMethods('auto', '培训', []), []);
+  process.env.PPTA_FAKE_LLM = '1'; const svc = new AgentService(path.join(tmp, 'data-v341s')); svc.setConfig({ thumbnails: 'off' });
+  try {
+    const W = svc.work; const L = W.skillList().skills; assert.ok(L.every((x) => x.used)); assert.strictEqual(L.filter((x) => x.kind === 'ask').length, 4); assert.strictEqual(L.find((x) => x.name === 'office-pptx-check').selectable, false);
+    assert.ok(W.pageCatalog().length > 3 && W.pageCatalog().every((x) => !x.metadata.kind)); assert.strictEqual(W.selKey('work'), null); assert.strictEqual(W.selKey('ask'), null);
+    W.setConfig({ skillsOff: ['ppt-master', 'hwppt', 'ask-compare', 'prompt-answering'] });
+    assert.ok(!W.methodSkills().some((x) => x.name === 'ppt-master')); assert.deepStrictEqual(W.runMethods({ method: 'auto' }, '路演融资', ['ppt-master', 'pitch-deck']).names, ['pitch-deck']);
+    assert.strictEqual(W.checkStyle(undefined), 'template'); assert.strictEqual(W.runStyle({ style: 'hwppt' }), null); assert.strictEqual(W.askCatalog().length, 3); assert.ok(!W.pageCatalog().some((x) => x.name === 'prompt-answering'));
+    assert.deepStrictEqual(W.selKey('ask').o, ['ask-compare']); assert.strictEqual(W.selKey('work').o.length, 3);
+    // 新增的自动选用；改名后仍保持不用
+    const t = W.skillTemplate('ask'); const s = W.skillSave({ text: t.text, category: t.category }); assert.strictEqual(s.kind, 'ask'); assert.ok(s.used && W.askCatalog().length === 4);
+    W.setConfig({ skillsOff: [s.name] }); const s2 = W.skillSave({ text: t.text.replace(s.name, 'my-ask-two'), category: t.category, orig: s.name }); assert.ok(!s2.used, '改名后仍是不用');
+    W.setConfig({ style: 'hwppt' }); assert.deepStrictEqual(W.cfg().skillsOff, ['my-ask-two'], '改其他设置不影响选用');
+  } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
+});

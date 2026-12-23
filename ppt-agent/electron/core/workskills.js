@@ -238,4 +238,6 @@ metadata:
 BUILTIN_WORK_SKILLS.push(...require('./pptmethods').BUILTIN_METHOD_SKILLS);
 BUILTIN_WORK_SKILLS.push(...require('./pptstyle').BUILTIN_STYLE_SKILLS); // v3.33 视觉风格（默认 HW PPT）
 
+BUILTIN_WORK_SKILLS.push(...require('./askskills').BUILTIN_ASK_SKILLS); // v3.41 问答技能
+
 module.exports = { BUILTIN_WORK_SKILLS };

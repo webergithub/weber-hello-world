@@ -717,6 +717,18 @@ app.whenReady().then(async () => {
     workSkillRestore: (n) => service.work.skillRestore(n),
     workSkillImport: async () => { const r = await dialog.showOpenDialog(win, { title: '导入技能', properties: ['openFile'], filters: [{ name: '技能', extensions: ['md', 'skill', 'zip'] }] }); return r.canceled || !r.filePaths[0] ? null : service.work.skillImport(r.filePaths[0]); },
     workSetStyle: (id, s) => service.work.setStyle(id, s),
+    mcpList: () => service.mcp.list(),
+    mcpSummary: () => service.mcp.summary(),
+    mcpSave: (s) => service.mcp.save(s || {}),
+    mcpPreview: (src) => service.mcp.preview(src || {}),
+    mcpImport: (src, pick) => service.mcp.importFrom(src || {}, Array.isArray(pick) ? pick : null),
+    mcpPickFile: async () => { const r = await dialog.showOpenDialog(win, { title: '导入 MCP 服务', properties: ['openFile'], filters: [{ name: 'MCP 配置', extensions: ['json', 'jsonc'] }, { name: '全部文件', extensions: ['*'] }] }); return r.canceled || !r.filePaths[0] ? null : service.mcp.offer(r.filePaths[0]); },
+    mcpFind: () => service.mcp.find(),
+    mcpExport: async (ids) => { const r = await dialog.showSaveDialog(win, { title: '导出 MCP 配置', defaultPath: 'mcp-servers.json', filters: [{ name: 'JSON', extensions: ['json'] }] }); if (r.canceled || !r.filePath) return null; require('fs').writeFileSync(r.filePath, service.mcp.exportJson(Array.isArray(ids) && ids.length ? ids : null), 'utf8'); return r.filePath; },
+    mcpEnable: (id, on, seen) => service.mcp.setEnabled(id, !!on, seen),
+    mcpTools: (id, names, on) => service.mcp.setTools(id, names || [], !!on),
+    mcpTest: (id) => service.mcp.test(id),
+    mcpRemove: (ids) => service.mcp.remove(ids),
     workSkillsDir: () => { const d = path.join(service.dataDir, 'work-skills'); require('fs').mkdirSync(d, { recursive: true }); return shell.openPath(d); },
     wikiFilterInfo: () => service.wikiFilterInfo(),
     wikiDeleteQueries: (ids) => service.wikiDeleteQueries(ids),
@@ -930,14 +942,15 @@ app.whenReady().then(async () => {
   const SLOW_IPC = Number(process.env.PPTA_SLOW_IPC) || 0; // 测试用：模拟主进程很慢（毫秒），检查界面不等数据也能打开
   const PERF = process.env.PPTA_PERF === '1' ? (global.__pptaPerf = []) : null;
   // 崩溃报告中的“最近操作”：轮询类接口不记
-  const QUIET_IPC = new Set(['lastRun', 'userActivity', 'clientLog', 'memInfo', 'wikiState', 'workState', 'summaryState', 'notesGenState', 'trashCount', 'snapInfo', 'logTail', 'getConfig', 'jobsList', 'gsSync', 'gsSearch', 'gsOpen', 'dataRev', 'slideDetail', 'readMedia', 'thumb']);
+  const QUIET_IPC = new Set(['lastRun', 'userActivity', 'clientLog', 'memInfo', 'wikiState', 'workState', 'summaryState', 'notesGenState', 'trashCount', 'snapInfo', 'logTail', 'mcpSummary', 'mcpList', 'getConfig', 'jobsList', 'gsSync', 'gsSearch', 'gsOpen', 'dataRev', 'slideDetail', 'readMedia', 'thumb']);
+  const SECRET_IPC = new Set(['pptAgentSetConfig', 'pptAgentTest', 'pptAgentModels', 'setConfig', 'mcpSave', 'mcpPreview', 'mcpImport', 'mcpEnable']); // 参数里可能有密钥：崩溃报告只记接口名
   const argBrief = (a) => { if (!a || !a.length) return ''; try { const t = JSON.stringify(a); return `(${t.length > 120 ? t.slice(0, 120) + '…' : t.slice(1, -1)})`; } catch { return ''; } };
   apiReadyResolve(async (_e, method, args) => {
     const fn = api[method];
     if (!fn) throw new Error('未知接口 ' + method);
     const t0 = Date.now(); lastCall = method;
     if (SLOW_IPC) await new Promise((r) => setTimeout(r, SLOW_IPC));
-    if (!QUIET_IPC.has(method)) crashlog.crumb('接口', `${method}${argBrief(args)}`);
+    if (!QUIET_IPC.has(method)) crashlog.crumb('接口', `${method}${SECRET_IPC.has(method) ? '' : argBrief(args)}`);
     try {
       const r = await fn(...(args || []));
       // 性能剖析（只在 PPTA_PERF=1 时）：记录每个接口的耗时与返回数据大小
@@ -950,7 +963,7 @@ app.whenReady().then(async () => {
     } finally {
       // 记录慢接口，便于定位“卡顿”（大批量文件时）
       const ms = Date.now() - t0;
-      if (ms > 1000 && !['selectDir', 'selectFiles', 'saveFile', 'confirm'].includes(method)) logger.child('ipc').warn(`接口 ${method} 耗时 ${ms}ms`);
+      if (ms > 1000 && !['mcpTest', 'mcpPickFile', 'mcpExport', 'wikiQuery', 'selectDir', 'selectFiles', 'saveFile', 'confirm'].includes(method)) logger.child('ipc').warn(`接口 ${method} 耗时 ${ms}ms`);
     }
   });
 

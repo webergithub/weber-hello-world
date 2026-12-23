@@ -17,6 +17,7 @@ const crypto = require('crypto');
 const glossary = require('./glossary');
 const { ticker } = require('./yieldy');
 const { track, pausable } = require('./jobs');
+const { answerWithTools } = require('./askagent');
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS wiki_sources (
@@ -151,6 +152,7 @@ class LlmWiki {
     // v3.22：项目（问答会话与工作记录都归到项目中，未指定 = default 项目 id 1）
     this.db.exec('CREATE TABLE IF NOT EXISTS wiki_projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, note TEXT, created INTEGER, updated INTEGER)');
     if (!this.db.prepare('SELECT 1 FROM wiki_projects WHERE id = 1').get()) this.db.prepare("INSERT INTO wiki_projects(id, name, note, created, updated) VALUES (1, 'default', '', ?, ?)").run(Date.now(), Date.now());
+    if (!qc.has('used')) this.db.exec('ALTER TABLE wiki_queries ADD COLUMN used TEXT'); // v3.41 用到的技能与 MCP 工具
     if (!qc.has('project_id')) this.db.exec('ALTER TABLE wiki_queries ADD COLUMN project_id INTEGER DEFAULT 1');
     this.db.exec('UPDATE wiki_queries SET project_id = 1 WHERE project_id IS NULL OR project_id NOT IN (SELECT id FROM wiki_projects)');
     // v3.23：会话列表按 thread_id 分组取首问 / 最近一问，没有索引时上千条记录就要几秒
@@ -819,7 +821,9 @@ class LlmWiki {
     const prev = threadId ? this.db.prepare('SELECT q, answer FROM wiki_queries WHERE thread_id = ? ORDER BY id DESC LIMIT 3').all(threadId).reverse() : [];
     const qt = terms(question);
     if (prev.length) for (const x of terms(prev[0].q)) qt.add(x); // 追问：沿用会话首个问题的主题
-    if (!qt.size) throw new Error('问题中没有可检索的词');
+    const extra = this.aiOn() && this.svc.ai.engine().engine !== 'script'; // v3.41 技能与 MCP 需要大模型接口（脚本引擎不支持工具调用）
+    const mcpOn = extra && this.svc.mcp.active().length > 0;
+    if (!qt.size && !mcpOn) throw new Error('问题中没有可检索的词');
     const cands = [];
     const tk = ticker();
     for (const r of this.db.prepare('SELECT file_id, slug, title, summary, points, concepts, tags FROM wiki_sources').iterate()) {
@@ -845,15 +849,23 @@ class LlmWiki {
       const last = this.db.prepare('SELECT pages FROM wiki_queries WHERE thread_id = ? ORDER BY id DESC LIMIT 1').get(threadId);
       pages = (J(last && last.pages, []) || []).map((p) => { const r = p.type === 'source' ? this.db.prepare('SELECT summary, points FROM wiki_sources WHERE slug = ?').get(p.slug) : null; return { ...p, summary: r ? r.summary : '', points: r ? J(r.points, []) : [] }; });
     }
-    let answer = '', engine = '离线摘录';
-    if (pages.length && this.aiOn()) {
+    let answer = '', engine = '离线摘录', used = null;
+    if ((pages.length || mcpOn) && this.aiOn()) {
       const ctx = pages.map((p) => ({ slug: p.slug, title: p.title, content: this.pageText(p.slug).slice(0, 6000) }));
+      const history = prev.map((x) => ({ q: x.q, a: clip(x.answer, 1500) }));
+      let r = null;
+      if (extra && (mcpOn || this.svc.work.askCatalog().length)) {
+        r = await answerWithTools(this.svc, { question, history, pages: ctx, h, signal, step });
+        used = r.used;
+        if (r.aborted) return null;
+        if (!r.ok && !r.none) { this.svc.log.warn(`[LLMWiki] 使用技能 / MCP 回答失败，改为直接回答：${r.error}`); used.notes.push(`没有用上技能与 MCP：${clip(r.error, 200)}`); }
+      }
       step('等待大模型回答');
-      const r = await pausable(h, signal, (sg) => this.svc.ai.run('wikiQuery', { question, history: prev.map((x) => ({ q: x.q, a: clip(x.answer, 1500) })), schema: this.schema(), pages: ctx }, { timeoutMs: 180000, signal: sg }));
-      if (r.ok && r.text.trim()) { answer = r.text.trim(); engine = r.engine === 'fake' ? '本地测试替身' : (this.svc.ai.engine().model || '大模型'); }
+      if (!(r && r.ok) && pages.length) r = await pausable(h, signal, (sg) => this.svc.ai.run('wikiQuery', { question, history, schema: this.schema(), pages: ctx }, { timeoutMs: 180000, signal: sg }));
+      if (r && r.ok && r.text.trim()) { answer = r.text.trim(); engine = r.engine === 'fake' ? '本地测试替身' : (this.svc.ai.engine().model || '大模型'); }
     }
     if (!answer) {
-      if (!pages.length) answer = `Wiki 中没有找到与“${question}”相关的页面。可以先“炼丹”吸收更多资料。`;
+      if (!pages.length) answer = `Wiki 中没有找到与“${question}”相关的页面。可以先“炼丹”吸收更多资料。${used && used.notes.length ? `\n\n${used.notes.join('\n')}` : ''}`;
       else {
         const lines = [`根据 Wiki 中最相关的 ${pages.length} 个页面：`, ''];
         for (const p of pages) {
@@ -868,7 +880,7 @@ class LlmWiki {
     if (!(await h.gate())) return null;
     const tid = threadId && this.db.prepare('SELECT 1 FROM wiki_queries WHERE thread_id = ? LIMIT 1').get(threadId) ? threadId : null;
     const pid = tid ? (this.db.prepare('SELECT project_id FROM wiki_queries WHERE thread_id = ? ORDER BY id LIMIT 1').get(tid) || {}).project_id || 1 : this.projectIdOf(projectId);
-    const info = this.db.prepare('INSERT INTO wiki_queries(q, answer, pages, engine, at, thread_id, ms, archived, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)').run(question, answer, JSON.stringify(pages.map((p) => ({ slug: p.slug, title: p.title, type: p.type, score: Math.round(p.score * 100) / 100 }))), engine, Date.now(), tid, Date.now() - t0 - h.idleMs(), pid);
+    const info = this.db.prepare('INSERT INTO wiki_queries(q, answer, pages, engine, at, thread_id, ms, archived, project_id, used) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)').run(question, answer, JSON.stringify(pages.map((p) => ({ slug: p.slug, title: p.title, type: p.type, score: Math.round(p.score * 100) / 100 }))), engine, Date.now(), tid, Date.now() - t0 - h.idleMs(), pid, used && (used.skills.length || used.mcp.length || used.notes.length) ? JSON.stringify(used) : null);
     const id = Number(info.lastInsertRowid);
     if (!tid) this.db.prepare('UPDATE wiki_queries SET thread_id = ? WHERE id = ?').run(id, id);
     if (tid && this.db.prepare('SELECT archived FROM wiki_queries WHERE id = ?').get(tid).archived) await this.archiveThread(tid, true); // 已归档的会话追问后同步更新页面
@@ -961,7 +973,7 @@ class LlmWiki {
   }
   thread(id) {
     this.init();
-    const turns = this.db.prepare('SELECT * FROM wiki_queries WHERE thread_id = ? ORDER BY id').all(id).map((r) => ({ ...r, pages: J(r.pages, []) }));
+    const turns = this.db.prepare('SELECT * FROM wiki_queries WHERE thread_id = ? ORDER BY id').all(id).map((r) => ({ ...r, pages: J(r.pages, []), used: J(r.used, null) }));
     if (!turns.length) return null;
     return { id, project_id: turns[0].project_id || 1, title: turns[0].q, archived: !!turns.some((t) => t.archived), slug: (turns.find((t) => t.slug) || {}).slug || null, turns };
   }
@@ -976,8 +988,9 @@ class LlmWiki {
       const slug = t.slug || `queries/${safeName(t.title)}-${id}`;
       const cited = new Map();
       for (const x of t.turns) for (const p of x.pages) cited.set(p.slug, p.title);
+      const ext = new Set(t.turns.flatMap((x) => ((x.used && x.used.mcp) || []).filter((y) => y.ok).map((y) => `${y.server} · ${y.tool}`)));
       const body = t.turns.length === 1 ? [t.turns[0].answer] : t.turns.flatMap((x, k) => [`## ${k === 0 ? '问' : '追问'}：${x.q}`, '', x.answer, '']);
-      this.write(slug, [this.front({ type: 'query', question: t.title, turns: t.turns.length, engine: t.turns[t.turns.length - 1].engine, updated: dateStr() }), `# ${t.title}\n`, ...body, '', cited.size ? '## 引用页面\n' : '', ...[...cited].map(([sl, ti]) => `- ${link(sl, ti)}`), ''].join('\n'));
+      this.write(slug, [this.front({ type: 'query', question: t.title, turns: t.turns.length, engine: t.turns[t.turns.length - 1].engine, updated: dateStr() }), `# ${t.title}\n`, ...body, '', cited.size ? '## 引用页面\n' : '', ...[...cited].map(([sl, ti]) => `- ${link(sl, ti)}`), ...(ext.size ? ['', '## 外部来源（MCP）\n', ...[...ext].map((x) => `- ${x}`)] : []), ''].join('\n'));
       this.db.prepare('UPDATE wiki_queries SET slug = ?, archived = 1 WHERE thread_id = ?').run(slug, id);
       this.log('query', `归档：${t.title}`, `${t.turns.length} 轮问答 → ${slug}`, 'info', { slug });
     } else {

@@ -145,6 +145,7 @@ class AgentService extends EventEmitter {
     this.deck = new (require('./deckagent').DeckAgent)(this); // AI 智能生成 PPT（v3.18）
     this.notesGen = new (require('./notesgen').NotesGen)(this); // 讲解词生成：初稿 + 关键词（skill 工具选择讲解技能）→ LLMWiki → 按技能整合（v3.24）
     this.work = new (require('./workagent').WorkAgent)(this); // LLMWiki 工作模式（v3.22，DeepSeek Harness Agent 框架）
+    this.mcp = new (require('./mcp').McpManager)(this); // MCP 服务：给问答与工作模式的外部工具（v3.41）
     this.pano = new (require('./panorama').Panorama)(this); // 全景图（v3.29）
     this.proc = new (require('./pptproc').PptProc)(this); // PPT 处理：黑白底互转 + 字体统一（v3.35）
     this.utags.init();
@@ -205,6 +206,7 @@ class AgentService extends EventEmitter {
     } });
     J.register('work', { restart: (a, row) => { const id = Number((/^#(\d+)/.exec(row.title) || [])[1]); const w = this.work; return a.call === 'analyze' ? w.pipeAnalyze(id) : a.call === 'write' ? w.pipeWrite(id, a.opts || {}) : a.call === 'build' ? w.pipeBuild(id, {}) : w.start(a.opts); } });
     J.register('wikiAsk', { restart: (a) => { this.wiki.query(a.q, a.opts || {}).catch((e) => this.log.warn(`[LLMWiki] 重新提问失败：${e.message}`)); } });
+    J.register('mcp', { restart: (a) => { this.mcp.test(a.id).catch(() => {}); } });
     J.register('library', { restart: () => this.rebuildAll() });
     J.register('mdExport', { restart: (a) => this.mdExport(a.items, a.opts) });
     J.register('convert', { restart: (a) => (a.call === 'slides' ? this.convertSlides(...a.a) : this.convertFile(...a.a)) });
@@ -669,6 +671,7 @@ class AgentService extends EventEmitter {
     T.register('genHistory', { label: '智能生成记录' });
     T.register('notesSkill', { label: '讲解技能' });
     T.register('workSkill', { label: '写作技能 / 视觉风格' });
+    T.register('mcpServer', { label: 'MCP 服务', check: () => this.mcp.init(), restore: () => this.mcp.emit() });
     T.register('wikiThread', { label: '问答会话', restore: () => this.wiki.compileIndexOnly() });
     T.register('wikiQuery', { label: '问答记录', restore: () => this.wiki.compileIndexOnly() });
     T.register('wikiProject', {
@@ -3143,7 +3146,7 @@ class AgentService extends EventEmitter {
       WHERE tf.task_id IN (SELECT id FROM tasks WHERE (id = ? OR parent_id = ?) AND (deleted IS NULL OR deleted = 0)) ${where} LIMIT 20000`).all(taskId, taskId).map(this.store.liteRow);
   }
 
-  close() { this.closed = true; if (this.jobs) this.jobs.close(); clearInterval(this.schedTimer); clearInterval(this.statTimer); if (this.summary) this.summary.close(); this.store.close(); }
+  close() { this.closed = true; if (this.mcp) this.mcp.close(); if (this.jobs) this.jobs.close(); clearInterval(this.schedTimer); clearInterval(this.statTimer); if (this.summary) this.summary.close(); this.store.close(); }
 }
 
 /** 移动文件（跨磁盘时复制后删除） */

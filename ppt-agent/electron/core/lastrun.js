@@ -27,10 +27,10 @@ const skillKey = (s, name) => { if (name === 'auto') return name; const x = s.no
 // 每种任务：key(输入, svc) = 判断是否相同的内容；ok(ref, svc) = 上次的结果还能不能用（返回要给界面的内容，null = 不能用）；
 // ver = 结果依据的数据（lib 资料库 | wiki），之后有变化时标“资料已更新”；strict = 数据变了就算不同内容，不再显示旧结果
 const KINDS = {
-  ask: { ver: 'wiki', key: (o, s) => ({ q: ask(o.q), p: Number(o.projectId) || 1, a: aiOn(s) }),
+  ask: { ver: 'wiki', key: (o, s) => ({ q: ask(o.q), p: Number(o.projectId) || 1, a: aiOn(s), x: s.work.selKey('ask') }),
     ok: (ref, s) => s.store.db.prepare('SELECT thread_id FROM wiki_queries WHERE thread_id = ? LIMIT 1').get(Number(ref)) && { threadId: Number(ref) },
     // 3.39 以前的问答没有登记：按问题文字在历史里找
-    old: (o, s) => { const q = ask(o.q); const r = s.store.db.prepare('SELECT thread_id, q, at, engine FROM wiki_queries WHERE id = thread_id AND COALESCE(project_id, 1) = ? ORDER BY id DESC LIMIT 2000').all(Number(o.projectId) || 1).find((x) => ask(x.q) === q && !(aiOn(s) && OFFLINE.test(x.engine || ''))); return r && { ref: r.thread_id, at: r.at }; } },
+    old: (o, s) => { if (s.work.selKey('ask')) return null; const q = ask(o.q); const r = s.store.db.prepare('SELECT thread_id, q, at, engine FROM wiki_queries WHERE id = thread_id AND COALESCE(project_id, 1) = ? ORDER BY id DESC LIMIT 2000').all(Number(o.projectId) || 1).find((x) => ask(x.q) === q && !(aiOn(s) && OFFLINE.test(x.engine || ''))); return r && { ref: r.thread_id, at: r.at }; } },
   pano: { ver: 'lib', key: (o, s) => ({ t: ask(o.topic), a: aiOn(s) }),
     ok: (ref, s) => { const r = s.pano.row(Number(ref)); return r && { id: r.id, at: r.updated_at }; },
     old: (o, s) => { const t = ask(o.topic); const r = s.pano.list()
@@ -41,7 +41,7 @@ const KINDS = {
     ok: (ref, s) => { const r = s.notesGen.record(Number(ref)); return r && { id: r.id }; } },
   proc: { key: (o) => ({ f: (o.items || []).map((x) => ({ ...x, path: fp(x.path) })), q: o.seq, t: o.translate, c: o.convert, n: o.font, o: { ...(o.out || {}), file: '' } }),
     ok: (ref) => (((ref || {}).rows || []).some((x) => x.path) && ref.rows.every((x) => !x.path || fs.existsSync(x.path)) ? ref : null) },
-  work: { ver: 'wiki', key: (o) => ({ p: text(o.prompt), t: fp(o.template), r: (o.refs || []).map((x) => [fp(typeof x === 'string' ? x : x.path), (x && x.use) || '']), m: o.mode === 'agent' ? 'agent' : 'pipeline', e: o.method || '', s: o.style || '', g: o.pages, j: Number(o.projectId) || 1 }),
+  work: { ver: 'wiki', key: (o, s) => ({ p: text(o.prompt), t: fp(o.template), r: (o.refs || []).map((x) => [fp(typeof x === 'string' ? x : x.path), (x && x.use) || '']), m: o.mode === 'agent' ? 'agent' : 'pipeline', x: s.work.selKey('work'), e: o.method || '', s: o.style || '', g: o.pages, j: Number(o.projectId) || 1 }),
     ok: (ref, s) => { const r = s.work.row(Number(ref)); return r && !['failed', 'stopped', 'error', 'cancelled'].includes(r.status) ? { runId: r.id } : null; } },
   mdexport: { key: (o, s) => ({ f: (o.items || []).map((x) => { const f = s.store.getFile(Number(x.fileId)) || {}; const t = f.dup_of ? s.store.getFile(f.dup_of) || f : f; return [f.id, t.fingerprint, t.parsed_at, x.slideIds ? nums(x.slideIds) : 0]; }), m: o.mode, n: !!o.notes, s: !!o.source, t: text(o.title) }),
     ok: (ref) => (ref && ref.path && fs.existsSync(ref.path) ? ref : null) },
