@@ -8,9 +8,9 @@ import { parseSkillText, skillText } from '../skillMd';
  * 工作模式的技能（v3.33）：整体方法 / 页面写作 / 视觉风格。内置的也可以修改（存为数据目录中的同名文件，可“恢复内置”）。
  * WorkSkillManager：列表 + 表单 / SKILL.md 源码；视觉风格有颜色 / 字体 / 字号参数与实时示意；StylePicker / StyleSelect：选用视觉风格。
  */
-export const KINDS = [['style', '🎨 视觉风格'], ['method', '🧭 整体方法'], ['page', '✍ 页面写作']];
+export const KINDS = [['style', '🎨 视觉风格'], ['method', '🧭 整体方法'], ['page', '✍ 页面写作'], ['ask', '💬 问答']];
 const KIND_NAME = Object.fromEntries(KINDS);
-const KIND_CAT = { style: '视觉风格', method: '整体方法', page: '页面写作' };
+export const KIND_CAT = { style: '视觉风格', method: '整体方法', page: '页面写作', ask: '问答' };
 const COLORS = [['primary', '主色'], ['text', '文字'], ['fill', '浅底'], ['line', '边框'], ['dash', '虚线'], ['background', '页面底'], ['onPrimary', '主色上的字']];
 const DEF = { primary: '9B1C1C', text: '111111', fill: 'EBEBEB', line: 'BBBBBB', dash: '888888', background: 'FFFFFF', onPrimary: 'FFFFFF', fontZh: '微软雅黑', fontEn: 'Arial', titleSize: '24', bodySize: '14', smallSize: '12' };
 const isHex = (v) => /^#?[0-9a-f]{6}$/i.test(String(v || '').trim());
@@ -22,6 +22,7 @@ let CACHE = null;
 const SUBS = new Set();
 export const loadSkills = () => (CACHE = CACHE || api.workSkills().catch(() => { CACHE = null; return { skills: [], bad: [], categories: [] }; }));
 const invalidate = () => { CACHE = null; for (const f of SUBS) f(); };
+export const invalidateSkills = invalidate;
 export function useWorkSkills(active = true) {
   const [st, setSt] = useState(null);
   useEffect(() => {
@@ -39,7 +40,7 @@ const Dots = ({ s }) => <span className="ws-dots">{['primary', 'text', 'fill'].m
 /** 新的工作：选择视觉风格 */
 export function StylePicker({ value, onChange, onManage }) {
   const st = useWorkSkills();
-  const list = st ? st.skills.filter((s) => s.kind === 'style') : [];
+  const list = st ? st.skills.filter((s) => s.kind === 'style' && s.used) : [];
   const cur = value || (st && st.defaultStyle);
   const sel = list.find((s) => s.name === cur);
   return (
@@ -57,12 +58,12 @@ export function StylePicker({ value, onChange, onManage }) {
 /** 已有工作：切换视觉风格（下一次生成 / 撰写时使用） */
 export function StyleSelect({ value, disabled, onChange }) {
   const st = useWorkSkills();
-  const list = st ? st.skills.filter((s) => s.kind === 'style') : [];
+  const list = st ? st.skills.filter((s) => s.kind === 'style' && s.used) : [];
   return (
     <select className="input small ws-style-sel" value={value || 'template'} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
       {list.map((s) => <option key={s.name} value={s.name}>{s.title}</option>)}
       <option value="template">跟随模板</option>
-      {st && value && value !== 'template' && !list.some((s) => s.name === value) && <option value={value}>{value}（已删除）</option>}
+      {st && value && value !== 'template' && !list.some((s) => s.name === value) && <option value={value}>{(st.skills.find((s) => s.name === value) || {}).title || value}（{st.skills.some((s) => s.name === value) ? '未选用' : '已删除'}）</option>}
     </select>
   );
 }
@@ -122,8 +123,8 @@ export function WorkSkillManager({ onClose, pick = null, kind = null }) {
   const backToForm = () => { const p = parseSkillText(raw); setForm({ ...toForm({ ...p, category: form.category }) }); setRaw(null); };
   const F = (k, v) => setForm({ ...form, [k]: v });
   const M = (k, v) => setForm({ ...form, meta: { ...form.meta, [k]: v } });
-  const kindOf = form ? (['method', 'style'].includes(form.meta.kind) ? form.meta.kind : 'page') : 'page';
-  const setKind = (k) => setForm({ ...form, meta: { ...form.meta, kind: k === 'page' ? '' : k }, modelInvocable: k === 'page', category: Object.values(KIND_CAT).includes(form.category) || !form.category ? KIND_CAT[k] : form.category });
+  const kindOf = form ? (['method', 'style', 'ask'].includes(form.meta.kind) ? form.meta.kind : 'page') : 'page';
+  const setKind = (k) => setForm({ ...form, meta: { ...form.meta, kind: k === 'page' ? '' : k }, modelInvocable: k === 'page' || k === 'ask', category: Object.values(KIND_CAT).includes(form.category) || !form.category ? KIND_CAT[k] : form.category });
   const isDef = st && cur && st.defaultStyle === cur.name;
   const cols = [
     { key: 'title', label: '技能', render: (x) => <span title={x.name}>{x.kind === 'style' && <Dots s={x.style} />}{st.defaultStyle === x.name ? '⭐ ' : ''}{x.title}<span className="muted small"> {x.name}</span></span> },
@@ -162,7 +163,7 @@ export function WorkSkillManager({ onClose, pick = null, kind = null }) {
                     <label>分类</label><input className="input grow" list="ws-cats" value={form.category} onChange={(e) => F('category', e.target.value)} /><datalist id="ws-cats">{(st ? st.categories : []).map((c) => <option key={c} value={c} />)}</datalist></div>
                   <div className="row"><label>说明</label><input className="input grow" value={form.description} onChange={(e) => F('description', e.target.value)} /></div>
                   <div className="row"><label>适用</label><input className="input grow" value={form.whenToUse} onChange={(e) => F('whenToUse', e.target.value)} />
-                    {kindOf === 'page' && <label className="chk wide"><input type="checkbox" checked={form.modelInvocable} onChange={(e) => F('modelInvocable', e.target.checked)} /> 允许大模型自动选用</label>}</div>
+                    {(kindOf === 'page' || kindOf === 'ask') && <label className="chk wide"><input type="checkbox" checked={form.modelInvocable} onChange={(e) => F('modelInvocable', e.target.checked)} /> 允许大模型自动选用</label>}</div>
                   {kindOf === 'style' && (
                     <div className="ws-look">
                       <div className="ws-tokens">

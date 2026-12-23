@@ -61,6 +61,9 @@ const SOURCES = [
       for (const x of s.work.workSkills().list()) yield { ref: `work:${x.name}`, title: (x.metadata && x.metadata.title) || x.name, sub: '工作模式技能', text: `${x.name} ${x.description || ''}` };
     },
     to: (ref) => { const [k, ...n] = ref.split(':'); const id = n.join(':'); return k === 'deck' ? { ...row({ type: 'generate' }, 'deckSkills', id), click: ['🤖 大模型生成', '管理 Skill'] } : k === 'notes' ? { ...row({ type: 'settings', focus: 'notesgen', find: '讲解词生成' }, 'notesSkills', id), click: ['管理讲解技能'] } : { ...row({ type: 'settings', focus: 'wikiwork', find: 'LLMWiki 工作模式' }, 'workSkills', id), click: ['编辑技能'] }; } },
+  { part: 'list', kind: 'mcp', icon: '🔌', label: 'MCP 服务', always: true, sig: () => '',
+    *rows(s) { for (const x of s.mcp.list()) yield { ref: x.id, title: x.name, sub: 'LLMWiki 问答与工作 · MCP', text: `${x.target} ${x.tools.map((t) => `${t.name} ${t.title} ${t.description.slice(0, 200)}`).join(' ')}`.slice(0, TEXT_MAX) }; },
+    to: (ref, r, s) => one(s, 'mcp_servers', 'SELECT id FROM mcp_servers WHERE id = ?', ref) && { ...row({ type: 'wikichat' }, 'mcpServers', ref), click: ['🔌 MCP'] } },
   { part: 'list', kind: 'project', icon: '🗂', label: '项目', sig: sigOf('wiki_projects', 'MAX(updated)'),
     *rows(s) { for (const p of all(s, 'wiki_projects', 'SELECT * FROM wiki_projects')) yield { ref: p.id, title: p.name, sub: 'LLMWiki 问答与工作', text: p.note || '', at: p.updated }; },
     to: (ref, r, s) => one(s, 'wiki_projects', 'SELECT id FROM wiki_projects WHERE id = ?', ref) && { view: { type: 'wikichat', projectId: Number(ref) }, find: r.title } },

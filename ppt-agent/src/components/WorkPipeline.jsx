@@ -202,7 +202,7 @@ export function PageProgress({ run, job }) {
 /** v3.26 整体方法选择：自动（PPT Master + 按主题选叙事方法）或指定一种方法 */
 export function MethodPicker({ value, onChange }) {
   const st = useWorkSkills();
-  const list = st && st.skills.filter((s) => s.kind === 'method');
+  const list = st && st.skills.filter((s) => s.kind === 'method' && s.used);
   const cur = (list || []).find((s) => s.name === value);
   return (
     <div className="wp-methods">
@@ -226,7 +226,7 @@ export function SkillCard({ methods = [], run, locked, onRun }) {
   const [mgr, setMgr] = useState(null); // { pick }
   const setStyle = (v) => api.workSetStyle(run.id, v).then(onRun).catch((e) => app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }));
   const using = new Set(methods);
-  const groups = list ? [['整体方法', list.skills.filter((s) => s.kind === 'method')], ['页面写作', list.skills.filter((s) => s.kind === 'page')]] : [];
+  const groups = list ? [['整体方法', list.skills.filter((s) => s.kind === 'method' && s.used)], ['页面写作', list.skills.filter((s) => s.kind === 'page' && s.used)]] : [];
   return (
     <div className="wk-card">
       <div className="wk-card-h link" onClick={() => setOpen(!open)}>🧩 写作技能 <span className="muted small">{open ? '▾' : '▸'}</span><div className="spacer" /><button className="btn tiny ghost ws-edit" onClick={(e) => { e.stopPropagation(); setMgr({ pick: run.style !== 'template' ? run.style : null }); }}>✎ 编辑</button></div>

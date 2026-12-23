@@ -109,6 +109,8 @@ on('wikichat', 'LLMWiki 问答与工作', [
   ['step', '🧭 分步生成', 'Step-by-step generation', 'plan.md content.md', { click: ['🛠 工作', '新的工作'] }],
   ['once', '⚡ 一次生成', 'One-shot generation', '', { click: ['🛠 工作', '新的工作'] }],
   ['proj', '🗂 项目', 'Projects', '新建项目 分类'],
+  ['skills', '🧩 技能', 'Skills in use', '选用技能 多选 全选 问答技能 写作技能 skill', { click: ['🧩 技能'], find: '使用的技能' }],
+  ['mcp', '🔌 MCP', 'MCP servers', 'MCP 服务 导入 server 外部工具 连接器 tools', { click: ['🔌 MCP'], find: 'MCP 服务' }],
 ]);
 on('panorama', '全景图', [['new', '＋ 新的全景图', 'New panorama', '生成全景图']]);
 on('plugins', 'PPT_Agent', [

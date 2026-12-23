@@ -2385,3 +2385,25 @@ tr[data-flash] > td { background: rgba(79, 140, 255, .16); }
 .cc-x { display: flex; font-size: 11px; color: var(--muted); } .cc-x span { flex: 1; text-align: center; padding-top: 3px; white-space: nowrap; }
 .cp-flow, .cp-docs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .cp-docs { margin-top: 10px; gap: 4px 12px; }
 @media (max-width: 1000px) { .cp-top { grid-template-columns: 1fr; } }
+
+/* v3.41 问答与工作：🧩 技能 / 🔌 MCP */
+.tm-skill .tag, .tm-mcp .tag { margin-left: 4px; }
+.modal.tm-dlg { width: min(980px, 95vw); height: 80vh; }
+.modal.mcp-imp { height: auto; max-height: 86vh; }
+.tm-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px 14px; overflow-y: auto; }
+.tm-body .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tm-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+tr.tm-off td { color: var(--fg2); }
+.mcp-mgr .skill-body { grid-template-columns: 440px minmax(0, 1fr); }
+.mcp-tools { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mcp-kv { flex: 1; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.mcp-kv .row { width: 100%; }
+.mcp-kv .row > .input:first-child { width: 200px; }
+.mcp-top { align-items: flex-start !important; }
+.mcp-top > label { padding-top: 6px; }
+.skill-edit .row > textarea.grow { flex: 1; min-width: 0; }
+.mcp-mgr .ws-form .row > label { min-width: 58px; }
+.mcp-err { white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow-y: auto; }
+.mcp-empty { display: flex; align-items: center; justify-content: center; }
+.mcp-prev { max-height: 260px; display: flex; flex-direction: column; min-height: 140px; }
+.qa-used { border-top: none; padding-top: 0; }

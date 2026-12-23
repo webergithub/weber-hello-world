@@ -7,6 +7,7 @@ import { Stepper, PipeActions, DocPanel, CheckPanel, PageProgress, SkillCard, Me
 import { WaitBtn, firstWait } from '../waits';
 import { StylePicker, WorkSkillManager } from './WorkSkills';
 import RefreshBar from './RefreshBar';
+import { ToolButtons } from './ToolModules';
 import { usePageData } from '../usePageData';
 import { confirmWeb } from '../searchPresets';
 import { LastBar, findLast } from '../lastrun';
@@ -51,6 +52,7 @@ export default function WikiChatView() {
         <div className="vh-title">💬 LLMWiki 问答与工作</div>
         <div className="seg wc-mode">{[['ask', '💬 问答'], ['work', '🛠 工作']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
         <span className="tag wc-cur" title="当前项目">🗂 {cur.name}</span>
+        <ToolButtons mode={mode} open={v.mcp ? { what: 'mcp', at: v.at } : null} />
         <div className="spacer" />
         <button className="btn ghost" onClick={() => app.go({ type: 'llmwiki' })}>⚗ LLMWiki 炼丹</button>
         <RefreshBar />
@@ -490,7 +492,7 @@ function FeedItem({ it }) {
     return (
       <div className={`wk-tool ${it.ok === false ? 'bad' : ''} ${open ? 'open' : ''}`}>
         <div className="wk-tool-h" onClick={toggleUnlessSelecting(() => setOpen(!open))}>
-          <span>{st}</span><span>{TOOL_ICON[it.name] || '🔧'}</span><b>{it.label}</b>{summary && <span className="wk-tool-s">{String(summary).slice(0, 80)}</span>}
+          <span>{st}</span><span>{TOOL_ICON[it.name] || (/^mcp__/.test(it.name) ? '🔌' : '🔧')}</span><b>{it.label}</b>{summary && <span className="wk-tool-s">{String(summary).slice(0, 80)}</span>}
           <div className="spacer" />{it.ms != null && !it.running && <span className="muted small">{secs(it.ms)}</span>}<span className="muted small">{open ? '▾' : '▸'}</span>
         </div>
         {open && (

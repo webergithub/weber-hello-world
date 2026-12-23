@@ -145,6 +145,7 @@ function FilterPop({ col, kind, values, value, onChange, onClose, anchor, onSort
  * columns: [{ key, label, sort?: (row) => 值（默认取 row[key]）, render?: (row) => 节点, hidden?: 默认隐藏, nosort?, className?,
  *   type?: 'text' | 'number' | 'date'（筛选类型，默认自动推断）, filterValue?: (row) => 筛选用的值, filterList?: (row) => 多值（如标签，按值筛选时任一命中即可）, nofilter? }]
  * 每列标题旁 ▾ 打开筛选（排序、文本 / 数字 / 日期条件、按值勾选），工具栏有全列表关键字搜索。
+ * keepHidden：全选 / 取消全选只作用于当前筛选出的行，其余行的勾选保持不变（勾选即设置的列表用，如选用技能）。
  */
 // 会话内记住每个列表的筛选、关键字、滚动位置与“上次查看”的行：从详情返回时恢复到原来的位置
 const SESSION = new Map();
@@ -153,7 +154,7 @@ const PAGE = 300;
 // 排序比较用 Intl.Collator（比逐次调用 localeCompare 快很多）
 const COLLATOR = new Intl.Collator('zh-CN', { numeric: true });
 
-export default function DataTable({ id, sessionKey, columns, rows, rowKey = (r, i) => r.id ?? i, rowClass, onRowClick, empty = '暂无数据', defaultSort = null, toolbar = null, maxHeight, selectable = false, selected, onSelect, selectableRow = () => true, actions = null }) {
+export default function DataTable({ id, sessionKey, columns, rows, rowKey = (r, i) => r.id ?? i, rowClass, onRowClick, empty = '暂无数据', defaultSort = null, toolbar = null, maxHeight, selectable = false, selected, onSelect, selectableRow = () => true, actions = null, keepHidden = false }) {
   const sk = sessionKey || id;
   const sess = useMemo(() => SESSION.get(sk) || {}, [sk]);
   const wrapRef = useRef(null);
@@ -365,7 +366,7 @@ export default function DataTable({ id, sessionKey, columns, rows, rowKey = (r, 
       <div className="table-wrap" ref={wrapRef} style={maxHeight ? { maxHeight } : undefined} onScroll={(e) => { SESSION.set(sk, { ...(SESSION.get(sk) || {}), scroll: e.currentTarget.scrollTop }); onScrollMore(e.currentTarget); }}>
         <table ref={tableRef} className={`grid ${widths ? 'fixed' : ''}`} style={widths ? { width: (selectable ? 34 : 0) + visible.reduce((a, c) => a + (widths[c.key] || 120), 0) } : undefined}>
           <thead>
-            <tr>{selectable && <th className="sel-col"><input type="checkbox" checked={allOn} onChange={() => onSelect(allOn ? new Set() : new Set(keys))} title="全选" /></th>}{visible.map((c) => (
+            <tr>{selectable && <th className="sel-col"><input type="checkbox" checked={allOn} onChange={() => { if (!keepHidden) { onSelect(allOn ? new Set() : new Set(keys)); return; } const n = new Set(sel); for (const k of keys) { if (allOn) n.delete(k); else n.add(k); } onSelect(n); }} title="全选" /></th>}{visible.map((c) => (
               <th key={c.key} data-ck={c.key} style={widths ? { width: widths[c.key] || 120 } : undefined} className={`${c.nosort ? '' : 'sortable'} ${sort && sort.k === c.key ? 'sorted' : ''} ${filterActive(filters[c.key]) ? 'filtered' : ''} ${c.className || ''}`} onClick={() => clickHead(c)} title={c.nosort ? '' : '点击排序'}>
                 <span className="th-in">{c.label}{sort && sort.k === c.key ? (sort.d > 0 ? ' ▲' : ' ▼') : ''}
                   {!c.nosort && !c.nofilter && <button className={`th-filter ${filterActive(filters[c.key]) ? 'on' : ''}`} title={filterActive(filters[c.key]) ? describe(filters[c.key], c) : '筛选'} onClick={(e) => openFilter(c, e)}>{filterActive(filters[c.key]) ? '⧩' : '▾'}</button>}</span>

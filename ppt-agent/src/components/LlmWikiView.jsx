@@ -388,7 +388,7 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
           {!thread && !askHere && (
             <div className="qa-welcome">
               <div className="qa-welcome-t">💬 向 Wiki 提问</div>
-              <div className="muted small">回答只依据已炼化的 Wiki 页面，并注明引用的页面</div>
+              <div className="muted small">回答依据已炼化的 Wiki 页面（和打开的 MCP 服务），并注明来源</div>
               {suggest.length > 0 && <div className="qa-sugg">{suggest.map((x) => <button key={x} className="qa-chip" onClick={() => ask(x, true)}>💡 {x}</button>)}</div>}
             </div>
           )}
@@ -402,6 +402,11 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
                 </div>
                 <Md text={t.answer} onLink={onOpen} />
                 {t.pages.length > 0 && <div className="qa-cites"><span className="muted small">引用</span>{t.pages.map((p, k) => <span key={p.slug} className="qa-cite" onClick={() => onOpen(p.slug)}><b>{k + 1}</b>{p.title}</span>)}</div>}
+                {t.used && <div className="qa-cites qa-used">
+                  {(t.used.skills || []).map((x) => <span key={x.name} className="tag">🧩 {x.title}</span>)}
+                  {(t.used.mcp || []).map((x) => <span key={`${x.server}|${x.tool}`} className={`tag ${x.ok ? 'ok' : 'warn'}`}>🔌 {x.server} · {x.tool}{x.n > 1 ? ` ×${x.n}` : ''}{x.ok ? '' : '（失败）'}</span>)}
+                  {(t.used.notes || []).map((x) => <span key={x} className="small danger">⚠ {x}</span>)}
+                </div>}
               </div>
             </div>
           ))}
