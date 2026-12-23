@@ -23,6 +23,7 @@ const one = (s, n) => clip(String(s ?? '').replace(/\s+/g, ' ').trim(), n);
 const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || '新PPT';
 const DOC = { original: 'original.md', plan: 'plan.md', research: '资料.md', content: 'content.md' };
 const { pausable } = require('./jobs');
+const cr = require('./craft');
 const wi = require('./workinsight');
 const crypto = require('crypto');
 const { slideToMd } = require('./markdown');
@@ -87,6 +88,9 @@ const WRITE_PAGE = {
     sources: { type: 'array', items: { type: 'string' }, description: 'Evidence: wiki slugs, library file + page, URLs' },
   } },
 };
+
+/** 一页内容的指纹：判断用户有没有手工改过 */
+const craftKey = (p) => JSON.stringify([p.title, p.subtitle || '', p.visual || '', p.bullets, p.bullets2 || [], p.cases, p.table || null, p.fill || []]);
 
 const methods = {
   // ---------- 文件 ----------
@@ -451,28 +455,35 @@ const methods = {
       ctx.push({ type: 'stage', stage: 'analyze', text: `整体方法：${M.names.map((n) => M.titles[n]).join(' + ')}${auto ? '（自动选择）' : ''}` });
       for (const t of await this.refNotes(r)) ctx.push({ type: 'stage', stage: 'analyze', text: t });
       const methodText = () => M.skills.map((x) => `## ${M.titles[x.name]}\n${x.body}`).join('\n\n');
-      let hint = wp.heuristicDecompose(info, { topic, requirement, methods: M.names, methodTitles: M.titles });
+      // v3.40 写作经验：先补提以前炼化过的 PPT（限时），再统计同类 PPT 的故事线
+      const blank = info.slides.length < 2;
+      const cf = await this.craftStory(r, `${topic}\n${requirement}`);
+      if (cf) ctx.push({ type: 'stage', stage: 'analyze', text: `参考了 ${cf.n} 份同类 PPT 的故事线：${cf.docs.slice(0, 3).map((d) => `《${d.doc}》`).join('、')}${cf.n > 3 ? ' 等' : ''}`, detail: this.svc.craft.storyText(cf) });
+      const craftText = this.svc.craft.storyText(cf);
+      const learned = blank ? this.svc.craft.pagesFrom(cf, topic) : null;
+      let hint = wp.heuristicDecompose(info, { topic, requirement, methods: M.names, methodTitles: M.titles, learned });
       let subject = insight ? prevPlan.subject || wi.guessSubject(requirement) : '';
       let caseSubjects = insight ? ((prevPlan.caseSubjects || []).length ? prevPlan.caseSubjects : wi.guessCaseSubjects(raw, subject)) : [];
       if (insight) for (const v of await this.refSubjects(r, subject)) if (!caseSubjects.includes(v)) caseSubjects = [...caseSubjects, v]; // v3.36 案例附件写的对象
       if (insight) hint.pages = hint.pages.map((p) => { const s = info.slides.find((x) => x.no === p.no) || {}; const base = { ...p, prompts: (s.prompts || []).map((x) => ({ label: x.label || '', text: x.text })), casePages: s.casePages || [], cases: [], pattern: '', title: (subject && s.title ? caseSubjects.reduce((t, c) => t.split(c).join(subject), s.title) : '') || p.title }; return { ...base, asks: s.prompts && s.prompts.length ? [] : (s.slots || []).length ? ['按案例的结构改写成洞察对象的内容，找不到依据的写“待补充”'] : [], focus: s.prompts && s.prompts.length ? one(s.prompts.map((x) => x.text).join('；'), 80) : p.focus, queries: wi.heuristicQueries(base, subject) }; });
       const eng = ai.engine();
       let pages = hint.pages; let framework = { title: hint.title, storyline: hint.storyline, sections: hint.sections }; let model = '';
-      if (info.slides.length >= 2 && eng.ok) {
+      if (eng.ok && (!blank || learned)) {
         const chunks = [];
-        for (let i = 0; i < info.slides.length; i += CHUNK) chunks.push(info.slides.slice(i, i + CHUNK));
+        if (blank) chunks.push(hint.pages); // 空模板：按同类 PPT 的故事线规划
+        else for (let i = 0; i < info.slides.length; i += CHUNK) chunks.push(info.slides.slice(i, i + CHUNK));
         const total = chunks.length + 1;
         pages = [];
         for (let k = 0; k < chunks.length; k++) {
           if (!(await job.h.gate()) || job.cancel) throw new Error('已中止');
           const ch = chunks[k];
           const from = ch[0].no, to = ch[ch.length - 1].no;
-          this.progress(job, k, total, `拆解第 ${from}~${to} 页（${k + 1}/${chunks.length}）`);
+          this.progress(job, k, total, blank ? '按同类 PPT 的故事线规划页面' : `拆解第 ${from}~${to} 页（${k + 1}/${chunks.length}）`);
           const hp = hint.pages.filter((p) => p.no >= from && p.no <= to);
           const t1 = Date.now();
           let got = null;
           try {
-            const res = await this.askAi(job, insight ? 'workInsight' : 'workDecompose', { subject: prevPlan.subject || (k ? subject : ''), guess: subject, caseSubjects, today: new Date().toISOString().slice(0, 10), topic, requirement, method: methodText(), fileName: info.name, from, to, total: info.slideCount, slides: ch.map((s) => wp.slideBrief(info, s)).join('\n\n'), hint: hp }, 300000);
+            const res = await this.askAi(job, blank ? 'workOutline' : insight ? 'workInsight' : 'workDecompose', { craft: craftText, subject: prevPlan.subject || (k ? subject : ''), guess: subject, caseSubjects, today: new Date().toISOString().slice(0, 10), topic, requirement, method: methodText(), fileName: info.name, from, to, total: info.slideCount, slides: blank ? '' : ch.map((s) => wp.slideBrief(info, s)).join('\n\n'), hint: hp }, 300000);
             model = res.model;
             const j = ai.parseJson(res.text);
             got = j && Array.isArray(j.pages) ? j.pages : null;
@@ -483,11 +494,13 @@ const methods = {
             if (job.cancel) throw new Error('已中止');
             ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: `第 ${from}~${to} 页拆解失败，改用离线拆解：${one(e.message, 200)}` });
           }
-          const merged = hp.map((h) => {
-            const g = (got || []).find((x) => Number(x.no) === h.no) || {};
+          // 空模板：以大模型规划的页面为准（可以增删页）
+          const base = blank && got && got.length >= 3 ? got.slice(0, 40).map((g, i) => ({ ...(hp.find((h) => h.no === Number(g.no)) || {}), no: i + 1, ref: null, asks: [], title: '', section: '', layout: 'content', rhythm: '', focus: '', cases: [], g })) : hp;
+          const merged = base.map((h) => {
+            const g = h.g || (got || []).find((x) => Number(x.no) === h.no) || {};
             const arr = (v) => (Array.isArray(v) ? v : v ? [v] : []);
             return {
-              no: h.no, title: one(g.title || h.title, 60), section: one(g.section || h.section, 40), layout: wp.normLayout(g.layout || h.layout), rhythm: wp.normRhythm(g.rhythm) || h.rhythm, ref: h.ref || h.no, focus: one(g.focus || h.focus, 300),
+              no: h.no, title: one(g.title || h.title, 60), section: one(g.section || h.section, 40), layout: wp.normLayout(g.layout || h.layout), rhythm: wp.normRhythm(g.rhythm) || h.rhythm || wp.rhythmOf(wp.normLayout(g.layout) || 'content'), ref: blank ? null : h.ref || h.no, focus: one(g.focus || h.focus, 300),
               asks: arr(g.asks).map((x) => one(x, 300)).filter(Boolean).slice(0, 8).concat(arr(g.asks).length ? [] : h.asks),
               ...(insight ? { prompts: h.prompts, casePages: h.casePages, pattern: one(g.pattern || '', 400), queries: g.queries ? { internal: arr(g.queries.internal).map((x) => one(x, 120)).filter(Boolean).slice(0, 6), external: arr(g.queries.external).map((x) => one(x, 120)).filter(Boolean).slice(0, 6) } : h.queries } : {}),
               cases: insight ? [] : got ? arr(g.cases).map((c) => (typeof c === 'string' ? { name: one(c, 80), use: '' } : { name: one(c.name, 80), use: one(c.use, 120) })).filter((c) => c.name) : h.cases,
@@ -499,7 +512,7 @@ const methods = {
         this.progress(job, chunks.length, total, '整理 PPT 框架');
         try {
           const modes = auto ? this.methodSkills().filter((x) => x.name !== pm.BASE).map((x) => ({ name: x.name, title: (x.metadata && x.metadata.title) || x.name, description: x.description, whenToUse: x.whenToUse })) : [];
-          const res = await this.askAi(job, 'workFramework', { topic, requirement, pages, method: methodText(), methods: M.names, modes }, 180000);
+          const res = await this.askAi(job, 'workFramework', { craft: craftText, topic, requirement, pages, method: methodText(), methods: M.names, modes }, 180000);
           const j = ai.parseJson(res.text) || {};
           // 自动选择时以大模型选的叙事方法为准（必须是已有的方法）
           if (auto && j.method && this.methodSkills().some((x) => x.name === j.method) && !M.names.includes(j.method)) {
@@ -524,7 +537,7 @@ const methods = {
         }
         this.progress(job, total, total);
       } else if (!eng.ok) ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: `大模型不可用（${eng.reason}），按原 PPT 的结构离线拆解` });
-      else ctx.push({ type: 'stage', stage: 'analyze', text: '上传的是空模板（没有页面），给出通用框架，请按需要修改 plan.md' });
+      else ctx.push({ type: 'stage', stage: 'analyze', text: '上传的是空模板（没有页面），给出通用框架，请按需要修改 plan.md；多炼化一些同类 PPT，会按它们的故事线安排页面' });
       const hm = pm.methodHints(M.names);
       const plan = { ...framework, topic, requirement, source: `${info.name}（共 ${info.slideCount} 页）`, methods: M.names, methodTitles: M.titles, subject, caseSubjects, reading: hint.reading || hm.reading, contract: hint.contract || { audience: '', purpose: hm.purpose, outcome: '', message: one(topic, 120), context: '', afterlife: '' }, pages };
       this.writeDoc(r, 'plan', wp.planToMd(plan), { backup: true });
@@ -532,6 +545,18 @@ const methods = {
       const answer = insight ? `已生成 plan.md：洞察对象“${subject}”，${pages.length} 页、${insight.prompts} 条提示词，检索词内部 ${nq('internal')} 条、外部 ${nq('external')} 条。请检查修改后点“确认计划，检索并撰写”。` : `已生成 plan.md：${pages.length} 页、${plan.sections.length} 个章节、${pages.reduce((n, p) => n + p.cases.length, 0)} 个案例。请检查修改后点“确认计划，开始撰写”。`;
       return { status: 'review', stage: 'plan', reason: 'completed', answer, model };
     });
+  },
+  /** v3.40 写作经验：同类 PPT 的故事线（模板与案例附件自己不算）；出错不影响工作 */
+  async craftStory(r, topic) {
+    try {
+      if (!this.svc.craft.job && !this.svc.wiki.job) await this.svc.craft.backfill({ limitMs: 15000 });
+      return this.svc.craft.storyline(topic, { skip: this.craftSkip(r) });
+    } catch (e) { this.svc.log.warn(`[写作经验] 读取故事线失败：${e.message}`); return null; }
+  },
+  craftSkip(r) { return new Set([...this.ownFiles(r)].map((x) => cr.flat(String(x).replace(/\.(pptx?|docx?|pdf)$/i, '')))); },
+  craftBrief(r, plan, pg) {
+    if (['section', 'end'].includes(pg.layout)) return null; // 章节页、结束页不需要范例
+    try { return this.svc.craft.brief(pg, { topic: plan.topic || r.prompt, skip: this.craftSkip(r), k: (pg.prompts || []).length ? 1 : 2 }); } catch (e) { this.svc.log.warn(`[写作经验] 查找范例失败：${e.message}`); return null; }
   },
   /** 有提示词的模板 → 去掉只作参考的案例页、重新编号；没有提示词返回 null */
   insightPlan(info) {
@@ -567,6 +592,7 @@ const methods = {
     let targets = plan.pages.filter((p) => (only ? only.has(p.no) : opts.redo || !has(p.no)));
     if (!targets.length) throw new Error('所有页面都已写好；要重写请选择“全部重写”或单页重写');
     const extra = String(opts.extra || '').trim();
+    const again = targets.filter((p) => has(p.no)).map((p) => p.no); // 重写已写好的页 = 上次借鉴的写法不合适
     const insight = plan.pages.some((p) => this.needResearch(p));
     // 摘要 / 目录 / 结论页要引用其他页的内容，放到最后写
     if (insight) targets = [...targets.filter((p) => !wi.isLate(p)), ...targets.filter((p) => wi.isLate(p))];
@@ -582,6 +608,7 @@ const methods = {
       const all0 = targets.length + todo.length;
       if (todo.length) await this.collect(r, plan, todo, { ctx, job, base: 0, total: all0 });
       const orig = new Map(wp.parseOriginalMd(this.readDoc(r, 'original')).pages.map((p) => [p.no, p]));
+      if (again.length) try { this.svc.craft.redo(r.id, again); } catch { /* 忽略 */ }
       let model = ''; let ok = 0; const failed = [];
       for (let i = 0; i < targets.length; i++) {
         if (!(await job.h.gate()) || job.cancel) break;
@@ -594,6 +621,7 @@ const methods = {
           if (res.model) model = res.model;
           text = wp.replacePageBlock(text, res.page);
           this.writeDoc(r, 'content', text);
+          try { this.svc.craft.used(r.id, pg.no, res.craft ? res.craft.ids : [], craftKey(wp.parseContentMd(text).content.pages.find((p) => p.no === pg.no) || res.page)); } catch (e) { this.svc.log.warn(`[写作经验] 登记失败：${e.message}`); }
           ok++;
           ctx.push({ type: 'page', no: pg.no, title: res.page.title, ok: true, ms: Date.now() - t1, skills: res.skills, sources: res.page.sources.length, bullets: res.page.bullets.length + res.page.cases.length, ...(res.page.fill && res.page.fill.length ? { slots: res.page.fill.length } : {}), ...(res.issues && res.issues.length ? { issues: res.issues.map((x) => x.text) } : {}), ...(res.auto ? { auto: true } : {}) });
         } catch (e) {
@@ -665,6 +693,8 @@ const methods = {
     // 提示词页自动带上“提示词作答 / 案例仿写”技能（不靠大模型自己加载）
     const auto = insight && (pg.prompts || []).length ? ['prompt-answering', ...(B.cases ? ['case-imitation'] : [])].map((n) => store.load(n)).filter(Boolean) : [];
     for (const x of auto) loaded.push(x.name);
+    const C = this.craftBrief(r, plan, pg); // v3.40 已炼化 PPT 中同类页面的写法
+    if (C) ctx.push({ type: 'stage', stage: 'write', page: pg.no, text: `第 ${pg.no} 页借鉴 ${C.list.map((x) => `《${x.doc}》第 ${x.idx} 页`).join('、')} 的写法（${C.label}${C.n > C.list.length ? `，同类 ${C.n} 页` : ''}）`, detail: C.text });
     const near = (k) => { const p = plan.pages[idx + k]; return p ? `第 ${p.no} 页｜${p.title}${p.focus ? `（${one(p.focus, 50)}）` : ''}` : '（无）'; };
     const ct = plan.contract ? wp.CONTRACT.filter(([k]) => plan.contract[k]).map(([k, lb]) => `- ${lb}：${plan.contract[k]}`) : [];
     const user = [
@@ -683,6 +713,7 @@ const methods = {
       `- 案例：${pg.cases.length ? pg.cases.map((x) => `${x.name}${x.use ? `（${x.use}）` : ''}`).join('；') : '无'}`,
       pg.ref ? `- 参考：上传 PPT 的第 ${pg.ref} 页（可用 read_slides from=${pg.ref} to=${pg.ref} 阅读）` : '',
       this.refList(r).length ? `- 参考附件：${this.refList(r).map((x) => `${x.name}〔${x.use === 'case' ? '案例，只学写法' : '资料'}〕`).join('、')}（可用 attachment_search 查阅）` : '',
+      C ? `\n${C.text}` : '',
       B ? `\n${B.text}` : '',
       !B && orig && (orig.body || orig.notes) ? `\n# 参考页的原始内容（original.md，用户可能修改过，以此为准）\n${clip(orig.body, 2500)}${orig.notes ? `\n讲解词：${clip(orig.notes, 800)}` : ''}` : '',
       extra ? `\n# 补充要求\n${extra}` : '',
@@ -716,7 +747,7 @@ const methods = {
     // 大模型没写 sources 时，用本页实际查到的资料补上
     if (written.visual === 'fill' && !written.ref) written.ref = pg.ref;
     if (!written.sources.length) written.sources = [...[...sources.wiki].map(([slug, t]) => `Wiki：${t}（${slug}）`), ...[...sources.files].map(([, n]) => (/^附件《/.test(n) ? n : `资料库：${n}`)), ...[...sources.web].map(([u]) => `网页：${u}`)].slice(0, 8);
-    return { page: written, skills: loaded, model, issues };
+    return { page: written, skills: loaded, model, issues, craft: C };
   },
 
   // ---------- ④ 生成 PPT 并检查 ----------
@@ -758,6 +789,7 @@ const methods = {
       }
       const chk = wp.checkDeck(ol, content, { methods: pl.methods, methodTitles: pl.methodTitles, plan: pl, visuals: b.visuals, style: look && look.style, keep: !look, insight: ins });
       fs.writeFileSync(path.join(dir, '检查报告.md'), wp.checkMd(chk, path.basename(out)), 'utf8');
+      try { const s = this.svc.craft.settle(r.id, content.pages.map((p) => ({ no: p.no, title: p.title, layout: p.layout, visual: p.visual, lines: [...(p.bullets || []), ...(p.bullets2 || []), ...(p.cases || [])].map((x) => (typeof x === 'string' ? x : x.text)).filter(Boolean), table: p.table, text: craftKey(p) })), content.title || r.title); if (s.own) ctx.push({ type: 'stage', stage: 'build', text: `你手工修改过的 ${s.own} 页已存入写作经验，以后写同类页面时优先参考` }); } catch (e) { this.svc.log.warn(`[写作经验] 回流失败：${e.message}`); }
       const o = { path: out, title: content.title, slides: b.slides, size: b.size, at: Date.now(), warnings: b.warnings, layouts: b.layoutsUsed, version: ver, style: look ? look.style.title : '', check: { errors: chk.errors, warns: chk.warns } };
       outputs.push(o);
       this.emit({ type: 'output', output: o, runId });

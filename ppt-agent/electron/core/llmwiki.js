@@ -298,7 +298,7 @@ class LlmWiki {
     this.emit();
     const signal = this.job.abort.signal;
     const touched = { concepts: new Set(), tags: new Set(), topics: new Set() };
-    let ok = 0, failed = 0, aiUsed = 0, err = null;
+    let ok = 0, failed = 0, aiUsed = 0, crafted = 0, err = null;
     const doneIds = [];
     let pre = null; // 预加载的下一份文档
     const tk = ticker();
@@ -323,6 +323,7 @@ class LlmWiki {
           if (s.engine !== '离线提取') aiUsed++;
           doneIds.push(x.id);
           upsert.run(x.id, x.fp, s.slug, s.title, s.summary, JSON.stringify(s.points), JSON.stringify(s.concepts), JSON.stringify({ entities: s.entities }), JSON.stringify(s.tags), s.category || '', s.kind, s.path, s.engine, Date.now());
+          try { if (this.svc.craft.put(x.id, x.fp, { meta: s, ai: s.craft })) crafted++; } catch (e) { this.svc.log.warn(`[写作经验] 提炼 #${x.id} 失败：${e.message}`); }
           this.markTouched(touched, { concepts: JSON.stringify(s.concepts), extra: JSON.stringify({ entities: s.entities }), tags: JSON.stringify(s.tags), category: s.category });
           ok++;
           this.step('info', 'write', `[${i + 1}/${todo.length}] ${old ? '更新' : '写入'}资料页《${s.title}》：要点 ${s.points.length} 条，概念 ${s.concepts.length + s.entities.length} 个${s.tags.length ? `，标签 ${s.tags.length} 个` : ''}（${s.engine}）`, { slug: s.slug, file_id: x.id });
@@ -333,6 +334,12 @@ class LlmWiki {
       const live = new Set(cand.map((x) => x.id));
       const gone = this.db.prepare('SELECT file_id, slug, concepts, extra, tags, category FROM wiki_sources').all().filter((r) => !live.has(r.file_id));
       if (!ids && !this.job.cancel) for (const g of gone) { this.removeSource(g, touched); this.step('debug', 'remove', `移除资料页 ${g.slug}：原始资料已不在资料库 / 炼丹范围内`, { file_id: g.file_id }); }
+      // v3.40 写作经验：以前炼化过、还没有提炼写法的 PPT 一并补上（离线，不调用大模型）
+      if (!this.job.cancel) {
+        const b = await this.svc.craft.backfill({ onStep: async (d, n) => { this.progress(d, n, '提炼写作经验'); return (await h.gate()) && !this.job.cancel; } });
+        crafted += b.done;
+      }
+      if (crafted) { const o = this.svc.craft.overview(); this.step('info', 'craft', `写作经验：本次提炼 ${crafted} 份 PPT，累计 ${o.docs} 份、${o.pages} 页可借鉴的写法`); }
       const cancelled = !!this.job.cancel;
       const needFull = force || this.meta('needsCompile') === '1';
       // 中止时只写本次已炼化资料的资料页与总目录，概念 / 标签 / 分类页留到下次炼丹时补齐
@@ -356,6 +363,7 @@ class LlmWiki {
   removeSource(g, touched) {
     this.markTouched(touched, g);
     this.db.prepare('DELETE FROM wiki_sources WHERE file_id = ?').run(g.file_id);
+    try { this.svc.craft.dropFile(g.file_id); } catch { /* 还没有写作经验 */ }
     fs.rmSync(path.join(this.dir, g.slug + '.md'), { force: true });
     this.cache = null;
   }
@@ -383,7 +391,7 @@ class LlmWiki {
     const tags = (f.tags || []).filter((t) => t && !ATTR_TAG.test(t) && ok(t)).slice(0, 12);
     // 标题：文档属性标题 → 第一页标题 → 文件名，跳过“PowerPoint 演示文稿”等无意义的默认标题
     const title = clip(cl([f.title, slides[0] && slides[0].title, ...slides.slice(1, 4).map((x) => x.title), f.name.replace(/\.[^.]+$/, '')].find((x) => x && ok(x)) || f.name.replace(/\.[^.]+$/, '')), 80);
-    let summary = '', points = [], entities = [], engine = '离线提取', aiError = '';
+    let summary = '', points = [], entities = [], engine = '离线提取', aiError = '', craft = null;
     const chars = slides.reduce((a, x) => a + (x.title || '').length + (x.text || '').length + (x.notes || '').length, 0);
     step('debug', 'read', `读取《${title}》：${slides.length} 页，约 ${chars} 字`, { file_id: fileId });
     if (useAi) {
@@ -397,6 +405,7 @@ class LlmWiki {
         summary = clip(cl(j.summary), 120);
         points = (Array.isArray(j.points) ? j.points : []).map((p) => clip(cl(p), 80)).filter((p) => p && ok(p)).slice(0, 10);
         entities = (Array.isArray(j.entities) ? j.entities : Array.isArray(j.concepts) ? j.concepts : []).map((e) => clip(cl(typeof e === 'string' ? e : e && e.name), 30)).filter((e) => e && ok(e) && !glossary.expandTerm(e)).slice(0, 10);
+        craft = j.craft && typeof j.craft === 'object' ? j.craft : null; // v3.40 写法（故事线、每页值得学的地方）
         engine = r.engine === 'fake' ? '本地测试替身' : model;
         step('debug', 'reply', `收到答复（${(r.ms / 1000).toFixed(1)} 秒${r.usage ? `，输入 ${r.usage.inputTokens || 0} / 输出 ${r.usage.outputTokens || 0} tokens` : ''}）：${summary}`, { file_id: fileId, ms: r.ms, detail: [`要点：${points.join('；')}`, entities.length ? `实体：${entities.join('、')}` : ''].filter(Boolean).join('\n') });
       } else {
@@ -429,7 +438,7 @@ class LlmWiki {
       }
     }
     if (engine === '离线提取' || engine === 'PPT_Agent 文档总结') step('debug', 'extract', `${engine}：${summary}`, { file_id: fileId, detail: points.length ? `要点：${points.join('；')}` : '' });
-    return { slug: `sources/${safeName(f.name.replace(/\.[^.]+$/, ''))}-${fileId}`, title, summary, points, concepts, entities, tags, category: f.category || '', kind: f.kind || 'ppt', path: f.path, md: f.md_path, pages: slides.length, engine, aiError, file: f };
+    return { slug: `sources/${safeName(f.name.replace(/\.[^.]+$/, ''))}-${fileId}`, title, summary, points, concepts, entities, tags, category: f.category || '', kind: f.kind || 'ppt', path: f.path, md: f.md_path, pages: slides.length, engine, aiError, craft, file: f };
   }
 
   /** 由数据表生成 / 更新页面：资料页（相关资料）、概念页、标签页、分类页、总目录 */
@@ -613,14 +622,19 @@ class LlmWiki {
     const qt = terms(q);
     if (!qt.size) return [];
     const out = [];
+    const df = new Map(); let total = 0;
     const tk = ticker();
     for (const r of this.db.prepare('SELECT file_id, slug, title, summary, points, concepts, tags FROM wiki_sources').iterate()) {
       const p = tk(); if (p) await p;
+      total++;
       const t = terms(`${r.title}\n${r.summary}\n${J(r.points, []).join('\n')}\n${J(r.tags, []).join(' ')}`);
       for (const c of J(r.concepts, [])) t.add('c:' + c);
-      let hit = 0; for (const x of qt) if (t.has(x)) hit += x.startsWith('c:') ? 3 : x.length > 2 ? 1.5 : 1;
-      if (hit) out.push({ file_id: r.file_id, slug: r.slug, title: r.title, summary: r.summary, points: J(r.points, []), score: hit / Math.sqrt(4 + t.size / 20) });
+      const hits = []; for (const x of qt) if (t.has(x)) { hits.push(x); df.set(x, (df.get(x) || 0) + 1); }
+      if (hits.length) out.push({ file_id: r.file_id, slug: r.slug, title: r.title, summary: r.summary, points: r.points, hits, size: t.size });
     }
+    // v3.40 越少见的词越重要：资料多了以后，“机场”“系统”这类到处都有的词不再把真正相关的资料挤下去
+    const w = (x) => (x.startsWith('c:') ? 3 : x.length > 2 ? 1.5 : 1) * Math.log(1 + (total + 1) / (df.get(x) + 0.5));
+    for (const r of out) { r.points = J(r.points, []); r.score = r.hits.reduce((a, x) => a + w(x), 0) / Math.sqrt(4 + r.size / 20); delete r.hits; delete r.size; }
     return out.sort((a, b) => b.score - a.score).slice(0, limit);
   }
   /** 当前的无意义词语过滤器（智能生成挑页时跳过空白模板页） */

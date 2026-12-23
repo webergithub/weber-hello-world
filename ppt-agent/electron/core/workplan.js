@@ -323,12 +323,15 @@ function frameworkOf(pages) {
   return sections;
 }
 /** 离线拆解：按原 PPT 逐页给出框架、重心与要求、案例；空模板时给一个通用框架 */
-function heuristicDecompose(info, { topic, requirement, methods = [], methodTitles = null }) {
+function heuristicDecompose(info, { topic, requirement, methods = [], methodTitles = null, learned = null }) {
   let pages;
   if ((info.slides || []).length >= 2) {
     pages = heuristicPages(info, topic);
     let cur = '开篇';
     for (const pg of pages) { if (pg.layout === 'section') cur = pg.title; else if (pg.layout === 'end') cur = '结尾'; else if (pg.layout !== 'title' && cur === '开篇') cur = '正文'; pg.section = cur; }
+  } else if (learned && learned.length) { // v3.40 空模板：用同类 PPT 的故事线
+    pages = learned.map((p) => ({ ...p, rhythm: rhythmOf(p.layout), asks: [...p.asks] }));
+    for (const p of pages) p.section = p.layout === 'title' || p.title === '目录' ? '开篇' : p.layout === 'end' ? '结尾' : p.section || '正文';
   } else {
     pages = GENERIC.map(([layout, title, section], i) => ({ no: i + 1, title: i === 0 ? one(topic, 30) : title, section, layout, rhythm: rhythmOf(layout), ref: null, focus: title, asks: layout === 'content' || layout === 'twoContent' ? [`围绕“${one(topic, 40)}”写“${title}”，3~5 条要点，每条有依据`] : [], cases: title === '典型案例' ? [{ name: '与主题相关的客户案例', use: '从 Wiki / 资料库中找 1~2 个' }] : [] }));
   }

@@ -153,6 +153,7 @@ class AgentService extends EventEmitter {
     this.registerTrashKinds();
     this.gs = new (require('./appindex').AppIndex)(this); // 全局搜索（v3.39）
     this.jobs = new (require('./jobs').Jobs)(this); // 异步任务中心（v3.34）
+    this.craft = new (require('./craft').Craft)(this); // 写作经验库：炼丹越多，生成的 PPT 越好（v3.40）
     this.last = new (require('./lastrun').LastRun)(this); // 相同内容默认显示上次结果（v3.39）
     this.registerJobs();
     try { glossary.configure(this.config.glossary); } catch (e) { this.log.warn('词条设置读取失败，使用内置词表', e); }
@@ -193,6 +194,7 @@ class AgentService extends EventEmitter {
     const J = this.jobs;
     this.pano.registerJobs(J);
     J.register('wikiIngest', { restart: (a, row) => this.wikiIngest(this.wiki.resumeOpts(a, row)) });
+    J.register('craft', { restart: () => this.craftBuild() });
     J.register('wikiLint', { restart: () => this.wikiLint() });
     J.register('notesGen', { restart: (a, row) => {
       // 没做完的从断点继续：跳过这次已经生成过的页
@@ -1980,6 +1982,12 @@ class AgentService extends EventEmitter {
   async workOutline(file) { return require('./pptbuild').outline(file); }
   wikiFilterInfo() { return this.wiki.filterInfo(); }
   wikiDeleteQueries(ids) { return this.wiki.deleteQueries(ids || []); }
+  craftOverview() { return this.craft.overview(); }
+  craftPages(arg = {}) { return this.pagedOut(arg, () => this.craft.list()); }
+  craftDetail(id) { return this.craft.detail(id); }
+  craftToggle(a) { return this.craft.toggle(a); }
+  craftProbe(topic) { return this.craft.probe(topic); }
+  craftBuild() { return this.craft.build(); }
   async wikiLint() { if (!this.wiki.linting) this.wikiFree(); return this.wiki.lint(); }
   wikiLastLint() { return this.wiki.lastLint(); }
   wikiSources() { return this.wiki.sourcesList(); }

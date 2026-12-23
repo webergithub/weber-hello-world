@@ -19,6 +19,7 @@ const KINDS = {
   parse: { label: '解析文档', icon: '📂' },
   summary: { label: 'PPT_Agent 总结', icon: '🤖', view: { type: 'plugins' } },
   wikiIngest: { label: 'LLMWiki 炼丹', icon: '⚗', view: { type: 'llmwiki' } },
+  craft: { label: '提炼写作经验', icon: '✍', view: { type: 'llmwiki', tab: 'craft' } },
   wikiLint: { label: 'LLMWiki 体检', icon: '⚗', view: { type: 'llmwiki' } },
   panoBuild: { label: '全景图生成', icon: '🗺', view: { type: 'panorama' } },
   pptShots: { label: 'PPT 处理结果截图', icon: '🖼', view: { type: 'pptproc' } },
