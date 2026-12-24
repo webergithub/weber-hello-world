@@ -26,7 +26,7 @@ export function Stepper({ run, job, onTab }) {
         <React.Fragment key={k}>
           {i > 0 && <span className={`wp-line ${i <= cur ? 'on' : ''}`} />}
           <button className={`wp-step ${i < cur || (i === cur && run.stage === 'done' && !running) ? 'done' : ''} ${i === cur ? 'cur' : ''} ${i === cur && running ? 'run' : ''}`} onClick={() => onTab(k === 'plan' ? 'plan' : k === 'content' || k === 'write' ? 'content' : k === 'done' ? 'check' : 'feed')}>
-            <span className="wp-dot">{i < cur || (i === cur && run.stage === 'done' && !running) ? '✓' : i + 1}</span>{k === 'write' && run.insight ? '检索与撰写' : l}
+            <span className="wp-dot">{i < cur || (i === cur && run.stage === 'done' && !running) ? '✓' : i + 1}</span>{k === 'write' && run.insight ? '检索与撰写' : k === 'analyze' && !run.template ? '规划' : l}
           </button>
         </React.Fragment>
       ))}
@@ -59,9 +59,9 @@ export function PipeActions({ run, job, wait, drafts, saveDraft }) {
   return (
     <div className="wp-acts">
       <WaitTip w={wait} />
-      {st === 'analyze' && <button className="btn primary" disabled={dis} onClick={() => call(() => api.workAnalyze(run.id))}>↻ 重新拆解</button>}
+      {st === 'analyze' && <button className="btn primary" disabled={dis} onClick={() => call(() => api.workAnalyze(run.id))}>{run.template ? '↻ 重新拆解' : '↻ 重新规划'}</button>}
       {st === 'plan' && <>
-        <button className="btn" disabled={dis} onClick={() => { if (confirm('重新拆解上传的 PPT？当前的 plan.md 先存进“历史版本”。')) call(() => api.workAnalyze(run.id)); }}>↻ 重新拆解</button>
+        <button className="btn" disabled={dis} onClick={() => { if (confirm(`${run.template ? '重新拆解上传的 PPT' : '重新规划页面'}？当前的 plan.md 先存进“历史版本”。`)) call(() => api.workAnalyze(run.id)); }}>{run.template ? '↻ 重新拆解' : '↻ 重新规划'}</button>
         {run.insight && <button className="btn" disabled={dis} onClick={() => call(() => api.workResearch(run.id, { redo: true }), 'plan')}>🔎 只检索资料</button>}
         <button className="btn primary" disabled={dis} onClick={() => call(() => (drafts.research != null ? saveDraft('research') : null)).then(() => write({}))}>{run.insight ? '✅ 确认计划，检索并撰写' : '✅ 确认计划，开始撰写'}</button>
       </>}
@@ -131,7 +131,7 @@ export function DocPanel({ run, kind, job, wait, rev, drafts, setDraft }) {
           <WaitBtn className="btn small" waits={wait} disabled={!redoNo} onClick={rewrite}>{kind === 'research' ? '🔎 重新检索此页' : '↻ 重写此页'}</WaitBtn>
         </div>
       )}
-      {!doc.exists && draft == null ? <div className="muted small pad">{kind === 'plan' ? '拆解完成后生成 plan.md' : kind === 'research' ? '检索完成后生成 资料.md' : kind === 'original' ? '在左侧选择页面后生成 original.md' : '确认计划、开始撰写后生成 content.md'}</div>
+      {!doc.exists && draft == null ? <div className="muted small pad">{kind === 'plan' ? `${run.template ? '拆解' : '规划'}完成后生成 plan.md` : kind === 'research' ? '检索完成后生成 资料.md' : kind === 'original' ? '在左侧选择页面后生成 original.md' : '确认计划、开始撰写后生成 content.md'}</div>
         : mode === 'edit'
           ? <textarea className="input wp-editor" spellCheck={false} value={text} readOnly={locked} onChange={(e) => setDraft(kind, e.target.value === doc.text ? null : e.target.value)}
             onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); if (draft != null && !locked) save(); } }} />
@@ -230,7 +230,7 @@ export function SkillCard({ methods = [], run, locked, onRun }) {
   return (
     <div className="wk-card">
       <div className="wk-card-h link" onClick={() => setOpen(!open)}>🧩 写作技能 <span className="muted small">{open ? '▾' : '▸'}</span><div className="spacer" /><button className="btn tiny ghost ws-edit" onClick={(e) => { e.stopPropagation(); setMgr({ pick: run.style !== 'template' ? run.style : null }); }}>✎ 编辑</button></div>
-      <div className="row ws-style-row"><span className="muted small">🎨 视觉风格</span><StyleSelect value={run.style} disabled={locked} onChange={setStyle} /></div>
+      <div className="row ws-style-row"><span className="muted small">🎨 视觉风格</span><StyleSelect noFile={!run.template} value={run.style} disabled={locked} onChange={setStyle} /></div>
       {methods.length > 0 && <div className="wp-using">{methods.map((n) => <span key={n} className="tag tiny on">{(list && (list.skills.find((s) => s.name === n) || {}).title) || n}</span>)}</div>}
       {open && groups.map(([g, arr]) => arr.length > 0 && (
         <div key={g} className="wp-skill-group">

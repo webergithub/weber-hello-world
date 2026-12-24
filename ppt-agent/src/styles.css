@@ -2407,3 +2407,4 @@ tr.tm-off td { color: var(--fg2); }
 .mcp-empty { display: flex; align-items: center; justify-content: center; }
 .mcp-prev { max-height: 260px; display: flex; flex-direction: column; min-height: 140px; }
 .qa-used { border-top: none; padding-top: 0; }
+.fh-dlg .tag { margin-right: 3px; }

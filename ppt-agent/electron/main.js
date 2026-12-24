@@ -704,6 +704,7 @@ app.whenReady().then(async () => {
     workAnalyze: (id) => service.work.step('pipeAnalyze', id),
     workResearch: (id, o) => service.work.step('pipeResearch', id, o || {}),
     workTemplatePrompts: (o) => service.work.templatePrompts(o || {}),
+    workFileHistory: () => service.work.fileHistory(),
     workRefProbe: (o) => service.work.refProbe(o || {}),
     workRefAdd: (id, files) => service.work.step('refAdd', id, files),
     workRefSet: (id, src, p) => service.work.step('refSet', id, src, p || {}),

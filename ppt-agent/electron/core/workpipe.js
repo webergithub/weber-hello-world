@@ -133,7 +133,7 @@ const methods = {
   /** 工作实际使用的 PPT：会话中保存的副本（没有时用原路径，旧记录） */
   tplPath(r) {
     if (r && r.upload) { const p = path.join(this.svc.dataDir, r.upload); if (fs.existsSync(p)) return p; }
-    return r ? r.template : '';
+    return r ? r.template || this.blankTemplate() : '';
   },
   /** 把上传的文件复制进工作文件夹（只读原文件；同名不同内容时加序号）；已复制过且来源相同则直接返回 */
   ensureUpload(r) {
@@ -446,11 +446,12 @@ const methods = {
     if (!r) throw new Error('工作记录不存在');
     const tplFile = this.ensureUpload(r) || this.tplPath(r);
     if (!tplFile || !fs.existsSync(tplFile)) throw new Error(`找不到上传的文件：${r.template}`);
-    if (!this.readDoc(r, 'original').trim()) { try { await this.makeOriginal(runId, null); } catch (e) { this.svc.log.warn(`[工作] #${r.id} 生成 original.md 失败：${e.message}`); } }
-    return this.runJob(runId, 'analyze', `拆解上传的 PPT《${r.template_name}》：框架、每页重心与要求、案例`, async (ctx, job) => {
+    const none = !r.template; // v3.42 没有上传 PPT
+    if (!none && !this.readDoc(r, 'original').trim()) { try { await this.makeOriginal(runId, null); } catch (e) { this.svc.log.warn(`[工作] #${r.id} 生成 original.md 失败：${e.message}`); } }
+    return this.runJob(runId, 'analyze', none ? '按要求规划 PPT：框架、每页重心与要求' : `拆解上传的 PPT《${r.template_name}》：框架、每页重心与要求、案例`, async (ctx, job) => {
       const ai = this.svc.ai;
       const raw = await this.tplInfo(tplFile, r);
-      let info = raw;
+      let info = none ? { ...raw, name: '' } : raw;
       // v3.27 original.md（所选页面、可能改过的文字）为拆解的依据
       const orig = wp.parseOriginalMd(this.readDoc(r, 'original'));
       if (orig.pages.length) {
@@ -465,7 +466,8 @@ const methods = {
       }
       const topic = String(r.prompt || '').split(/\r?\n/).find((x) => x.trim()) || r.title;
       const requirement = this.requirementOf(r.id);
-      ctx.push({ type: 'stage', stage: 'analyze', text: `读取《${info.name}》：${info.slideCount} 页、${info.layouts.length} 个版式` });
+      if (none) ctx.push({ type: 'stage', stage: 'analyze', text: '没有上传 PPT：按要求从头规划' });
+      else ctx.push({ type: 'stage', stage: 'analyze', text: `读取《${info.name}》：${info.slideCount} 页、${info.layouts.length} 个版式` });
       // v3.26 整体方法：plan.md 里改过的优先，其次新建时的选择，auto 时先按主题选、大模型可用时再由它在整理框架时确认
       const prevPlan = wp.parsePlanMd(this.readDoc(r, 'plan')).plan;
       const auto = !(prevPlan.methods || []).length && (!r.method || r.method === 'auto');
@@ -486,9 +488,10 @@ const methods = {
       if (insight) hint.pages = hint.pages.map((p) => { const s = info.slides.find((x) => x.no === p.no) || {}; const base = { ...p, prompts: (s.prompts || []).map((x) => ({ label: x.label || '', text: x.text })), casePages: s.casePages || [], cases: [], pattern: '', title: (subject && s.title ? caseSubjects.reduce((t, c) => t.split(c).join(subject), s.title) : '') || p.title }; return { ...base, asks: s.prompts && s.prompts.length ? [] : (s.slots || []).length ? ['按案例的结构改写成洞察对象的内容，找不到依据的写“待补充”'] : [], focus: s.prompts && s.prompts.length ? one(s.prompts.map((x) => x.text).join('；'), 80) : p.focus, queries: wi.heuristicQueries(base, subject) }; });
       const eng = ai.engine();
       let pages = hint.pages; let framework = { title: hint.title, storyline: hint.storyline, sections: hint.sections }; let model = '';
-      if (eng.ok && (!blank || learned)) {
+      if (eng.ok) {
+        const refsText = blank ? await this.refOutline(r) : '';
         const chunks = [];
-        if (blank) chunks.push(hint.pages); // 空模板：按同类 PPT 的故事线规划
+        if (blank) chunks.push(hint.pages); // 没有上传 PPT 或是空模板：按要求（和同类 PPT 的故事线）规划
         else for (let i = 0; i < info.slides.length; i += CHUNK) chunks.push(info.slides.slice(i, i + CHUNK));
         const total = chunks.length + 1;
         pages = [];
@@ -496,12 +499,12 @@ const methods = {
           if (!(await job.h.gate()) || job.cancel) throw new Error('已中止');
           const ch = chunks[k];
           const from = ch[0].no, to = ch[ch.length - 1].no;
-          this.progress(job, k, total, blank ? '按同类 PPT 的故事线规划页面' : `拆解第 ${from}~${to} 页（${k + 1}/${chunks.length}）`);
+          this.progress(job, k, total, blank ? (learned ? '按要求和同类 PPT 的故事线规划页面' : '按要求规划页面') : `拆解第 ${from}~${to} 页（${k + 1}/${chunks.length}）`);
           const hp = hint.pages.filter((p) => p.no >= from && p.no <= to);
           const t1 = Date.now();
           let got = null;
           try {
-            const res = await this.askAi(job, blank ? 'workOutline' : insight ? 'workInsight' : 'workDecompose', { craft: craftText, subject: prevPlan.subject || (k ? subject : ''), guess: subject, caseSubjects, today: new Date().toISOString().slice(0, 10), topic, requirement, method: methodText(), fileName: info.name, from, to, total: info.slideCount, slides: blank ? '' : ch.map((s) => wp.slideBrief(info, s)).join('\n\n'), hint: hp }, 300000);
+            const res = await this.askAi(job, blank ? 'workOutline' : insight ? 'workInsight' : 'workDecompose', { craft: craftText, refs: refsText, none, subject: prevPlan.subject || (k ? subject : ''), guess: subject, caseSubjects, today: new Date().toISOString().slice(0, 10), topic, requirement, method: methodText(), fileName: info.name, from, to, total: info.slideCount, slides: blank ? '' : ch.map((s) => wp.slideBrief(info, s)).join('\n\n'), hint: hp }, 300000);
             model = res.model;
             const j = ai.parseJson(res.text);
             got = j && Array.isArray(j.pages) ? j.pages : null;
@@ -510,7 +513,7 @@ const methods = {
             if (insight && Array.isArray(j.caseSubjects) && !(prevPlan.caseSubjects || []).length) caseSubjects = [...new Set([...caseSubjects, ...j.caseSubjects.map((x) => one(x, 40))])].filter((x) => x.length >= 2 && !wi.flat(subject).includes(wi.flat(x))).slice(0, 8);
           } catch (e) {
             if (job.cancel) throw new Error('已中止');
-            ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: `第 ${from}~${to} 页拆解失败，改用离线拆解：${one(e.message, 200)}` });
+            ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: blank ? `规划页面失败，改用通用框架，请按需要修改 plan.md：${one(e.message, 200)}` : `第 ${from}~${to} 页拆解失败，改用离线拆解：${one(e.message, 200)}` });
           }
           // 空模板：以大模型规划的页面为准（可以增删页）
           const base = blank && got && got.length >= 3 ? got.slice(0, 40).map((g, i) => ({ ...(hp.find((h) => h.no === Number(g.no)) || {}), no: i + 1, ref: null, asks: [], title: '', section: '', layout: 'content', rhythm: '', focus: '', cases: [], g })) : hp;
@@ -525,7 +528,7 @@ const methods = {
             };
           });
           pages.push(...merged);
-          ctx.push({ type: 'stage', stage: 'analyze', text: `已拆解第 ${from}~${to} 页${got ? '' : '（离线）'}`, ms: Date.now() - t1, detail: merged.map((p) => `${p.no}. ${p.title}｜${p.focus}`).join('\n') });
+          ctx.push({ type: 'stage', stage: 'analyze', text: blank ? `已规划 ${merged.length} 页${got ? '' : '（通用框架）'}` : `已拆解第 ${from}~${to} 页${got ? '' : '（离线）'}`, ms: Date.now() - t1, detail: merged.map((p) => `${p.no}. ${p.title}｜${p.focus}`).join('\n') });
         }
         this.progress(job, chunks.length, total, '整理 PPT 框架');
         try {
@@ -554,10 +557,9 @@ const methods = {
           ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: `整理框架失败，按章节自动归纳：${one(e.message, 200)}` });
         }
         this.progress(job, total, total);
-      } else if (!eng.ok) ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: `大模型不可用（${eng.reason}），按原 PPT 的结构离线拆解` });
-      else ctx.push({ type: 'stage', stage: 'analyze', text: '上传的是空模板（没有页面），给出通用框架，请按需要修改 plan.md；多炼化一些同类 PPT，会按它们的故事线安排页面' });
+      } else if (!eng.ok) ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: `大模型不可用（${eng.reason}），${blank ? '给出通用框架，请按需要修改 plan.md' : '按原 PPT 的结构离线拆解'}` });
       const hm = pm.methodHints(M.names);
-      const plan = { ...framework, topic, requirement, source: `${info.name}（共 ${info.slideCount} 页）`, methods: M.names, methodTitles: M.titles, subject, caseSubjects, reading: hint.reading || hm.reading, contract: hint.contract || { audience: '', purpose: hm.purpose, outcome: '', message: one(topic, 120), context: '', afterlife: '' }, pages };
+      const plan = { ...framework, topic, requirement, source: none ? '没有上传 PPT，按要求规划' : `${info.name}（共 ${info.slideCount} 页）`, methods: M.names, methodTitles: M.titles, subject, caseSubjects, reading: hint.reading || hm.reading, contract: hint.contract || { audience: '', purpose: hm.purpose, outcome: '', message: one(topic, 120), context: '', afterlife: '' }, pages };
       this.writeDoc(r, 'plan', wp.planToMd(plan), { backup: true });
       const nq = (k) => pages.reduce((n, p) => n + ((p.queries && p.queries[k]) || []).length, 0);
       const answer = insight ? `已生成 plan.md：洞察对象“${subject}”，${pages.length} 页、${insight.prompts} 条提示词，检索词内部 ${nq('internal')} 条、外部 ${nq('external')} 条。请检查修改后点“确认计划，检索并撰写”。` : `已生成 plan.md：${pages.length} 页、${plan.sections.length} 个章节、${pages.reduce((n, p) => n + p.cases.length, 0)} 个案例。请检查修改后点“确认计划，开始撰写”。`;

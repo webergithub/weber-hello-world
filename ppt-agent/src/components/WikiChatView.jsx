@@ -7,6 +7,7 @@ import { Stepper, PipeActions, DocPanel, CheckPanel, PageProgress, SkillCard, Me
 import { WaitBtn, firstWait } from '../waits';
 import { StylePicker, WorkSkillManager } from './WorkSkills';
 import RefreshBar from './RefreshBar';
+import FileHistory from './FileHistory';
 import { ToolButtons } from './ToolModules';
 import { usePageData } from '../usePageData';
 import { confirmWeb } from '../searchPresets';
@@ -233,6 +234,7 @@ function EngineTags({ st }) {
 const REF_USE = [['data', '资料'], ['case', '案例']];
 export function RefFiles({ value, onAdd, onUse, onRemove, busy, disabled }) {
   const [pick, setPick] = useState(false);
+  const [hist, setHist] = useState(false);
   const choose = async () => { const ps = await api.selectFiles('选择参考附件', 'refs'); if (ps && ps.length) onAdd(ps); };
   return (
     <div className="wk-refs">
@@ -248,8 +250,10 @@ export function RefFiles({ value, onAdd, onUse, onRemove, busy, disabled }) {
       <div className="wk-ref-ops">
         <button className="btn tiny" disabled={disabled || busy} onClick={choose}>📁 添加文件…</button>
         <button className="btn tiny ghost" disabled={disabled || busy} onClick={() => setPick(true)}>🗂 从资料库选择</button>
+        <button className="btn tiny ghost" disabled={disabled || busy} onClick={() => setHist(true)}>🕘 历史记录</button>
         {busy && <span className="muted small">正在读取…</span>}
       </div>
+      {hist && <FileHistory id="workRefHistory" title="🕘 从历史记录选择参考附件" okLabel="加入所选" exclude={new Set(value.map((f) => f.path))} onClose={() => setHist(false)} onPick={(fs) => { setHist(false); onAdd(fs.map((f) => f.path)); }} />}
       {pick && <LibraryPicker id="workRefPicker" title="🗂 从资料库选择参考附件" exclude={new Set(value.map((f) => f.path))} filter={(f) => /\.(pptx|potx|pptm|docx|pdf)$/i.test(f.path)} onClose={() => setPick(false)} onPick={(fs) => { setPick(false); onAdd((fs || []).map((f) => f.path || f)); }} />}
     </div>
   );
@@ -266,6 +270,7 @@ function NewWork({ st, job, onStart }) {
   const [prompt, setPromptS] = useState(MEMO.prompt);
   const setPrompt = (t) => { MEMO.prompt = t; setPromptS(t); };
   const [pick, setPick] = useState(false);
+  const [hist, setHist] = useState(false);
   const [pages, setPagesS] = useState(() => (MEMO.pagesFor === MEMO.file ? MEMO.pages : null));
   const setPages = (v) => { MEMO.pages = v; MEMO.pagesFor = MEMO.file; setPagesS(v); };
   const [pagePick, setPagePick] = useState(false);
@@ -319,17 +324,18 @@ function NewWork({ st, job, onStart }) {
   // 开始之前要等的（v3.39）：模板分析、提示词识别（决定默认风格）、附件读取、正在准备或进行的工作
   const waits = [file && !info && !err && { text: '正在分析 PPT' }, prBusy && { text: '正在识别模板中的提示词' }, refBusy && { text: '正在读取参考附件', done: refs.filter((x) => x.n || x.error).length, total: refs.some((x) => !x.n && !x.error) ? refs.length : 0 },
     (st && (st.prep || []).find((p) => !p.runId)) || (sending && { text: '正在准备' }), workWait(job, true)];
-  const ok = !firstWait(waits) && file && info && prompt.trim() && st && st.engine && st.engine.ok;
-  const go = async () => { setSending(true); await onStart({ template: file, prompt, refs: goodRefs.length ? goodRefs.map((x) => ({ path: x.path, use: x.use })) : undefined, mode: wmode, method: wmode === 'pipeline' ? method : undefined, style: useStyle || undefined, pages: wmode === 'pipeline' && pages ? pages : undefined }); setSending(false); };
+  const ok = !firstWait(waits) && (!file || info) && prompt.trim() && st && st.engine && st.engine.ok;
+  const go = async () => { setSending(true); await onStart({ template: file || undefined, prompt, refs: goodRefs.length ? goodRefs.map((x) => ({ path: x.path, use: x.use })) : undefined, mode: wmode, method: wmode === 'pipeline' ? method : undefined, style: useStyle || undefined, pages: wmode === 'pipeline' && pages ? pages : undefined }); setSending(false); };
   return (
     <div className="wk-new">
       <div className="wk-new-card">
-        <div className="wk-new-t">🛠 按模板生成新 PPT / 洞察报告</div>
-        <div className="wk-step"><span className="wk-no">1</span><b>PPT 文档或模板</b></div>
+        <div className="wk-new-t">🛠 生成新 PPT / 洞察报告</div>
+        <div className="wk-step"><span className="wk-no">1</span><b>PPT 文档或模板</b><span className="muted small">可选</span></div>
         {!file ? (
           <div className="wk-drop">
             <button className="btn" onClick={choose}>📁 选择文件…</button>
             <button className="btn ghost" onClick={() => setPick(true)}>🗂 从资料库选择</button>
+            <button className="btn ghost" onClick={() => setHist(true)}>🕘 历史记录</button>
           </div>
         ) : (
           <div className="wk-file">
@@ -344,7 +350,7 @@ function NewWork({ st, job, onStart }) {
             </div>
             <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(file)}>📂</button>
             <button className="btn tiny" onClick={() => api.openPath(file)}>打开</button>
-            <button className="icon-btn" title="换一个文件" onClick={() => setFile('')}>✕</button>
+            <button className="icon-btn" title="移除" onClick={() => setFile('')}>✕</button>
           </div>
         )}
         <div className="wk-step"><span className="wk-no">2</span><b>参考附件</b><span className="muted small">可选</span></div>
@@ -355,17 +361,18 @@ function NewWork({ st, job, onStart }) {
         <div className="wk-step"><span className="wk-no">4</span><b>方式</b></div>
         <div className="seg wk-wmode">{[['pipeline', '🧭 分步生成'], ['agent', '⚡ 一次生成']].map(([k, l]) => <button key={k} className={wmode === k ? 'on' : ''} onClick={() => setWmode(k)}>{l}</button>)}</div>
         {wmode === 'pipeline' && <><div className="wk-step"><span className="wk-no">5</span><b>方法</b></div><MethodPicker value={method} onChange={setMethod} /></>}
-        <div className="wk-step"><span className="wk-no">{wmode === 'pipeline' ? 6 : 5}</span><b>视觉风格</b></div><StylePicker value={useStyle} onChange={setStyle} onManage={(pick) => setSkillMgr({ pick })} />
+        <div className="wk-step"><span className="wk-no">{wmode === 'pipeline' ? 6 : 5}</span><b>视觉风格</b></div><StylePicker noFile={!file} value={useStyle} onChange={setStyle} onManage={(pick) => setSkillMgr({ pick })} />
         <div className="wk-step"><span className="wk-no">{wmode === 'pipeline' ? 7 : 6}</span><b>检索范围</b></div>
         <div className="wk-scope"><label className="chk"><input type="checkbox" checked readOnly disabled /> 🏠 内部：Wiki + 资料库</label><label className="chk"><input type="checkbox" checked={!!web.allowWeb} onChange={(e) => toggleWeb(e.target.checked)} /> 🌐 外部：联网搜索</label>{web.allowWeb && <button className="btn tiny ghost" onClick={() => app.go({ type: 'settings', focus: 'wikiwork' })}>{web.searchUrl ? (() => { try { return new URL(web.searchUrl.replace('{q}', 'x')).host; } catch { return '搜索地址'; } })() : '填写搜索地址'}</button>}</div>
         <EngineTags st={st && { ...st, config: web }} />
         <div className="wk-actions">
           <div className="spacer" />
-          <WaitBtn before className="btn primary" waits={waits} disabled={!ok} onClick={go}>{wmode === 'pipeline' ? '▶ 拆解并生成计划' : '▶ 开始工作'}</WaitBtn>
+          <WaitBtn before className="btn primary" waits={waits} disabled={!ok} onClick={go}>{wmode === 'pipeline' ? (file ? '▶ 拆解并生成计划' : '▶ 规划并生成计划') : '▶ 开始工作'}</WaitBtn>
         </div>
       </div>
       {skillMgr && <WorkSkillManager pick={skillMgr.pick} onClose={() => setSkillMgr(null)} />}
       {pagePick && <UploadPagesDialog file={file} value={pages} onClose={() => setPagePick(false)} onOk={(nos, total) => { setPagePick(false); setPages(total && nos.length === total ? null : nos); }} />}
+      {hist && <FileHistory id="workTplHistory" single title="🕘 从历史记录选择 PPT 文档或模板" filter={(f) => /\.(pptx|potx|pptm)$/i.test(f.name)} onClose={() => setHist(false)} onPick={(fs) => { setHist(false); if (fs[0]) setFile(fs[0].path); }} />}
       {pick && <LibraryPicker id="workPicker" single title="🗂 从资料库选择 PPT 文档或模板" okLabel="使用这个文件" filter={(f) => /\.(pptx|potx|pptm)$/i.test(f.path)} onClose={() => setPick(false)} onPick={(fs) => { setPick(false); const f = fs && fs[0]; if (f) setFile(f.path || f); }} />}
     </div>
   );
@@ -448,7 +455,7 @@ function RunView({ last, onRerun, run, job, other, prep, delta, onFollow, onRun 
       )}
       {pipe && (
         <div className="tabs wp-tabs">
-          {[['feed', '🧾 过程'], ['original', '📑 original.md'], ['plan', '📝 plan.md'], ...(run.insight ? [['research', '🔎 资料.md']] : []), ['content', '📄 content.md'], ['check', '🔍 检查']].map(([k, l]) => (
+          {[['feed', '🧾 过程'], ...(run.template ? [['original', '📑 original.md']] : []), ['plan', '📝 plan.md'], ...(run.insight ? [['research', '🔎 资料.md']] : []), ['content', '📄 content.md'], ['check', '🔍 检查']].map(([k, l]) => (
             <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}{(k === 'plan' || k === 'content' || k === 'original' || k === 'research') && drafts[k] != null ? ' •' : ''}{k === 'check' && run.checks ? <span className={`tag tiny ${run.checks.errors ? 'danger' : run.checks.warns ? 'warn' : 'ok'}`}>{run.checks.errors + run.checks.warns}</span> : null}</button>
           ))}
         </div>
@@ -564,11 +571,11 @@ function RunSide({ run, job, prep, onTab, onRun }) {
           </div>
         ))}
       </div>
-      <div className="wk-card">
+      {run.template && <div className="wk-card">
         <div className="wk-card-h">📎 上传的文件</div>
         <div className="wk-out-t" title={run.upload ? `已存入会话：${run.upload}\n原文件：${run.template}` : run.template}>{run.template_name}{run.upload && <span className="tag tiny ok">已存入会话</span>}</div>
         <div className="wk-out-ops"><button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => (run.upload ? api.workUploadSlides({ runId: run.id }).then((d) => api.showItem(d.path)) : api.showItem(run.template))}>📂</button><button className="btn tiny" onClick={() => (run.upload ? api.workUploadSlides({ runId: run.id }).then((d) => api.openPath(d.path)) : api.openPath(run.template))}>打开</button>{onTab && <button className="btn tiny ghost" onClick={() => onTab('original')}>📑 选页</button>}</div>
-      </div>
+      </div>}
       <RunRefs run={run} prep={prep} />
     </aside>
   );

@@ -105,7 +105,8 @@ on('llmwiki', 'LLMWiki 炼丹', [
 ]);
 on('wikichat', 'LLMWiki 问答与工作', [
   ['ask', '💬 问答', 'Ask the wiki', '提问 追问', { click: ['💬 问答'] }],
-  ['work', '🛠 工作', 'Work mode', '洞察报告 按模板生成 工作模式 report', { click: ['🛠 工作'] }],
+  ['work', '🛠 工作', 'Work mode', '洞察报告 按模板生成 工作模式 report 不上传 PPT 从头生成', { click: ['🛠 工作'] }],
+  ['workfiles', '🕘 历史记录（用过的文件）', 'Files used before', '历史文件 上传过的 PPT 选择过的模板 参考附件 history', { click: ['🛠 工作', '新的工作', '🕘 历史记录'], find: '从历史记录选择' }],
   ['step', '🧭 分步生成', 'Step-by-step generation', 'plan.md content.md', { click: ['🛠 工作', '新的工作'] }],
   ['once', '⚡ 一次生成', 'One-shot generation', '', { click: ['🛠 工作', '新的工作'] }],
   ['proj', '🗂 项目', 'Projects', '新建项目 分类'],

@@ -37,7 +37,7 @@ const methods = {
   refPath(x) { const p = path.join(this.svc.dataDir, x.rel || ''); return x.rel && fs.existsSync(p) ? p : x.src; },
   /** 这次工作自己的文件（模板 + 附件）的名字，带不带扩展名都算 → 检索 Wiki / 资料库时跳过 */
   ownFiles(r) {
-    const names = [r.template_name, path.basename(this.tplPath(r) || ''), ...this.refList(r).map((x) => x.name)].filter(Boolean);
+    const names = [r.template_name, r.template ? path.basename(this.tplPath(r) || '') : '', ...this.refList(r).map((x) => x.name)].filter(Boolean);
     return new Set(names.flatMap((n) => [n, n.replace(/\.[^.]+$/, '')]).map((n) => wi.flat(n)).filter(Boolean));
   },
   /** 解析一份附件 → { name, unit（页 / 段）, units: [{ no, title, text }], info（PPT 的槽位分析） }；按 路径 + 修改时间 缓存 */
@@ -145,6 +145,7 @@ const methods = {
   /** 过程记录：每份附件怎么用（案例对应模板的哪几页） */
   async refNotes(r) {
     const list = await this.openRefs(r); if (!list.length) return [];
+    if (!r.template) return list.map((x) => `参考附件《${x.name}》：${x.use === 'case' ? '案例，规划页面与撰写时参考它的结构和写法' : `资料，${x.doc.units.length} ${x.doc.unit}，检索时优先使用`}`);
     const all = (await this.tplInfo(this.tplPath(r))).slides; const asked = all.filter((s) => (s.prompts || []).length);
     const pages = asked.length ? asked : all.filter((s) => (s.slots || []).length);
     return list.map((x) => {

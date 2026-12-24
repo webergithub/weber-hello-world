@@ -344,7 +344,7 @@ function heuristicDecompose(info, { topic, requirement, methods = [], methodTitl
     else if (pg.layout !== 'section') add(h.ask);
   }
   const contract = methods.length ? { audience: '', purpose: h.purpose, outcome: '', message: one(topic, 120), context: '', afterlife: '' } : null;
-  return { title: one(topic, 40), topic, requirement, methods, methodTitles, reading: h.reading, contract, storyline: `借鉴《${info.name}》的框架，围绕“${one(topic, 60)}”重新组织内容。`, sections: frameworkOf(pages), pages };
+  return { title: one(topic, 40), topic, requirement, methods, methodTitles, reading: h.reading, contract, storyline: info.name ? `借鉴《${info.name}》的框架，围绕“${one(topic, 60)}”重新组织内容。` : `围绕“${one(topic, 60)}”组织内容。`, sections: frameworkOf(pages), pages };
 }
 
 // ---------- content → buildDeck 规格 ----------

@@ -3589,3 +3589,36 @@ test('v3.41 工作模式：分步与一次生成都能用选用的技能与 MCP 
     assert.ok(seen[0].tools.includes('skill') && seen[0].tools.some((t) => /^mcp__/.test(t)) && /pyramid-principle/.test(seen[0].sys) && !seen[0].sys.includes('prompt-answering')); assert.strictEqual(used, 1);
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
 });
+
+test('v3.42 工作模式：不上传 PPT 也能开始（分步 / 一次生成 / 带附件）；历史会话用过的文件可再次选择', { timeout: 90000 }, async () => {
+  const { AgentService } = require('../electron/core/service'); process.env.PPTA_FAKE_LLM = '1';
+  const dir = path.join(tmp, 'data-v342'); const svc = new AgentService(dir); svc.setConfig({ thumbnails: 'off' });
+  const fin = () => new Promise((res) => { const f = (e) => { if (e.ev.type === 'finish') { svc.off('work', f); res(e); } }; svc.on('work', f); });
+  const lib = path.join(tmp, 'lib-v342'); fs.cpSync(path.join(__dirname, 'fixtures/insight'), lib, { recursive: true }); const names = fs.readdirSync(lib);
+  const tpl = path.join(lib, '模板-客户洞察.pptx'); const refs = names.filter((n) => /\.(docx|md|pdf|txt)$/i.test(n) || (/\.pptx$/.test(n) && n !== path.basename(tpl))).slice(0, 2).map((n) => path.join(lib, n)); assert.strictEqual(refs.length, 2);
+  try {
+    assert.deepStrictEqual(await svc.work.fileHistory(), []);
+    const seen = []; const ask = svc.work.askAi; svc.work.askAi = function (job, task, input, ms) { seen.push([task, input]); return ask.call(this, job, task, input, ms); };
+    const steps = []; const as = svc.ai.agentStep; svc.ai.agentStep = function (o) { steps.push(o); return as.call(this, o); };
+    // 分步：没有 PPT、没有学到的故事线，也请大模型规划；附件的标题清单一起给
+    let f = fin(); const { runId } = await svc.workStart({ prompt: '机场数字化规划汇报，10 页', refs: refs.map((p) => ({ path: p })) }); let e = await f; assert.strictEqual(e.ev.status, 'review', JSON.stringify(e.ev));
+    assert.strictEqual(e.run.template, ''); assert.strictEqual(e.run.template_name, ''); assert.ok(!e.run.upload);
+    assert.strictEqual(seen[0][0], 'workOutline'); assert.ok(seen[0][1].refs.includes(path.basename(refs[0])) && /\n- /.test(seen[0][1].refs), seen[0][1].refs.slice(0, 200)); assert.ok(!svc.work.doc(runId, 'original').exists);
+    const plan = svc.work.doc(runId, 'plan'); assert.ok(plan.pages.length >= 8 && /没有上传 PPT/.test(plan.text) && !/空白版式|《》/.test(plan.text), plan.text.slice(0, 600)); assert.ok(!/空白版式|拆解/.test(JSON.stringify(e.run.feed)));
+    f = fin(); await svc.work.pipeWrite(runId, {}); e = await f; assert.strictEqual(e.ev.status, 'review', JSON.stringify(e.ev)); assert.ok(steps.length && steps.every((x) => !x.tools.some((t) => t.name === 'read_slides') && x.tools.some((t) => t.name === 'attachment_search')));
+    f = fin(); await svc.work.pipeBuild(runId, {}); e = await f; assert.strictEqual(e.ev.status, 'done', JSON.stringify(e.ev)); assert.ok(e.run.outputs[0].slides >= 8 && fs.existsSync(e.run.outputs[0].path)); assert.ok(!/空白版式/.test(path.basename(e.run.outputs[0].path))); assert.ok(!/备注母版/.test(JSON.stringify(e.run.checks)), '讲解词写进备注');
+    // 一次生成 + 追问
+    steps.length = 0; f = fin(); const a = await svc.workStart({ prompt: '机场汇报', mode: 'agent', style: 'template' }); e = await f; assert.strictEqual(e.ev.status, 'done', JSON.stringify(e.ev)); assert.ok(e.run.outputs.length && /没有上传 PPT/.test(steps[0].system) && !/上传的文件/.test(steps[0].messages[0].text) && !steps[0].tools.some((t) => t.name === 'read_slides'));
+    f = fin(); await svc.workStart({ runId: a.runId, prompt: '再精简一些' }); e = await f; assert.strictEqual(e.ev.status, 'done', JSON.stringify(e.ev)); assert.strictEqual(e.run.template, '');
+    await assert.rejects(() => svc.workStart({ prompt: 'x', template: path.join(lib, 'a.docx') })); await assert.rejects(() => svc.workStart({ prompt: 'x', template: path.join(lib, '没有.pptx') }));
+    assert.ok(svc.work.runs({}).every((r) => r.template_name === ''));
+    // 历史记录：模板与附件都在；两次用同一个文件合并；原文件改过 / 删掉 → 用会话副本；都没有 → 标出
+    f = fin(); await svc.workStart({ prompt: '用模板', template: tpl }); await f; f = fin(); const c = await svc.workStart({ prompt: '再用模板', template: tpl, refs: [{ path: refs[0], use: 'case' }] }); await f;
+    let h = await svc.work.fileHistory(); assert.strictEqual(h.length, 3); const t = h.find((x) => x.name === path.basename(tpl)); assert.deepStrictEqual([t.count, t.path, t.where, t.uses, t.run, t.project, t.gone], [2, tpl, '原文件', ['模板'], '再用模板', 'default', false]); assert.ok(h[0].at >= h[2].at);
+    const r0 = h.find((x) => x.src === refs[0]); assert.ok(r0.count === 2 && r0.uses.includes('案例'));
+    fs.appendFileSync(refs[0], 'x'); fs.rmSync(tpl); h = await svc.work.fileHistory(); const t2 = h.find((x) => x.name === path.basename(tpl)); assert.ok(t2.where === '会话副本' && t2.path.startsWith(dir) && fs.existsSync(t2.path)); assert.strictEqual(h.find((x) => x.name === path.basename(refs[0])).where, '会话副本');
+    f = fin(); const d = await svc.workStart({ prompt: '用历史里的副本', template: t2.path }); e = await f; assert.strictEqual(e.ev.status, 'review'); assert.strictEqual(e.run.template_name, path.basename(tpl)); assert.strictEqual((await svc.work.fileHistory()).find((x) => x.name === path.basename(tpl)).count, 3);
+    svc.work.deleteRuns([c.runId, d.runId]); fs.rmSync(path.join(dir, 'work'), { recursive: true }); h = await svc.work.fileHistory(); const g = h.find((x) => x.name === path.basename(tpl)); assert.ok(g.gone && g.path === '' && g.where === '已找不到');
+    assert.ok(fs.existsSync(svc.work.blankTemplate()), '空白版式丢失后会重新取出');
+  } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
+});

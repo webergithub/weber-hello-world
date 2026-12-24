@@ -38,7 +38,7 @@ export function useWorkSkills(active = true) {
 const Dots = ({ s }) => <span className="ws-dots">{['primary', 'text', 'fill'].map((k) => <i key={k} style={{ background: `#${s[k]}` }} />)}</span>;
 
 /** 新的工作：选择视觉风格 */
-export function StylePicker({ value, onChange, onManage }) {
+export function StylePicker({ value, onChange, onManage, noFile = false }) {
   const st = useWorkSkills();
   const list = st ? st.skills.filter((s) => s.kind === 'style' && s.used) : [];
   const cur = value || (st && st.defaultStyle);
@@ -47,22 +47,22 @@ export function StylePicker({ value, onChange, onManage }) {
     <div className="wp-methods ws-styles">
       <div className="wp-method-grid">
         {list.map((s) => <button key={s.name} className={`wp-method${cur === s.name ? ' on' : ''}`} onClick={() => onChange(s.name)} title={s.description}><Dots s={s.style} />{s.title}{!s.builtin && <span className="tag tiny ok">自定义</span>}{s.modified && <span className="tag tiny warn">已修改</span>}</button>)}
-        <button className={`wp-method${cur === 'template' ? ' on' : ''}`} onClick={() => onChange('template')}>📄 跟随模板</button>
+        <button className={`wp-method${cur === 'template' ? ' on' : ''}`} onClick={() => onChange('template')}>{noFile ? '📄 简洁白底' : '📄 跟随模板'}</button>
         <button className="btn small ghost" onClick={() => onManage(sel ? sel.name : null)}>🧩 编辑技能…</button>
       </div>
-      <div className="muted small wp-method-desc">{sel ? sel.description : cur === 'template' ? '使用上传模板自己的颜色、字体与版式' : ''}</div>
+      <div className="muted small wp-method-desc">{sel ? sel.description : cur === 'template' ? (noFile ? '白底黑字，蓝色作强调，标准版式' : '使用上传模板自己的颜色、字体与版式') : ''}</div>
     </div>
   );
 }
 
 /** 已有工作：切换视觉风格（下一次生成 / 撰写时使用） */
-export function StyleSelect({ value, disabled, onChange }) {
+export function StyleSelect({ value, disabled, onChange, noFile = false }) {
   const st = useWorkSkills();
   const list = st ? st.skills.filter((s) => s.kind === 'style' && s.used) : [];
   return (
     <select className="input small ws-style-sel" value={value || 'template'} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
       {list.map((s) => <option key={s.name} value={s.name}>{s.title}</option>)}
-      <option value="template">跟随模板</option>
+      <option value="template">{noFile ? '简洁白底' : '跟随模板'}</option>
       {st && value && value !== 'template' && !list.some((s) => s.name === value) && <option value={value}>{(st.skills.find((s) => s.name === value) || {}).title || value}（{st.skills.some((s) => s.name === value) ? '未选用' : '已删除'}）</option>}
     </select>
   );

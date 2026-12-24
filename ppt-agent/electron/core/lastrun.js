@@ -41,7 +41,7 @@ const KINDS = {
     ok: (ref, s) => { const r = s.notesGen.record(Number(ref)); return r && { id: r.id }; } },
   proc: { key: (o) => ({ f: (o.items || []).map((x) => ({ ...x, path: fp(x.path) })), q: o.seq, t: o.translate, c: o.convert, n: o.font, o: { ...(o.out || {}), file: '' } }),
     ok: (ref) => (((ref || {}).rows || []).some((x) => x.path) && ref.rows.every((x) => !x.path || fs.existsSync(x.path)) ? ref : null) },
-  work: { ver: 'wiki', key: (o, s) => ({ p: text(o.prompt), t: fp(o.template), r: (o.refs || []).map((x) => [fp(typeof x === 'string' ? x : x.path), (x && x.use) || '']), m: o.mode === 'agent' ? 'agent' : 'pipeline', x: s.work.selKey('work'), e: o.method || '', s: o.style || '', g: o.pages, j: Number(o.projectId) || 1 }),
+  work: { ver: 'wiki', key: (o, s) => ({ p: text(o.prompt), t: o.template ? fp(o.template) : '', r: (o.refs || []).map((x) => [fp(typeof x === 'string' ? x : x.path), (x && x.use) || '']), m: o.mode === 'agent' ? 'agent' : 'pipeline', x: s.work.selKey('work'), e: o.method || '', s: o.style || '', g: o.pages, j: Number(o.projectId) || 1 }),
     ok: (ref, s) => { const r = s.work.row(Number(ref)); return r && !['failed', 'stopped', 'error', 'cancelled'].includes(r.status) ? { runId: r.id } : null; } },
   mdexport: { key: (o, s) => ({ f: (o.items || []).map((x) => { const f = s.store.getFile(Number(x.fileId)) || {}; const t = f.dup_of ? s.store.getFile(f.dup_of) || f : f; return [f.id, t.fingerprint, t.parsed_at, x.slideIds ? nums(x.slideIds) : 0]; }), m: o.mode, n: !!o.notes, s: !!o.source, t: text(o.title) }),
     ok: (ref) => (ref && ref.path && fs.existsSync(ref.path) ? ref : null) },
