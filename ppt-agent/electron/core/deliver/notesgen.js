@@ -126,7 +126,7 @@ class NotesGen {
     return { category, text: md(n, '一句话说明这个讲解技能做什么', '适用的页面类型或场景', { title: '我的讲解技能', minLen: 150, maxLen: 300, tone: '口语化' }, '# 我的讲解技能\n\n## 1. 第一步\n说明这一步讲什么。\n\n## 2. 第二步\n说明这一步讲什么。\n\n## 要求\n- 以页面内容为主，不要编造。') };
   }
   /** 保存：text = 完整 SKILL.md（源码编辑），或 fields = { name, description, whenToUse, metadata, body, modelInvocable, userInvocable }（表单编辑） */
-  skillSave({ text, fields, category, orig = null }) {
+  skillSave({ text, fields, category, orig = null } = {}) {
     const s = this.skills.save({ text: text != null ? text : sk.skillMd(fields || {}), category, orig });
     const c = this.cfg();
     if (orig && orig !== s.name && c.defaultSkill === orig) this.svc.setConfig({ notesGen: { ...c, defaultSkill: s.name } });

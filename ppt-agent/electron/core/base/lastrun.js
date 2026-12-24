@@ -63,7 +63,7 @@ class LastRun {
     try { this.db.prepare('INSERT OR REPLACE INTO last_runs(key, kind, ref, ver, at) VALUES (?, ?, ?, ?, ?)').run(key || this.key(kind, o), kind, JSON.stringify(ref), this.ver(kind), Date.now()); } catch (e) { this.svc.log.warn(`[上次结果] 登记失败（${kind}）：${e.message}`); }
   }
   /** → { at, changed, data } 或 null */
-  find(kind, o) {
+  find(kind, o = {}) {
     const d = KINDS[kind];
     if (!d) return null;
     try {

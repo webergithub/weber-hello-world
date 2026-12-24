@@ -235,7 +235,7 @@ class McpManager {
     return fs.readFileSync(file, 'utf8');
   }
   /** 预览：不含任何密钥的值 */
-  preview(src) {
+  preview(src = {}) {
     const have = new Set(this.rows().map(digest));
     return parseConfig(this.textOf(src)).map((x, i) => (x.error ? { i, name: x.name, error: x.error } : { i, name: x.config.name, type: x.config.type, typeLabel: TYPES[x.config.type], target: target(x.config), secrets: Object.keys({ ...x.config.env, ...x.config.headers }), exists: have.has(digest(x.config)), missing: [...new Set(unfilled(x.config))] }));
   }
