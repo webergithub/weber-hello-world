@@ -261,8 +261,6 @@ class Tasks {
     return this.queue;
   }
 
-  queueState() { return { running: this.running, runningAll: [...this.runningSet], queue: [...this.queue] }; }
-
   emitProgress(taskId, data) {
     this.emit('progress', { taskId, at: Date.now(), ...data });
     // 子任务的解析动态同时推给总任务（总任务的“解析动态”显示正在执行的子任务）

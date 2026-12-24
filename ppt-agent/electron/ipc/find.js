@@ -4,7 +4,7 @@ const { forward } = require('./forward');
 
 module.exports = (service) => ({
   ...forward(service, { search: 'searchQuery', answer: 'ragAnswer' }),
-  ...forward(service, 'searchSuggestions searchHistory searchHistoryResult searchHistoryDelete searchHistoryClear'),
+  ...forward(service, 'searchHistory searchHistoryResult searchHistoryDelete searchHistoryClear'),
   ...forward(service.wiki, 'query askState askAct threads thread deleteThreads projects projectSave projectDelete moveToProject', 'wiki'),
   ...forward(service.gs, 'search open', 'gs'),
   gsSync: (push) => { service.gs.sync(push); return true; },

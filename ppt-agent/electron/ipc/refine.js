@@ -7,12 +7,12 @@ const { pickFile } = require('./dialogs');
 module.exports = (service) => ({
   // PPT_Agent 文档总结
   ...forward(service, 'summaryStart summaryListPage pluginCheck pluginEnable pluginExample pptAgentTasks pptAgentTaskFiles pptAgentRun pptAgentSetScopes pptAgentSetConfig pptAgentTest'),
-  ...forward(service.summary, { pluginState: 'state', summaryPause: 'pause', summaryResume: 'resume', summaryCancel: 'cancel', summaryClear: 'clearFinished', summaryList: 'list' }),
+  ...forward(service.summary, { pluginState: 'state', summaryPause: 'pause', summaryResume: 'resume', summaryCancel: 'cancel', summaryClear: 'clearFinished' }),
   selectScript: () => pickFile('选择智能总结脚本', 'script', 'all'),
   // LLMWiki 炼丹
   ...forward(service, 'wikiIngest wikiIngestQueue wikiQueueFiles wikiFileBrief wikiPendingFiles wikiLint wikiFix wikiArchive wikiSourcesPage'),
-  ...forward(service.wiki, 'state setConfig cancel queue queueAdd queueRemove queueClear pages explore filterInfo lastLint sourceDetail runs logs schema saveSchema', 'wiki'),
-  ...forward(service.wiki, { wikiPage: 'readPage', wikiSources: 'sourcesList' }),
+  ...forward(service.wiki, 'state setConfig cancel queueAdd queueRemove queueClear pages filterInfo lastLint sourceDetail runs logs schema saveSchema', 'wiki'),
+  ...forward(service.wiki, { wikiPage: 'readPage' }),
   wikiOpenDir: () => shell.openPath(service.wiki.dir),
   // 写作经验（炼丹越多，生成越好）
   ...forward(service, 'craftPagesPage'),
