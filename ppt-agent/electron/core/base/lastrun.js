@@ -4,10 +4,10 @@
 // 这里只查找与登记，不拦截执行：从“异步任务”页重新启动、点“重新执行”都会真正再做一遍。
 const fs = require('fs');
 const crypto = require('crypto');
+const { J, tidy } = require('./util');
 
 const KEEP = 5000;
-const text = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-const ask = (s) => text(s).toLowerCase().replace(/[?？!！。.\s]+$/, '');
+const ask = (s) => tidy(s).toLowerCase().replace(/[?？!！。.\s]+$/, '');
 const nums = (a) => (a || []).map(Number).sort((x, y) => x - y);
 /** 键顺序固定、去掉空值的 JSON，保证同样的内容得到同样的结果 */
 const stable = (v) => {
@@ -15,7 +15,6 @@ const stable = (v) => {
   if (v && typeof v === 'object') return `{${Object.keys(v).sort().filter((k) => v[k] !== undefined && v[k] !== null && v[k] !== '').map((k) => `${k}:${stable(v[k])}`).join(',')}}`;
   return JSON.stringify(v === undefined ? null : v);
 };
-const J = (s) => { try { return JSON.parse(s); } catch { return null; } };
 /** 文件的“内容”用大小 + 修改时间代表；不存在时为空，存在后自然算不同内容 */
 const fp = (p) => { try { const s = fs.statSync(p); return `${p}|${s.size}|${Math.round(s.mtimeMs)}`; } catch { return `${p}|-`; } };
 
@@ -35,15 +34,15 @@ const KINDS = {
     ok: (ref, s) => { const r = s.pano.row(Number(ref)); return r && { id: r.id, at: r.updated_at }; },
     old: (o, s) => { const t = ask(o.topic); const r = s.pano.list()
       .find((x) => ask(x.topic) === t && !(aiOn(s) && OFFLINE.test(x.engine || ''))); return r && { ref: r.id, at: r.updated_at }; } },
-  deck: { ver: 'lib', key: (o, s) => { let k = null; try { k = s.deck.skill(o.skillId || s.deck.cfg().skill); } catch { /* 技能已删除 */ } return { d: text(o.desc), k: k && [k.id, k.body], n: Number(o.pages) || 0, t: o.theme || 'any' }; },
+  deck: { ver: 'lib', key: (o, s) => { let k = null; try { k = s.deck.skill(o.skillId || s.deck.cfg().skill); } catch { /* 技能已删除 */ } return { d: tidy(o.desc), k: k && [k.id, k.body], n: Number(o.pages) || 0, t: o.theme || 'any' }; },
     ok: (ref, s) => s.deck.history().find((x) => x.id === Number(ref)) || null },
-  notes: { key: (o, s) => { const i = s.notesGen.slideInput(o.slideId), c = s.notesGen.cfg(); return { s: Number(o.slideId), c: [i.md, i.notes, i.s.title], k: skillKey(s, o.skill || c.defaultSkill || 'auto'), w: o.useWiki == null ? c.useWiki !== false : !!o.useWiki, x: text(o.extra) }; },
+  notes: { key: (o, s) => { const i = s.notesGen.slideInput(o.slideId), c = s.notesGen.cfg(); return { s: Number(o.slideId), c: [i.md, i.notes, i.s.title], k: skillKey(s, o.skill || c.defaultSkill || 'auto'), w: o.useWiki == null ? c.useWiki !== false : !!o.useWiki, x: tidy(o.extra) }; },
     ok: (ref, s) => { const r = s.notesGen.record(Number(ref)); return r && { id: r.id }; } },
   proc: { key: (o) => ({ f: (o.items || []).map((x) => ({ ...x, path: fp(x.path) })), q: o.seq, t: o.translate, c: o.convert, n: o.font, o: { ...(o.out || {}), file: '' } }),
     ok: (ref) => (((ref || {}).rows || []).some((x) => x.path) && ref.rows.every((x) => !x.path || fs.existsSync(x.path)) ? ref : null) },
-  work: { ver: 'wiki', key: (o, s) => ({ p: text(o.prompt), t: o.template ? fp(o.template) : '', r: (o.refs || []).map((x) => [fp(typeof x === 'string' ? x : x.path), (x && x.use) || '']), m: o.mode === 'agent' ? 'agent' : 'pipeline', x: s.work.selKey('work'), e: o.method || '', s: o.style || '', g: o.pages, j: Number(o.projectId) || 1 }),
+  work: { ver: 'wiki', key: (o, s) => ({ p: tidy(o.prompt), t: o.template ? fp(o.template) : '', r: (o.refs || []).map((x) => [fp(typeof x === 'string' ? x : x.path), (x && x.use) || '']), m: o.mode === 'agent' ? 'agent' : 'pipeline', x: s.work.selKey('work'), e: o.method || '', s: o.style || '', g: o.pages, j: Number(o.projectId) || 1 }),
     ok: (ref, s) => { const r = s.work.row(Number(ref)); return r && !['failed', 'stopped', 'error', 'cancelled'].includes(r.status) ? { runId: r.id } : null; } },
-  mdexport: { key: (o, s) => ({ f: (o.items || []).map((x) => { const f = s.store.getFile(Number(x.fileId)) || {}; const t = f.dup_of ? s.store.getFile(f.dup_of) || f : f; return [f.id, t.fingerprint, t.parsed_at, x.slideIds ? nums(x.slideIds) : 0]; }), m: o.mode, n: !!o.notes, s: !!o.source, t: text(o.title) }),
+  mdexport: { key: (o, s) => ({ f: (o.items || []).map((x) => { const f = s.store.getFile(Number(x.fileId)) || {}; const t = f.dup_of ? s.store.getFile(f.dup_of) || f : f; return [f.id, t.fingerprint, t.parsed_at, x.slideIds ? nums(x.slideIds) : 0]; }), m: o.mode, n: !!o.notes, s: !!o.source, t: tidy(o.title) }),
     ok: (ref) => (ref && ref.path && fs.existsSync(ref.path) ? ref : null) },
   search: { ver: 'lib', strict: true, key: (o) => ({ q: ask(o.q), t: nums(o.taskIds), l: !!o.useLlm }),
     ok: (ref, s) => (fs.existsSync(require('path').join(s.searchDir(), `${Number(ref)}.json`)) ? { historyId: Number(ref) } : null) },

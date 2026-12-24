@@ -2,12 +2,12 @@
 // 选页导出：把来自多个 PPTX 的若干页合并为一个新的 PPTX，保留各自的母版、版式、主题、图片、视频与备注。
 const fs = require('fs');
 const path = require('path');
+const { relsPathOf, resolveTarget, relTarget, NS_R, escXml, relsXml, BINARY_STORE } = require('../base/ooxml');
 const posix = path.posix;
 const { ZipWriter } = require('../base/zipwriter');
 const { openZip } = require('../base/zip');
 const { parseXml, kids, child } = require('../base/xml');
 
-const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const RT = {
   officeDocument: `${NS_R}/officeDocument`,
   slide: `${NS_R}/slide`, slideMaster: `${NS_R}/slideMaster`, notesMaster: `${NS_R}/notesMaster`, theme: `${NS_R}/theme`,
@@ -23,12 +23,7 @@ const CT = {
   rels: 'application/vnd.openxmlformats-package.relationships+xml',
 };
 const DROP_REL = /\/(comments|commentAuthors|authors|printerSettings|handoutMaster)$|\/relationships\/comments$/i;
-const BINARY_STORE = /\.(mp4|m4v|mov|wmv|avi|mkv|webm|mp3|wav|m4a|wma|png|jpe?g|gif|emf|wmf|tiff?)$/i;
 
-const relsPathOf = (part) => posix.join(posix.dirname(part), '_rels', posix.basename(part) + '.rels');
-const resolveTarget = (part, target) => (target.startsWith('/') ? target.slice(1) : posix.normalize(posix.join(posix.dirname(part), target)));
-const relTarget = (from, to) => posix.relative(posix.dirname(from), to);
-const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 class Source {
   constructor(file, zip) { this.file = file; this.zip = zip; this.ct = null; this.relCache = new Map(); }
@@ -201,7 +196,6 @@ async function exportPptx(selections, outPath, opts = {}) {
     // 写出（[Content_Types].xml 放在最前）
     const ctOverrides = new Map([['/ppt/presentation.xml', CT.presentation], ['/docProps/core.xml', CT.core], ['/docProps/app.xml', CT.app]]);
     const ctDefaults = new Map([['rels', CT.rels], ['xml', 'application/xml']]);
-    const relsXml = (list) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.map((r) => `<Relationship Id="${xmlEsc(r.id)}" Type="${xmlEsc(r.type)}" Target="${xmlEsc(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`;
     for (const [name, e] of parts) {
       const ext = posix.extname(name).slice(1).toLowerCase();
       if (/xml$/.test(e.ct) || ext === 'xml') ctOverrides.set('/' + name, e.ct);
@@ -214,13 +208,13 @@ async function exportPptx(selections, outPath, opts = {}) {
     const tmp = outPath + '.part';
     const zw = new ZipWriter(tmp);
     try {
-      zw.addBuffer('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${[...ctDefaults].map(([e, c]) => `<Default Extension="${xmlEsc(e)}" ContentType="${xmlEsc(c)}"/>`).join('')}${[...ctOverrides].map(([p, c]) => `<Override PartName="${xmlEsc(p)}" ContentType="${xmlEsc(c)}"/>`).join('')}</Types>`);
+      zw.addBuffer('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${[...ctDefaults].map(([e, c]) => `<Default Extension="${escXml(e)}" ContentType="${escXml(c)}"/>`).join('')}${[...ctOverrides].map(([p, c]) => `<Override PartName="${escXml(p)}" ContentType="${escXml(c)}"/>`).join('')}</Types>`);
       zw.addBuffer('_rels/.rels', relsXml([
         { id: 'rId1', type: RT.officeDocument, target: 'ppt/presentation.xml' },
         { id: 'rId2', type: RT.core, target: 'docProps/core.xml' },
         { id: 'rId3', type: RT.app, target: 'docProps/app.xml' },
       ]));
-      zw.addBuffer('docProps/core.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xmlEsc(title)}</dc:title><dc:creator>PPT智能体</dc:creator><cp:lastModifiedBy>PPT智能体</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`);
+      zw.addBuffer('docProps/core.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${escXml(title)}</dc:title><dc:creator>PPT智能体</dc:creator><cp:lastModifiedBy>PPT智能体</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`);
       zw.addBuffer('docProps/app.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Application>PPT智能体</Application><Slides>${planned.length}</Slides><Notes>${includeNotes ? planned.length : 0}</Notes></Properties>`);
       zw.addBuffer('ppt/presentation.xml', pres);
       zw.addBuffer('ppt/_rels/presentation.xml.rels', relsXml(presRels));

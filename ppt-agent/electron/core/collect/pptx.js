@@ -2,6 +2,7 @@
 // PPTX 按页解析：文字（含表格 / 图表 / SmartArt / 组合）、备注讲解词、背景底色、图片、视频字幕，并生成预览布局。
 const fs = require('fs');
 const path = require('path');
+const { relsPathOf, resolveTarget } = require('../base/ooxml');
 const posix = path.posix;
 const crypto = require('crypto');
 const { openZip } = require('../base/zip');
@@ -19,8 +20,6 @@ const SUB_EXT = ['.srt', '.vtt', '.ttml', '.dfxp'];
 const DEFAULT_THEME = { dk1: '000000', lt1: 'FFFFFF', dk2: '44546A', lt2: 'E7E6E6', accent1: '4472C4', accent2: 'ED7D31', accent3: 'A5A5A5', accent4: 'FFC000', accent5: '5B9BD5', accent6: '70AD47', hlink: '0563C1', folHlink: '954F72' };
 const DEFAULT_CLRMAP = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2', accent1: 'accent1', accent2: 'accent2', accent3: 'accent3', accent4: 'accent4', accent5: 'accent5', accent6: 'accent6', hlink: 'hlink', folHlink: 'folHlink' };
 
-const relsPathOf = (part) => posix.join(posix.dirname(part), '_rels', posix.basename(part) + '.rels');
-const resolveTarget = (part, target) => (target.startsWith('/') ? target.slice(1) : posix.normalize(posix.join(posix.dirname(part), target)));
 
 // ---------------- 颜色 ----------------
 function hexToRgb(h) { const n = parseInt(h, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }

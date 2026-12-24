@@ -2038,7 +2038,7 @@ test('PPT 整体方法技能（v3.26）：PPT Master 等内置方法 → plan.md
 test('导出 Markdown（v3.26）：所选文件 / 页面合并为一份、每个文件一份、每页一份；讲解词与来源可选；不改原文件', async () => {
   const { AgentService } = require('../electron/core/service');
   const mx = require('../electron/core/deliver/mdexport');
-  assert.strictEqual(mx.safeName('a/b:c*?.md'), 'a_b_c__.md');
+  assert.strictEqual(require('../electron/core/base/util').safeName('a/b:c*?.md'), 'a_b_c__.md');
   assert.strictEqual(mx.stripNotes('## 第 1 页：x\n正文\n\n### 🗣 备注（讲解词）\n讲解'), '## 第 1 页：x\n正文\n');
   const svc = new AgentService(path.join(tmp, 'data-mdx'));
   svc.setConfig({ thumbnails: 'off' });

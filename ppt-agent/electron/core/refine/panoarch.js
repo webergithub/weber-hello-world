@@ -4,6 +4,7 @@
 // 规则与全景图相同（UI 规范“知识构建类 AI 输出”）：每个组件 / 解读都必须注明来源编号（S…），没有的丢弃；没有资料的层留空
 // （界面显示“待补充（留白）”）；增量补充的组件带 unread（红色角标）；文字节点都是 { zh, en }，层名内置双语。
 // 数据：p.arch = { biz: { layers: [{ key, name, items: [{ name, desc, refs, unread? }] }], notes: [{ text, refs, unread? }] }, tech: {...} }
+const { oneLine, bare, hasCjk } = require('../base/util');
 
 const BIZ = [
   { key: 'actors', zh: '参与方与客户', en: 'Stakeholders & Customers', re: /客户|用户|旅客|乘客|参与方|角色|部门|组织|伙伴|机构|航司|航空公司|customer|user|passenger|stakeholder|role|partner|organi[sz]ation|airline/i },
@@ -29,9 +30,6 @@ const KIND_KEYS = ['biz', 'tech'];
 const MAX_ARCH_ITEMS = 8;
 const MAX_NOTES = 8;
 
-const clip = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
-const norm = (s) => String(s || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
-const hasCjk = (s) => /[一-鿿]/.test(String(s || ''));
 const tx = (v, lang) => (v == null ? '' : typeof v === 'string' ? v : v[lang] || v[lang === 'en' ? 'zh' : 'en'] || '');
 const fixRef = (r) => `S${String(r).replace(/^\[?S/i, '').replace(/\]$/, '')}`;
 
@@ -45,22 +43,22 @@ function fromAi(j, refSet, lang) {
   for (const kind of KIND_KEYS) {
     const src = (j && j[kind]) || {};
     const out = arch[kind];
-    const byName = new Map(KINDS[kind].layers.map((f, i) => [norm(f[lang]), i]));
+    const byName = new Map(KINDS[kind].layers.map((f, i) => [bare(f[lang]), i]));
     (Array.isArray(src.layers) ? src.layers : []).forEach((l, k) => {
-      let i = byName.get(norm(l && l.name));
-      if (i == null) { const jx = KINDS[kind].layers.findIndex((f) => norm(l && l.name) && (norm(l.name).includes(norm(f[lang])) || norm(f[lang]).includes(norm(l.name)))); if (jx >= 0) i = jx; }
-      if (i == null && k < out.layers.length && !norm(l && l.name)) i = k;
+      let i = byName.get(bare(l && l.name));
+      if (i == null) { const jx = KINDS[kind].layers.findIndex((f) => bare(l && l.name) && (bare(l.name).includes(bare(f[lang])) || bare(f[lang]).includes(bare(l.name)))); if (jx >= 0) i = jx; }
+      if (i == null && k < out.layers.length && !bare(l && l.name)) i = k;
       if (i == null) { dropped += (Array.isArray(l && l.items) ? l.items.length : 0); return; }
       for (const it of Array.isArray(l.items) ? l.items : []) {
-        const name = clip(typeof it === 'string' ? it : it && it.name, 24);
+        const name = oneLine(typeof it === 'string' ? it : it && it.name, 24);
         const refs = [...new Set((it && Array.isArray(it.refs) ? it.refs : []).map(fixRef).filter((r) => refSet.has(r)))];
         if (!name || !refs.length) { dropped++; continue; }
-        const desc = clip(it.desc, 80);
+        const desc = oneLine(it.desc, 80);
         out.layers[i].items.push({ name: { [lang]: name }, desc: desc ? { [lang]: desc } : {}, refs: refs.slice(0, 6) });
       }
     });
     for (const n of Array.isArray(src.notes) ? src.notes : []) {
-      const text = clip(typeof n === 'string' ? n : n && n.text, 120);
+      const text = oneLine(typeof n === 'string' ? n : n && n.text, 120);
       const refs = [...new Set((n && Array.isArray(n.refs) ? n.refs : []).map(fixRef).filter((r) => refSet.has(r)))];
       if (!text || !refs.length) { dropped++; continue; }
       out.notes.push({ text: { [lang]: text }, refs: refs.slice(0, 6) });
@@ -77,11 +75,11 @@ function offline(fresh) {
     const layerOf = (text) => { for (const key of K.order) { const f = K.layers.find((x) => x.key === key); if (f.re.test(text)) return K.layers.indexOf(f); } return -1; };
     for (const s of fresh) {
       let i = layerOf(s.title || '');
-      if (i < 0) i = layerOf(`${s.title || ''} ${clip(s.text, 160)}`);
+      if (i < 0) i = layerOf(`${s.title || ''} ${oneLine(s.text, 160)}`);
       if (i < 0) continue;
-      const name = clip(s.title || String(s.text || '').split(/\n/)[0], 24);
+      const name = oneLine(s.title || String(s.text || '').split(/\n/)[0], 24);
       if (!name) continue;
-      const first = clip(String(s.text || '').split(/\n/).map((x) => x.trim()).filter((x) => x && x !== s.title)[0] || '', 80);
+      const first = oneLine(String(s.text || '').split(/\n/).map((x) => x.trim()).filter((x) => x && x !== s.title)[0] || '', 80);
       const L = hasCjk(name) ? 'zh' : 'en';
       arch[kind].layers[i].items.push({ name: { [L]: name }, desc: first ? { [hasCjk(first) ? 'zh' : 'en']: first } : {}, refs: [s.ref] });
     }
@@ -92,7 +90,7 @@ function offline(fresh) {
 function dedupe(list, lang, field, max) {
   const seen = new Map(); const out = [];
   for (const it of list) {
-    const k = norm(tx(it[field], lang));
+    const k = bare(tx(it[field], lang));
     if (!k) continue;
     if (seen.has(k)) {
       const o = seen.get(k); const before = o.refs.length;

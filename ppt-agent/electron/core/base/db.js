@@ -1,6 +1,7 @@
 'use strict';
 // SQLite（node:sqlite，内置 FTS5）存储：任务、文件（含解析历史与去重指纹）、页面、全文索引、黑白底对应关系。
 const { DatabaseSync } = require('node:sqlite');
+const { J } = require('./util');
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -83,7 +84,6 @@ const { sparsify, SparseVec } = require('./vectors');
 const toBlob = (v) => { if (v instanceof SparseVec) v = v.toDense(); return v ? Buffer.from(v.buffer, v.byteOffset, v.byteLength) : null; };
 // 读出的向量转为稀疏形式（v3.11，内存降为约 1/10；只通过 vectors.cosine 使用）
 const fromBlob = (b) => (b && ArrayBuffer.isView(b) ? sparsify(new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength))) : null);
-const J = (s, d = null) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 
 class Store {
   constructor(file) {

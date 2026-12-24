@@ -4,8 +4,7 @@
 // - 每条提示词 → 内部 / 外部检索词（大模型不可用时的规则版）；案例对象名、参考案例页的识别；
 // - 资料.md（每页的检索结果，编号 S页-序号，可手工增删）；
 // - 交稿校验：提示词是否都回答、提示词 / 案例对象名是否残留、数字是否有出处、是否超过槽位容量。
-const one = (s, n = 200) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
-const flat = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+const { oneLine, flat } = require('../base/util');
 const PB = '🔵';
 
 // ---------- original.md 的 🔵 标记 ----------
@@ -57,11 +56,11 @@ const cleanName = (s) => String(s || '')
 function guessSubject(text) {
   const s = String(text || '').split(/\r?\n/).find((x) => x.trim()) || '';
   let m = /(?:洞察|分析|研究|调研)?(?:对象|目标客户|客户)\s*(?:是|为|[：:])\s*([^，,。；;\n]{2,40})/.exec(s);
-  if (m) return cleanName(m[1]) || one(m[1], 40);
-  m = /^(?:请|帮我|帮忙)*(?:关于|针对|对|围绕)\s*([^，,。；;\n]{2,60})/.exec(s); if (m) { const t = cleanName(m[1].replace(/(?:进行|做|开展|生成|完成).*$/, '')); if (t) return one(t, 40); }
+  if (m) return cleanName(m[1]) || oneLine(m[1], 40);
+  m = /^(?:请|帮我|帮忙)*(?:关于|针对|对|围绕)\s*([^，,。；;\n]{2,60})/.exec(s); if (m) { const t = cleanName(m[1].replace(/(?:进行|做|开展|生成|完成).*$/, '')); if (t) return oneLine(t, 40); }
   m = /(?:生成|输出|写|做|制作|撰写|完成|出|整理|给出)(?:一份|一个|份|个)?\s*(?:关于|针对|对|有关)?\s*([^，,。；;\n]{2,60})/.exec(s) || /(?:关于|针对|对|围绕)\s*([^，,。；;\n]{2,60})/.exec(s);
   const t = cleanName((m ? m[1] : s).replace(/(?:进行|做|开展|生成|完成|，|,).*$/, ''));
-  return one(t || cleanName(s) || s, 40);
+  return oneLine(t || cleanName(s) || s, 40);
 }
 /** 案例对象名：封面标题去掉“…洞察报告”之类；含“（示例）”的写法同时给出不带括号的名字 */
 function guessCaseSubjects(info, subject) {
@@ -97,7 +96,7 @@ function promptQuery(p) {
   const body = m ? m[2] : t;
   const parts = body.replace(/根据[^，,]*[，,]|结合[^，,]*[，,]/g, '').replace(JUNK, ' ').split(/[，,；;。！!？?\n]/).map((x) => x.replace(LEAD, '').replace(/^(?:该|此|本|其)(?:机场|公司|企业|客户|对象|城市|国家|单位)?的?/, '').replace(/\s+/g, ' ').trim()).filter((x) => x.length >= 3);
   if (parts.length > 1 && /^.{0,6}(?:官网|年报|公告|网站|资料库)/.test(parts[0])) parts.shift(); // “请搜索官网与年报，说明…”：前半句是去哪里查
-  const q = one((parts[0] || '').replace(/^(?:与|和)?洞察对象(?:最)?(?:相似|相近|类似|同类)的?\s*\d*\s*个?/, '同类').replace(/^\d+\s*(?:个|条|项|~\s*\d+\s*条?)\s*/, ''), 28).replace(/…$/, '').replace(/^的/, '');
+  const q = oneLine((parts[0] || '').replace(/^(?:与|和)?洞察对象(?:最)?(?:相似|相近|类似|同类)的?\s*\d*\s*个?/, '同类').replace(/^\d+\s*(?:个|条|项|~\s*\d+\s*条?)\s*/, ''), 28).replace(/…$/, '').replace(/^的/, '');
   const lab = (p.label || (m && m[1]) || '').split(/\s*·\s*/).filter((x) => x && !/^(最新值|同比|来源|正文|标题|小结|近期|中期|远期)/.test(x)).slice(0, 1).join(' ');
   const s = [q.length < 6 || /最近|数据|名称|情况/.test(q) ? lab : '', q].filter(Boolean).join(' ').trim();
   return /^(同比增速|供应商名称与合同时间|数据|填写)$/.test(s) ? '' : s;
@@ -118,7 +117,7 @@ function heuristicQueries(pg, subject) {
     const q = promptQuery({ text: p.text }); // 格子里写明了查什么就用它，否则用列名
     rowsOf.get(m[1]).push(q.length >= 6 && !GENERIC_CELL.test(q) ? q : /最新值|数值|数据/.test(m[2]) ? '' : m[2]);
   }
-  const tq = [...rowsOf].filter(([, cols]) => cols.length).map(([row, cols]) => one(`${row} ${[...new Set(cols)].filter(Boolean).slice(0, 2).join(' ')}`.trim(), 60));
+  const tq = [...rowsOf].filter(([, cols]) => cols.length).map(([row, cols]) => oneLine(`${row} ${[...new Set(cols)].filter(Boolean).slice(0, 2).join(' ')}`.trim(), 60));
   for (const p of rest) { const q = promptQuery(p); if (q && !qs.some((x) => flat(x).includes(flat(q)) || flat(q).includes(flat(x)))) qs.push(q); }
   qs.push(...tq);
   if (!qs.length && (pg.prompts || []).some((p) => !NO_SEARCH.test(p.text))) qs.push(String(pg.title || '').replace(/^[一二三四五六七八九十\d]+[、.．]\s*/, '').split(/[：:]/)[0]);
@@ -176,8 +175,8 @@ function researchToMd({ title, subject, pages }) {
 }
 function researchPageMd(p) {
   const L = [`## 第 ${p.no} 页｜${p.title || ''}`, ''];
-  for (const x of p.items || []) L.push(`### [${x.id}] ${x.kind || '补充'} · ${one(x.title, 160)}`, ...(x.ref ? [`- 出处：${one(x.ref, 400)}`] : []), ...(x.query ? [`- 检索词：${one(x.query, 120)}`] : []), '', String(x.text || '').replace(/^#{1,3}\s/gm, '').replace(/\n{3,}/g, '\n\n').trim(), '');
-  if ((p.gaps || []).length) L.push('### 仍缺的资料', ...p.gaps.map((g) => `- ${one(g, 200)}`), '');
+  for (const x of p.items || []) L.push(`### [${x.id}] ${x.kind || '补充'} · ${oneLine(x.title, 160)}`, ...(x.ref ? [`- 出处：${oneLine(x.ref, 400)}`] : []), ...(x.query ? [`- 检索词：${oneLine(x.query, 120)}`] : []), '', String(x.text || '').replace(/^#{1,3}\s/gm, '').replace(/\n{3,}/g, '\n\n').trim(), '');
+  if ((p.gaps || []).length) L.push('### 仍缺的资料', ...p.gaps.map((g) => `- ${oneLine(g, 200)}`), '');
   if (!(p.items || []).length && !(p.gaps || []).length) L.push('（没有检索到相关资料）', '');
   return L.join('\n');
 }
@@ -218,7 +217,7 @@ function evidenceText(items, max = 14000, subject = '') {
   const sj = terms(subject); const about = (x) => !sj.length || x.kind === '补充' || score(`${x.title} ${x.text}`, sj) >= 0.3;
   const out = []; let n = 0;
   const each = Math.max(400, Math.min(1500, Math.floor(max / Math.max(1, items.length))));
-  for (const x of items) { const t = `[${x.id}]（${x.kind}）${one(x.title, 120)}${x.ref ? `｜出处：${one(x.ref, 200)}` : ''}${about(x) ? '' : '（没有提到洞察对象：只能作同类做法 / 对标参照，不能当成它的事实）'}\n${String(x.text).slice(0, each)}`; if (n + t.length > max) break; out.push(t); n += t.length; }
+  for (const x of items) { const t = `[${x.id}]（${x.kind}）${oneLine(x.title, 120)}${x.ref ? `｜出处：${oneLine(x.ref, 200)}` : ''}${about(x) ? '' : '（没有提到洞察对象：只能作同类做法 / 对标参照，不能当成它的事实）'}\n${String(x.text).slice(0, each)}`; if (n + t.length > max) break; out.push(t); n += t.length; }
   return out.join('\n\n');
 }
 
@@ -235,7 +234,7 @@ const score = (t, ts) => { const s = String(t).toLowerCase(); let n = 0, all = 0
 function passages(text, query, { max = 1100, subject = '' } = {}) {
   const ts = terms(query), sj = terms(subject);
   const ps = String(text || '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').split(/\n{1,}/).map((x) => x.replace(/^[#>*\-\s|]+|[\s|]+$/g, '').replace(/\s+/g, ' ').trim()).filter((x) => x.length >= 20 && !/cookie|javascript|版权所有|备案号|登录|注册|订阅|copyright|all rights reserved|privacy policy/i.test(x));
-  const rated = ps.map((t, i) => ({ t: one(t, 420), i, v: score(t, ts) * 2 + score(t, sj) + (/\d/.test(t) ? 0.25 : 0) })).filter((x) => x.v > 0.45).sort((a, b) => b.v - a.v);
+  const rated = ps.map((t, i) => ({ t: oneLine(t, 420), i, v: score(t, ts) * 2 + score(t, sj) + (/\d/.test(t) ? 0.25 : 0) })).filter((x) => x.v > 0.45).sort((a, b) => b.v - a.v);
   const pick = []; let n = 0;
   for (const x of rated) { if (n + x.t.length > max) { if (n > max * 0.5) break; continue; } if (pick.some((y) => y.t === x.t)) continue; pick.push(x); n += x.t.length; }
   return pick.sort((a, b) => a.i - b.i).map((x) => x.t).join('\n');
@@ -291,7 +290,7 @@ function pageIssues(page, { slots = [], prompts = [], evidence = '', requirement
   const fl = flat(all);
   // 1 提示词残留
   const left = prompts.filter((p) => flat(p.text).length >= 8 && fl.includes(flat(p.text)));
-  if (left.length) add('error', 'prompt', `还留着提示词原文，请换成写好的内容：${left.slice(0, 3).map((p) => `“${one(p.text, 40)}”`).join('、')}`);
+  if (left.length) add('error', 'prompt', `还留着提示词原文，请换成写好的内容：${left.slice(0, 3).map((p) => `“${oneLine(p.text, 40)}”`).join('、')}`);
   // 2 案例对象名残留
   const cs = caseSubjects.filter((x) => x && fl.includes(flat(x)) && !flat(subject).includes(flat(x)));
   if (cs.length) add('error', 'case', `出现了案例对象的名字“${cs[0]}”：案例只用来学写法，内容必须是“${subject || '新的洞察对象'}”的`);
@@ -342,12 +341,12 @@ function takeCites(page) {
 function expandSources(list, ids, items) {
   const by = new Map(items.map((x) => [x.id, x]));
   const out = []; const push = (s) => { if (s && !out.includes(s)) out.push(s); };
-  const full = (id) => { const x = by.get(id); return x ? `[${id}] ${one(x.title, 100)}${x.ref && !x.title.includes(x.ref) ? `｜${one(x.ref, 200)}` : ''}` : ''; };
+  const full = (id) => { const x = by.get(id); return x ? `[${id}] ${oneLine(x.title, 100)}${x.ref && !x.title.includes(x.ref) ? `｜${oneLine(x.ref, 200)}` : ''}` : ''; };
   for (const id of ids) push(full(id));
   for (const s of list || []) { const m = String(s).match(/S\d+-\d+/g); if (m && m.some((id) => by.has(id))) m.forEach((id) => push(full(id))); else push(s); }
   return out.slice(0, 16);
 }
 /** 写好的一页 → 给后面页面看的摘要 */
-const digest = (pg, n = 500) => one(`${pg.title}：${partsOf(pg).filter((x) => x.where !== '标题').map((x) => `${/^(要点|案例|表格|副标题)$/.test(x.where) ? '' : `${x.where}—`}${x.lines.filter(Boolean).join('；')}`).join('。')}`, n);
+const digest = (pg, n = 500) => oneLine(`${pg.title}：${partsOf(pg).filter((x) => x.where !== '标题').map((x) => `${/^(要点|案例|表格|副标题)$/.test(x.where) ? '' : `${x.where}—`}${x.lines.filter(Boolean).join('；')}`).join('。')}`, n);
 
-module.exports = { PB, markPrompts, readMarks, marksOf, guessSubject, guessCaseSubjects, promptQuery, heuristicQueries, isLate, pairCasePages, pageLike, nameSubject, researchToMd, researchPageMd, parseResearchMd, replaceResearch, evidenceText, terms, score, passages, numbersIn, hasNumber, pageIssues, partsOf, takeCites, expandSources, digest, flat, one };
+module.exports = { PB, markPrompts, readMarks, marksOf, guessSubject, guessCaseSubjects, promptQuery, heuristicQueries, isLate, pairCasePages, pageLike, nameSubject, researchToMd, researchPageMd, parseResearchMd, replaceResearch, evidenceText, terms, score, passages, numbersIn, hasNumber, pageIssues, partsOf, takeCites, expandSources, digest };

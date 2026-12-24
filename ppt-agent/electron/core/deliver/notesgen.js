@@ -12,6 +12,7 @@ const { ticker } = require('../base/yieldy');
 const { track } = require('../base/jobs');
 const sk = require('../ai/skillstore');
 const agent = require('../agent-model/agent-loop.cjs');
+const { J, oneLine } = require('../base/util');
 
 const md = (name, description, whenToUse, meta, body) => sk.skillMd({ name, description, whenToUse, metadata: meta, body });
 const BUILTIN_SKILLS = [
@@ -76,8 +77,6 @@ const BUILTIN_SKILLS = [
 const DEFAULT_NOTES_GEN = { defaultSkill: 'auto', useWiki: true, wikiTop: 6 };
 const FALLBACK_SKILL = 'general-narration';
 
-const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
-const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 /** 技能正文中的讲解步骤：编号的二级标题（## 1. 客户痛点） */
 const stepsOf = (body) => [...String(body || '').matchAll(/^##\s*\d+\s*[.、．)）]\s*(.+?)\s*$/gm)].map((m) => m[1]).slice(0, 10);
 /** 界面用的技能摘要 */
@@ -259,7 +258,7 @@ class NotesGen {
       try {
         const hits = await this.svc.wiki.retrieve([s.title, ...d.keywords].join(' '), Math.max(c.wikiTop || 6, 1) + 2);
         sources = hits.filter((h) => h.file_id !== s.file_id || hits.length <= 2).slice(0, c.wikiTop || 6)
-          .map((h) => ({ slug: h.slug, title: h.title, file_id: h.file_id, summary: clip(h.summary, 160), points: (h.points || []).slice(0, 6).map((p) => clip(p, 80)) }));
+          .map((h) => ({ slug: h.slug, title: h.title, file_id: h.file_id, summary: oneLine(h.summary, 160), points: (h.points || []).slice(0, 6).map((p) => oneLine(p, 80)) }));
       } catch (e) { this.svc.log.warn('[讲解词] 检索 LLMWiki 失败', e); }
       step('wiki-done', sources.length ? `找到 ${sources.length} 份相关 Wiki 资料` : 'LLMWiki 中没有找到相关资料（只按页面内容整合）', { sources });
     } else step('wiki-done', wantWiki ? '没有关键词，跳过 LLMWiki 检索' : '未使用 LLMWiki 资料', { sources });
@@ -268,7 +267,7 @@ class NotesGen {
     step('compose', `按技能「${sv.title}」整合${sv.steps.length ? '：' + sv.steps.join(' → ') : ''}…`);
     const r = await this.svc.ai.require('notesCompose', { fileName: f.name, idx: s.idx, total: inp.total, title: s.title, md: inp.md, draft: d.draft, keywords: d.keywords, sources, skillContent: sk.renderSkillContent(d.skill), skill: { name: sv.name, title: sv.title, steps: sv.steps, minLen: sv.minLen, maxLen: sv.maxLen, tone: sv.tone }, extra }, { signal });
     const rj = this.svc.ai.parseJson(r.text);
-    let sections = rj && Array.isArray(rj.sections) ? rj.sections.map((x) => ({ step: clip(x.step || x.title, 30), text: String(x.text || '').trim() })).filter((x) => x.text) : [];
+    let sections = rj && Array.isArray(rj.sections) ? rj.sections.map((x) => ({ step: oneLine(x.step || x.title, 30), text: String(x.text || '').trim() })).filter((x) => x.text) : [];
     let result = String((rj && (rj.notes || rj.text)) || '').trim();
     if (!result && sections.length) result = sections.map((x) => x.text).join('\n');
     if (!result) result = String(r.text || '').trim();

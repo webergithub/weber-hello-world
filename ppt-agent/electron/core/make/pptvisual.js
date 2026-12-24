@@ -10,6 +10,7 @@
 // 版面：cover / section / end / bullets / cards / kpi / flow / timeline / layers / agenda / compare / case / chart / table / statement。
 const pc = require('./pptchart');
 const ps = require('./pptstyle'); // v3.33 视觉风格（hwppt 等）
+const { escXml } = require('../base/ooxml');
 
 const PT = 12700; // 1 磅 = 12700 EMU
 const VISUALS = ['auto', 'bullets', 'cards', 'kpi', 'flow', 'timeline', 'layers', 'agenda', 'compare', 'case', 'chart', 'table', 'statement'];
@@ -32,7 +33,6 @@ function normVisual(v) {
 const visualText = (v) => (v && VISUAL_NAMES[v] ? `${VISUAL_NAMES[v]}（${v}）` : '');
 
 // ---------- 文字量估算 ----------
-const esc = (s) => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const WIDE = /[⺀-鿿豈-﫿＀-￯　-〿—…→←●]/;
 const charW = (ch) => (WIDE.test(ch) ? 1 : /[A-Z0-9%@#&]/.test(ch) ? 0.62 : ch === ' ' ? 0.3 : /[il.,:;'|!()[\]]/.test(ch) ? 0.3 : 0.52);
 const textW = (s, pt) => [...String(s)].reduce((w, ch) => w + charW(ch), 0) * pt;
@@ -100,7 +100,7 @@ const fillXml = (f) => (f ? `<a:solidFill>${f}</a:solidFill>` : '<a:noFill/>');
 // ---------- 形状 ----------
 /** run = { t, sz, b, i, color } */
 function runXml(r, lang) {
-  return `<a:r><a:rPr lang="${lang}" altLang="en-US" sz="${Z(r.sz * 100)}"${r.b ? ' b="1"' : ' b="0"'}${r.i ? ' i="1"' : ''} dirty="0"><a:solidFill>${r.color || C.tx}</a:solidFill>${FT}</a:rPr><a:t>${esc(r.t)}</a:t></a:r>`;
+  return `<a:r><a:rPr lang="${lang}" altLang="en-US" sz="${Z(r.sz * 100)}"${r.b ? ' b="1"' : ' b="0"'}${r.i ? ' i="1"' : ''} dirty="0"><a:solidFill>${r.color || C.tx}</a:solidFill>${FT}</a:rPr><a:t>${escXml(r.t)}</a:t></a:r>`;
 }
 /** para = { runs: [run], algn, bullet: '•' | '–' | null, lvl, before(pt), lh(%) } */
 function paraXml(p, lang) {
@@ -124,7 +124,7 @@ class Canvas {
     const ins = o.ins || [6, 4, 6, 4];
     const tx = o.paras ? `<p:txBody><a:bodyPr wrap="square" lIns="${Z(ins[0] * PT)}" tIns="${Z(ins[1] * PT)}" rIns="${Z(ins[2] * PT)}" bIns="${Z(ins[3] * PT)}" anchor="${o.anchor || 't'}" rtlCol="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${o.paras.map((p) => paraXml(p, this.lang)).join('')}</p:txBody>` : '';
     const nm = o.name || (o.paras ? `文本 ${id}` : `形状 ${id}`);
-    this.parts.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(nm)}"/><p:cNvSpPr${o.paras && !o.fill && !o.line ? ' txBox="1"' : ''}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm${o.flipH ? ' flipH="1"' : ''}><a:off x="${Math.floor(o.x * K)}" y="${Math.floor(o.y * K)}"/><a:ext cx="${Math.max(1, Math.floor(o.w * K))}" cy="${Math.max(1, Math.floor(o.h * K))}"/></a:xfrm><a:prstGeom prst="${geom}"><a:avLst>${av}</a:avLst></a:prstGeom>${fillXml(o.fill)}${ln}</p:spPr>${tx}</p:sp>`);
+    this.parts.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${escXml(nm)}"/><p:cNvSpPr${o.paras && !o.fill && !o.line ? ' txBox="1"' : ''}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm${o.flipH ? ' flipH="1"' : ''}><a:off x="${Math.floor(o.x * K)}" y="${Math.floor(o.y * K)}"/><a:ext cx="${Math.max(1, Math.floor(o.w * K))}" cy="${Math.max(1, Math.floor(o.h * K))}"/></a:xfrm><a:prstGeom prst="${geom}"><a:avLst>${av}</a:avLst></a:prstGeom>${fillXml(o.fill)}${ln}</p:spPr>${tx}</p:sp>`);
     return id;
   }
   text(x, y, w, h, paras, o = {}) { return this.shape({ x, y, w, h, paras, ins: o.ins || [0, 0, 0, 0], anchor: o.anchor || 't', name: o.name, fill: o.fill, line: o.line }); }
@@ -134,7 +134,7 @@ class Canvas {
     const nm = ph.type === 'ctrTitle' || ph.type === 'title' ? `标题 ${id}` : `副标题 ${id}`;
     const body = paras.map((p) => {
       const pPr = `<a:pPr algn="${p.algn || 'l'}"><a:lnSpc><a:spcPct val="${(p.lh || 100) * 1000}"/></a:lnSpc><a:buNone/></a:pPr>`;
-      return `<a:p>${pPr}${p.runs.map((r) => `<a:r><a:rPr lang="${this.lang}" altLang="en-US" sz="${Z(r.sz * 100)}"${r.b ? ' b="1"' : FT ? ' b="0"' : ''}${FT ? ' i="0" u="none" cap="none"' : ''} dirty="0">${r.color ? `<a:solidFill>${r.color}</a:solidFill>` : ''}${FT}</a:rPr><a:t>${esc(r.t)}</a:t></a:r>`).join('')}</a:p>`;
+      return `<a:p>${pPr}${p.runs.map((r) => `<a:r><a:rPr lang="${this.lang}" altLang="en-US" sz="${Z(r.sz * 100)}"${r.b ? ' b="1"' : FT ? ' b="0"' : ''}${FT ? ' i="0" u="none" cap="none"' : ''} dirty="0">${r.color ? `<a:solidFill>${r.color}</a:solidFill>` : ''}${FT}</a:rPr><a:t>${escXml(r.t)}</a:t></a:r>`).join('')}</a:p>`;
     }).join('');
     this.parts.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${nm}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph.tag}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.floor(x * K)}" y="${Math.floor(y * K)}"/><a:ext cx="${Math.floor(w * K)}" cy="${Math.floor(h * K)}"/></a:xfrm>${FT ? '<a:noFill/><a:ln><a:noFill/></a:ln>' : ''}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="${o.anchor || 'ctr'}"${FT ? ' vert="horz"' : ''}><a:noAutofit/></a:bodyPr><a:lstStyle/>${body}</p:txBody></p:sp>`);
     return id;
@@ -170,7 +170,7 @@ class Canvas {
       const head = header.length && ri === 0;
       const first = k === 0 && !head;
       const fill = head ? C.accent : ri % 2 === (header.length ? 0 : 1) ? C.tint(8) : null;
-      return `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="l"><a:buNone/></a:pPr><a:r><a:rPr lang="${this.lang}" altLang="en-US" sz="${Z(sz * 100)}"${head || first ? ' b="1"' : ' b="0"'} dirty="0"><a:solidFill>${head ? C.white : C.tx}</a:solidFill></a:rPr><a:t>${esc(txt)}</a:t></a:r></a:p></a:txBody><a:tcPr marL="${Z(8 * PT)}" marR="${Z(8 * PT)}" marT="${Z(4 * PT)}" marB="${Z(4 * PT)}" anchor="ctr">${border}${fill ? `<a:solidFill>${fill}</a:solidFill>` : '<a:noFill/>'}</a:tcPr></a:tc>`;
+      return `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="l"><a:buNone/></a:pPr><a:r><a:rPr lang="${this.lang}" altLang="en-US" sz="${Z(sz * 100)}"${head || first ? ' b="1"' : ' b="0"'} dirty="0"><a:solidFill>${head ? C.white : C.tx}</a:solidFill></a:rPr><a:t>${escXml(txt)}</a:t></a:r></a:p></a:txBody><a:tcPr marL="${Z(8 * PT)}" marR="${Z(8 * PT)}" marT="${Z(4 * PT)}" marB="${Z(4 * PT)}" anchor="ctr">${border}${fill ? `<a:solidFill>${fill}</a:solidFill>` : '<a:noFill/>'}</a:tcPr></a:tc>`;
     };
     const grid = ws.map((cw) => `<a:gridCol w="${Z(cw)}"/>`).join('');
     const trs = all.map((r, ri) => `<a:tr h="${Z(rowH)}">${Array.from({ length: cols }, (_, k) => cell(r[k] ?? '', ri, k)).join('')}</a:tr>`).join('');
@@ -191,7 +191,7 @@ class Canvas {
     const id = this.id++;
     const no = this.charts.length;
     this.charts.push({ xml: pc.chartXml(ch, { ...o, sz: o.sz * K }), data: ch });
-    this.parts.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="图表 ${id}" descr="${esc(pc.chartText(ch).replace(/\n/g, '；'))}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${Math.floor(x * K)}" y="${Math.floor(y * K)}"/><a:ext cx="${Math.floor(w * K)}" cy="${Math.floor(h * K)}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="@chart${no}@"/></a:graphicData></a:graphic></p:graphicFrame>`);
+    this.parts.push(`<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="图表 ${id}" descr="${escXml(pc.chartText(ch).replace(/\n/g, '；'))}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${Math.floor(x * K)}" y="${Math.floor(y * K)}"/><a:ext cx="${Math.floor(w * K)}" cy="${Math.floor(h * K)}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="@chart${no}@"/></a:graphicData></a:graphic></p:graphicFrame>`);
     return id;
   }
 }

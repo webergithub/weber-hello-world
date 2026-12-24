@@ -7,20 +7,19 @@ const fs = require('fs');
 const path = require('path');
 const wi = require('./workinsight');
 const { slideToMd } = require('../collect/markdown');
-const { one } = wi;
+const { J, flat, uniquePath, oneLine } = require('../base/util');
 
 const REF_DIR = path.join('上传', '参考');
 const REF_EXT = /\.(pptx|potx|pptm|docx|pdf|md|markdown|txt)$/i;
 const MAX_REFS = 20, UNIT = 1600;
 const CASE_NAME = /案例|样例|示例|范例|样板|参考报告|case|sample|example/i;
-const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 
 /** 去掉“## 第 N 页：标题”和底色说明两行，只留正文 */
 const bodyMd = (md) => String(md || '').replace(/^##[^\n]*\n+(?:<sub>[^\n]*<\/sub>\n*)?/, '').trim();
 /** 长文字按段落切成小段（每段一个检索单位） */
 function chunk(text, title = '') {
   const out = []; let cur = '', head = title;
-  const push = () => { if (cur.trim().length > 10) out.push({ no: out.length + 1, title: one(head, 60), text: cur.trim() }); cur = ''; };
+  const push = () => { if (cur.trim().length > 10) out.push({ no: out.length + 1, title: oneLine(head, 60), text: cur.trim() }); cur = ''; };
   for (const l of String(text).split(/\r?\n/)) {
     const h = /^#{1,4}\s+(.+)$/.exec(l);
     if (h) { push(); head = h[1]; continue; }
@@ -38,7 +37,7 @@ const methods = {
   /** 这次工作自己的文件（模板 + 附件）的名字，带不带扩展名都算 → 检索 Wiki / 资料库时跳过 */
   ownFiles(r) {
     const names = [r.template_name, r.template ? path.basename(this.tplPath(r) || '') : '', ...this.refList(r).map((x) => x.name)].filter(Boolean);
-    return new Set(names.flatMap((n) => [n, n.replace(/\.[^.]+$/, '')]).map((n) => wi.flat(n)).filter(Boolean));
+    return new Set(names.flatMap((n) => [n, n.replace(/\.[^.]+$/, '')]).map((n) => flat(n)).filter(Boolean));
   },
   /** 解析一份附件 → { name, unit（页 / 段）, units: [{ no, title, text }], info（PPT 的槽位分析） }；按 路径 + 修改时间 缓存 */
   async parseRef(file) {
@@ -87,7 +86,7 @@ const methods = {
     for (const f of files.slice(0, MAX_REFS)) {
       const name = path.basename(f);
       if (!REF_EXT.test(f)) { out.push({ path: f, name, error: '不支持的格式（可用 PPT / Word / PDF / Markdown / 文本，旧版 .ppt / .doc 请先另存）' }); continue; }
-      try { const x = await this.parseRef(f); if (!x.units.length) throw new Error('没有可用的文字'); out.push({ path: f, name, unit: x.unit, n: x.units.length, use: template ? await this.guessUse(f, template) : CASE_NAME.test(name) ? 'case' : 'data' }); } catch (e) { out.push({ path: f, name, error: one(e.message, 120) }); }
+      try { const x = await this.parseRef(f); if (!x.units.length) throw new Error('没有可用的文字'); out.push({ path: f, name, unit: x.unit, n: x.units.length, use: template ? await this.guessUse(f, template) : CASE_NAME.test(name) ? 'case' : 'data' }); } catch (e) { out.push({ path: f, name, error: oneLine(e.message, 120) }); }
     }
     return out;
   },
@@ -105,12 +104,11 @@ const methods = {
         const x = await this.parseRef(src); // 先确认读得出来
         if (!x.units.length) throw new Error('没有可用的文字');
         const dir = path.join(this.runDir(r), REF_DIR); fs.mkdirSync(dir, { recursive: true });
-        const ext = path.extname(src), base = path.basename(src, ext); let out = path.join(dir, base + ext);
-        for (let i = 2; fs.existsSync(out); i++) out = path.join(dir, `${base}(${i})${ext}`);
+        const out = uniquePath(path.join(dir, path.basename(src)));
         fs.copyFileSync(src, out);
         const use = f.use === 'case' || f.use === 'data' ? f.use : await this.guessUse(src, this.tplPath(r));
         list.push({ name: path.basename(src), src, rel: path.relative(this.svc.dataDir, out), use, unit: x.unit, n: x.units.length });
-      } catch (e) { bad.push(`${path.basename(src)}：${one(e.message, 120)}`); }
+      } catch (e) { bad.push(`${path.basename(src)}：${oneLine(e.message, 120)}`); }
     }
     this.save(r.id, { refs: list });
     if (list.length) this.svc.log.info(`[工作] #${r.id} 参考附件 ${list.length} 份：${list.map((x) => `${x.name}（${x.use === 'case' ? '案例' : '资料'}）`).join('、')}`);
@@ -170,7 +168,7 @@ const methods = {
         const v = Math.max(wi.score(hay, ts), tb.length ? wi.score(hay, tb) * 0.95 : 0);
         if (v < 0.3) continue;
         const body = u.text.length > 1200 ? wi.passages(u.text, query, { max: 1100, subject }) || u.text.slice(0, 900) : u.text;
-        out.push({ kind: '内部', title: `附件《${x.name}》第 ${u.no} ${x.doc.unit}${u.title ? `：${one(u.title, 50)}` : ''}`, ref: `附件《${x.name}》第 ${u.no} ${x.doc.unit}`, query, text: body, score: v + 0.5, att: true }); // 用户特意附上的资料排在前面
+        out.push({ kind: '内部', title: `附件《${x.name}》第 ${u.no} ${x.doc.unit}${u.title ? `：${oneLine(u.title, 50)}` : ''}`, ref: `附件《${x.name}》第 ${u.no} ${x.doc.unit}`, query, text: body, score: v + 0.5, att: true }); // 用户特意附上的资料排在前面
       }
     }
     return out.sort((a, b) => b.score - a.score).slice(0, limit);

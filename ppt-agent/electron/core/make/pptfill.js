@@ -5,12 +5,11 @@
 // 只处理 XML 文本，不读写文件；颜色解析器 / 占位符样式由 pptbuild 提供（ctx.style(ph) → { color, sz, box }）。
 const { fitSize, lineCount } = require('./pptvisual');
 const { chartOf } = require('./pptchart');
+const { escXml, unescXml } = require('../base/ooxml');
+const { flat } = require('../base/util');
 
 const PT = 12700;
-const esc = (s) => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const unesc = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, '&');
-const attr = (tag, k) => { const m = new RegExp(`\\b${k}="([^"]*)"`).exec(tag || ''); return m ? unesc(m[1]) : null; };
-const flat = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+const attr = (tag, k) => { const m = new RegExp(`\\b${k}="([^"]*)"`).exec(tag || ''); return m ? unescXml(m[1]) : null; };
 
 // ---------- 颜色 ----------
 function hsl(hex) {
@@ -47,7 +46,7 @@ function parseParas(inner, base, resolve) {
     const runs = [];
     for (const r of m[0].matchAll(RUN_RE)) {
       if (!r[1]) { runs.push({ text: '\n', color: null, xml: r[0], rPr: '' }); continue; }
-      const t = [...r[0].matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g)].map((x) => unesc(x[1])).join('');
+      const t = [...r[0].matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g)].map((x) => unescXml(x[1])).join('');
       if (!t) continue;
       const rPr = rPrOf(r[0]);
       const c = solidIn(rPr);
@@ -276,7 +275,7 @@ const SUB = '<a:buFont typeface="Arial"/><a:buChar char="–"/>';
 const paraXml = (text, pPr, rPr, { lead = null, level = 0, own = true } = {}) => {
   // 普通文本框没有下级样式：默认会缩进 1 英寸且没有符号，改成小缩进 + 短横
   const pp = level && !own ? `<a:pPr marL="${171450 * level}" indent="-171450"${/\balgn="\w+"/.exec(pPr || '') ? ' ' + /\balgn="\w+"/.exec(pPr)[0] : ''}>${(/<a:lnSpc>[\s\S]*?<\/a:lnSpc>/.exec(pPr || '') || [''])[0]}${(/<a:spcBef>[\s\S]*?<\/a:spcBef>/.exec(pPr || '') || [''])[0]}${(/<a:spcAft>[\s\S]*?<\/a:spcAft>/.exec(pPr || '') || [''])[0]}${SUB}</a:pPr>` : level ? (pPr ? setAttr((/<a:pPr\b[^>]*>/.exec(pPr))[0], 'lvl', level) + pPr.replace(/<a:pPr\b[^>]*>/, '') : `<a:pPr lvl="${level}"/>`) : pPr;
-  const run = (t, r) => `<a:r>${r}<a:t>${esc(t)}</a:t></a:r>`;
+  const run = (t, r) => `<a:r>${r}<a:t>${escXml(t)}</a:t></a:r>`;
   return `<a:p>${pp || ''}${lead ? run(lead.text, lead.rPr) : ''}${run(text, rPr)}</a:p>`;
 };
 const linesOf = (it) => (it.lines || []).map((l) => (typeof l === 'string' ? { text: l.trim(), level: Math.min(4, Math.floor((/^\s*/.exec(l)[0].length) / 2)) } : { text: String(l.text || '').trim(), level: l.level || 0 })).filter((l) => l.text);
@@ -397,7 +396,7 @@ function fillTable(gf, it, ctx, warn) {
 const lineH = (t, sz, w) => (String(t ?? '').split('\n').reduce((n, l) => n + lineCount(l || ' ', sz, w / PT - 14.4), 0) * sz * 1.22 + 7.2) * PT;
 
 /** 简单的待补充文本框（图表没有数据时） */
-const noteBox = (id, name, box, text) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(name)}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${box.x}" y="${box.y}"/><a:ext cx="${box.cx}" cy="${box.cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="9525"><a:solidFill><a:schemeClr val="bg1"><a:lumMod val="75000"/></a:schemeClr></a:solidFill><a:prstDash val="dash"/></a:ln></p:spPr><p:txBody><a:bodyPr wrap="square" anchor="ctr"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="zh-CN" altLang="en-US" sz="1400" dirty="0"/><a:t>${esc(text)}</a:t></a:r></a:p></p:txBody></p:sp>`;
+const noteBox = (id, name, box, text) => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${escXml(name)}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${box.x}" y="${box.y}"/><a:ext cx="${box.cx}" cy="${box.cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="9525"><a:solidFill><a:schemeClr val="bg1"><a:lumMod val="75000"/></a:schemeClr></a:solidFill><a:prstDash val="dash"/></a:ln></p:spPr><p:txBody><a:bodyPr wrap="square" anchor="ctr"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="zh-CN" altLang="en-US" sz="1400" dirty="0"/><a:t>${escXml(text)}</a:t></a:r></a:p></p:txBody></p:sp>`;
 
 /**
  * 填一页：s = { title?, subtitle?, fill: [{ slot, lines | table }] }；ctx = { resolve, style, text, size, prompts:Set(归一化的提示词段落), chart(k, data, box) → 图表 frame 的 xml, table(id, table, box) }
@@ -436,7 +435,7 @@ function fillSlide(xml, s, ctx0) {
     warn.push('图表没有数据，已写“待补充”');
     return noteBox(id, name || '图表', box, '待补充：图表数据');
   });
-  for (const [from, to] of ctx0.rename || []) if (from && to) xml = xml.split(esc(from)).join(esc(to));
+  for (const [from, to] of ctx0.rename || []) if (from && to) xml = xml.split(escXml(from)).join(escXml(to));
   return { xml, warn, dropRids };
 }
 /** 整个形状换成给定的文字（标题 / 副标题），保留原格式 */
@@ -458,4 +457,4 @@ function fillWhole(sp, lines, ctx) {
   return sp.replace(/<p:txBody>[\s\S]*?<\/p:txBody>/, () => `<p:txBody>${bp}${lst}${lines.map((t) => paraXml(t, first.pPr || '', rp)).join('')}</p:txBody>`);
 }
 
-module.exports = { bodyFills, blueOf, scanSlides, fillSlide, bluePart, INSTR, STRONG, flat, solidIn };
+module.exports = { bodyFills, blueOf, scanSlides, fillSlide, bluePart, INSTR, STRONG, solidIn };

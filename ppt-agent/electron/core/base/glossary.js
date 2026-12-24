@@ -1,6 +1,7 @@
 'use strict';
 // 中英双语领域词表：用于查询的中英互译扩展、跨语言检索特征、自动标签与内容归类。
 // 每行格式： 分类|中文同义词,...|English synonyms,...
+const { escapeRe } = require('./util');
 const RAW = `
 航空运营|机航,航空,民航|aviation,airline,airlines,air transport
 航空运营|航班过站,过站,过站保障,航班保障,过站时间,地面周转|turnaround,aircraft turnaround,turn around,turnaround time,tat
@@ -203,7 +204,6 @@ function configure(cfg) {
   return rev;
 }
 
-function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 const enWordRe = new Map();
 function enRe(term) {
   if (!enWordRe.has(term)) enWordRe.set(term, new RegExp(`(^|[^a-z0-9])${escapeRe(term)}([^a-z0-9]|$)`, 'i'));

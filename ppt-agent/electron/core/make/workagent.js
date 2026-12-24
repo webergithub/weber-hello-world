@@ -7,16 +7,12 @@
 // 大模型只经 service.ai.agentStep（agent-model 任务网关，工具调用）；测试替身 PPTA_FAKE_LLM=1 用下面的 fakeStep。
 const fs = require('fs');
 const path = require('path');
-const wi = require('./workinsight');
 const { track, pausable } = require('../base/jobs');
 const pb = require('./pptbuild');
 const agent = require('../agent-model/agent-loop.cjs');
 const sk = require('../ai/skillstore');
+const { J, clip, oneLine, flat, safeName, uniquePath } = require('../base/util');
 
-const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
-const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
-const one = (s, n) => clip(String(s ?? '').replace(/\s+/g, ' ').trim(), n);
-const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || '新PPT';
 
 // v3.25：工作过程完整保存（不再只留最近 600 条、工具结果不再截到 4000 字）
 const FEED_CONTENT_MAX = 30000;
@@ -120,7 +116,7 @@ class WorkAgent {
     const pid = projectId == null || projectId === '' ? null : Number(projectId);
     return rows.filter((r) => (pid == null || (r.project_id || 1) === pid) && (!k || `${r.title} ${r.prompt} ${r.answer}`.toLowerCase().includes(k))).map((r) => {
       const v = this.view(r);
-      return { ...v, answer: one(v.answer, 120), outputCount: v.outputs.length, lastOutput: v.outputs.length ? v.outputs[v.outputs.length - 1].path : null };
+      return { ...v, answer: oneLine(v.answer, 120), outputCount: v.outputs.length, lastOutput: v.outputs.length ? v.outputs[v.outputs.length - 1].path : null };
     });
   }
   run(id) {
@@ -192,7 +188,7 @@ class WorkAgent {
     const now = Date.now();
     if (!r) {
       const pid = this.svc.wiki.projectIdOf(opts.projectId);
-      const title = one(prompt.split(/\r?\n/)[0], 40);
+      const title = oneLine(prompt.split(/\r?\n/)[0], 40);
       const mode = opts.mode === 'agent' ? 'agent' : 'pipeline';
       const method = mode === 'pipeline' ? String(opts.method || 'auto').slice(0, 200) : null; // v3.26 整体方法：auto | 方法名（可用 + 连接多个）
       // v3.35 模板带蓝色提示词且没有指定风格：默认在模板原页上填充（跟随模板）
@@ -200,7 +196,7 @@ class WorkAgent {
       const style = this.checkStyle(opts.style || auto || this.cfg().style); // v3.33 视觉风格
       const info = this.db.prepare("INSERT INTO work_runs(project_id, title, prompt, template, template_name, status, todos, feed, messages, turns, outputs, mode, stage, method, style, created, updated) VALUES (?, ?, ?, ?, ?, 'running', '[]', '[]', '[]', '[]', '[]', ?, ?, ?, ?, ?, ?)").run(pid, title, prompt, template, template ? path.basename(template) : '', mode, mode === 'pipeline' ? 'analyze' : null, method, style, now, now);
       const id = Number(info.lastInsertRowid);
-      const dir = path.join(this.root, `${id}_${safeName(title)}`);
+      const dir = path.join(this.root, `${id}_${safeName(title, 40, '新PPT', ' ')}`);
       fs.mkdirSync(dir, { recursive: true });
       this.save(id, { dir: path.relative(this.svc.dataDir, dir) });
       if (this.svc.last) this.svc.last.save('work', opts, id); // 相同内容默认显示上次结果（v3.39）
@@ -221,8 +217,8 @@ class WorkAgent {
     const runId = r.id;
     const c = this.cfg();
     this.job = { runId, started: now, label: '准备', step: 0, maxSteps: c.maxSteps, abort: new AbortController(), cancel: false };
-    this.trackWork(this.job, r, `${opts.runId ? '追问' : '工作'}：${one(prompt, 60)}`, { call: 'start', opts: { ...opts, runId, prompt } }, c.maxSteps);
-    this.svc.log.info(`[工作] #${runId} ${opts.runId ? '追问' : '开始'}：${one(prompt, 80)}（${template ? `模板 ${path.basename(template)}` : '没有上传 PPT'}，${eng.model}${c.allowWeb ? '，允许联网搜集' : ''}）`);
+    this.trackWork(this.job, r, `${opts.runId ? '追问' : '工作'}：${oneLine(prompt, 60)}`, { call: 'start', opts: { ...opts, runId, prompt } }, c.maxSteps);
+    this.svc.log.info(`[工作] #${runId} ${opts.runId ? '追问' : '开始'}：${oneLine(prompt, 80)}（${template ? `模板 ${path.basename(template)}` : '没有上传 PPT'}，${eng.model}${c.allowWeb ? '，允许联网搜集' : ''}）`);
     this.emit({ type: 'start', runId, prompt, followUp: !!opts.runId });
     this.loop(runId, prompt, !!opts.runId).catch((e) => {
       this.svc.log.warn(`[工作] #${runId} 异常：${e.message}`);
@@ -286,7 +282,7 @@ class WorkAgent {
         timeoutMs: 120000,
         execute: async (a) => {
           const ver = outputs.length + 1;
-          const out = pb.uniquePath(path.join(runDir, `${safeName(a.title)}${ver > 1 ? `_v${ver}` : ''}.pptx`));
+          const out = uniquePath(path.join(runDir, `${safeName(a.title, 40, '新PPT', ' ')}${ver > 1 ? `_v${ver}` : ''}.pptx`));
           const r = await pb.buildDeck(template, { title: a.title, slides: a.slides }, out, { log: this.svc.log, ...(look ? { style: look.style } : {}) });
           const o = { path: out, title: a.title, slides: r.slides, size: r.size, at: Date.now(), warnings: r.warnings, layouts: r.layoutsUsed, version: ver };
           outputs.push(o);
@@ -337,7 +333,7 @@ class WorkAgent {
           const upd = { running: false, ok: e.ok, content: clip(e.content, FEED_CONTENT_MAX), ms: e.ms, meta: e.meta && typeof e.meta === 'object' && JSON.stringify(e.meta).length <= 6000 ? e.meta : null };
           if (it) Object.assign(it, upd);
           this.emit({ type: 'tool-end', id: e.id, item: it || upd });
-          this.svc.log[e.ok ? 'info' : 'warn'](`[工作] #${runId} 第 ${e.step} 步 ${labelOf(e.name)}：${e.ok ? '完成' : '失败'}（${e.ms}ms）${e.ok ? '' : '：' + one(e.content, 200)}`);
+          this.svc.log[e.ok ? 'info' : 'warn'](`[工作] #${runId} 第 ${e.step} 步 ${labelOf(e.name)}：${e.ok ? '完成' : '失败'}（${e.ms}ms）${e.ok ? '' : '：' + oneLine(e.content, 200)}`);
         }
       },
     }).catch((e) => ({ reason: 'error', error: String(e.message || e), steps: this.job.step, messages, text: '' }));
@@ -391,7 +387,7 @@ class WorkAgent {
       T({ name: 'wiki_search', description: 'Search the enterprise LLMWiki (refined knowledge from parsed documents). Returns page slugs, titles, one-line summaries and key points. Read details with wiki_read.', inputSchema: { type: 'object', additionalProperties: false, required: ['query'], properties: { query: { type: 'string' }, limit: { type: 'integer', description: 'Max results (default 8)' } } },
         execute: async (a) => {
           const own = skipFile ? this.ownFiles(this.row(runId)) : null;
-          const list = (await this.svc.wiki.retrieve(a.query, Math.max(1, Math.min(20, a.limit || 8)))).filter((x) => !own || !own.has(wi.flat(x.title)));
+          const list = (await this.svc.wiki.retrieve(a.query, Math.max(1, Math.min(20, a.limit || 8)))).filter((x) => !own || !own.has(flat(x.title)));
           for (const x of list) sources.wiki.set(x.slug, x.title);
           if (!list.length) return { content: `Wiki 中没有与“${a.query}”相关的资料。可换关键词，或用 library_search 查资料库页面。`, meta: { n: 0 } };
           return { content: list.map((x, k) => `${k + 1}. [[${x.slug}]] ${x.title}\n   概要：${x.summary}${x.points.length ? `\n   要点：${x.points.slice(0, 6).join('；')}` : ''}`).join('\n'), meta: { n: list.length, items: list.map((x) => ({ slug: x.slug, title: x.title })) } };
@@ -413,10 +409,10 @@ class WorkAgent {
           const lim = Math.max(1, Math.min(20, a.limit || 10));
           const own = skipFile ? this.ownFiles(this.row(runId)) : null;
           const ids = all.slice(0, lim + (skipFile ? 20 : 0)).map((x) => x.id);
-          const sl = this.svc.store.getSlides(ids, true).filter((s) => !own || !own.has(wi.flat((this.svc.store.getFile(s.file_id) || {}).name))).slice(0, lim); // 模板本身与案例附件不是资料
+          const sl = this.svc.store.getSlides(ids, true).filter((s) => !own || !own.has(flat((this.svc.store.getFile(s.file_id) || {}).name))).slice(0, lim); // 模板本身与案例附件不是资料
           const files = new Map();
           const fileOf = (id) => { if (!files.has(id)) files.set(id, this.svc.store.getFile(id) || {}); return files.get(id); };
-          const out = sl.map((s) => { const f = fileOf(s.file_id); sources.files.set(f.id, f.name); return `- 《${f.name}》第 ${s.idx} 页｜${one(s.title, 50) || '（无标题）'}\n  ${one(s.text, 400)}${s.notes ? `\n  讲解词：${one(s.notes, 300)}` : ''}`; });
+          const out = sl.map((s) => { const f = fileOf(s.file_id); sources.files.set(f.id, f.name); return `- 《${f.name}》第 ${s.idx} 页｜${oneLine(s.title, 50) || '（无标题）'}\n  ${oneLine(s.text, 400)}${s.notes ? `\n  讲解词：${oneLine(s.notes, 300)}` : ''}`; });
           if (!out.length) return { content: `资料库中没有与“${a.query}”相关的页面。`, meta: { n: 0 } };
           return { content: out.join('\n'), meta: { n: out.length, files: [...new Set(sl.map((s) => fileOf(s.file_id).name))].slice(0, 10) } };
         } }),

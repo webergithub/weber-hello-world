@@ -6,7 +6,9 @@ const fs = require('fs');
 const path = require('path');
 const { ZipWriter } = require('../base/zipwriter');
 const archm = require('./panoarch');
-const { archSvg, archSvgFit, cssVars } = require('./archsvg');
+const { archSvgFit, cssVars } = require('./archsvg');
+const { escXml } = require('../base/ooxml');
+const { dateTime } = require('../base/util');
 
 const L = {
   zh: { c: '：', lp: '（', rp: '）', title: '全景图', topic: '主题', built: '生成时间', material: '资料', pages: '页', files: '份文件', dims: '维度', blanks: '待补充', blank: '待补充（留白）', sources: '来源', no: '编号', file: '文件', page: '页码', ptitle: '页标题', more: (n) => `… 另 ${n} 条`, arch: { biz: '业务架构', tech: '技术架构' }, notesT: '架构解读', comps: '组件', layers: '层', compN: '个组件', newN: '新', newTag: '新', legendC: '组件（S 编号 = 来源）', legendN: '增量补充（未读）', gen: '由 PPT智能体 根据资料库生成；每一条都注明来源编号，资料中没有的内容留白。' },
@@ -15,8 +17,6 @@ const L = {
 const T = (lang) => L[lang] || L.zh;
 /** 取某语言的文字：缺译文时回退到另一种语言 */
 const tx = (v, lang) => (v == null ? '' : typeof v === 'string' ? v : v[lang] || v[lang === 'en' ? 'zh' : 'en'] || '');
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
-const fmtTime = (ms) => { const d = new Date(ms || Date.now()); const z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
 
 function stats(p) {
   const dims = p.dims || [];
@@ -35,7 +35,7 @@ function archDiagram(p, kind, lang = 'zh', { css = false, header = true, legend 
   if (!a) throw new Error('这个全景图还没有业务 / 技术架构，请先“🏗 生成架构图”');
   const ls = a.layers || [];
   const n = ls.reduce((x, l) => x + (l.items || []).length, 0), blanks = ls.filter((l) => !(l.items || []).length).length;
-  const sub = lang === 'en' ? `${ls.length} layers · ${n} components${blanks ? ` · ${blanks} to be filled` : ''} · ${fmtTime(p.updated)}` : `${ls.length} 层 · ${n} 个组件${blanks ? ` · ${blanks} 层待补充` : ''} · ${fmtTime(p.updated)}`;
+  const sub = lang === 'en' ? `${ls.length} layers · ${n} components${blanks ? ` · ${blanks} to be filled` : ''} · ${dateTime(p.updated)}` : `${ls.length} 层 · ${n} 个组件${blanks ? ` · ${blanks} 层待补充` : ''} · ${dateTime(p.updated)}`;
   return archSvgFit(p.arch, kind, lang, { css, legend, header: header ? { title: `${tx(p.title, lang) || p.topic} · ${t.arch[kind]}`, sub } : null }, fit);
 }
 /** 有内容的架构（biz / tech），没有架构的旧全景图返回空数组 */
@@ -46,7 +46,7 @@ function toMd(p, lang = 'zh') {
   const t = T(lang); const st = stats(p);
   const out = [`# ${t.title}${t.c}${tx(p.title, lang) || p.topic}`, ''];
   if (tx(p.summary, lang)) out.push(`> ${tx(p.summary, lang)}`, '');
-  out.push(`- ${t.topic}${t.c}${p.topic}`, `- ${t.built}${t.c}${fmtTime(p.updated)}`, `- ${t.material}${t.c}${st.sources} ${t.pages}${t.lp}${st.files} ${t.files}${t.rp}`, `- ${t.dims}${t.c}${st.dims}${t.lp}${t.blanks} ${st.blanks}${t.rp}`, '');
+  out.push(`- ${t.topic}${t.c}${p.topic}`, `- ${t.built}${t.c}${dateTime(p.updated)}`, `- ${t.material}${t.c}${st.sources} ${t.pages}${t.lp}${st.files} ${t.files}${t.rp}`, `- ${t.dims}${t.c}${st.dims}${t.lp}${t.blanks} ${st.blanks}${t.rp}`, '');
   (p.dims || []).forEach((d, k) => {
     out.push(`## ${k + 1}. ${tx(d.name, lang)}${t.lp}${(d.items || []).length}${t.rp}`, '');
     if (!(d.items || []).length) out.push(`_${t.blank}_`, '');
@@ -75,18 +75,18 @@ function toHtml(p, lang = 'zh') {
   const t = T(lang); const st = stats(p);
   const card = (d, k) => {
     const items = d.items || [];
-    const body = items.length ? `<ul>${items.map((it) => `<li>${esc(tx(it.text, lang))}${(it.refs || []).map((r) => ` <a class="ref" href="#${esc(r)}">${esc(r)}</a>`).join('')}</li>`).join('')}</ul>` : `<div class="blank">${esc(t.blank)}</div>`;
-    return `<section class="dim${items.length ? '' : ' empty'}"><h3><span class="no">${k + 1}</span>${esc(tx(d.name, lang))}<span class="n">${items.length}</span></h3>${body}</section>`;
+    const body = items.length ? `<ul>${items.map((it) => `<li>${escXml(tx(it.text, lang))}${(it.refs || []).map((r) => ` <a class="ref" href="#${escXml(r)}">${escXml(r)}</a>`).join('')}</li>`).join('')}</ul>` : `<div class="blank">${escXml(t.blank)}</div>`;
+    return `<section class="dim${items.length ? '' : ' empty'}"><h3><span class="no">${k + 1}</span>${escXml(tx(d.name, lang))}<span class="n">${items.length}</span></h3>${body}</section>`;
   };
-  const refsH = (refs) => (refs || []).map((r) => ` <a class="ref" href="#${esc(r)}">${esc(r)}</a>`).join('');
+  const refsH = (refs) => (refs || []).map((r) => ` <a class="ref" href="#${escXml(r)}">${escXml(r)}</a>`).join('');
   const archH = archKinds(p).map((kind) => {
     const a = p.arch[kind];
-    const notes = (a.notes || []).length ? `<ul>${a.notes.map((n) => `<li>${esc(tx(n.text, lang))}${refsH(n.refs)}</li>`).join('')}</ul>` : `<div class="blank">${esc(t.blank)}</div>`;
-    return `<h2>${esc(t.arch[kind])}</h2><div class="arch"><div class="diagram">${archDiagram(p, kind, lang, { css: true, header: false }).svg}</div><aside class="notes"><h3>${esc(t.notesT)}</h3>${notes}</aside></div>`;
+    const notes = (a.notes || []).length ? `<ul>${a.notes.map((n) => `<li>${escXml(tx(n.text, lang))}${refsH(n.refs)}</li>`).join('')}</ul>` : `<div class="blank">${escXml(t.blank)}</div>`;
+    return `<h2>${escXml(t.arch[kind])}</h2><div class="arch"><div class="diagram">${archDiagram(p, kind, lang, { css: true, header: false }).svg}</div><aside class="notes"><h3>${escXml(t.notesT)}</h3>${notes}</aside></div>`;
   }).join('\n');
   return `<!doctype html>
 <html lang="${lang === 'en' ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(t.title)} · ${esc(tx(p.title, lang) || p.topic)}</title>
+<title>${escXml(t.title)} · ${escXml(tx(p.title, lang) || p.topic)}</title>
 <style>
 :root{--bg:#f5f6f8;--card:#fff;--fg:#1f2937;--fg2:#6b7280;--line:#e5e7eb;--accent:#4f46e5;--soft:#eef2ff}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#171a21;--fg:#e5e7eb;--fg2:#9ca3af;--line:#2a2f3a;--accent:#818cf8;--soft:#1e1b4b}}
@@ -110,16 +110,16 @@ footer{color:var(--fg2);font-size:12px;margin-top:16px}
 .box b{display:block}.box span{display:block;color:var(--fg2);font-size:12px}.box i{font-style:normal}.box.empty{border:1.5px dashed var(--line);background:transparent;color:var(--fg2);font-style:italic;text-align:center}
 .notes{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}.notes h3{margin:0 0 6px;font-size:14px}.notes ul{margin:0;padding-left:18px}
 </style></head><body><main>
-<h1>${esc(t.title)}${t.c}${esc(tx(p.title, lang) || p.topic)}</h1>
-${tx(p.summary, lang) ? `<p class="sum">${esc(tx(p.summary, lang))}</p>` : ''}
-<div class="meta"><span>${esc(t.topic)}${t.c}${esc(p.topic)}</span><span>${esc(t.material)}${t.c}${st.sources} ${esc(t.pages)} / ${st.files} ${esc(t.files)}</span><span>${esc(t.dims)}${t.c}${st.dims}</span><span>${esc(t.blanks)}${t.c}${st.blanks}</span><span>${esc(t.built)}${t.c}${fmtTime(p.updated)}</span></div>
+<h1>${escXml(t.title)}${t.c}${escXml(tx(p.title, lang) || p.topic)}</h1>
+${tx(p.summary, lang) ? `<p class="sum">${escXml(tx(p.summary, lang))}</p>` : ''}
+<div class="meta"><span>${escXml(t.topic)}${t.c}${escXml(p.topic)}</span><span>${escXml(t.material)}${t.c}${st.sources} ${escXml(t.pages)} / ${st.files} ${escXml(t.files)}</span><span>${escXml(t.dims)}${t.c}${st.dims}</span><span>${escXml(t.blanks)}${t.c}${st.blanks}</span><span>${escXml(t.built)}${t.c}${dateTime(p.updated)}</span></div>
 <div class="grid">${(p.dims || []).map(card).join('')}</div>
 ${archH}
-<h2>${esc(t.sources)}</h2>
-<table><thead><tr><th>${esc(t.no)}</th><th>${esc(t.file)}</th><th>${esc(t.page)}</th><th>${esc(t.ptitle)}</th></tr></thead><tbody>
-${(p.sources || []).map((s) => `<tr id="${esc(s.ref)}"><td>${esc(s.ref)}</td><td>${esc(s.fileName)}</td><td>${s.idx || ''}</td><td>${esc(s.title)}</td></tr>`).join('\n')}
+<h2>${escXml(t.sources)}</h2>
+<table><thead><tr><th>${escXml(t.no)}</th><th>${escXml(t.file)}</th><th>${escXml(t.page)}</th><th>${escXml(t.ptitle)}</th></tr></thead><tbody>
+${(p.sources || []).map((s) => `<tr id="${escXml(s.ref)}"><td>${escXml(s.ref)}</td><td>${escXml(s.fileName)}</td><td>${s.idx || ''}</td><td>${escXml(s.title)}</td></tr>`).join('\n')}
 </tbody></table>
-<footer>${esc(t.gen)}</footer>
+<footer>${escXml(t.gen)}</footer>
 </main></body></html>
 `;
 }
@@ -143,7 +143,7 @@ const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const rels = (list) => `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.map(([id, type, target]) => `<Relationship Id="${id}" Type="${type}" Target="${target}"/>`).join('')}</Relationships>`;
-const core = (title) => `${XML}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(title)}</dc:title><dc:creator>PPT智能体</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}</dcterms:created></cp:coreProperties>`;
+const core = (title) => `${XML}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${escXml(title)}</dc:title><dc:creator>PPT智能体</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}</dcterms:created></cp:coreProperties>`;
 const appXml = (name) => `${XML}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>${name}</Application></Properties>`;
 
 // ---------- PowerPoint ----------
@@ -157,7 +157,7 @@ const FONT = (lang) => (lang === 'en' ? 'Calibri' : 'Microsoft YaHei');
 
 function run(text, o, lang) {
   const sz = Math.round((o.size || 12) * 100);
-  return `<a:r><a:rPr lang="${lang === 'en' ? 'en-US' : 'zh-CN'}" sz="${sz}"${o.bold ? ' b="1"' : ''}${o.italic ? ' i="1"' : ''} dirty="0"><a:solidFill><a:srgbClr val="${o.color || C.fg}"/></a:solidFill><a:latin typeface="${FONT(lang)}"/><a:ea typeface="Microsoft YaHei"/></a:rPr><a:t>${esc(text)}</a:t></a:r>`;
+  return `<a:r><a:rPr lang="${lang === 'en' ? 'en-US' : 'zh-CN'}" sz="${sz}"${o.bold ? ' b="1"' : ''}${o.italic ? ' i="1"' : ''} dirty="0"><a:solidFill><a:srgbClr val="${o.color || C.fg}"/></a:solidFill><a:latin typeface="${FONT(lang)}"/><a:ea typeface="Microsoft YaHei"/></a:rPr><a:t>${escXml(text)}</a:t></a:r>`;
 }
 function para(p, lang) {
   const runs = (Array.isArray(p.runs) ? p.runs : [{ text: p.text, ...p }]).filter((r) => r.text != null && r.text !== '');
@@ -169,7 +169,7 @@ function shape(id, name, x, y, w, h, o, lang) {
   const fill = o.fill ? `<a:solidFill><a:srgbClr val="${o.fill}"/></a:solidFill>` : '<a:noFill/>';
   const ln = o.line ? `<a:ln w="${Math.round((o.lineW || 1) * EMU)}"><a:solidFill><a:srgbClr val="${o.line}"/></a:solidFill>${o.dash ? '<a:prstDash val="dash"/>' : ''}</a:ln>` : '<a:ln><a:noFill/></a:ln>';
   const ins = Math.round((o.inset == null ? 6 : o.inset) * EMU);
-  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(name)}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.round(w)}" cy="${Math.round(h)}"/></a:xfrm><a:prstGeom prst="${o.round ? 'roundRect' : 'rect'}"><a:avLst>${o.round ? '<a:gd name="adj" fmla="val 6000"/>' : ''}</a:avLst></a:prstGeom>${fill}${ln}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="${ins}" tIns="${ins}" rIns="${ins}" bIns="${ins}" anchor="${o.anchor || 't'}"><a:normAutofit/></a:bodyPr><a:lstStyle/>${(o.paras || [{ text: '' }]).map((p) => para(p, lang)).join('')}</p:txBody></p:sp>`;
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${escXml(name)}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="${Math.round(x)}" y="${Math.round(y)}"/><a:ext cx="${Math.round(w)}" cy="${Math.round(h)}"/></a:xfrm><a:prstGeom prst="${o.round ? 'roundRect' : 'rect'}"><a:avLst>${o.round ? '<a:gd name="adj" fmla="val 6000"/>' : ''}</a:avLst></a:prstGeom>${fill}${ln}</p:spPr><p:txBody><a:bodyPr wrap="square" lIns="${ins}" tIns="${ins}" rIns="${ins}" bIns="${ins}" anchor="${o.anchor || 't'}"><a:normAutofit/></a:bodyPr><a:lstStyle/>${(o.paras || [{ text: '' }]).map((p) => para(p, lang)).join('')}</p:txBody></p:sp>`;
 }
 const slideXml = (shapes) => `${XML}<p:sld ${NS}><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="${C.bg}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${shapes.join('')}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
 const emptyTree = '<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr></p:spTree>';
@@ -215,7 +215,7 @@ function pptSlides(p, lang) {
     }
     first.push(S(`维度 ${k + 1}`, x, y, cw, ch, items.length ? { fill: C.card, line: C.accent, lineW: 1, round: true, paras } : { line: C.line, lineW: 1.25, dash: true, round: true, paras }));
   });
-  first.push(S('页脚', M, H - M - foot + 6 * EMU, W - 2 * M, foot, { paras: [{ text: `${t.material}${t.c}${st.sources} ${t.pages} / ${st.files} ${t.files} · ${t.dims} ${st.dims} · ${t.blanks} ${st.blanks} · ${fmtTime(p.updated)}`, size: 9, color: C.fg2 }], inset: 2 }));
+  first.push(S('页脚', M, H - M - foot + 6 * EMU, W - 2 * M, foot, { paras: [{ text: `${t.material}${t.c}${st.sources} ${t.pages} / ${st.files} ${t.files} · ${t.dims} ${st.dims} · ${t.blanks} ${st.blanks} · ${dateTime(p.updated)}`, size: 9, color: C.fg2 }], inset: 2 }));
   slides.push(first);
   // 1b. 业务 / 技术架构（每种一页，与界面 / SVG 同一画法：分类色分层、浅色层底 + 色条、白色组件卡片、
   //     技术架构的“安全与标准”画成右侧竖条、没有资料的层虚线留白、未读组件红色“新”；右侧架构解读）
@@ -335,7 +335,7 @@ function writePptx(p, lang, out) {
 // ---------- Word ----------
 const WNS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 function wRun(text, o = {}) {
-  return `<w:r><w:rPr>${o.bold ? '<w:b/>' : ''}${o.italic ? '<w:i/>' : ''}${o.color ? `<w:color w:val="${o.color}"/>` : ''}${o.size ? `<w:sz w:val="${o.size * 2}"/>` : ''}</w:rPr><w:t xml:space="preserve">${esc(text)}</w:t></w:r>`;
+  return `<w:r><w:rPr>${o.bold ? '<w:b/>' : ''}${o.italic ? '<w:i/>' : ''}${o.color ? `<w:color w:val="${o.color}"/>` : ''}${o.size ? `<w:sz w:val="${o.size * 2}"/>` : ''}</w:rPr><w:t xml:space="preserve">${escXml(text)}</w:t></w:r>`;
 }
 const wP = (runs, style, extra = '') => `<w:p>${style || extra ? `<w:pPr>${style ? `<w:pStyle w:val="${style}"/>` : ''}${extra}</w:pPr>` : ''}${(Array.isArray(runs) ? runs : [runs]).join('')}</w:p>`;
 function wTable(head, rows, widths) {
@@ -348,7 +348,7 @@ function writeDocx(p, lang, out) {
   const body = [];
   body.push(wP(wRun(`${t.title}${t.c}${tx(p.title, lang) || p.topic}`), 'Title'));
   if (tx(p.summary, lang)) body.push(wP(wRun(tx(p.summary, lang), { color: '4B5563' })));
-  body.push(wP(wRun(`${t.topic}${t.c}${p.topic} · ${t.material}${t.c}${st.sources} ${t.pages}${t.lp}${st.files} ${t.files}${t.rp}· ${t.dims}${t.c}${st.dims} · ${t.blanks}${t.c}${st.blanks} · ${fmtTime(p.updated)}`, { color: '6B7280', size: 9 })));
+  body.push(wP(wRun(`${t.topic}${t.c}${p.topic} · ${t.material}${t.c}${st.sources} ${t.pages}${t.lp}${st.files} ${t.files}${t.rp}· ${t.dims}${t.c}${st.dims} · ${t.blanks}${t.c}${st.blanks} · ${dateTime(p.updated)}`, { color: '6B7280', size: 9 })));
   (p.dims || []).forEach((d, k) => {
     body.push(wP(wRun(`${k + 1}. ${tx(d.name, lang)}${t.lp}${(d.items || []).length}${t.rp}`), 'Heading1'));
     if (!(d.items || []).length) body.push(wP(wRun(t.blank, { italic: true, color: '6B7280' })));

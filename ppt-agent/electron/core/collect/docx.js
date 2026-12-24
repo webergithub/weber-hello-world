@@ -2,6 +2,7 @@
 // Word（.docx）解析：按标题分节（每节相当于 PPT 的一页），提取段落/列表/表格/图片与批注，输出结构与 parsePptx 一致。
 const fs = require('fs');
 const path = require('path');
+const { relsPathOf, resolveTarget } = require('../base/ooxml');
 const posix = path.posix;
 const crypto = require('crypto');
 const { openZip } = require('../base/zip');
@@ -10,8 +11,6 @@ const { parseXml, child, kids, findAll, findFirst } = require('../base/xml');
 const WEB_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.svg', '.webp']);
 const MAX_SECTION_CHARS = 2500;
 
-const relsPathOf = (part) => posix.join(posix.dirname(part), '_rels', posix.basename(part) + '.rels');
-const resolveTarget = (part, target) => (target.startsWith('/') ? target.slice(1) : posix.normalize(posix.join(posix.dirname(part), target)));
 
 async function readXml(zip, part) {
   const t = zip.has(part) ? await zip.text(part) : null;

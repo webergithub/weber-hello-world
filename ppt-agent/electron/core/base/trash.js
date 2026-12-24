@@ -10,10 +10,10 @@
 // 彻底删除只在回收站里进行（purge）：删除移入回收站的文件与条目，并调用 kind 的 purge 处理函数。
 const fs = require('fs');
 const path = require('path');
+const { J } = require('./util');
 
 const enc = (v) => (v instanceof Uint8Array ? { __b64: Buffer.from(v).toString('base64') } : v);
 const dec = (v) => (v && typeof v === 'object' && typeof v.__b64 === 'string' ? Buffer.from(v.__b64, 'base64') : v);
-const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 
 function sizeOf(p) {
   try {

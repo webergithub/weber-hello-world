@@ -9,10 +9,10 @@ const path = require('path');
 const wp = require('./workplan');
 const wi = require('./workinsight');
 const agent = require('../agent-model/agent-loop.cjs');
-const { one } = wi;
+const { flat, oneLine } = require('../base/util');
 
 const PER_PAGE = 12; // 每页资料条数上限
-const uniq = (a) => a.filter((x, i) => x && a.findIndex((y) => wi.flat(y) === wi.flat(x)) === i);
+const uniq = (a) => a.filter((x, i) => x && a.findIndex((y) => flat(y) === flat(x)) === i);
 
 const methods = {
   /** 工作中是否走“提示词 → 检索 → 作答”：plan.md 里有提示词或检索词 */
@@ -54,7 +54,7 @@ const methods = {
     for (let i = 0; i < list.length; i++) {
       if (!(await job.h.gate()) || job.cancel) break;
       const pg = list[i];
-      this.progress(job, base + i, total, `检索第 ${pg.no} 页的资料（${i + 1}/${list.length}）：${one(pg.title, 30)}`);
+      this.progress(job, base + i, total, `检索第 ${pg.no} 页的资料（${i + 1}/${list.length}）：${oneLine(pg.title, 30)}`);
       const t1 = Date.now();
       try {
         const res = await this.collectPage(r, plan, pg, { ctx, job, web, cache });
@@ -62,10 +62,10 @@ const methods = {
         this.writeDoc(r, 'research', text);
         const n = (k) => res.items.filter((x) => x.kind === k).length;
         st.pages++; st.internal += n('内部'); st.external += n('外部'); st.gaps += res.gaps.length;
-        ctx.push({ type: 'research', no: pg.no, title: pg.title, ok: res.items.length > 0, internal: n('内部'), external: n('外部'), gaps: res.gaps, ms: Date.now() - t1, detail: [...res.log, '', ...res.items.map((x) => `[${x.id}] ${x.kind} · ${one(x.title, 80)}${x.ref ? `｜${one(x.ref, 120)}` : ''}`)].join('\n') });
+        ctx.push({ type: 'research', no: pg.no, title: pg.title, ok: res.items.length > 0, internal: n('内部'), external: n('外部'), gaps: res.gaps, ms: Date.now() - t1, detail: [...res.log, '', ...res.items.map((x) => `[${x.id}] ${x.kind} · ${oneLine(x.title, 80)}${x.ref ? `｜${oneLine(x.ref, 120)}` : ''}`)].join('\n') });
       } catch (e) {
         if (job.cancel) break;
-        ctx.push({ type: 'research', no: pg.no, title: pg.title, ok: false, internal: 0, external: 0, gaps: [], ms: Date.now() - t1, error: one(e.message, 300) });
+        ctx.push({ type: 'research', no: pg.no, title: pg.title, ok: false, internal: 0, external: 0, gaps: [], ms: Date.now() - t1, error: oneLine(e.message, 300) });
         this.svc.log.warn(`[工作] #${r.id} 第 ${pg.no} 页检索失败：${e.message}`);
       }
       ctx.save();
@@ -79,9 +79,9 @@ const methods = {
     const keep = ((this.research(r).byPage.get(pg.no) || {}).items || []).filter((x) => x.kind === '补充'); // 用户手工补充的资料保留
     let q = pg.queries && (pg.queries.internal.length || pg.queries.external.length) ? pg.queries : wi.heuristicQueries(pg, subject);
     const add = (x) => {
-      const k = wi.flat(x.ref || x.title);
-      const same = items.find((y) => wi.flat(y.ref || y.title) === k);
-      if (same) { if (x.text && !wi.flat(same.text).includes(wi.flat(x.text).slice(0, 60))) same.text = one2(`${same.text}\n${x.text}`, 2200); return; }
+      const k = flat(x.ref || x.title);
+      const same = items.find((y) => flat(y.ref || y.title) === k);
+      if (same) { if (x.text && !flat(same.text).includes(flat(x.text).slice(0, 60))) same.text = one2(`${same.text}\n${x.text}`, 2200); return; }
       items.push(x);
     };
     const round = async (qs, limitI, limitE) => {
@@ -137,7 +137,7 @@ const methods = {
       if (bare && bare !== query) for (const x of await this.svc.wiki.retrieve(bare, 5)) if (!list.some((y) => y.slug === x.slug)) list.push(x);
       for (const x of list) {
         if (nW >= 5) break;
-        if (self.has(wi.flat(x.title))) continue;
+        if (self.has(flat(x.title))) continue;
         const text = `${x.summary || ''}\n${(x.points || []).slice(0, 10).map((p) => `- ${p}`).join('\n')}`.trim();
         const v = Math.max(rate(`${x.title} ${text}`), subject ? wi.score(`${x.title} ${text}`, wi.terms(subject)) * 0.8 : 0);
         if (!text || v < 0.25) continue;
@@ -155,11 +155,11 @@ const methods = {
         if (nL >= 6) break;
         if (!files.has(sl.file_id)) files.set(sl.file_id, this.svc.store.getFile(sl.file_id) || {});
         const f = files.get(sl.file_id);
-        if (self.has(wi.flat(f.name))) continue;
+        if (self.has(flat(f.name))) continue;
         const text = one2(`${sl.text || ''}${sl.notes ? `\n讲解词：${sl.notes}` : ''}`, 900);
         const v = rate(`${f.name} ${sl.title} ${text}`);
         if (text.length < 15 || v < 0.3) continue;
-        out.push({ kind: '内部', title: `《${f.name}》第 ${sl.idx} 页${sl.title ? `：${one(sl.title, 50)}` : ''}`, ref: `资料库《${f.name}》第 ${sl.idx} 页`, query, text, score: v }); nL++;
+        out.push({ kind: '内部', title: `《${f.name}》第 ${sl.idx} 页${sl.title ? `：${oneLine(sl.title, 50)}` : ''}`, ref: `资料库《${f.name}》第 ${sl.idx} 页`, query, text, score: v }); nL++;
       }
     } catch (e) { log.push(`资料库检索失败（${query}）：${e.message}`); }
     log.push(`内部“${query}”：Wiki ${nW} 条、资料库 ${nL} 页`);
@@ -181,15 +181,15 @@ const methods = {
       const top = found.slice(0, 3);
       const pages = await Promise.all(top.map(async (x) => {
         const k = `u|${x.url}`;
-        if (!cache.has(k)) cache.set(k, agent.webFetchTool({ ...opts, maxChars: 60000 }).execute({ url: x.url }, ctx).then((p) => (p.isError ? '' : String(p.content || ''))).catch((e) => { log.push(`读取失败 ${one(x.url, 80)}：${one(e.message, 80)}`); return ''; }));
+        if (!cache.has(k)) cache.set(k, agent.webFetchTool({ ...opts, maxChars: 60000 }).execute({ url: x.url }, ctx).then((p) => (p.isError ? '' : String(p.content || ''))).catch((e) => { log.push(`读取失败 ${oneLine(x.url, 80)}：${oneLine(e.message, 80)}`); return ''; }));
         const body = wi.passages(await cache.get(k), query, { subject });
         const text = [x.snippet, body].filter(Boolean).join('\n');
-        return text.length < 20 || (!body && x.v < 0.6) ? null : { kind: '外部', title: one(x.title, 120), ref: x.url, query, text, score: x.v + (body ? 0.2 : 0) };
+        return text.length < 20 || (!body && x.v < 0.6) ? null : { kind: '外部', title: oneLine(x.title, 120), ref: x.url, query, text, score: x.v + (body ? 0.2 : 0) };
       }));
       out.push(...pages.filter(Boolean));
-      for (const x of found.slice(3, 6)) if (x.snippet && x.snippet.length > 40) out.push({ kind: '外部', title: one(x.title, 120), ref: x.url, query, text: x.snippet, score: x.v - 0.2 });
+      for (const x of found.slice(3, 6)) if (x.snippet && x.snippet.length > 40) out.push({ kind: '外部', title: oneLine(x.title, 120), ref: x.url, query, text: x.snippet, score: x.v - 0.2 });
       log.push(`外部“${query}”：找到 ${((res.meta && res.meta.results) || []).length} 条，相关 ${found.length} 条，读取 ${pages.filter(Boolean).length} 个网页`);
-    } catch (e) { if (signal && signal.aborted) throw new Error('已中止'); log.push(`外部“${query}”失败：${one(e.message, 160)}`); }
+    } catch (e) { if (signal && signal.aborted) throw new Error('已中止'); log.push(`外部“${query}”失败：${oneLine(e.message, 160)}`); }
     cache.set(key, out.map((x) => ({ ...x })));
     return out;
   },
@@ -200,7 +200,7 @@ const methods = {
     const cases = [src, ...(pg.casePages || []).map((n) => info.slides.find((s) => s.no === n)).filter(Boolean)].map((s) => s.caseText).concat(extraCase).filter(Boolean).join('\n\n');
     const caseSubjects = plan.caseSubjects || [];
     // 写着案例对象名的固定文字（如封面标题）也要改写
-    const labels = (src.labels || []).filter((x) => caseSubjects.some((c) => wi.flat(x.text).includes(wi.flat(c)))).map((x) => ({ id: x.id, kind: 'label', label: '', prompts: [], example: x.text, max: x.max, name: '固定文字' }));
+    const labels = (src.labels || []).filter((x) => caseSubjects.some((c) => flat(x.text).includes(flat(c)))).map((x) => ({ id: x.id, kind: 'label', label: '', prompts: [], example: x.text, max: x.max, name: '固定文字' }));
     const slots = [...(src.slots || []), ...labels];
     const page = (res.byPage.get(pg.no) || { items: [], gaps: [] });
     // 归纳类页面（摘要 / 目录 / 结论）的数字来自前面各页，它们的资料也算出处
@@ -213,14 +213,14 @@ const methods = {
       const cap = (s) => (s.max ? `≤ ${s.max} 字${s.example ? `，篇幅参照案例（约 ${s.example.length} 字）` : s.max > 160 ? `，写 ${Math.round(s.max * 0.4)}~${Math.round(s.max * 0.75)} 字为宜` : ''}` : '');
       L.push('', '# 要填的槽位（写进 fill，slot 用方括号里的编号，全部都要写）');
       for (const s of slots) {
-        if (s.kind === 'table') L.push(`[${s.id}] 表格，列：${s.header.join(' | ')}；每格 ≤ ${s.max} 字${s.merged ? `；有合并单元格，保持 ${s.rows.length} 行` : `；原有 ${s.rows.length} 行，可按需要增减（≤ ${Math.max(8, s.rows.length + 2)} 行）`}。用 table.rows 给出全部数据行（含第一列），原有行：`, ...s.rows.map((x) => `    ${x.map((c) => one(c, 60)).join(' | ')}`));
+        if (s.kind === 'table') L.push(`[${s.id}] 表格，列：${s.header.join(' | ')}；每格 ≤ ${s.max} 字${s.merged ? `；有合并单元格，保持 ${s.rows.length} 行` : `；原有 ${s.rows.length} 行，可按需要增减（≤ ${Math.max(8, s.rows.length + 2)} 行）`}。用 table.rows 给出全部数据行（含第一列），原有行：`, ...s.rows.map((x) => `    ${x.map((c) => oneLine(c, 60)).join(' | ')}`));
         else if (s.kind === 'chart') L.push(`[${s.id}] 图表：用 table 给出新对象的数据（第一列为类别 / 时间，其余列为同一单位的纯数字，单位写在表头），程序会重新画图；找不到数据时 lines 写“待补充：缺什么数据”。原图的数据格式：`, ...[s.header, ...s.rows].slice(0, 4).map((x) => `    ${x.join(' | ')}`));
         else {
           L.push(`[${s.id}] ${s.kind === 'label' ? '固定文字（含案例对象的名字，改成新对象）' : s.label ? `“${s.label}”下面的正文（栏目名会保留，不要重复写）` : s.name || '文本框'}，${cap(s)}`);
           const ld = (s.leads || []).filter(Boolean); if (ld.length) L.push(`    每项一条，以原来的栏目名开头：${ld.join('、')}`);
           if (s.inline) L.push('    句中填空：把整句重新写完整（空填上，前后文字可保留也可改顺），不要只写空里的内容');
-          for (const p of s.prompts || []) L.push(`    提示词：${one(p, 300)}`);
-          if (s.example) L.push(`    ${s.kind === 'label' ? '原文' : '案例写法'}：${one(s.example, 500)}`);
+          for (const p of s.prompts || []) L.push(`    提示词：${oneLine(p, 300)}`);
+          if (s.example) L.push(`    ${s.kind === 'label' ? '原文' : '案例写法'}：${oneLine(s.example, 500)}`);
         }
       }
     } else if (cases) L.push('', `# 案例内容（只学结构、句式与粒度，不抄事实）\n${cases.slice(0, 3000)}`);
@@ -233,7 +233,7 @@ const methods = {
     return { text: L.join('\n'), src, slots, cases, items: page.items, others, evidence: [...page.items, ...others].map((x) => `${x.title}\n${x.text}`).join('\n') + (late ? '\n' + done.map((p) => wi.digest(p, 3000)).join('\n') : '') };
   },
 };
-const arr = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((x) => one(x, 160)).filter(Boolean);
+const arr = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((x) => oneLine(x, 160)).filter(Boolean);
 const one2 = (s, n) => { s = String(s || '').replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 module.exports = { methods };

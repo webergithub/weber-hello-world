@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { track } = require('../base/jobs');
 const { ticker } = require('../base/yieldy');
+const { J, oneLine } = require('../base/util');
 
 const BUILTIN = [{
   id: 'builtin-report', builtin: true, name: '通用汇报 PPT（内置）',
@@ -68,8 +69,6 @@ description: 一句话说明这个 Skill 适合生成什么样的 PPT
 - 其他要求：
 `;
 
-const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
-const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const safeId = (s) => String(s || '').replace(/[^\w一-龥-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || `skill-${Date.now()}`;
 
 /** 解析 SKILL.md：front matter（name / description）+ 正文 */
@@ -165,7 +164,7 @@ class DeckAgent {
 
   /** 候选页面的界面行（与 smartCandidates 相同的字段） */
   view(s, f, score = 0) {
-    return { id: s.id, file_id: s.file_id, fileName: f.name, filePath: f.path, idx: s.idx, title: s.title, theme: s.theme, thumb: s.thumb, bg: s.bg, text: clip(s.text, 300), notes: s.notes ? clip(s.notes, 200) : '', has_video: s.has_video, score: Math.round(score * 1000) / 1000, sim: 1, kind: f.kind || 'ppt' };
+    return { id: s.id, file_id: s.file_id, fileName: f.name, filePath: f.path, idx: s.idx, title: s.title, theme: s.theme, thumb: s.thumb, bg: s.bg, text: oneLine(s.text, 300), notes: s.notes ? oneLine(s.notes, 200) : '', has_video: s.has_video, score: Math.round(score * 1000) / 1000, sim: 1, kind: f.kind || 'ppt' };
   }
 
   /**
@@ -185,11 +184,11 @@ class DeckAgent {
     this.job = { started: t0, label: '理解需求', abort: new AbortController() };
     this.feed = [];
     const signal = this.job.abort.signal;
-    const h = this.job.h = track(this.svc, 'deckPlan', { title: clip(need, 80), total: 5, onStop: () => this.cancelNow(), onPause: () => this.emit() }); // 结果直接回到“智能生成”页面，不能在任务页重新启动
+    const h = this.job.h = track(this.svc, 'deckPlan', { title: oneLine(need, 80), total: 5, onStop: () => this.cancelNow(), onPause: () => this.emit() }); // 结果直接回到“智能生成”页面，不能在任务页重新启动
     let step = 0, fail = '';
     const stopped = async () => { h.update(++step, null, this.job.label); return !(await h.gate()) || this.job.cancel; };
     try {
-      this.step('info', 'start', `开始规划：「${clip(need, 60)}」，Skill：${skill.name}，大模型：${e.model}`);
+      this.step('info', 'start', `开始规划：「${oneLine(need, 60)}」，Skill：${skill.name}，大模型：${e.model}`);
       // 1. 理解需求：大模型整理检索关键词
       this.job.label = '理解需求';
       const k0 = Date.now();
@@ -198,7 +197,7 @@ class DeckAgent {
       const kj = kr.ok ? require('../ai/ai').parseJson(kr.text) : null;
       const keywords = kj && Array.isArray(kj.keywords) ? kj.keywords.map(String).filter(Boolean).slice(0, 16) : [];
       const topic = (kj && kj.topic) || need;
-      this.step(kr.ok ? 'info' : 'warn', 'understand', kr.ok ? `理解需求（${((Date.now() - k0) / 1000).toFixed(1)} 秒）：主题「${clip(topic, 40)}」，关键词 ${keywords.join('、') || '（无）'}` : `大模型没有给出关键词（${kr.error || '格式不对'}），直接用需求原文检索`, { detail: kr.ok ? kr.text.slice(0, 1500) : '' });
+      this.step(kr.ok ? 'info' : 'warn', 'understand', kr.ok ? `理解需求（${((Date.now() - k0) / 1000).toFixed(1)} 秒）：主题「${oneLine(topic, 40)}」，关键词 ${keywords.join('、') || '（无）'}` : `大模型没有给出关键词（${kr.error || '格式不对'}），直接用需求原文检索`, { detail: kr.ok ? kr.text.slice(0, 1500) : '' });
       const query = [topic, ...keywords].join(' ');
       // 2. 查 Wiki 资料（炼丹库）：资料概要与要点
       this.job.label = '查 Wiki 资料';
@@ -231,7 +230,7 @@ class DeckAgent {
       // 4. 大模型规划大纲并选页
       this.job.label = '大模型规划';
       const p0 = Date.now();
-      const list = cands.map((s) => `[S${s.id}] 《${clip(fileOf(s.file_id).name, 30)}》第${s.idx}页｜${clip(s.title, 40) || '（无标题）'}｜${s.theme === 'dark' ? '黑底' : '白底'}${s.notes ? '｜有讲解词' : ''}｜${clip(s.text, 90)}`).join('\n');
+      const list = cands.map((s) => `[S${s.id}] 《${oneLine(fileOf(s.file_id).name, 30)}》第${s.idx}页｜${oneLine(s.title, 40) || '（无标题）'}｜${s.theme === 'dark' ? '黑底' : '白底'}${s.notes ? '｜有讲解词' : ''}｜${oneLine(s.text, 90)}`).join('\n');
       const know = sources.map((x) => `《${x.title}》：${x.summary}${x.points.length ? `；要点：${x.points.slice(0, 5).join('；')}` : ''}`).join('\n');
       this.step('debug', 'send', `发送给大模型：Skill「${skill.name}」、${sources.length} 份 Wiki 资料、${cands.length} 页候选，约 ${Math.round((list.length + know.length + skill.body.length) / 100) / 10} 千字`);
       const pr = await this.svc.ai.run('deckPlan', { description: need, pages: Number(opts.pages) || 0, theme: opts.theme || 'any', skill: skill.body, craft: this.story(need), knowledge: know, candidates: list }, { timeoutMs: 300000, signal });
@@ -239,12 +238,12 @@ class DeckAgent {
       if (!pr.ok) throw new Error(`大模型规划失败：${pr.error}`);
       const plan = require('../ai/ai').parseJson(pr.text);
       if (!plan || !Array.isArray(plan.sections)) throw new Error('大模型返回的大纲不是要求的 JSON 格式');
-      this.step('info', 'reply', `收到大纲（${((Date.now() - p0) / 1000).toFixed(1)} 秒${pr.usage ? `，输入 ${pr.usage.inputTokens || 0} / 输出 ${pr.usage.outputTokens || 0} tokens` : ''}）：「${clip(plan.title || topic, 40)}」，${plan.sections.length} 个章节、${plan.sections.reduce((a, x) => a + ((x.pages || []).length), 0)} 页`, { detail: pr.text.slice(0, 4000) });
+      this.step('info', 'reply', `收到大纲（${((Date.now() - p0) / 1000).toFixed(1)} 秒${pr.usage ? `，输入 ${pr.usage.inputTokens || 0} / 输出 ${pr.usage.outputTokens || 0} tokens` : ''}）：「${oneLine(plan.title || topic, 40)}」，${plan.sections.length} 个章节、${plan.sections.reduce((a, x) => a + ((x.pages || []).length), 0)} 页`, { detail: pr.text.slice(0, 4000) });
       // 5. 校验与补全：大模型选的页必须在候选中；没选到的按页标题在候选中找；每页给出可替换的页面
       this.job.label = '校验与补全';
       const used = new Set();
       const words = (t) => new Set(String(t || '').toLowerCase().match(/[a-z0-9]{2,}|[一-龥]{2}/g) || []);
-      const match = (t, exclude) => { const w = words(t); let best = null, bs = 0; for (const s of cands) { if (exclude.has(s.id)) continue; const sw = words(`${s.title} ${clip(s.text, 200)}`); let n = 0; for (const x of w) if (sw.has(x)) n++; const sc = n + (score.get(s.id) || 0); if (n && sc > bs) { bs = sc; best = s; } } return best; };
+      const match = (t, exclude) => { const w = words(t); let best = null, bs = 0; for (const s of cands) { if (exclude.has(s.id)) continue; const sw = words(`${s.title} ${oneLine(s.text, 200)}`); let n = 0; for (const x of w) if (sw.has(x)) n++; const sc = n + (score.get(s.id) || 0); if (n && sc > bs) { bs = sc; best = s; } } return best; };
       const sid = (v) => { const n = Number(String(v || '').replace(/^S/i, '')); return byId.has(n) ? n : null; };
       const rows = [];
       let fixed = 0, missing = 0;
@@ -258,13 +257,13 @@ class DeckAgent {
           const alts = [...new Set([...(pg.alternatives || []).map(sid), ...cands.filter((s) => s.id !== id && words(s.title).size && [...words(s.title)].some((x) => words(`${pg.title} ${byId.get(id).title}`).has(x))).map((s) => s.id)])].filter((x) => x && x !== id).slice(0, 6);
           const items = [id, ...alts].map((x) => { const s = byId.get(x); return this.view(s, fileOf(s.file_id), score.get(x) || 0); });
           const pick = (opts.theme === 'light' || opts.theme === 'dark') ? (items.find((x) => x.theme === opts.theme) || items[0]) : items[0];
-          rows.push({ row: rows.length + 1, section: clip(sec.name, 30), title: clip(pg.title || byId.get(id).title, 60), purpose: clip(pg.purpose, 120), formats: [], items, pick: pick.id, total: items.length });
+          rows.push({ row: rows.length + 1, section: oneLine(sec.name, 30), title: oneLine(pg.title || byId.get(id).title, 60), purpose: oneLine(pg.purpose, 120), formats: [], items, pick: pick.id, total: items.length });
         }
       }
       if (!rows.length) throw new Error('大模型没有选出可用的页面');
       const ms = Date.now() - t0;
       this.step('info', 'done', `规划完成：${rows.length} 页${fixed ? `（${fixed} 页由程序按标题补选）` : ''}${missing ? `，${missing} 页没有合适的页面` : ''}，用时 ${(ms / 1000).toFixed(1)} 秒`);
-      return { title: clip(plan.title || topic, 60), summary: clip(plan.summary, 300), rows, sources: sources.map((x) => ({ slug: x.slug, title: x.title, file_id: x.file_id })), candidates: cands.length, keywords, skill: { id: skill.id, name: skill.name }, engine: e.model, ms };
+      return { title: oneLine(plan.title || topic, 60), summary: oneLine(plan.summary, 300), rows, sources: sources.map((x) => ({ slug: x.slug, title: x.title, file_id: x.file_id })), candidates: cands.length, keywords, skill: { id: skill.id, name: skill.name }, engine: e.model, ms };
     } catch (err) {
       if (await stopped()) return this.stop(t0);
       fail = err.message;

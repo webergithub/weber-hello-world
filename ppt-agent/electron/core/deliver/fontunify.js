@@ -10,14 +10,13 @@ const path = require('path');
 const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
 const { openZip } = require('../base/zip');
 const { saveEdited } = require('../base/zipwriter');
+const { kids, all, num, NS_A } = require('../base/ooxml');
+const { tidy } = require('../base/util');
 
-const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const TITLE_PH = new Set(['title', 'ctrTitle']);
 // a:rPr 子元素中必须排在 latin / ea / cs 之后的元素（DrawingML 顺序：… latin, ea, cs, sym, hlinkClick, hlinkMouseOver, rtl, extLst）
 const AFTER_FONTS = new Set(['a:sym', 'a:hlinkClick', 'a:hlinkMouseOver', 'a:rtl', 'a:extLst']);
 
-const kids = (el, name) => { const out = []; for (let c = el && el.firstChild; c; c = c.nextSibling) if (c.nodeType === 1 && (!name || c.nodeName === name)) out.push(c); return out; };
-const all = (el, name) => Array.from(el.getElementsByTagName(name));
 
 /** 形状是否为标题占位符 */
 function isTitleShape(sp) {
@@ -64,10 +63,8 @@ const applyTxBody = (doc, txBody, spec, stats) => { for (const p of all(txBody, 
 // ---------- 文字归类（v3.35） ----------
 const ROLES = ['title', 'sub', 'body', 'diagram'];
 const FOOT_PH = new Set(['ftr', 'dt', 'sldNum', 'hdr']);
-const one = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-const paraText = (p) => one([...kids(p)].filter((c) => /^a:(r|fld|br)$/.test(c.nodeName)).map((c) => (c.nodeName === 'a:br' ? ' ' : (kids(c, 'a:t')[0] || {}).textContent || '')).join(''));
+const paraText = (p) => tidy([...kids(p)].filter((c) => /^a:(r|fld|br)$/.test(c.nodeName)).map((c) => (c.nodeName === 'a:br' ? ' ' : (kids(c, 'a:t')[0] || {}).textContent || '')).join(''));
 const phOf = (sp) => { const nv = kids(sp, 'p:nvSpPr')[0]; const pr = nv && kids(nv, 'p:nvPr')[0]; return (pr && kids(pr, 'p:ph')[0]) || null; };
-const num = (el, a) => (el && el.hasAttribute(a) ? Number(el.getAttribute(a)) : null);
 const relsOf = (part) => path.posix.join(path.posix.dirname(part), '_rels', path.posix.basename(part) + '.rels');
 const absOf = (part, t) => (t.startsWith('/') ? t.slice(1) : path.posix.normalize(path.posix.join(path.posix.dirname(part), t)));
 
@@ -181,7 +178,7 @@ function classify(doc, ch, over = {}) {
     if (x.size >= main + 1.5 || (x.bold && x.size >= main && x.text.length <= 30 && (body.length > 1))) x.role = 'sub';
   }
   for (const x of items) if (over && ROLES.includes(over[x.key])) x.role = over[x.key];
-  const tables = all(doc, 'a:tbl').map((el, i) => ({ key: `t${i}`, role: over && ROLES.includes(over[`t${i}`]) ? over[`t${i}`] : 'body', el, text: one(all(el, 'a:t').map((t) => t.textContent).join(' ')) }));
+  const tables = all(doc, 'a:tbl').map((el, i) => ({ key: `t${i}`, role: over && ROLES.includes(over[`t${i}`]) ? over[`t${i}`] : 'body', el, text: tidy(all(el, 'a:t').map((t) => t.textContent).join(' ')) }));
   return { items, tables };
 }
 
@@ -261,7 +258,7 @@ async function pageTexts(file, no, over = {}) {
     for (const r of await deck.rels(part)) {
       if (!zip.has(r.abs) || !['chart', 'diagramDrawing'].includes(r.type)) continue;
       const d = await deck.doc(r.abs);
-      const text = one(all(d, 'a:t').map((t) => t.textContent).join(' '));
+      const text = tidy(all(d, 'a:t').map((t) => t.textContent).join(' '));
       out.push({ key: r.type === 'chart' ? '图表' : 'SmartArt', auto: 'diagram', role: 'diagram', text: (text || '图表文字').slice(0, 200), fixed: true });
     }
     return out;
@@ -381,4 +378,4 @@ async function unifyFonts(inPath, outPath, opts = {}) {
   } finally { zip.close(); }
 }
 
-module.exports = { applyRun, kids, all, Deck, classify, partsOf, drawn, phOf, samePh, lstOf, inGroup, TITLE_PH, FOOT_PH, NS_A, analyzeFonts, unifyFonts, pageTexts, isTitleShape, ROLES };
+module.exports = { applyRun, Deck, classify, partsOf, drawn, phOf, samePh, lstOf, inGroup, TITLE_PH, FOOT_PH, analyzeFonts, unifyFonts, pageTexts, isTitleShape, ROLES };

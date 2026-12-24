@@ -2,16 +2,11 @@
 // 把（翻译后的）讲解词写回 PPT 的备注页：在备注正文末尾追加“【语言】”段落；同一语言再次写入时替换原段落。
 const fs = require('fs');
 const path = require('path');
-const posix = path.posix;
+const { NS_A, NS_R, relsPathOf, resolveTarget, kids } = require('../base/ooxml');
 const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
 const { openZip } = require('../base/zip');
-const { ZipWriter } = require('../base/zipwriter');
+const { saveEdited } = require('../base/zipwriter');
 
-const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const relsPathOf = (part) => posix.join(posix.dirname(part), '_rels', posix.basename(part) + '.rels');
-const resolveTarget = (part, target) => (target.startsWith('/') ? target.slice(1) : posix.normalize(posix.join(posix.dirname(part), target)));
-const elems = (node) => { const out = []; for (let c = node.firstChild; c; c = c.nextSibling) if (c.nodeType === 1) out.push(c); return out; };
 const paraText = (p) => Array.from(p.getElementsByTagName('a:t')).map((t) => t.textContent).join('');
 
 /** 在第 slideIdx 页（从 1 开始）的备注中写入 heading + text；backupDir 不为空时先备份原文件 */
@@ -60,7 +55,7 @@ async function writeNotesBatch(pptxPath, entries, { backupDir } = {}) {
         }
         return p;
       };
-      const paras = () => elems(txBody).filter((e) => e.nodeName === 'a:p');
+      const paras = () => kids(txBody).filter((e) => e.nodeName === 'a:p');
       if (en.replace) {
         // 修正讲解词：整段替换（保留 bodyPr / lstStyle 等格式设置）
         for (const p of paras()) txBody.removeChild(p);
@@ -88,19 +83,7 @@ async function writeNotesBatch(pptxPath, entries, { backupDir } = {}) {
   const serial = new Map([...outs].map(([k, v]) => [k, new XMLSerializer().serializeToString(v.doc)]));
   // 写到临时文件，再替换原文件（先备份）
   const tmp = pptxPath + '.ppta-tmp';
-  const zw = new ZipWriter(tmp);
-  try {
-    const names = zip.names().filter((n) => !n.endsWith('/'));
-    names.sort((a, b) => (a === '[Content_Types].xml' ? -1 : b === '[Content_Types].xml' ? 1 : 0));
-    for (const n of names) {
-      if (serial.has(n)) { zw.addBuffer(n, serial.get(n)); continue; }
-      const e = zip.entries.get(n);
-      if (e.uncompressedSize > 16 * 1024 * 1024) await zw.addStream(n, await zip.stream(n), e.uncompressedSize, e.crc32);
-      else zw.addBuffer(n, await zip.buffer(n), { store: e.compressionMethod === 0 });
-    }
-    zw.finish();
-  } catch (e) { zw.abort(); fs.rmSync(tmp, { force: true }); zip.close(); throw e; }
-  zip.close();
+  try { await saveEdited(zip, serial, tmp); } finally { zip.close(); }
   let backup = null;
   if (backupDir) {
     fs.mkdirSync(backupDir, { recursive: true });

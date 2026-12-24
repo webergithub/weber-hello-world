@@ -5,6 +5,7 @@ const { tokenize, cut, detectLang, ZH_STOP, EN_STOP, HAS_CJK } = require('../bas
 const { hashVector, cosine, embedder } = require('../base/vectors');
 const llm = require('../ai/llm');
 const { ticker } = require('../base/yieldy');
+const { escapeRe } = require('../base/util');
 
 // 检索进度的阶段（v3.8）：[key, 名称, 权重]，界面按权重显示总进度
 const STAGES = [['load', '准备检索索引', 10], ['analyze', '解析查询', 5], ['meta', '文件名 / 标签匹配', 15], ['fts', '全文检索（BM25）', 10], ['vector', '向量召回', 25], ['score', '页面打分', 25], ['rank', '排序与黑白底对应', 10]];
@@ -35,7 +36,6 @@ function progressReporter(onProgress) {
 }
 
 const ASCII = /^[\x00-\x7f]+$/;
-function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
 function contains(hay, term) {
   if (!term) return false;

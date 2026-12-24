@@ -12,6 +12,7 @@
 // 大模型只经 service.ai（AiGateway）；没有可用的大模型（单机版默认）时全部用离线规则完成（摘录式摘要 + 词表概念）。
 const fs = require('fs');
 const path = require('path');
+const { J, oneLine, dateTime } = require('../base/util');
 const ZH_COLL = new Intl.Collator('zh');
 const crypto = require('crypto');
 const glossary = require('../base/glossary');
@@ -89,12 +90,9 @@ const GENERIC_TITLES = /^(目录|目 录|contents?|agenda|谢谢|thanks?|thank y
 const ATTR_TAG = /^(黑底|白底|含视频|有讲解词|无讲解词|PPT|Word|PDF|文档|\d+页)$/;
 
 const md5 = (s) => crypto.createHash('md5').update(String(s)).digest('hex');
-const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
-const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const esc = (s) => String(s || '').replace(/[|\]\[]/g, ' ').trim();
 const link = (slug, title) => `[[${slug}|${esc(title) || slug}]]`;
 const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|#^[\]\s]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'x';
-const dateStr = (t = Date.now()) => { const d = new Date(t); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
 /** 检索用的词：词表同义词 + 中文二元组 + 英文单词 */
 function terms(text) {
@@ -178,7 +176,7 @@ class LlmWiki {
     if (level === 'debug') return;
     const LV = { error: '❌ ', warn: '⚠ ' };
     const OP = { ingest: '炼丹', query: '问答', lint: '体检', fix: '修复', schema: '规则', rebuild: '重建' };
-    fs.appendFileSync(path.join(this.dir, 'log.md'), `${fs.existsSync(path.join(this.dir, 'log.md')) ? '' : '# 操作日志\n\n'}## [${dateStr(at)}] ${LV[level] || ''}${OP[op] || op} | ${title}\n${detail ? detail + '\n' : ''}\n`, 'utf8');
+    fs.appendFileSync(path.join(this.dir, 'log.md'), `${fs.existsSync(path.join(this.dir, 'log.md')) ? '' : '# 操作日志\n\n'}## [${dateTime(at)}] ${LV[level] || ''}${OP[op] || op} | ${title}\n${detail ? detail + '\n' : ''}\n`, 'utf8');
   }
   logs({ limit = 5000, level = '' } = {}) {
     this.init();
@@ -393,21 +391,21 @@ class LlmWiki {
     const cl = (x) => flt.clean(x);
     const tags = (f.tags || []).filter((t) => t && !ATTR_TAG.test(t) && ok(t)).slice(0, 12);
     // 标题：文档属性标题 → 第一页标题 → 文件名，跳过“PowerPoint 演示文稿”等无意义的默认标题
-    const title = clip(cl([f.title, slides[0] && slides[0].title, ...slides.slice(1, 4).map((x) => x.title), f.name.replace(/\.[^.]+$/, '')].find((x) => x && ok(x)) || f.name.replace(/\.[^.]+$/, '')), 80);
+    const title = oneLine(cl([f.title, slides[0] && slides[0].title, ...slides.slice(1, 4).map((x) => x.title), f.name.replace(/\.[^.]+$/, '')].find((x) => x && ok(x)) || f.name.replace(/\.[^.]+$/, '')), 80);
     let summary = '', points = [], entities = [], engine = '离线提取', aiError = '', craft = null;
     const chars = slides.reduce((a, x) => a + (x.title || '').length + (x.text || '').length + (x.notes || '').length, 0);
     step('debug', 'read', `读取《${title}》：${slides.length} 页，约 ${chars} 字`, { file_id: fileId });
     if (useAi) {
-      const pages = slides.map((s) => ({ idx: s.idx, title: ok(s.title) ? cl(s.title) : '', text: clip(cl(s.text), 1500), notes: clip(cl(s.notes), 800) }));
+      const pages = slides.map((s) => ({ idx: s.idx, title: ok(s.title) ? cl(s.title) : '', text: oneLine(cl(s.text), 1500), notes: oneLine(cl(s.notes), 800) }));
       const model = (this.svc.ai.engine() || {}).model || '大模型';
       step('debug', 'send', `发送给大模型（${model}）：${pages.length} 页，约 ${Math.min(40000, pages.reduce((a, x) => a + x.title.length + x.text.length + x.notes.length, 0))} 字`, { file_id: fileId });
       const r = await this.svc.ai.run('wikiIngest', { schema, file: { name: f.name, path: f.path }, pages }, { timeoutMs: 180000, signal });
       if (signal && signal.aborted) return null;
       const j = r.ok ? require('../ai/ai').parseJson(r.text) : null;
       if (j && j.summary) {
-        summary = clip(cl(j.summary), 120);
-        points = (Array.isArray(j.points) ? j.points : []).map((p) => clip(cl(p), 80)).filter((p) => p && ok(p)).slice(0, 10);
-        entities = (Array.isArray(j.entities) ? j.entities : Array.isArray(j.concepts) ? j.concepts : []).map((e) => clip(cl(typeof e === 'string' ? e : e && e.name), 30)).filter((e) => e && ok(e) && !glossary.expandTerm(e)).slice(0, 10);
+        summary = oneLine(cl(j.summary), 120);
+        points = (Array.isArray(j.points) ? j.points : []).map((p) => oneLine(cl(p), 80)).filter((p) => p && ok(p)).slice(0, 10);
+        entities = (Array.isArray(j.entities) ? j.entities : Array.isArray(j.concepts) ? j.concepts : []).map((e) => oneLine(cl(typeof e === 'string' ? e : e && e.name), 30)).filter((e) => e && ok(e) && !glossary.expandTerm(e)).slice(0, 10);
         craft = j.craft && typeof j.craft === 'object' ? j.craft : null; // v3.40 写法（故事线、每页值得学的地方）
         engine = r.engine === 'fake' ? '本地测试替身' : model;
         step('debug', 'reply', `收到答复（${(r.ms / 1000).toFixed(1)} 秒${r.usage ? `，输入 ${r.usage.inputTokens || 0} / 输出 ${r.usage.outputTokens || 0} tokens` : ''}）：${summary}`, { file_id: fileId, ms: r.ms, detail: [`要点：${points.join('；')}`, entities.length ? `实体：${entities.join('、')}` : ''].filter(Boolean).join('\n') });
@@ -421,19 +419,19 @@ class LlmWiki {
       const ds = this.db.prepare('SELECT summary FROM doc_summaries WHERE file_id = ?').get(fileId);
       const sec = (name) => { const m = ds && ds.summary && ds.summary.match(new RegExp(`##\\s*${name}[^\\n]*\\n([\\s\\S]*?)(?=\\n##\\s|$)`)); return m ? m[1].trim() : ''; };
       if (ds && ds.summary) {
-        summary = clip(cl(sec('一句话概要').split('\n')[0]), 120);
-        points = sec('核心要点').split('\n').map((l) => cl(l.replace(/^[-*\d.、\s]+/, ''))).filter((p) => p && ok(p)).slice(0, 10).map((p) => clip(p, 80));
+        summary = oneLine(cl(sec('一句话概要').split('\n')[0]), 120);
+        points = sec('核心要点').split('\n').map((l) => cl(l.replace(/^[-*\d.、\s]+/, ''))).filter((p) => p && ok(p)).slice(0, 10).map((p) => oneLine(p, 80));
         if (summary) engine = 'PPT_Agent 文档总结';
       }
       if (!summary) {
         const sentences = slides.flatMap((s) => String(s.text || '').split(/[。！？\n]|[.!?]\s/)).map((x) => cl(x)).filter((x) => x.length >= 12 && x.length <= 120 && !/^\d/.test(x) && ok(x));
         const cname = concepts.slice(0, 3).map((id) => glossary.get(id).zh[0]);
-        summary = clip(sentences[0] || (cname.length ? `${title}，涉及${cname.join('、')}` : title), 120);
+        summary = oneLine(sentences[0] || (cname.length ? `${title}，涉及${cname.join('、')}` : title), 120);
       }
       if (!points.length) {
         const seen = new Set();
         for (const s of slides) {
-          const t = clip(cl(s.title), 60);
+          const t = oneLine(cl(s.title), 60);
           if (!t || !ok(s.title) || !ok(t) || seen.has(t) || t === title) continue;
           seen.add(t); points.push(t);
           if (points.length >= 10) break;
@@ -524,12 +522,12 @@ class LlmWiki {
 
   writeSource(r, ctx) {
     const cks = ctx.conceptKeys(r);
-    const lines = [this.front({ type: 'source', file_id: r.file_id, file: r.path, kind: r.kind, category: r.category, engine: r.engine, updated: dateStr(r.at) }), `# ${r.title}\n`, `> ${r.summary}\n`];
+    const lines = [this.front({ type: 'source', file_id: r.file_id, file: r.path, kind: r.kind, category: r.category, engine: r.engine, updated: dateTime(r.at) }), `# ${r.title}\n`, `> ${r.summary}\n`];
     if (r.points.length) lines.push('## 要点\n', ...r.points.map((p) => `- ${p}`), '');
     if (cks.length) lines.push('## 涉及概念\n', cks.map((k) => link(ctx.conceptSlug(k), ctx.conceptTitle(k))).join(' · '), '');
     const tg = r.tags.filter((t) => ctx.tagOk.has(t));
     if (tg.length || r.category) lines.push('## 分类与标签\n', [r.category ? link(ctx.topicSlug(r.category), r.category) : '', ...tg.map((t) => link(ctx.tagSlug(t), '#' + t))].filter(Boolean).join(' · '), '');
-    if (ctx.related.length) lines.push('## 相关资料\n', ...ctx.related.map((o) => `- ${link(o.slug, o.title)}：${clip(o.summary, 60)}`), '');
+    if (ctx.related.length) lines.push('## 相关资料\n', ...ctx.related.map((o) => `- ${link(o.slug, o.title)}：${oneLine(o.summary, 60)}`), '');
     lines.push('## 原始资料\n', `- 原文件：\`${r.path}\``, '');
     this.write(r.slug, lines.join('\n'));
   }
@@ -541,33 +539,33 @@ class LlmWiki {
     const co = new Map();
     for (const s of srcs.slice(0, 500)) for (const o of ctx.conceptKeys(s)) if (o !== k) co.set(o, (co.get(o) || 0) + 1);
     const rel = [...co].sort((a, b) => b[1] - a[1]).slice(0, 10);
-    const lines = [this.front({ type: 'concept', key: k, category: c ? c.cat : '大模型提取', sources: srcs.length, updated: dateStr() }), `# ${ctx.conceptTitle(k)}\n`];
+    const lines = [this.front({ type: 'concept', key: k, category: c ? c.cat : '大模型提取', sources: srcs.length, updated: dateTime() }), `# ${ctx.conceptTitle(k)}\n`];
     if (c) lines.push(`- 分类：${c.cat}`, `- 同义词：${[...c.zh, ...c.en].join('、')}`, '');
-    lines.push(`## 提到它的资料（${srcs.length}）\n`, ...srcs.slice(0, 300).map((s) => `- ${link(s.slug, s.title)}：${clip(s.summary, 60)}`), srcs.length > 300 ? `- ……另有 ${srcs.length - 300} 份` : '', '');
+    lines.push(`## 提到它的资料（${srcs.length}）\n`, ...srcs.slice(0, 300).map((s) => `- ${link(s.slug, s.title)}：${oneLine(s.summary, 60)}`), srcs.length > 300 ? `- ……另有 ${srcs.length - 300} 份` : '', '');
     if (rel.length) lines.push('## 相关概念\n', rel.map(([o, n]) => `${link(ctx.conceptSlug(o), ctx.conceptTitle(o))}（${n}）`).join(' · '), '');
     this.write(ctx.conceptSlug(k), lines.join('\n'));
   }
 
   writeList(slug, type, title, srcs, ctx = null) {
-    const lines = [this.front({ type, sources: srcs.length, updated: dateStr() }), `# ${title}\n`];
+    const lines = [this.front({ type, sources: srcs.length, updated: dateTime() }), `# ${title}\n`];
     if (ctx) {
       const cnt = new Map();
       for (const s of srcs) for (const k of ctx.conceptKeys(s)) cnt.set(k, (cnt.get(k) || 0) + 1);
       const top = [...cnt].sort((a, b) => b[1] - a[1]).slice(0, 15);
       if (top.length) lines.push('## 主要概念\n', top.map(([k, n]) => `${link(ctx.conceptSlug(k), ctx.conceptTitle(k))}（${n}）`).join(' · '), '');
     }
-    lines.push(`## 资料（${srcs.length}）\n`, ...srcs.slice(0, 500).map((s) => `- ${link(s.slug, s.title)}：${clip(s.summary, 60)}`), srcs.length > 500 ? `- ……另有 ${srcs.length - 500} 份` : '', '');
+    lines.push(`## 资料（${srcs.length}）\n`, ...srcs.slice(0, 500).map((s) => `- ${link(s.slug, s.title)}：${oneLine(s.summary, 60)}`), srcs.length > 500 ? `- ……另有 ${srcs.length - 500} 份` : '', '');
     this.write(slug, lines.join('\n'));
   }
 
   writeIndex(rows, ctx) {
     const qs = this.db.prepare('SELECT slug, q, answer FROM wiki_queries WHERE slug IS NOT NULL AND id = thread_id ORDER BY id DESC').all();
-    const lines = [this.front({ type: 'index', updated: dateStr(), sources: rows.length, concepts: ctx.post.size }), '# 总目录\n', `资料 ${rows.length} 份 · 概念 ${ctx.post.size} 个 · 标签 ${ctx.tagOk.size} 个 · 分类 ${ctx.topicPost.size} 个 · 问答 ${qs.length} 篇 · 规则见 [[schema|schema]] · 日志见 [[log|log]]\n`];
+    const lines = [this.front({ type: 'index', updated: dateTime(), sources: rows.length, concepts: ctx.post.size }), '# 总目录\n', `资料 ${rows.length} 份 · 概念 ${ctx.post.size} 个 · 标签 ${ctx.tagOk.size} 个 · 分类 ${ctx.topicPost.size} 个 · 问答 ${qs.length} 篇 · 规则见 [[schema|schema]] · 日志见 [[log|log]]\n`];
     lines.push('## 分类\n', ...[...ctx.topicPost].sort((a, b) => b[1].length - a[1].length).map(([t, l]) => `- ${link(ctx.topicSlug(t), t)}（${l.length}）`), '');
     lines.push('## 概念\n', ...[...ctx.post].sort((a, b) => b[1].length - a[1].length).map(([k, l]) => `- ${link(ctx.conceptSlug(k), ctx.conceptTitle(k))}（${l.length}）`), '');
     lines.push('## 标签\n', [...ctx.tagOk].map(([t, l]) => `${link(ctx.tagSlug(t), '#' + t)}（${l.length}）`).join(' · '), '');
-    if (qs.length) lines.push('## 问答\n', ...qs.map((q) => `- ${link(q.slug, q.q)}：${clip(String(q.answer).replace(/[#>*[\]|]/g, ' '), 60)}`), '');
-    lines.push('## 资料\n', ...rows.slice().sort((a, b) => ZH_COLL.compare(a.title, b.title)).map((r) => `- ${link(r.slug, r.title)}：${clip(r.summary, 60)}`), '');
+    if (qs.length) lines.push('## 问答\n', ...qs.map((q) => `- ${link(q.slug, q.q)}：${oneLine(String(q.answer).replace(/[#>*[\]|]/g, ' '), 60)}`), '');
+    lines.push('## 资料\n', ...rows.slice().sort((a, b) => ZH_COLL.compare(a.title, b.title)).map((r) => `- ${link(r.slug, r.title)}：${oneLine(r.summary, 60)}`), '');
     this.write('index', lines.join('\n'));
   }
 
@@ -654,7 +652,7 @@ class LlmWiki {
     const ent = "CASE WHEN json_valid(s.extra) AND json_type(s.extra, '$.entities') = 'array' THEN json_array_length(s.extra, '$.entities') ELSE 0 END";
     for (const r of this.db.prepare(`SELECT s.file_id, s.slug, s.title, substr(s.summary, 1, 160) AS summary, ${len('s.points')} AS np, ${len('s.concepts')} AS nc, ${ent} AS ne, ${len('s.tags')} AS nt, s.category, s.engine, s.at, s.fp, s.path, f.name FROM wiki_sources s LEFT JOIN files f ON f.id = s.file_id`).iterate()) {
       const p = tk(); if (p) await p;
-      out.push({ file_id: r.file_id, slug: r.slug, title: r.title, name: r.name || (r.path || '').split(/[\\/]/).pop(), path: r.path, summary: clip(r.summary, 120), points: r.np, concepts: r.nc + r.ne, tags: r.nt, category: r.category, engine: r.engine, at: r.at, state: !cand.has(r.file_id) ? 'removed' : cand.get(r.file_id) !== r.fp ? 'stale' : 'ok' });
+      out.push({ file_id: r.file_id, slug: r.slug, title: r.title, name: r.name || (r.path || '').split(/[\\/]/).pop(), path: r.path, summary: oneLine(r.summary, 120), points: r.np, concepts: r.nc + r.ne, tags: r.nt, category: r.category, engine: r.engine, at: r.at, state: !cand.has(r.file_id) ? 'removed' : cand.get(r.file_id) !== r.fp ? 'stale' : 'ok' });
     }
     return out;
   }
@@ -803,7 +801,7 @@ class LlmWiki {
     if (this.asking) throw new Error('上一个问题还在回答，请等待完成或先中止');
     const abort = new AbortController();
     const a = this.asking = { id: (this.askSeq = (this.askSeq || 0) + 1), q: question, threadId: opts.threadId || null, projectId: Number(opts.projectId) || 1, started: Date.now(), step: '查阅 Wiki' };
-    a.h = track(this.svc, 'wikiAsk', { title: clip(question, 80), args: { q: question, opts }, quiet: true, label: a.step, onStop: () => { abort.abort(); this.emitAsk(); }, onPause: () => this.emitAsk() });
+    a.h = track(this.svc, 'wikiAsk', { title: oneLine(question, 80), args: { q: question, opts }, quiet: true, label: a.step, onStop: () => { abort.abort(); this.emitAsk(); }, onPause: () => this.emitAsk() });
     this.emitAsk();
     let done = { cancelled: true, q: question };
     try {
@@ -841,7 +839,7 @@ class LlmWiki {
     for (const r of this.db.prepare('SELECT slug, q, answer FROM wiki_queries WHERE slug IS NOT NULL AND id = thread_id').all()) {
       const t = terms(r.q);
       let hit = 0; for (const x of qt) if (t.has(x)) hit++;
-      if (hit >= Math.max(1, qt.size / 3)) cands.push({ slug: r.slug, title: r.q, type: 'query', score: hit, summary: clip(r.answer, 120), points: [] });
+      if (hit >= Math.max(1, qt.size / 3)) cands.push({ slug: r.slug, title: r.q, type: 'query', score: hit, summary: oneLine(r.answer, 120), points: [] });
     }
     let pages = cands.sort((a, b) => b.score - a.score).slice(0, limit);
     // 追问没有新的命中时，沿用上一轮引用的页面
@@ -852,13 +850,13 @@ class LlmWiki {
     let answer = '', engine = '离线摘录', used = null;
     if ((pages.length || mcpOn) && this.aiOn()) {
       const ctx = pages.map((p) => ({ slug: p.slug, title: p.title, content: this.pageText(p.slug).slice(0, 6000) }));
-      const history = prev.map((x) => ({ q: x.q, a: clip(x.answer, 1500) }));
+      const history = prev.map((x) => ({ q: x.q, a: oneLine(x.answer, 1500) }));
       let r = null;
       if (extra && (mcpOn || this.svc.work.askCatalog().length)) {
         r = await answerWithTools(this.svc, { question, history, pages: ctx, h, signal, step });
         used = r.used;
         if (r.aborted) return null;
-        if (!r.ok && !r.none) { this.svc.log.warn(`[LLMWiki] 使用技能 / MCP 回答失败，改为直接回答：${r.error}`); used.notes.push(`没有用上技能与 MCP：${clip(r.error, 200)}`); }
+        if (!r.ok && !r.none) { this.svc.log.warn(`[LLMWiki] 使用技能 / MCP 回答失败，改为直接回答：${r.error}`); used.notes.push(`没有用上技能与 MCP：${oneLine(r.error, 200)}`); }
       }
       step('等待大模型回答');
       if (!(r && r.ok) && pages.length) r = await pausable(h, signal, (sg) => this.svc.ai.run('wikiQuery', { question, history, schema: this.schema(), pages: ctx }, { timeoutMs: 180000, signal: sg }));
@@ -969,7 +967,7 @@ class LlmWiki {
     const one = this.db.prepare('SELECT q, substr(answer, 1, 400) answer FROM wiki_queries WHERE id = ?');
     const rows = groups.map((g) => { const f = one.get(g.first_id) || {}; const l = g.last_id === g.first_id ? f : one.get(g.last_id) || {}; return { ...g, first: f.q, latest: l.q, answer: l.answer }; });
     return rows
-      .map((r) => ({ id: r.thread_id, project_id: r.project_id || 1, title: r.first || r.latest, latest: r.latest, turns: r.n, started: r.started, last: r.last, archived: !!r.archived, slug: r.slug || null, preview: clip(String(r.answer || '').replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (m, a, b) => b || a).replace(/[#>*]/g, ''), 80) }));
+      .map((r) => ({ id: r.thread_id, project_id: r.project_id || 1, title: r.first || r.latest, latest: r.latest, turns: r.n, started: r.started, last: r.last, archived: !!r.archived, slug: r.slug || null, preview: oneLine(String(r.answer || '').replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (m, a, b) => b || a).replace(/[#>*]/g, ''), 80) }));
   }
   thread(id) {
     this.init();
@@ -990,7 +988,7 @@ class LlmWiki {
       for (const x of t.turns) for (const p of x.pages) cited.set(p.slug, p.title);
       const ext = new Set(t.turns.flatMap((x) => ((x.used && x.used.mcp) || []).filter((y) => y.ok).map((y) => `${y.server} · ${y.tool}`)));
       const body = t.turns.length === 1 ? [t.turns[0].answer] : t.turns.flatMap((x, k) => [`## ${k === 0 ? '问' : '追问'}：${x.q}`, '', x.answer, '']);
-      this.write(slug, [this.front({ type: 'query', question: t.title, turns: t.turns.length, engine: t.turns[t.turns.length - 1].engine, updated: dateStr() }), `# ${t.title}\n`, ...body, '', cited.size ? '## 引用页面\n' : '', ...[...cited].map(([sl, ti]) => `- ${link(sl, ti)}`), ...(ext.size ? ['', '## 外部来源（MCP）\n', ...[...ext].map((x) => `- ${x}`)] : []), ''].join('\n'));
+      this.write(slug, [this.front({ type: 'query', question: t.title, turns: t.turns.length, engine: t.turns[t.turns.length - 1].engine, updated: dateTime() }), `# ${t.title}\n`, ...body, '', cited.size ? '## 引用页面\n' : '', ...[...cited].map(([sl, ti]) => `- ${link(sl, ti)}`), ...(ext.size ? ['', '## 外部来源（MCP）\n', ...[...ext].map((x) => `- ${x}`)] : []), ''].join('\n'));
       this.db.prepare('UPDATE wiki_queries SET slug = ?, archived = 1 WHERE thread_id = ?').run(slug, id);
       this.log('query', `归档：${t.title}`, `${t.turns.length} 轮问答 → ${slug}`, 'info', { slug });
     } else {

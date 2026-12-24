@@ -9,18 +9,13 @@ const { convertTheme } = require('./converter');
 const { unifyFonts, analyzeFonts, pageTexts, ROLES } = require('./fontunify');
 const { Translator, translatePptx, langOf } = require('./ppttrans');
 const { repairLayout } = require('./pptlayout');
+const { uniquePath } = require('../base/util');
 
 const PPT_RE = /\.(pptx|pptm|potx|ppsx)$/i;
 const same = (a, b) => Math.abs((a || 0) - b) < 2000;
 const cleanFont = (x = {}) => ({ latin: String(x.latin || '').trim(), ea: String(x.ea || '').trim(), size: Number(x.size) > 0 ? Math.min(400, Number(x.size)) : 0 });
 const hasFont = (x) => !!(x.latin || x.ea || x.size);
 const nums = (l) => [...new Set((l || []).map(Number).filter((n) => n > 0))].sort((a, b) => a - b);
-
-function uniq(dir, base, ext, avoid = []) {
-  let out = path.join(dir, `${base}${ext}`);
-  for (let k = 2; fs.existsSync(out) || avoid.includes(out); k++) out = path.join(dir, `${base} (${k})${ext}`);
-  return out;
-}
 
 class PptProc {
   constructor(svc) {
@@ -145,7 +140,7 @@ class PptProc {
           const rebuild = !all || mixed;
           const ext0 = path.extname(this.real(f.path)).toLowerCase();
           const ext = rebuild || (convert && ext0 === '.pptm') ? '.pptx' : ext0;
-          const target = uniq(out.dir || path.dirname(f.path), path.basename(f.name, path.extname(f.name)) + suffix, ext, [f.path]);
+          const target = uniquePath(path.join(out.dir || path.dirname(f.path), path.basename(f.name, path.extname(f.name)) + suffix + ext), [f.path]);
           const r = await this.one({ pages, target, rebuild, name: f.name, convert, font, translate, library: out.library, h, i, n: items.length });
           rows.push({ ...r, src: f.path });
           this.emit({ path: it.path, status: 'done', out: r.path, i, n: items.length });

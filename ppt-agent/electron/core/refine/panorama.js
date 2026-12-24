@@ -12,6 +12,7 @@ const { ticker } = require('../base/yieldy');
 const { track, StopError } = require('../base/jobs');
 const writer = require('./panowriter');
 const archm = require('./panoarch'); // v3.30 业务 / 技术架构
+const { oneLine, bare, hasCjk, safeName, fileStamp } = require('../base/util');
 
 const FRAMEWORK = [
   { key: 'scope', zh: '定义与范围', en: 'Definition & Scope', re: /定义|概述|概念|简介|什么是|范围|总体|overview|introduc|definition|what is|scope/i },
@@ -28,11 +29,7 @@ const FRAMEWORK = [
 const LANG_NAME = { zh: '简体中文', en: 'English' };
 const MAX_SOURCES = 80;
 const MAX_ITEMS = 12;
-const clip = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
-const norm = (s) => String(s || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
 const other = (lang) => (lang === 'en' ? 'zh' : 'en');
-const hasCjk = (s) => /[一-鿿]/.test(String(s || ''));
-const safeName = (s, max = 40) => String(s || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, max) || '全景图';
 
 class Panorama {
   constructor(svc) {
@@ -120,7 +117,7 @@ class Panorama {
     if (!r) {
       const ins = this.db.prepare('INSERT INTO panoramas(topic, lang, created_at, updated_at) VALUES (?, ?, ?, ?)').run(p.topic, p.lang, now, now);
       p.id = Number(ins.lastInsertRowid);
-      const rel = path.join('panorama', `${p.id}_${safeName(p.topic)}`);
+      const rel = path.join('panorama', `${p.id}_${safeName(p.topic, 40, '全景图')}`);
       this.db.prepare('UPDATE panoramas SET dir = ? WHERE id = ?').run(rel, p.id);
       r = this.row(p.id);
     }
@@ -139,8 +136,7 @@ class Panorama {
     try {
       const dir = path.join(p.dir || this.dirOf(this.row(p.id)), '历史版本');
       fs.mkdirSync(dir, { recursive: true });
-      const z = (n) => String(n).padStart(2, '0'); const d = new Date();
-      fs.copyFileSync(path.join(p.dir || this.dirOf(this.row(p.id)), 'panorama.json'), path.join(dir, `panorama_${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.json`));
+      fs.copyFileSync(path.join(p.dir || this.dirOf(this.row(p.id)), 'panorama.json'), path.join(dir, `panorama_${fileStamp()}.json`));
     } catch { /* 第一次没有旧版本 */ }
   }
   /** 删除 → 应用回收站（表行 + 文件夹） */
@@ -169,7 +165,7 @@ class Panorama {
     if (this.job) throw new Error('正在生成全景图，请等当前任务结束或中止');
     const old = opts.id ? this.load(opts.id) : null;
     const mode = old ? (opts.mode === 'rebuild' ? 'rebuild' : 'update') : 'new';
-    const topic = clip(old ? old.topic : opts.topic, 60);
+    const topic = oneLine(old ? old.topic : opts.topic, 60);
     if (!topic) throw new Error('请输入一个主题词');
     const lang = opts.lang === 'en' || opts.lang === 'zh' ? opts.lang : old ? old.lang : hasCjk(topic) ? 'zh' : 'en';
     const taskIds = old ? ((old.scope || {}).taskIds || []) : (opts.taskIds || []).map(Number);
@@ -191,7 +187,7 @@ class Panorama {
         const kr = await ai.run('panoKeywords', { topic }, { timeoutMs: 60000, signal });
         if (await stopped()) return this.stopped();
         const kj = kr.ok ? require('../ai/ai').parseJson(kr.text) : null;
-        if (kj) { keywords = (Array.isArray(kj.keywords) ? kj.keywords : []).map((x) => clip(x, 30)).filter(Boolean).slice(0, 16); if (kj.zh) names.zh = names.zh || clip(kj.zh, 40); if (kj.en) names.en = names.en || clip(kj.en, 60); }
+        if (kj) { keywords = (Array.isArray(kj.keywords) ? kj.keywords : []).map((x) => oneLine(x, 30)).filter(Boolean).slice(0, 16); if (kj.zh) names.zh = names.zh || oneLine(kj.zh, 40); if (kj.en) names.en = names.en || oneLine(kj.en, 60); }
         this.step(kj ? 'info' : 'warn', 'keywords', kj ? `主题：${names.zh || '-'} / ${names.en || '-'}；检索关键词：${keywords.join('、') || '（无）'}` : `大模型没有给出关键词（${kr.error || '格式不对'}），直接用主题词检索`, { detail: kr.ok ? kr.text.slice(0, 1500) : '' });
       }
       const query = [...new Set([topic, names.zh, names.en, ...keywords].filter(Boolean))].join(' ');
@@ -222,7 +218,7 @@ class Panorama {
       const base = old && mode === 'update' ? (old.sources || []) : [];
       let next = base.reduce((m, s) => Math.max(m, Number(String(s.ref).slice(1)) || 0), 0);
       const runAt = Date.now();
-      const fresh = slides.map((s) => { const f = fileOf(s.file_id); const w = wikiOf.get(s.file_id); return { ...(mode === 'update' ? { unread: runAt } : {}), ref: `S${++next}`, slideId: s.id, fileId: s.file_id, fileName: f.name, filePath: f.path, kind: f.kind || 'ppt', idx: s.idx, title: clip(s.title, 80), text: clip(s.text, 400), notes: clip(s.notes, 200), wiki: w ? w.slug : '' }; });
+      const fresh = slides.map((s) => { const f = fileOf(s.file_id); const w = wikiOf.get(s.file_id); return { ...(mode === 'update' ? { unread: runAt } : {}), ref: `S${++next}`, slideId: s.id, fileId: s.file_id, fileName: f.name, filePath: f.path, kind: f.kind || 'ppt', idx: s.idx, title: oneLine(s.title, 80), text: oneLine(s.text, 400), notes: oneLine(s.notes, 200), wiki: w ? w.slug : '' }; });
       this.step('info', 'search', `检索资料（${((Date.now() - t0) / 1000).toFixed(1)} 秒）：LLMWiki ${wikiSrc.length} 份资料，资料库命中 ${score.size} 页${mode === 'update' ? `，其中新资料 ${fresh.length} 页` : `，选出 ${fresh.length} 页`}（来自 ${new Set(fresh.map((s) => s.fileId)).size} 份文件）`, { detail: fresh.slice(0, 40).map((s) => `${s.ref} 《${s.fileName}》第${s.idx}页 ${s.title}`).join('\n') });
       if (mode === 'update' && !fresh.length) { this.step('info', 'done', '没有新的资料，全景图保持不变'); return this.get(old.id); }
       if (!fresh.length && !base.length) throw new Error('资料库中没有找到与这个主题相关的资料：换个主题词，或先解析 / 炼化更多资料');
@@ -258,8 +254,8 @@ class Panorama {
       p.dims = dims;
       p.arch = arch;
       p.sources = this.usedSources(sources, dims, arch);
-      const titleText = built && built.title ? clip(built.title, 60) : (names[lang] || topic);
-      const sumText = built && built.summary ? clip(built.summary, 300) : this.offlineSummary(topic, p, lang);
+      const titleText = built && built.title ? oneLine(built.title, 60) : (names[lang] || topic);
+      const sumText = built && built.summary ? oneLine(built.summary, 300) : this.offlineSummary(topic, p, lang);
       if (!old || mode === 'rebuild' || !p.title) { p.title = { [lang]: titleText }; if (names[other(lang)] && mode !== 'update') p.title[other(lang)] = names[other(lang)]; }
       p.summary = { [lang]: sumText };
       p.engine = built ? eng.model : '离线整理';
@@ -296,17 +292,17 @@ class Panorama {
   /** 大模型结果 → 维度（按框架对齐；条目必须引用已知的来源编号，没有依据的条目丢弃） */
   fromAi(bj, refSet, lang) {
     const out = FRAMEWORK.map((f) => ({ key: f.key, name: { zh: f.zh, en: f.en }, items: [] }));
-    const byName = new Map(FRAMEWORK.map((f, i) => [norm(f[lang]), i]));
+    const byName = new Map(FRAMEWORK.map((f, i) => [bare(f[lang]), i]));
     let dropped = 0, extra = 0;
     (bj.dims || []).forEach((d, k) => {
-      let i = byName.get(norm(d.name));
-      if (i == null) { const j = FRAMEWORK.findIndex((f) => norm(d.name).includes(norm(f[lang])) || norm(f[lang]).includes(norm(d.name))); if (j >= 0) i = j; }
-      if (i == null && k < FRAMEWORK.length && norm(d.name) === '') i = k;
+      let i = byName.get(bare(d.name));
+      if (i == null) { const j = FRAMEWORK.findIndex((f) => bare(d.name).includes(bare(f[lang])) || bare(f[lang]).includes(bare(d.name))); if (j >= 0) i = j; }
+      if (i == null && k < FRAMEWORK.length && bare(d.name) === '') i = k;
       let target;
       if (i != null) target = out[i];
-      else { if (extra >= 2 || !clip(d.name, 20)) return; extra++; target = { key: `x${extra}`, name: { [lang]: clip(d.name, 20) }, items: [] }; out.push(target); }
+      else { if (extra >= 2 || !oneLine(d.name, 20)) return; extra++; target = { key: `x${extra}`, name: { [lang]: oneLine(d.name, 20) }, items: [] }; out.push(target); }
       for (const it of Array.isArray(d.items) ? d.items : []) {
-        const text = clip(typeof it === 'string' ? it : it && it.text, 80);
+        const text = oneLine(typeof it === 'string' ? it : it && it.text, 80);
         const refs = [...new Set((it && Array.isArray(it.refs) ? it.refs : []).map((r) => `S${String(r).replace(/^\[?S/i, '').replace(/\]$/, '')}`).filter((r) => refSet.has(r)))];
         if (!text || !refs.length) { dropped++; continue; }
         target.items.push({ text: { [lang]: text }, refs: refs.slice(0, 6) });
@@ -319,10 +315,10 @@ class Panorama {
   offline(fresh, lang) {
     const out = FRAMEWORK.map((f) => ({ key: f.key, name: { zh: f.zh, en: f.en }, items: [] }));
     for (const s of fresh) {
-      const head = `${s.title} ${clip(s.text, 120)}`;
+      const head = `${s.title} ${oneLine(s.text, 120)}`;
       const i = FRAMEWORK.findIndex((f) => f.re.test(s.title || '')) >= 0 ? FRAMEWORK.findIndex((f) => f.re.test(s.title || '')) : FRAMEWORK.findIndex((f) => f.re.test(head));
       if (i < 0) continue;
-      const text = clip(s.title || String(s.text || '').split(/\n/)[0], 60);
+      const text = oneLine(s.title || String(s.text || '').split(/\n/)[0], 60);
       if (!text) continue;
       out[i].items.push({ text: { [hasCjk(text) ? 'zh' : 'en']: text }, refs: [s.ref] });
     }
@@ -333,7 +329,7 @@ class Panorama {
   dedupe(items, lang) {
     const seen = new Map(); const out = [];
     for (const it of items) {
-      const k = norm(writer.tx(it.text, lang));
+      const k = bare(writer.tx(it.text, lang));
       if (!k) continue;
       if (seen.has(k)) {
         const o = seen.get(k); const before = o.refs.length;
@@ -351,7 +347,7 @@ class Panorama {
     const out = prev.map((d) => ({ ...d, items: (d.items || []).map((it) => ({ ...it, refs: [...(it.refs || [])] })) }));
     for (const d of dims) {
       for (const it of d.items) it.unread = runAt; // 增量补充的条目：未读（界面红色角标），看过后 markRead 清除
-      let t = out.find((x) => x.key === d.key) || out.find((x) => norm(writer.tx(x.name, lang)) === norm(writer.tx(d.name, lang)));
+      let t = out.find((x) => x.key === d.key) || out.find((x) => bare(writer.tx(x.name, lang)) === bare(writer.tx(d.name, lang)));
       if (!t) { if (!d.items.length) continue; t = { ...d, items: [] }; out.push(t); }
       t.items = this.dedupe([...t.items, ...d.items], lang).slice(0, MAX_ITEMS + 8);
     }
@@ -359,7 +355,7 @@ class Panorama {
   }
   /** 给大模型的资料片段：[S编号] 《文件》第 N 页｜标题｜正文｜讲解词 */
   sourceList(list) {
-    return list.map((s) => `[${s.ref}] 《${clip(s.fileName, 30)}》第${s.idx}页｜${s.title || '（无标题）'}｜${clip(s.text, 220)}${s.notes ? `｜讲解词：${clip(s.notes, 120)}` : ''}`).join('\n');
+    return list.map((s) => `[${s.ref}] 《${oneLine(s.fileName, 30)}》第${s.idx}页｜${s.title || '（无标题）'}｜${oneLine(s.text, 220)}${s.notes ? `｜讲解词：${oneLine(s.notes, 120)}` : ''}`).join('\n');
   }
   /** 业务 / 技术架构（v3.30）：大模型 panoArch（组件与解读都要有来源编号），不可用或格式不对时离线按层关键词归类 */
   async archStep(eng, { topic, lang, list, fresh, refSet, existing, signal }) {
@@ -486,7 +482,7 @@ class Panorama {
         const t = j && (j.t || j.items || j);
         if (!t || typeof t !== 'object') throw new Error('大模型返回的译文不是要求的 JSON 格式');
         const bySrc = new Map();
-        for (const n of part) { tried.set(n.v[from], (tried.get(n.v[from]) || 0) + 1); const v = String(t[n.id] || '').trim(); if (v) bySrc.set(n.v[from], clip(v, n.id === 'summary' ? 400 : 120)); }
+        for (const n of part) { tried.set(n.v[from], (tried.get(n.v[from]) || 0) + 1); const v = String(t[n.id] || '').trim(); if (v) bySrc.set(n.v[from], oneLine(v, n.id === 'summary' ? 400 : 120)); }
         await this.notBuilding(id, h);
         const now = this.load(id);
         for (const n of need(now)) { const v = bySrc.get(n.v[from]); if (v) { n.v[lang] = v; done++; } }

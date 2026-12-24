@@ -5,14 +5,10 @@
 const fs = require('fs');
 const path = require('path');
 const { ticker } = require('../base/yieldy');
+const { safeName, uniquePath, fileStamp } = require('../base/util');
 
 const NOTES_RE = /\n*###\s*(🗣\s*备注（讲解词）|💬\s*批注)[\s\S]*$/;
 
-/** 文件名中不能用的字符替换为 _，并限制长度 */
-function safeName(s, max = 60) {
-  const t = String(s || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\s+/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '').trim();
-  return (t.length > max ? t.slice(0, max).trim() : t) || '未命名';
-}
 
 /** 去掉页面 Markdown 末尾的讲解词 / 批注段 */
 function stripNotes(md) { return String(md || '').replace(NOTES_RE, '').trimEnd() + '\n'; }
@@ -22,11 +18,6 @@ function pageMd(s, { notes = true } = {}) {
   return notes ? String(md).trimEnd() + '\n' : stripNotes(md);
 }
 
-function uniquePath(p) {
-  if (!fs.existsSync(p)) return p;
-  const ext = path.extname(p), base = p.slice(0, p.length - ext.length);
-  for (let i = 2; ; i++) { const q = `${base}(${i})${ext}`; if (!fs.existsSync(q)) return q; }
-}
 
 function writeAtomic(p, text) {
   fs.mkdirSync(path.dirname(p), { recursive: true });
@@ -35,10 +26,6 @@ function writeAtomic(p, text) {
   fs.renameSync(tmp, p);
 }
 
-const stamp = (d = new Date()) => {
-  const z = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
-};
 const fileLabel = (f) => f.title && f.title !== f.name ? `${f.name}（${f.title}）` : f.name;
 const unit = (f) => (f.kind === 'word' ? '节' : '页');
 
@@ -73,7 +60,7 @@ async function exportMd(groups, opts = {}) {
     return { mode, path: out, files: [out], pages: total };
   }
 
-  const dir = uniquePath(path.join(opts.out, safeName(`${title}_${stamp()}`, 80)));
+  const dir = uniquePath(path.join(opts.out, safeName(`${title}_${fileStamp()}`, 80)));
   fs.mkdirSync(dir, { recursive: true });
   const written = [], toc = [];
   const used = new Set();
@@ -107,4 +94,4 @@ async function exportMd(groups, opts = {}) {
   return { mode, path: dir, index, files: written, pages: total };
 }
 
-module.exports = { exportMd, stripNotes, safeName, pageMd };
+module.exports = { exportMd, stripNotes, pageMd };

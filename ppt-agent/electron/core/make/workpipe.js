@@ -16,13 +16,10 @@ const agent = require('../agent-model/agent-loop.cjs');
 const { BUILTIN_WORK_SKILLS } = require('./workskills');
 const ps = require('./pptstyle');
 const pm = require('./pptmethods');
+const { J, clip, oneLine, flat, safeName, uniquePath, fileStamp } = require('../base/util');
 
 /** 技能的类型：style 视觉风格 | method 整体方法 | ask 问答 | page 页面写作 */
 const kindOf = (s) => { const k = s.metadata && s.metadata.kind; return ['method', 'style', 'ask'].includes(k) ? k : 'page'; };
-const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
-const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
-const one = (s, n) => clip(String(s ?? '').replace(/\s+/g, ' ').trim(), n);
-const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || '新PPT';
 const DOC = { original: 'original.md', plan: 'plan.md', research: '资料.md', content: 'content.md' };
 const { pausable } = require('../base/jobs');
 const cr = require('../refine/craft');
@@ -33,7 +30,6 @@ const pv = require('./pptvisual');
 const UPLOAD_DIR = '上传';
 const STAGE_LABEL = { analyze: '拆解', plan: '计划', research: '检索', write: '撰写', content: '内容', build: '生成', done: '完成' };
 const CHUNK = 10;
-const stamp = () => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
 
 const WRITE_SYSTEM = (o) => `你是“PPT智能体”的 PPT 撰写专家，正在按已确认的工作计划逐页撰写一份新 PPT。每次只写一页：对话中给出了整份 PPT 的主题、用户要求、整体框架，以及本页的重心、逐条撰写要求和案例。
 
@@ -107,8 +103,7 @@ const methods = {
     if (!old.trim()) return null;
     const hd = path.join(path.dirname(f), '历史版本');
     fs.mkdirSync(hd, { recursive: true });
-    let out = path.join(hd, `${kind}_${stamp()}.md`);
-    for (let i = 2; fs.existsSync(out); i++) out = path.join(hd, `${kind}_${stamp()}_${i}.md`);
+    const out = uniquePath(path.join(hd, `${kind}_${fileStamp()}.md`));
     fs.writeFileSync(out, old, 'utf8');
     return out;
   },
@@ -203,7 +198,7 @@ const methods = {
     let picked = null;
     if (r) { const o = wp.parseOriginalMd(this.readDoc(r, 'original')); if (o.pages.length) picked = o.pages.map((p) => p.no); }
     return { name: x.name, path: x.file, total: x.slides.length, picked, inSession: !!(r && r.upload),
-      slides: x.slides.map((sl) => ({ no: sl.index, title: sl.title || '', text: one(sl.text, 160), chars: String(sl.text || '').length, notes: !!String(sl.notes || '').trim(), hidden: !!sl.hidden, theme: sl.theme, section: sl.section || '' })) };
+      slides: x.slides.map((sl) => ({ no: sl.index, title: sl.title || '', text: oneLine(sl.text, 160), chars: String(sl.text || '').length, notes: !!String(sl.notes || '').trim(), hidden: !!sl.hidden, theme: sl.theme, section: sl.section || '' })) };
   },
   /** 一页的详情（查看用）：版式（含图片）+ Markdown */
   async uploadSlide({ runId, file, no } = {}) {
@@ -485,7 +480,7 @@ const methods = {
       let subject = insight ? prevPlan.subject || wi.guessSubject(requirement) : '';
       let caseSubjects = insight ? ((prevPlan.caseSubjects || []).length ? prevPlan.caseSubjects : wi.guessCaseSubjects(raw, subject)) : [];
       if (insight) for (const v of await this.refSubjects(r, subject)) if (!caseSubjects.includes(v)) caseSubjects = [...caseSubjects, v]; // v3.36 案例附件写的对象
-      if (insight) hint.pages = hint.pages.map((p) => { const s = info.slides.find((x) => x.no === p.no) || {}; const base = { ...p, prompts: (s.prompts || []).map((x) => ({ label: x.label || '', text: x.text })), casePages: s.casePages || [], cases: [], pattern: '', title: (subject && s.title ? caseSubjects.reduce((t, c) => t.split(c).join(subject), s.title) : '') || p.title }; return { ...base, asks: s.prompts && s.prompts.length ? [] : (s.slots || []).length ? ['按案例的结构改写成洞察对象的内容，找不到依据的写“待补充”'] : [], focus: s.prompts && s.prompts.length ? one(s.prompts.map((x) => x.text).join('；'), 80) : p.focus, queries: wi.heuristicQueries(base, subject) }; });
+      if (insight) hint.pages = hint.pages.map((p) => { const s = info.slides.find((x) => x.no === p.no) || {}; const base = { ...p, prompts: (s.prompts || []).map((x) => ({ label: x.label || '', text: x.text })), casePages: s.casePages || [], cases: [], pattern: '', title: (subject && s.title ? caseSubjects.reduce((t, c) => t.split(c).join(subject), s.title) : '') || p.title }; return { ...base, asks: s.prompts && s.prompts.length ? [] : (s.slots || []).length ? ['按案例的结构改写成洞察对象的内容，找不到依据的写“待补充”'] : [], focus: s.prompts && s.prompts.length ? oneLine(s.prompts.map((x) => x.text).join('；'), 80) : p.focus, queries: wi.heuristicQueries(base, subject) }; });
       const eng = ai.engine();
       let pages = hint.pages; let framework = { title: hint.title, storyline: hint.storyline, sections: hint.sections }; let model = '';
       if (eng.ok) {
@@ -509,11 +504,11 @@ const methods = {
             const j = ai.parseJson(res.text);
             got = j && Array.isArray(j.pages) ? j.pages : null;
             if (!got) throw new Error('大模型返回的不是 JSON');
-            if (insight && !prevPlan.subject && j.subject) subject = one(j.subject, 60);
-            if (insight && Array.isArray(j.caseSubjects) && !(prevPlan.caseSubjects || []).length) caseSubjects = [...new Set([...caseSubjects, ...j.caseSubjects.map((x) => one(x, 40))])].filter((x) => x.length >= 2 && !wi.flat(subject).includes(wi.flat(x))).slice(0, 8);
+            if (insight && !prevPlan.subject && j.subject) subject = oneLine(j.subject, 60);
+            if (insight && Array.isArray(j.caseSubjects) && !(prevPlan.caseSubjects || []).length) caseSubjects = [...new Set([...caseSubjects, ...j.caseSubjects.map((x) => oneLine(x, 40))])].filter((x) => x.length >= 2 && !flat(subject).includes(flat(x))).slice(0, 8);
           } catch (e) {
             if (job.cancel) throw new Error('已中止');
-            ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: blank ? `规划页面失败，改用通用框架，请按需要修改 plan.md：${one(e.message, 200)}` : `第 ${from}~${to} 页拆解失败，改用离线拆解：${one(e.message, 200)}` });
+            ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: blank ? `规划页面失败，改用通用框架，请按需要修改 plan.md：${oneLine(e.message, 200)}` : `第 ${from}~${to} 页拆解失败，改用离线拆解：${oneLine(e.message, 200)}` });
           }
           // 空模板：以大模型规划的页面为准（可以增删页）
           const base = blank && got && got.length >= 3 ? got.slice(0, 40).map((g, i) => ({ ...(hp.find((h) => h.no === Number(g.no)) || {}), no: i + 1, ref: null, asks: [], title: '', section: '', layout: 'content', rhythm: '', focus: '', cases: [], g })) : hp;
@@ -521,10 +516,10 @@ const methods = {
             const g = h.g || (got || []).find((x) => Number(x.no) === h.no) || {};
             const arr = (v) => (Array.isArray(v) ? v : v ? [v] : []);
             return {
-              no: h.no, title: one(g.title || h.title, 60), section: one(g.section || h.section, 40), layout: wp.normLayout(g.layout || h.layout), rhythm: wp.normRhythm(g.rhythm) || h.rhythm || wp.rhythmOf(wp.normLayout(g.layout) || 'content'), ref: blank ? null : h.ref || h.no, focus: one(g.focus || h.focus, 300),
-              asks: arr(g.asks).map((x) => one(x, 300)).filter(Boolean).slice(0, 8).concat(arr(g.asks).length ? [] : h.asks),
-              ...(insight ? { prompts: h.prompts, casePages: h.casePages, pattern: one(g.pattern || '', 400), queries: g.queries ? { internal: arr(g.queries.internal).map((x) => one(x, 120)).filter(Boolean).slice(0, 6), external: arr(g.queries.external).map((x) => one(x, 120)).filter(Boolean).slice(0, 6) } : h.queries } : {}),
-              cases: insight ? [] : got ? arr(g.cases).map((c) => (typeof c === 'string' ? { name: one(c, 80), use: '' } : { name: one(c.name, 80), use: one(c.use, 120) })).filter((c) => c.name) : h.cases,
+              no: h.no, title: oneLine(g.title || h.title, 60), section: oneLine(g.section || h.section, 40), layout: wp.normLayout(g.layout || h.layout), rhythm: wp.normRhythm(g.rhythm) || h.rhythm || wp.rhythmOf(wp.normLayout(g.layout) || 'content'), ref: blank ? null : h.ref || h.no, focus: oneLine(g.focus || h.focus, 300),
+              asks: arr(g.asks).map((x) => oneLine(x, 300)).filter(Boolean).slice(0, 8).concat(arr(g.asks).length ? [] : h.asks),
+              ...(insight ? { prompts: h.prompts, casePages: h.casePages, pattern: oneLine(g.pattern || '', 400), queries: g.queries ? { internal: arr(g.queries.internal).map((x) => oneLine(x, 120)).filter(Boolean).slice(0, 6), external: arr(g.queries.external).map((x) => oneLine(x, 120)).filter(Boolean).slice(0, 6) } : h.queries } : {}),
+              cases: insight ? [] : got ? arr(g.cases).map((c) => (typeof c === 'string' ? { name: oneLine(c, 80), use: '' } : { name: oneLine(c.name, 80), use: oneLine(c.use, 120) })).filter((c) => c.name) : h.cases,
             };
           });
           pages.push(...merged);
@@ -538,28 +533,28 @@ const methods = {
           // 自动选择时以大模型选的叙事方法为准（必须是已有的方法）
           if (auto && j.method && this.methodSkills().some((x) => x.name === j.method) && !M.names.includes(j.method)) {
             M = this.runMethods(r, '', [pm.BASE, j.method].filter((n, i, a) => a.indexOf(n) === i));
-            ctx.push({ type: 'stage', stage: 'analyze', text: `大模型选择的叙事方法：${M.titles[j.method] || j.method}${j.methodWhy ? `（${one(j.methodWhy, 120)}）` : ''}` });
+            ctx.push({ type: 'stage', stage: 'analyze', text: `大模型选择的叙事方法：${M.titles[j.method] || j.method}${j.methodWhy ? `（${oneLine(j.methodWhy, 120)}）` : ''}` });
           }
           if (j.reading) hint.reading = wp.normReading(j.reading);
-          if (j.contract && typeof j.contract === 'object') hint.contract = Object.fromEntries(wp.CONTRACT.map(([k]) => [k, one(j.contract[k] || (hint.contract && hint.contract[k]) || '', 300)]));
+          if (j.contract && typeof j.contract === 'object') hint.contract = Object.fromEntries(wp.CONTRACT.map(([k]) => [k, oneLine(j.contract[k] || (hint.contract && hint.contract[k]) || '', 300)]));
           const rh = Array.isArray(j.rhythm) ? j.rhythm : [];
           for (const x of rh) { const p = pages.find((q) => q.no === Number(x && x.no)); if (p && x.rhythm) p.rhythm = wp.normRhythm(x.rhythm); }
           if (insight) for (const p of pages) if ((p.prompts || []).length && !['title', 'section', 'end'].includes(p.layout)) p.rhythm = '信息页'; // 要逐条作答的页不会是留白页
-          const addAsk = (no, a) => { const p = pages.find((q) => q.no === no); if (p && a && !p.asks.includes(a)) p.asks.unshift(one(a, 300)); };
+          const addAsk = (no, a) => { const p = pages.find((q) => q.no === no); if (p && a && !p.asks.includes(a)) p.asks.unshift(oneLine(a, 300)); };
           if (!insight && j.coverHook && pages.length) addAsk(pages[0].no, `封面钩子：${j.coverHook}`);
           if (!insight && j.closing && pages.length > 1) addAsk(pages[pages.length - 1].no, `结尾收束：${j.closing}`);
-          const secs = (Array.isArray(j.sections) ? j.sections : []).map((s) => ({ name: one(s.name, 40), from: Number(s.from) || null, to: Number(s.to) || Number(s.from) || null, goal: one(s.goal, 200) })).filter((s) => s.name);
-          framework = { title: one(j.title || hint.title, 60), storyline: String(j.storyline || '').trim() || hint.storyline, sections: secs.length ? secs : wp.frameworkOf(pages) };
+          const secs = (Array.isArray(j.sections) ? j.sections : []).map((s) => ({ name: oneLine(s.name, 40), from: Number(s.from) || null, to: Number(s.to) || Number(s.from) || null, goal: oneLine(s.goal, 200) })).filter((s) => s.name);
+          framework = { title: oneLine(j.title || hint.title, 60), storyline: String(j.storyline || '').trim() || hint.storyline, sections: secs.length ? secs : wp.frameworkOf(pages) };
           for (const p of pages) { const s = framework.sections.find((x) => x.from && p.no >= x.from && p.no <= (x.to || x.from)); if (s) p.section = s.name; }
         } catch (e) {
           if (job.cancel) throw new Error('已中止');
           framework = { title: hint.title, storyline: hint.storyline, sections: wp.frameworkOf(pages) };
-          ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: `整理框架失败，按章节自动归纳：${one(e.message, 200)}` });
+          ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: `整理框架失败，按章节自动归纳：${oneLine(e.message, 200)}` });
         }
         this.progress(job, total, total);
       } else if (!eng.ok) ctx.push({ type: 'stage', stage: 'analyze', level: 'warn', text: `大模型不可用（${eng.reason}），${blank ? '给出通用框架，请按需要修改 plan.md' : '按原 PPT 的结构离线拆解'}` });
       const hm = pm.methodHints(M.names);
-      const plan = { ...framework, topic, requirement, source: none ? '没有上传 PPT，按要求规划' : `${info.name}（共 ${info.slideCount} 页）`, methods: M.names, methodTitles: M.titles, subject, caseSubjects, reading: hint.reading || hm.reading, contract: hint.contract || { audience: '', purpose: hm.purpose, outcome: '', message: one(topic, 120), context: '', afterlife: '' }, pages };
+      const plan = { ...framework, topic, requirement, source: none ? '没有上传 PPT，按要求规划' : `${info.name}（共 ${info.slideCount} 页）`, methods: M.names, methodTitles: M.titles, subject, caseSubjects, reading: hint.reading || hm.reading, contract: hint.contract || { audience: '', purpose: hm.purpose, outcome: '', message: oneLine(topic, 120), context: '', afterlife: '' }, pages };
       this.writeDoc(r, 'plan', wp.planToMd(plan), { backup: true });
       const nq = (k) => pages.reduce((n, p) => n + ((p.queries && p.queries[k]) || []).length, 0);
       const answer = insight ? `已生成 plan.md：洞察对象“${subject}”，${pages.length} 页、${insight.prompts} 条提示词，检索词内部 ${nq('internal')} 条、外部 ${nq('external')} 条。请检查修改后点“确认计划，检索并撰写”。` : `已生成 plan.md：${pages.length} 页、${plan.sections.length} 个章节、${pages.reduce((n, p) => n + p.cases.length, 0)} 个案例。请检查修改后点“确认计划，开始撰写”。`;
@@ -618,7 +613,7 @@ const methods = {
     if (insight) targets = [...targets.filter((p) => !wi.isLate(p)), ...targets.filter((p) => wi.isLate(p))];
     const have = insight ? this.research(r).byPage : new Map();
     const todo = insight ? targets.filter((p) => this.needResearch(p) && this.toSearch(p) && !have.has(p.no)) : [];
-    const label = only ? `重写第 ${[...only].join('、')} 页${extra ? `：${one(extra, 40)}` : ''}` : `${todo.length ? `检索 ${todo.length} 页资料，再` : ''}逐页撰写 ${targets.length} 页（共 ${plan.pages.length} 页）`;
+    const label = only ? `重写第 ${[...only].join('、')} 页${extra ? `：${oneLine(extra, 40)}` : ''}` : `${todo.length ? `检索 ${todo.length} 页资料，再` : ''}逐页撰写 ${targets.length} 页（共 ${plan.pages.length} 页）`;
     return this.runJob(runId, 'write', label, async (ctx, job) => {
       let text = curText;
       if (opts.redo && !only) { this.backupDoc(r, 'content'); text = ''; }
@@ -633,7 +628,7 @@ const methods = {
       for (let i = 0; i < targets.length; i++) {
         if (!(await job.h.gate()) || job.cancel) break;
         const pg = targets[i];
-        this.progress(job, todo.length + i, all0, `撰写第 ${pg.no} 页（${i + 1}/${targets.length}）：${one(pg.title, 30)}`);
+        this.progress(job, todo.length + i, all0, `撰写第 ${pg.no} 页（${i + 1}/${targets.length}）：${oneLine(pg.title, 30)}`);
         const t1 = Date.now();
         ctx.push({ type: 'page-start', no: pg.no, title: pg.title });
         try {
@@ -647,7 +642,7 @@ const methods = {
         } catch (e) {
           if (job.cancel) break;
           failed.push(pg.no);
-          ctx.push({ type: 'page', no: pg.no, title: pg.title, ok: false, ms: Date.now() - t1, error: one(e.message, 500) });
+          ctx.push({ type: 'page', no: pg.no, title: pg.title, ok: false, ms: Date.now() - t1, error: oneLine(e.message, 500) });
           this.svc.log.warn(`[工作] #${r.id} 第 ${pg.no} 页撰写失败：${e.message}`);
         }
         ctx.save();
@@ -716,7 +711,7 @@ const methods = {
     for (const x of auto) loaded.push(x.name);
     const C = this.craftBrief(r, plan, pg); // v3.40 已炼化 PPT 中同类页面的写法
     if (C) ctx.push({ type: 'stage', stage: 'write', page: pg.no, text: `第 ${pg.no} 页借鉴 ${C.list.map((x) => `《${x.doc}》第 ${x.idx} 页`).join('、')} 的写法（${C.label}${C.n > C.list.length ? `，同类 ${C.n} 页` : ''}）`, detail: C.text });
-    const near = (k) => { const p = plan.pages[idx + k]; return p ? `第 ${p.no} 页｜${p.title}${p.focus ? `（${one(p.focus, 50)}）` : ''}` : '（无）'; };
+    const near = (k) => { const p = plan.pages[idx + k]; return p ? `第 ${p.no} 页｜${p.title}${p.focus ? `（${oneLine(p.focus, 50)}）` : ''}` : '（无）'; };
     const ct = plan.contract ? wp.CONTRACT.filter(([k]) => plan.contract[k]).map(([k, lb]) => `- ${lb}：${plan.contract[k]}`) : [];
     const user = [
       ...M.skills.map((x) => sk.renderSkillContent(x)), ...(look ? [sk.renderSkillContent(look.skill)] : []), ...auto.map((x) => sk.renderSkillContent(x)), '',
@@ -792,7 +787,7 @@ const methods = {
       const spec = wp.contentToSpec(content, info, { design, keep: !look, rename });
       const ver = outputs.length + 1;
       const dir = this.runDir(r);
-      const out = pb.uniquePath(path.join(dir, `${safeName(content.title || r.title)}${ver > 1 ? `_v${ver}` : ''}.pptx`));
+      const out = uniquePath(path.join(dir, `${safeName(content.title || r.title, 40, '新PPT', ' ')}${ver > 1 ? `_v${ver}` : ''}.pptx`));
       this.progress(job, 0, 2, '生成 PPT');
       const b = await pb.buildDeck(tplFile, spec, out, { log: this.svc.log, design, ...(look ? { style: look.style } : {}) });
       const vs = new Map(); for (const v of b.visuals || []) vs.set(v, (vs.get(v) || 0) + 1);
@@ -846,8 +841,8 @@ const methods = {
   async fakeWriteStep({ pg, B = null, fillMode = false }, { messages }) {
     if (B && fillMode && B.slots.length) { // 测试替身：第一次故意留提示词原文（应被退回），第二次用资料填满每个槽位
       const k = messages.filter((m) => m.role === 'assistant').length;
-      const cite = (i) => { const x = B.items[i % Math.max(1, B.items.length)]; return x ? `${one(String(x.text).split('\n')[0].replace(/^- /, ''), 40)} [${x.id}]` : '待补充：缺少资料'; };
-      const fill = B.slots.map((s, i) => (s.kind === 'table' ? { slot: s.id, table: { header: s.header, rows: s.rows.map((r) => r.map((c, j) => (j ? cite(i + j) : c))) } } : s.kind === 'chart' ? { slot: s.id, table: { header: ['年份', '数值（万人次）'], rows: [['2023', '11'], ['2024', '12']] } } : { slot: s.id, lines: k === 0 && s.prompts && s.prompts[0] ? [s.prompts[0]] : s.kind === 'label' ? [one(pg.title, 20)] : ((s.leads || []).filter(Boolean).length ? s.leads.map((l) => `${l}${cite(i)}`) : [cite(i), '  ' + cite(i + 1)]) }));
+      const cite = (i) => { const x = B.items[i % Math.max(1, B.items.length)]; return x ? `${oneLine(String(x.text).split('\n')[0].replace(/^- /, ''), 40)} [${x.id}]` : '待补充：缺少资料'; };
+      const fill = B.slots.map((s, i) => (s.kind === 'table' ? { slot: s.id, table: { header: s.header, rows: s.rows.map((r) => r.map((c, j) => (j ? cite(i + j) : c))) } } : s.kind === 'chart' ? { slot: s.id, table: { header: ['年份', '数值（万人次）'], rows: [['2023', '11'], ['2024', '12']] } } : { slot: s.id, lines: k === 0 && s.prompts && s.prompts[0] ? [s.prompts[0]] : s.kind === 'label' ? [oneLine(pg.title, 20)] : ((s.leads || []).filter(Boolean).length ? s.leads.map((l) => `${l}${cite(i)}`) : [cite(i), '  ' + cite(i + 1)]) }));
       return { text: '', toolCalls: [{ id: `fake-${Date.now()}-${k}`, name: 'write_page', arguments: JSON.stringify({ title: pg.title, fill, notes: `这一页讲“${pg.title}”。`, sources: [] }) }] };
     }
     const n = messages.filter((m) => m.role === 'assistant').length;
@@ -857,7 +852,7 @@ const methods = {
     if (n === 1) return { text: '', toolCalls: [call('library_search', { query: pg.title, limit: 3 })] };
     const res = messages.filter((m) => m.toolResults).flatMap((m) => m.toolResults.map((x) => x.content)).join('\n');
     const found = [...new Set([...res.matchAll(/\]\]\s*(.+)|《(.+?)》/g)].map((m) => (m[1] || m[2]).trim()))].slice(0, 3);
-    const bullets = ['title', 'section', 'end'].includes(pg.layout) ? [] : [...pg.asks.slice(0, 3).map((a) => one(a, 38)), ...(found.length ? ['依据', ...found.map((x) => `  ${one(x, 36)}`)] : [])];
+    const bullets = ['title', 'section', 'end'].includes(pg.layout) ? [] : [...pg.asks.slice(0, 3).map((a) => oneLine(a, 38)), ...(found.length ? ['依据', ...found.map((x) => `  ${oneLine(x, 36)}`)] : [])];
     return { text: '', toolCalls: [call('write_page', { title: pg.title, subtitle: pg.layout === 'title' ? '本地测试替身生成' : '', layout: pg.layout, visual: 'auto', bullets: bullets.length || ['title', 'section', 'end'].includes(pg.layout) ? bullets : [pg.focus || pg.title], cases: pg.cases.map((x) => `${x.name}`), table: /数据|对比/.test(pg.title) ? { header: ['项目', '值'], rows: [['示例', '1']] } : undefined, notes: `这一页讲“${pg.title}”。${pg.focus || ''}`, sources: found.map((x) => `资料：${x}`) })] };
   },
 };

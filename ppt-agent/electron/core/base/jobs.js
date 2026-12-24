@@ -8,12 +8,11 @@
 // 解析任务与 PPT_Agent 总结有自己的队列，由 adapter 提供它们的行与操作，界面上同样列出。
 
 const { jobCtx } = require('./yieldy');
+const { J, clip } = require('./util');
 
 const LIVE = ['queued', 'running', 'pausing', 'paused', 'stopping'];
 const KEEP = 1000;            // 最多保留的历史行数
 const QUIET_MS = 1000;        // quiet 任务（重新统计等）不到 1 秒就做完的不记
-const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
-const clip = (s, n) => { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 const KINDS = {
   parse: { label: '解析文档', icon: '📂' },

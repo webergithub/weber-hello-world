@@ -2,7 +2,7 @@
 // v3.42 工作模式（WorkAgent 的方法）：历史会话中用过的文件（模板与参考附件，供再次选择）；没有上传 PPT 时用的空白版式
 const fs = require('fs');
 const path = require('path');
-const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
+const { J } = require('../base/util');
 const BLANK = path.join(__dirname, '..', '..', 'assets', 'blank-16x9.pptx');
 const STAT_MS = 1500;
 /** 断开的网络盘会让 stat 卡很久：限时，超时的盘这次不再访问 */

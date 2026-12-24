@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { dateTime } = require('./util');
 
 const CRUMBS_MAX = 40;
 const MARKER = 'ppt-agent.running.json';
@@ -39,7 +40,6 @@ function logDirFor({ app, fallback }) {
 
 const mb = (n) => Math.round((n || 0) / 1048576);
 const dur = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? `${s} 秒` : s < 3600 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${Math.floor(s / 3600)} 小时 ${Math.floor((s % 3600) / 60)} 分`; };
-const fmtT = (t) => { const d = new Date(t); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
 
 function snapshot() {
   const u = process.memoryUsage();
@@ -76,9 +76,9 @@ function report(title, err, extra = {}) {
     `程序：PPT智能体 v${s.version}（Electron ${s.electron} / Chrome ${s.chrome} / Node ${s.node}${s.portable ? '，便携版' : ''}，进程 ${s.pid}）`,
     `系统：${s.os}，${s.cpus} 核，内存 ${s.sysMemMB}MB（剩余 ${s.sysFreeMB}MB）`,
     `主进程内存：JS 堆 ${s.heapMB}/${s.heapTotalMB}MB，RSS ${s.rssMB}MB，外部 ${s.externalMB}MB，ArrayBuffer ${s.arrayBuffersMB}MB`,
-    `运行时长：${dur(s.uptime)}（启动于 ${fmtT(s.startedAt)}）`,
+    `运行时长：${dur(s.uptime)}（启动于 ${dateTime(s.startedAt, true)}）`,
     '当时状态：', ...(ctxLines(s).length ? ctxLines(s) : ['  （无）']),
-    `最近操作（最近 ${Math.min(st.crumbs.length, 20)} 条，旧 → 新）：`, ...(st.crumbs.slice(-20).map((c) => `  ${fmtT(c.at)} [${c.kind}] ${c.text}`)),
+    `最近操作（最近 ${Math.min(st.crumbs.length, 20)} 条，旧 → 新）：`, ...(st.crumbs.slice(-20).map((c) => `  ${dateTime(c.at, true)} [${c.kind}] ${c.text}`)),
     '==== 报告结束 ====',
   ];
   const text = lines.join('\n');
@@ -110,11 +110,11 @@ function checkLastRun() {
   const lines = [
     '==== 上次运行没有正常退出 ====',
     '可能原因：程序崩溃（原生错误 / 内存耗尽）、被任务管理器结束、系统关机或断电。',
-    `上次运行：v${m.version || '?'}，进程 ${m.pid || '?'}，启动于 ${m.startedAt ? fmtT(m.startedAt) : '?'}，最后一次记录 ${m.beatAt ? fmtT(m.beatAt) : '?'}（运行约 ${m.startedAt && m.beatAt ? dur(m.beatAt - m.startedAt) : '?'}）`,
+    `上次运行：v${m.version || '?'}，进程 ${m.pid || '?'}，启动于 ${m.startedAt ? dateTime(m.startedAt, true) : '?'}，最后一次记录 ${m.beatAt ? dateTime(m.beatAt, true) : '?'}（运行约 ${m.startedAt && m.beatAt ? dur(m.beatAt - m.startedAt) : '?'}）`,
     `最后记录的内存：JS 堆 ${m.heapMB ?? '?'}MB，RSS ${m.rssMB ?? '?'}MB，系统剩余 ${m.sysFreeMB ?? '?'}MB`,
     m.lastReport ? `退出前的最后一次报告：${m.lastReport}` : '',
     '当时状态：', ...Object.entries(m.ctx || {}).map(([k, v]) => `  ${k}：${typeof v === 'string' ? v : JSON.stringify(v)}`),
-    '最后的操作：', ...((m.crumbs || []).map((c) => `  ${fmtT(c.at)} [${c.kind}] ${c.text}`)),
+    '最后的操作：', ...((m.crumbs || []).map((c) => `  ${dateTime(c.at, true)} [${c.kind}] ${c.text}`)),
     '==== 报告结束 ====',
   ].filter((x) => x !== '');
   if (st.logger) st.logger.write('ERROR', 'crash', lines.join('\n'));

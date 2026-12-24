@@ -10,7 +10,8 @@ const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
 const { openZip } = require('../base/zip');
 const { saveEdited } = require('../base/zipwriter');
 const { pausable, StopError } = require('../base/jobs');
-const { kids, all, Deck, partsOf, NS_A } = require('./fontunify');
+const { kids, all, NS_A } = require('../base/ooxml');
+const { Deck, partsOf } = require('./fontunify');
 
 // 代码 → [中文名, 给大模型的名称, a:rPr 的 lang, 需要指定的字体（原字体多半没有这种文字）, 从右到左]
 const LANGS = {

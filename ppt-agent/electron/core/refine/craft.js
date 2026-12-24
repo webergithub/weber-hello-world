@@ -10,10 +10,9 @@ const { tokenize } = require('../base/textproc');
 const pv = require('../make/pptvisual');
 const { ticker } = require('../base/yieldy');
 const { track } = require('../base/jobs');
+const { J, oneLine } = require('../base/util');
 
 const REV = 1; // 提炼规则版本：改了规则后加 1，下次炼丹时重新提炼
-const J = (s, d) => { try { const v = JSON.parse(s); return v ?? d; } catch { return d; } };
-const one = (s, n = 200) => { s = String(s ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const flat = (s) => String(s || '').toLowerCase().replace(/[\s　《》“”"'’‘（）()【】\[\]·•,，.。:：;；\-—–_/|]+/g, '');
 
 /** 页型：[key, 名称, 标题强规则, 标题弱规则, 版式, 空模板时的标题, 要求]；判断见 scoreRole（标题 + 正文 + 结构 + 位置一起打分） */
@@ -50,7 +49,7 @@ const AGENDA = /^(目录|目次|提纲|议程|大纲|内容提要|contents?|tabl
 const PHASE_LINE = /^(第?[一二三四五六]期|[一二三四五六]阶段|第[一二三四五六]阶段|阶段[一二三四五六\d]|phase\s*\d|近期|中期|远期|20\d\d\s*(年|[Qq/.\-])|[Qq][1-4]\b|\d+\s*[-~–至]\s*\d+\s*(个月|月|周|天))/i;
 /** 结论式标题里常顺带出现别的词（“行业前列”“协同”），所以标题、正文、结构、位置一起打分。pos = 全篇位置 0~1，未知为 -1 */
 function scoreRole({ title = '', lines = [], chart = null, table = null, pos = -1 }) {
-  const t = one(title, 160); const S = new Map(); const add = (k, v) => S.set(k, (S.get(k) || 0) + v);
+  const t = oneLine(title, 160); const S = new Map(); const add = (k, v) => S.set(k, (S.get(k) || 0) + v);
   for (const [k, , re, weak] of ROLES) {
     if (!re) continue;
     const m = re.exec(t); if (m) add(k, 3 + (m.index <= 2 ? 1 : 0) + (t.length <= 10 ? 1 : 0)); // 越靠前、标题越短越像主题
@@ -70,7 +69,7 @@ function scoreRole({ title = '', lines = [], chart = null, table = null, pos = -
   return best && best[1] >= 1 ? best[0] : 'other';
 }
 function roleOf(s, i, n, lines) {
-  const t = one(s.title || lines[0] || '', 120);
+  const t = oneLine(s.title || lines[0] || '', 120);
   if (i === 0) return 'cover';
   if (END_RE.test(t) && lines.join('').length < 80) return 'end';
   if (AGENDA.test(t.replace(/\s+/g, ''))) return 'agenda';
@@ -80,7 +79,7 @@ function roleOf(s, i, n, lines) {
 
 /** 标题句式：question 问句 / claim 结论 / topic 主题词 */
 function formOf(t) {
-  t = one(t, 120);
+  t = oneLine(t, 120);
   if (!t) return '';
   if (/[?？]$|如何|为什么|怎么|哪些|是否/.test(t)) return 'question';
   if (/\d+(\.\d+)?\s*(%|％|倍|万|亿|天|个|年|项|家|分钟|小时|x\b)/i.test(t) && t.length >= 8) return 'claim';
@@ -150,7 +149,7 @@ function pageOf(row) {
   const items = (lay && lay.items) || [];
   const txt = (it) => (it.paras || []).map((p) => p.text || (p.runs || []).map((r) => r.text).join('')).join(' ').trim();
   return {
-    idx: row.idx, title: one(row.title, 160), text: row.text || '', notes: row.notes || '', hidden: !!row.hidden,
+    idx: row.idx, title: oneLine(row.title, 160), text: row.text || '', notes: row.notes || '', hidden: !!row.hidden,
     chart: items.find((x) => x.t === 'chart') || null, table: items.find((x) => x.t === 'table') || null, pics: items.filter((x) => x.t === 'pic' && x.w * x.h > 0.05).length,
     boxes: items.filter((x) => x.t === 'text' && !x.title && x.w && x.h).map((x) => ({ x: x.x, y: x.y, w: x.w, h: x.h, text: txt(x) })).filter((x) => x.text.length >= 2),
   };
@@ -163,17 +162,17 @@ function distill(doc, slides) {
   const pages = slides.map((s, i) => {
     const seen = new Set([flat(s.title)]);
     const lines = String(s.text || '').split('\n').map((x) => x.trim()).filter((x) => { const k = flat(x); if (!k || seen.has(k) || NOISE.test(x)) return false; seen.add(k); return true; });
-    const title = one(s.title || (i === 0 || lines.length <= 2 ? lines[0] : '') || '', 80);
+    const title = oneLine(s.title || (i === 0 || lines.length <= 2 ? lines[0] : '') || '', 80);
     const role = roleOf(s, i, n, lines.filter((x) => x !== title));
     const p = { idx: s.idx, role, title, form: ['cover', 'section', 'end', 'agenda'].includes(role) ? '' : formOf(title), visual: '', chars: lines.join('').length, n: lines.length };
     p.visual = visualOf(s, lines, role);
     p.quality = qualityOf(p, s);
     // 内容骨架：最多 6 条，隐去数字与对象名；表格只留表头与行名
     const o = {};
-    if (s.table && (s.table.rows || []).length) { const rows = s.table.rows.map((r) => (Array.isArray(r) ? r : []).map((c) => one(typeof c === 'string' ? c : (c && c.text) || '', 24))); o.header = (rows[0] || []).slice(0, 6).map((x) => mask(x, names)); o.rows = rows.slice(1, 6).map((r) => mask(r[0], names)).filter(Boolean); o.nrows = rows.length - 1; }
+    if (s.table && (s.table.rows || []).length) { const rows = s.table.rows.map((r) => (Array.isArray(r) ? r : []).map((c) => oneLine(typeof c === 'string' ? c : (c && c.text) || '', 24))); o.header = (rows[0] || []).slice(0, 6).map((x) => mask(x, names)); o.rows = rows.slice(1, 6).map((r) => mask(r[0], names)).filter(Boolean); o.nrows = rows.length - 1; }
     const own = s.table ? lines.filter((x) => !x.includes(' | ')) : lines;
-    o.lines = own.slice(0, 6).map((x) => mask(one(x, 70), names));
-    if (s.chart) o.chart = one(`${s.chart.kind || ''} ${mask(s.chart.title || '', names)}`, 60);
+    o.lines = own.slice(0, 6).map((x) => mask(oneLine(x, 70), names));
+    if (s.chart) o.chart = oneLine(`${s.chart.kind || ''} ${mask(s.chart.title || '', names)}`, 60);
     p.outline = o; p.mtitle = mask(title, names);
     p.terms = [...new Set(tokenize(`${doc}\n${title}\n${lines.join('\n').slice(0, 700)}`))].filter((x) => !/^\d+$/.test(x)).slice(0, 90);
     p.sig = flat(mask(`${title}|${lines.slice(0, 4).join('')}`, names)).slice(0, 80); // 只差数字或对象名的算同一种写法
@@ -210,17 +209,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS craft_fts USING fts5(terms, content='', conte
     if (!f || (f.kind && f.kind !== 'ppt')) return null;
     const slides = this.db.prepare('SELECT idx, title, text, notes, hidden, layout FROM slides WHERE file_id = ? ORDER BY idx').all(fileId).map(pageOf);
     if (!slides.length) return null;
-    const doc = one(f.name.replace(/\.[^.]+$/, ''), 120);
+    const doc = oneLine(f.name.replace(/\.[^.]+$/, ''), 120);
     const d = distill(doc, slides);
     const by = new Map(((ai && Array.isArray(ai.pages) && ai.pages) || []).map((x) => [Number(x && x.no), x]));
-    for (const p of d.pages) { const x = by.get(p.idx); if (!x) continue; const k = roleKey(x.role); if (k && !['cover', 'section', 'end'].includes(p.role)) p.role = k; if (x.learn) { p.learn = one(mask(x.learn, d.names), 80); p.quality = Math.min(100, p.quality + 8); } }
+    for (const p of d.pages) { const x = by.get(p.idx); if (!x) continue; const k = roleKey(x.role); if (k && !['cover', 'section', 'end'].includes(p.role)) p.role = k; if (x.learn) { p.learn = oneLine(mask(x.learn, d.names), 80); p.quality = Math.min(100, p.quality + 8); } }
     // 重新提炼时保留用户的停用与使用反馈
     const old = new Map(this.db.prepare('SELECT idx, sig, weight, uses, kept, redo, off, learn FROM craft_pages WHERE file_id = ?').all(fileId).map((x) => [`${x.idx}|${x.sig}`, x]));
     const text = [doc, meta.title, meta.summary, ...(meta.points || []), ...(meta.tags || []), ...d.pages.map((p) => p.title)].filter(Boolean).join('\n');
     const dt = [...new Set(tokenize(text.slice(0, 3000)))].filter((x) => !/^\d+$/.test(x)).slice(0, 220);
     this.tx(() => {
       this.dropFile(fileId);
-      this.db.prepare('INSERT OR REPLACE INTO craft_docs(file_id, fp, rev, doc, story, note, terms, category, n, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(fileId, String(fp || ''), REV, doc, JSON.stringify(d.pages.map((p) => p.role)), one((ai && ai.story) || '', 200), dt.join(' '), f.category || '', d.pages.length, Date.now());
+      this.db.prepare('INSERT OR REPLACE INTO craft_docs(file_id, fp, rev, doc, story, note, terms, category, n, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(fileId, String(fp || ''), REV, doc, JSON.stringify(d.pages.map((p) => p.role)), oneLine((ai && ai.story) || '', 200), dt.join(' '), f.category || '', d.pages.length, Date.now());
       for (const p of d.pages) this.insert({ ...p, file_id: fileId, doc, ...(old.get(`${p.idx}|${p.sig}`) || {}), ...(p.learn ? { learn: p.learn } : {}) });
     });
     return { pages: d.pages.length, roles: d.story };
@@ -391,7 +390,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS craft_fts USING fts5(terms, content='', conte
     if (!st) return null;
     const rs = this.common(st).filter((x) => !['cover', 'end', 'section', 'agenda'].includes(x.role));
     if (rs.length < 3) return null;
-    const out = [{ role: 'cover', title: one(topic, 30) }];
+    const out = [{ role: 'cover', title: oneLine(topic, 30) }];
     if (st.roles.some((x) => x.role === 'agenda' && x.freq >= 0.4)) out.push({ role: 'agenda', title: '目录' });
     for (const x of rs) for (let i = 0; i < Math.min(2, x.times) && out.length < 17; i++) out.push({ role: x.role, title: ROLE.get(x.role).title + (i ? `（续）` : ''), x });
     out.push({ role: 'end', title: '感谢聆听' });
@@ -457,7 +456,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS craft_fts USING fts5(terms, content='', conte
   /** 试一个主题：能借到什么；资料量从少到多时匹配度怎样变化 */
   probe(topic) {
     this.init();
-    topic = one(topic, 200); if (!topic) throw new Error('请输入主题');
+    topic = oneLine(topic, 200); if (!topic) throw new Error('请输入主题');
     const st = this.storyline(topic);
     const rs = CORE.map((k) => ({ k, R: ROLE.get(k) })); const kin = new Set(this.related(topic).map((d) => d.file_id));
     const at = (maxFile) => { let sum = 0, have = 0; const items = rs.map(({ k, R }) => { const near = this.match({ title: `${topic} ${R.title}`, topic: '', role: k, maxFile }).filter((x) => x.same); const b = this.pick(near, 1)[0];

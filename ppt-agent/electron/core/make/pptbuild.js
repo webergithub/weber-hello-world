@@ -9,6 +9,8 @@
 //   新文件 = 模板中从演示文稿可达的部件（母版 / 版式 / 主题 / 媒体…，不含原有页面与备注）+ 新页面。
 const fs = require('fs');
 const path = require('path');
+const { relsPathOf, resolveTarget, relTarget, escXml, unescXml, NS_R, NS_A, NS_P, relsXml, BINARY_STORE } = require('../base/ooxml');
+const { uniquePath } = require('../base/util');
 const posix = path.posix;
 const crypto = require('crypto');
 const { ZipWriter } = require('../base/zipwriter');
@@ -17,9 +19,6 @@ const pv = require('./pptvisual');
 const pc = require('./pptchart');
 const pf = require('./pptfill');
 
-const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-const NS_P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const RT = {
   slide: `${NS_R}/slide`, slideLayout: `${NS_R}/slideLayout`, notesSlide: `${NS_R}/notesSlide`, notesMaster: `${NS_R}/notesMaster`,
 };
@@ -30,14 +29,8 @@ const CT_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.she
 const CT_NOTES = 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml';
 const DROP_REL = /\/(slide|notesSlide|comments|commentAuthors|authors|vbaProject|printerSettings)$|\/relationships\/comments$/i;
 const SHAREABLE = /^ppt\/(slideLayouts|slideMasters|theme|notesMasters|handoutMasters|media|fonts)\//;
-const BINARY_STORE = /\.(mp4|m4v|mov|wmv|avi|mkv|webm|mp3|wav|m4a|wma|png|jpe?g|gif|emf|wmf|tiff?)$/i;
 
-const relsPathOf = (part) => posix.join(posix.dirname(part), '_rels', posix.basename(part) + '.rels');
-const resolveTarget = (part, target) => (target.startsWith('/') ? target.slice(1) : posix.normalize(posix.join(posix.dirname(part), target)));
-const relTarget = (from, to) => posix.relative(posix.dirname(from), to);
-const esc = (s) => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const unesc = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, '&');
-const attrs = (tag) => { const o = {}; for (const m of String(tag).matchAll(/([\w:]+)="([^"]*)"/g)) o[m[1]] = unesc(m[2]); return o; };
+const attrs = (tag) => { const o = {}; for (const m of String(tag).matchAll(/([\w:]+)="([^"]*)"/g)) o[m[1]] = unescXml(m[2]); return o; };
 const SP_RE = /<p:sp(?:\s[^>]*)?>[\s\S]*?<\/p:sp>/g;
 
 function parseRels(xml, part) {
@@ -94,7 +87,7 @@ function paragraphsOf(spXml) {
   if (!body) return [];
   return [...body[1].matchAll(/<a:p>[\s\S]*?<\/a:p>|<a:p\b[^>]*>[\s\S]*?<\/a:p>|<a:p\/>/g)].map((m) => {
     const lvl = /<a:pPr\b[^>]*\blvl="(\d+)"/.exec(m[0]);
-    return { level: lvl ? +lvl[1] : 0, text: unesc([...m[0].matchAll(/<a:t>([\s\S]*?)<\/a:t>|<a:t\s[^>]*>([\s\S]*?)<\/a:t>/g)].map((t) => t[1] ?? t[2] ?? '').join('')) };
+    return { level: lvl ? +lvl[1] : 0, text: unescXml([...m[0].matchAll(/<a:t>([\s\S]*?)<\/a:t>|<a:t\s[^>]*>([\s\S]*?)<\/a:t>/g)].map((t) => t[1] ?? t[2] ?? '').join('')) };
   });
 }
 function shapeInfo(spXml) {
@@ -130,7 +123,7 @@ async function readLayouts(pkg) {
         if (!ph || NON_CONTENT_PH.has(ph.type)) continue;
         phs.push({ ...ph, name: (attrs((/<p:cNvPr\b[^>]*>/.exec(sp) || [''])[0]).name) || '', xfrm: xfrmOf(sp) });
       }
-      out.push({ no: out.length + 1, part: r.abs, master: m, type: a.type || 'cust', name: nm ? unesc(nm[1]) : '', placeholders: phs });
+      out.push({ no: out.length + 1, part: r.abs, master: m, type: a.type || 'cust', name: nm ? unescXml(nm[1]) : '', placeholders: phs });
     }
   }
   return out;
@@ -156,11 +149,11 @@ function chooseLayout(layouts, want) {
 
 /** 图表部件 → 文字表（第一行为系列名）；数字按格式补上 % */
 function chartDataText(xml) {
-  const pts = (frag) => { const o = []; for (const m of String(frag || '').matchAll(/<c:pt\b[^>]*\bidx="(\d+)"[^>]*>[\s\S]*?<c:v>([\s\S]*?)<\/c:v>/g)) o[+m[1]] = unesc(m[2]); return o; };
+  const pts = (frag) => { const o = []; for (const m of String(frag || '').matchAll(/<c:pt\b[^>]*\bidx="(\d+)"[^>]*>[\s\S]*?<c:v>([\s\S]*?)<\/c:v>/g)) o[+m[1]] = unescXml(m[2]); return o; };
   const block = (x, t) => (new RegExp(`<c:${t}>([\\s\\S]*?)</c:${t}>`).exec(x) || [])[1] || '';
   const sers = (xml.match(/<c:ser>[\s\S]*?<\/c:ser>/g) || []).slice(0, 12).map((x) => {
     const val = block(x, 'val') || block(x, 'yVal');
-    const fmt = unesc((/<c:dLbls>[\s\S]*?<c:numFmt\b[^>]*formatCode="([^"]*)"/.exec(x) || [])[1] || '') + unesc((/<c:formatCode>([\s\S]*?)<\/c:formatCode>/.exec(val) || [])[1] || '');
+    const fmt = unescXml((/<c:dLbls>[\s\S]*?<c:numFmt\b[^>]*formatCode="([^"]*)"/.exec(x) || [])[1] || '') + unescXml((/<c:formatCode>([\s\S]*?)<\/c:formatCode>/.exec(val) || [])[1] || '');
     const show = (v) => { if (v == null) return ''; const n = Number(v); if (!Number.isFinite(n)) return v; const r = (z) => String(Math.round(z * 1e4) / 1e4); if (/"%"/.test(fmt)) return `${r(n)}%`; return /%/.test(fmt) ? `${r(n * 100)}%` : r(n); };
     return { name: pts(block(x, 'tx'))[0] || '', cats: pts(block(x, 'cat') || block(x, 'xVal')), vals: pts(val).map(show) };
   });
@@ -238,7 +231,7 @@ async function analyzeTemplate(file, { maxSlides = 60, marks = null } = {}) {
       for (const gf of xml.match(/<p:graphicFrame\b[\s\S]*?<\/p:graphicFrame>/g) || []) {
         if (!/<a:tbl>/.test(gf)) continue;
         const c = /<p:cNvPr\b[^>]*>/.exec(gf); const a = c ? attrs(c[0]) : {};
-        const rowsT = (gf.match(/<a:tr\b[\s\S]*?<\/a:tr>/g) || []).map((tr) => (tr.match(/<a:tc\b[\s\S]*?<\/a:tc>/g) || []).map((tc) => unesc([...tc.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((m) => m[1]).join(''))).join(' | '));
+        const rowsT = (gf.match(/<a:tr\b[\s\S]*?<\/a:tr>/g) || []).map((tr) => (tr.match(/<a:tc\b[\s\S]*?<\/a:tc>/g) || []).map((tc) => unescXml([...tc.matchAll(/<a:t>([\s\S]*?)<\/a:t>/g)].map((m) => m[1]).join(''))).join(' | '));
         shapes.push({ id: a.id ? String(a.id) : null, name: a.name || '表格', ph: null, idx: null, text: rowsT.join('\n').trim(), table: true });
       }
       const chartsT = [];
@@ -305,7 +298,7 @@ function normItems(list) {
   }
   return out;
 }
-const runXml = (text, rPr) => `<a:r>${rPr || '<a:rPr lang="zh-CN" altLang="en-US" dirty="0"/>'}<a:t>${esc(text)}</a:t></a:r>`;
+const runXml = (text, rPr) => `<a:r>${rPr || '<a:rPr lang="zh-CN" altLang="en-US" dirty="0"/>'}<a:t>${escXml(text)}</a:t></a:r>`;
 function parasXml(items, { pPr = '', rPr = '', endRPr = '' } = {}) {
   if (!items.length) return `<a:p>${endRPr || '<a:endParaRPr lang="zh-CN" altLang="en-US" dirty="0"/>'}</a:p>`;
   return items.map((it) => {
@@ -333,7 +326,7 @@ function setShapeText(spXml, items) {
 function placeholderSp(id, ph, items, { autofit = false } = {}) {
   const nm = isTitlePh(ph) ? `标题 ${id}` : ph.type === 'subTitle' ? `副标题 ${id}` : `内容占位符 ${id}`;
   const bodyPr = autofit ? '<a:bodyPr><a:normAutofit/></a:bodyPr>' : '<a:bodyPr/>';
-  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(nm)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph.tag}</p:nvPr></p:nvSpPr><p:spPr/><p:txBody>${bodyPr}<a:lstStyle/>${parasXml(items)}</p:txBody></p:sp>`;
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${escXml(nm)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${ph.tag}</p:nvPr></p:nvSpPr><p:spPr/><p:txBody>${bodyPr}<a:lstStyle/>${parasXml(items)}</p:txBody></p:sp>`;
 }
 
 function tableFrame(id, table, box) {
@@ -345,7 +338,7 @@ function tableFrame(id, table, box) {
   const colW = Math.floor(box.cx / cols);
   const rowH = Math.min(Math.floor(box.cy / nRows), 600000);
   const sz = nRows > 10 || cols > 5 ? 1000 : 1200;
-  const cell = (t, head) => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" altLang="en-US" sz="${sz}"${head ? ' b="1"' : ''} dirty="0"/><a:t>${esc(t)}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>`;
+  const cell = (t, head) => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" altLang="en-US" sz="${sz}"${head ? ' b="1"' : ''} dirty="0"/><a:t>${escXml(t)}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>`;
   const grid = Array.from({ length: cols }, () => `<a:gridCol w="${colW}"/>`).join('');
   const trs = all.map((r, i) => `<a:tr h="${rowH}">${Array.from({ length: cols }, (_, k) => cell(r[k] ?? '', i === 0 && header.length)).join('')}</a:tr>`).join('');
   return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="表格 ${id}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${box.x}" y="${box.y}"/><a:ext cx="${colW * cols}" cy="${rowH * nRows}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="${header.length ? 1 : 0}" bandRow="1"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr><a:tblGrid>${grid}</a:tblGrid>${trs}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
@@ -435,7 +428,7 @@ function slideFromCopy(xml, s) {
   if (s.bullets2 != null) setBy((i) => i.ph === 'body' || i.ph === 'obj', normItems(s.bullets2), '第二个内容占位符');
   for (const r of Array.isArray(s.replace) ? s.replace : []) {
     if (!r || !r.find) continue;
-    const f = esc(r.find), w = esc(r.with ?? '');
+    const f = escXml(r.find), w = escXml(r.with ?? '');
     let n = 0;
     xml = xml.replace(/(<a:t(?:\s[^>]*)?>)([\s\S]*?)(<\/a:t>)/g, (all, a, t, b) => { if (!t.includes(f)) return all; n++; return a + t.split(f).join(w) + b; });
     if (!n) warn.push(`第 ${s.from} 页没有找到文字“${r.find}”`);
@@ -448,12 +441,6 @@ function notesXml(id, text) {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<p:notes xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="幻灯片图像占位符 1"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp><p:sp><p:nvSpPr><p:cNvPr id="3" name="备注占位符 2"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>${parasXml(items)}</p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
 }
 
-/** 不覆盖已有文件：同名时加序号。 */
-function uniquePath(p) {
-  if (!fs.existsSync(p)) return p;
-  const ext = path.extname(p), stem = p.slice(0, -ext.length);
-  for (let i = 2; ; i++) { const q = `${stem}(${i})${ext}`; if (!fs.existsSync(q)) return q; }
-}
 
 
 // ---------- 背景明暗（v3.31：版面组件的文字颜色）----------
@@ -697,7 +684,7 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
           const oldCharts = new Map(); for (const r of srels) if (/\/chart$/.test(r.type) && pkg.has(r.abs)) oldCharts.set(r.id, await pkg.text(r.abs));
           r0 = pf.fillSlide(await pkg.text(src), s, { ...sc, fills: fctx.get('#fills'), bg: own ? sc.resolve(pf.solidIn(own[0])) : tone && tone.bg, prompts: new Set(s.promptKeys || []), rename: s.rename || [],
             chart: (id, nm, data, box, rid) => { const ox = oldCharts.get(rid) || ''; const kind = /<c:lineChart>/.test(ox) ? 'line' : /<c:barDir val="bar"/.test(ox) ? 'bar' : /<c:barChart>/.test(ox) ? 'col' : null; if (kind) data.type = kind; // 沿用模板图表的类型与标题
-              const h = data.series.length === 1 && data.type === 'bar' ? data.series[0].values.indexOf(Math.max(...data.series[0].values)) : null; charts.push({ data, xml: pc.chartXml(data, { title: data.series.length === 1 && (/<c:title\b/.test(ox) || (ox && !/<c:autoTitleDeleted val="(1|true)"/.test(ox))) ? data.series[0].name : '', colors: ['accent1', 'accent2', 'accent3', 'accent4'].map((c) => `<a:schemeClr val="${c}"/>`), hi: h, hiColor: '<a:schemeClr val="accent1"><a:lumMod val="75000"/></a:schemeClr>', tx: '<a:schemeClr val="tx1"/>', muted: '<a:schemeClr val="tx1"><a:lumMod val="65000"/><a:lumOff val="35000"/></a:schemeClr>', line: '<a:schemeClr val="bg1"><a:lumMod val="85000"/></a:schemeClr>', sz: 12 }) }); return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${esc(nm || '图表')}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${box.x}" y="${box.y}"/><a:ext cx="${box.cx}" cy="${box.cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="@chart${charts.length - 1}@"/></a:graphicData></a:graphic></p:graphicFrame>`; },
+              const h = data.series.length === 1 && data.type === 'bar' ? data.series[0].values.indexOf(Math.max(...data.series[0].values)) : null; charts.push({ data, xml: pc.chartXml(data, { title: data.series.length === 1 && (/<c:title\b/.test(ox) || (ox && !/<c:autoTitleDeleted val="(1|true)"/.test(ox))) ? data.series[0].name : '', colors: ['accent1', 'accent2', 'accent3', 'accent4'].map((c) => `<a:schemeClr val="${c}"/>`), hi: h, hiColor: '<a:schemeClr val="accent1"><a:lumMod val="75000"/></a:schemeClr>', tx: '<a:schemeClr val="tx1"/>', muted: '<a:schemeClr val="tx1"><a:lumMod val="65000"/><a:lumOff val="35000"/></a:schemeClr>', line: '<a:schemeClr val="bg1"><a:lumMod val="85000"/></a:schemeClr>', sz: 12 }) }); return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${escXml(nm || '图表')}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${box.x}" y="${box.y}"/><a:ext cx="${box.cx}" cy="${box.cy}"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="@chart${charts.length - 1}@"/></a:graphicData></a:graphic></p:graphicFrame>`; },
             table: (id, t, box) => tableFrame(id, t, box) });
         } else r0 = slideFromCopy(await pkg.text(src), s);
         xml = r0.xml;
@@ -785,7 +772,7 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
       const guid = (k) => { const h = crypto.createHash('md5').update(`${outPath}|${k}`).digest('hex').toUpperCase(); return `{${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}}`; };
       const secs = [];
       list.forEach((s, i) => { const nm = String(s.section || '').trim() || (secs.length ? secs[secs.length - 1].name : '默认节'); const lastSec = secs[secs.length - 1]; if (lastSec && lastSec.name === nm) lastSec.ids.push(256 + i); else secs.push({ name: nm, ids: [256 + i] }); });
-      const ext = `<p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">${secs.map((x, k) => `<p14:section name="${esc(x.name)}" id="${guid(k)}"><p14:sldIdLst>${x.ids.map((id) => `<p14:sldId id="${id}"/>`).join('')}</p14:sldIdLst></p14:section>`).join('')}</p14:sectionLst></p:ext>`;
+      const ext = `<p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">${secs.map((x, k) => `<p14:section name="${escXml(x.name)}" id="${guid(k)}"><p14:sldIdLst>${x.ids.map((id) => `<p14:sldId id="${id}"/>`).join('')}</p14:sldIdLst></p14:section>`).join('')}</p14:sectionLst></p:ext>`;
       if (/<p:extLst>/.test(pres)) pres = pres.replace(/<p:extLst>/, `<p:extLst>${ext}`);
       else pres = pres.replace(/<\/p:presentation>\s*$/, `<p:extLst>${ext}</p:extLst></p:presentation>`);
     }
@@ -799,19 +786,18 @@ async function buildDeck(templatePath, spec, outPath, opts = {}) {
       else if (!ctDefaults.has(ext)) ctDefaults.set(ext, e.ct);
       else if (ctDefaults.get(ext) !== e.ct) ctOverrides.set('/' + name, e.ct);
     }
-    const relsXml = (rs) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rs.map((r) => `<Relationship Id="${esc(r.id)}" Type="${esc(r.type)}" Target="${esc(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`).join('')}</Relationships>`;
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     const tmp = outPath + '.part';
     const zw = new ZipWriter(tmp);
     try {
-      zw.addBuffer('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${[...ctDefaults].map(([e, c]) => `<Default Extension="${esc(e)}" ContentType="${esc(c)}"/>`).join('')}${[...ctOverrides].map(([p, c]) => `<Override PartName="${esc(p)}" ContentType="${esc(c)}"/>`).join('')}</Types>`);
+      zw.addBuffer('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${[...ctDefaults].map(([e, c]) => `<Default Extension="${escXml(e)}" ContentType="${escXml(c)}"/>`).join('')}${[...ctOverrides].map(([p, c]) => `<Override PartName="${escXml(p)}" ContentType="${escXml(c)}"/>`).join('')}</Types>`);
       zw.addBuffer('_rels/.rels', relsXml(rootRels));
       zw.addBuffer('ppt/presentation.xml', pres);
       zw.addBuffer('ppt/_rels/presentation.xml.rels', relsXml(presRels));
       for (const [name, e] of parts) {
         if (e.data != null) zw.addBuffer(name, e.data);
         else if (/^docProps\/app\.xml$/i.test(name)) zw.addBuffer(name, (await pkg.text(e.src)).replace(/<Slides>\d+<\/Slides>/, `<Slides>${list.length}</Slides>`).replace(/<Notes>\d+<\/Notes>/, '<Notes>0</Notes>').replace(/<HeadingPairs>[\s\S]*?<\/HeadingPairs>|<TitlesOfParts>[\s\S]*?<\/TitlesOfParts>/g, ''));
-        else if (/^docProps\/core\.xml$/i.test(name) && spec.title) zw.addBuffer(name, (await pkg.text(e.src)).replace(/<dc:title>[\s\S]*?<\/dc:title>|<dc:title\/>/, `<dc:title>${esc(spec.title)}</dc:title>`));
+        else if (/^docProps\/core\.xml$/i.test(name) && spec.title) zw.addBuffer(name, (await pkg.text(e.src)).replace(/<dc:title>[\s\S]*?<\/dc:title>|<dc:title\/>/, `<dc:title>${escXml(spec.title)}</dc:title>`));
         else zw.addBuffer(name, await zip.buffer(e.src), { store: BINARY_STORE.test(name) });
         if (e.rels && e.rels.length) zw.addBuffer(relsPathOf(name), relsXml(e.rels));
       }
@@ -830,4 +816,4 @@ async function outline(file) {
   return info.slides.map((s) => ({ no: s.no, title: s.title, text: s.shapes.filter((x) => !(x.ph === 'title' || x.ph === 'ctrTitle')).map((x) => x.text).filter(Boolean).join('\n'), notes: s.notes }));
 }
 
-module.exports = { analyzeTemplate, describeTemplate, buildDeck, outline, uniquePath, chooseLayout, normItems, LAYOUT_KINDS, KIND_LABEL };
+module.exports = { analyzeTemplate, describeTemplate, buildDeck, outline, chooseLayout, normItems, LAYOUT_KINDS, KIND_LABEL };

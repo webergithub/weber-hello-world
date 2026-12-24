@@ -12,9 +12,8 @@ const crypto = require('crypto');
 const { McpClient } = require('./mcpclient');
 const { seal, unseal } = require('../agent-model/keys');
 const { track } = require('../base/jobs');
+const { J, clip } = require('../base/util');
 
-const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
-const clip = (s, n) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const IDLE_MS = 10 * 60 * 1000;
 const RETRY_MS = 60 * 1000;     // 连接失败后多久内不再自动重试（避免逐页撰写时每页都等一次）
 const CONNECT_MS = 120 * 1000;  // npx / uvx 第一次运行要下载，给足时间

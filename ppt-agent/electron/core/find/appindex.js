@@ -12,11 +12,11 @@ const path = require('path');
 const { ticker } = require('../base/yieldy');
 const { tokenize } = require('../base/textproc');
 const lexicon = require('./lexicon');
+const { tidy } = require('../base/util');
 
 const PARTS = ['ui', 'list', 'gen'];
 const TEXT_MAX = 20000; // 每条最多收录的正文长度
-const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-const words = (s) => oneLine(String(s || '').replace(/["[\]{}]/g, ' ').replace(/,/g, ' '));
+const words = (s) => tidy(String(s || '').replace(/["[\]{}]/g, ' ').replace(/,/g, ' '));
 const base = (p) => String(p || '').split(/[\\/]/).pop();
 const hash = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return `${s.length}.${h.toString(36)}`; };
 const like = (t) => `%${t.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
@@ -95,7 +95,7 @@ const SOURCES = [
     *rows(s) { for (const q of all(s, 'wiki_queries', 'SELECT id, q, answer, at FROM wiki_queries')) yield { ref: q.id, title: q.q, sub: 'LLMWiki 问答', text: q.answer || '', at: q.at }; },
     to: (ref, r, s) => { const q = one(s, 'wiki_queries', 'SELECT thread_id, project_id FROM wiki_queries WHERE id = ?', ref); return q && { view: { type: 'wikichat', mode: 'ask', threadId: q.thread_id, projectId: q.project_id || 1 }, hit: true }; } },
   { part: 'gen', kind: 'work', icon: '🛠', label: '工作记录', sig: sigOf('work_runs', 'MAX(updated)'),
-    *rows(s) { for (const r of all(s, 'work_runs', 'SELECT id, title, prompt, answer, template_name, updated FROM work_runs')) yield { ref: r.id, title: r.title || oneLine(r.prompt).slice(0, 60), sub: `LLMWiki 工作${r.template_name ? ` · ${r.template_name}` : ''}`, text: `${r.prompt || ''}\n${r.answer || ''}`, at: r.updated }; },
+    *rows(s) { for (const r of all(s, 'work_runs', 'SELECT id, title, prompt, answer, template_name, updated FROM work_runs')) yield { ref: r.id, title: r.title || tidy(r.prompt).slice(0, 60), sub: `LLMWiki 工作${r.template_name ? ` · ${r.template_name}` : ''}`, text: `${r.prompt || ''}\n${r.answer || ''}`, at: r.updated }; },
     to: (ref, r, s) => { const w = one(s, 'work_runs', 'SELECT id, project_id FROM work_runs WHERE id = ?', ref); return w && { view: { type: 'wikichat', mode: 'work', runId: w.id, projectId: w.project_id || 1 }, hit: true }; } },
   { part: 'gen', kind: 'pano', icon: '🗺', label: '全景图', sig: sigOf('panoramas', 'MAX(updated_at)'),
     *rows(s) {
@@ -105,7 +105,7 @@ const SOURCES = [
     },
     to: (ref, r, s) => one(s, 'panoramas', 'SELECT id FROM panoramas WHERE id = ?', ref) && { view: { type: 'panorama', id: Number(ref) }, hit: true } },
   { part: 'gen', kind: 'deck', icon: '✨', label: '生成的 PPT', sig: sigOf('gen_history', "MAX(id) || '.' || TOTAL(made_at)"),
-    *rows(s) { for (const g of all(s, 'gen_history', 'SELECT id, title, desc, out_path, at FROM gen_history')) yield { ref: g.id, title: g.title || oneLine(g.desc).slice(0, 60), sub: g.out_path || '智能生成 · 生成历史', text: g.desc || '', at: g.at }; },
+    *rows(s) { for (const g of all(s, 'gen_history', 'SELECT id, title, desc, out_path, at FROM gen_history')) yield { ref: g.id, title: g.title || tidy(g.desc).slice(0, 60), sub: g.out_path || '智能生成 · 生成历史', text: g.desc || '', at: g.at }; },
     to: (ref, r, s) => one(s, 'gen_history', 'SELECT id FROM gen_history WHERE id = ?', ref) && row({ type: 'generate', hist: true }, 'genHistory', ref) },
   { part: 'gen', kind: 'proc', icon: '🎛', label: 'PPT 处理结果', sig: sigOf('convert_history'),
     *rows(s) { for (const h of all(s, 'convert_history', 'SELECT id, out_path, sources, at FROM convert_history')) yield { ref: h.id, title: base(h.out_path), sub: h.out_path, text: words(h.sources), at: h.at }; },
@@ -178,10 +178,10 @@ class AppIndex {
     let n = 0;
     for await (const r of src.push ? this.pushed[src.kind] : src.rows(this.svc)) {
       if (r && r.ref != null) {
-        const ref = String(r.ref), title = oneLine(r.title), sub = oneLine(r.sub);
-        const text = typeof r.text === 'function' ? null : oneLine(r.text).slice(0, TEXT_MAX);
+        const ref = String(r.ref), title = tidy(r.title), sub = tidy(r.sub);
+        const text = typeof r.text === 'function' ? null : tidy(r.text).slice(0, TEXT_MAX);
         const h = hash(`${title}|${sub}|${r.h || text}`);
-        if (old.get(ref) !== h) buf.push([src.kind, ref, title, sub, text === null ? oneLine(r.text()).slice(0, TEXT_MAX) : text, Number(r.at) || 0, h]);
+        if (old.get(ref) !== h) buf.push([src.kind, ref, title, sub, text === null ? tidy(r.text()).slice(0, TEXT_MAX) : text, Number(r.at) || 0, h]);
         old.delete(ref);
       }
       if (buf.length >= 300) flush();
@@ -201,7 +201,7 @@ class AppIndex {
    */
   async search(q, { part = null, kind = null, limit = 8 } = {}) {
     this.init();
-    const terms = oneLine(q).toLowerCase().split(' ').filter(Boolean).slice(0, 6);
+    const terms = tidy(q).toLowerCase().split(' ').filter(Boolean).slice(0, 6);
     const out = { q, busy: !!this.syncing, parts: {} };
     if (!terms.length) return out;
     for (const p of PARTS) {
@@ -252,7 +252,7 @@ class AppIndex {
     res.total += hits.length;
     const room = kind === 'slide' ? limit : Math.max(limit - res.rows.length, Math.min(3, limit));
     const get = this.db.prepare("SELECT s.id, s.idx, s.title, f.name, SUBSTR(s.text, MAX(1, INSTR(LOWER(s.text), ?) - 24), 140) snip FROM slides s JOIN files f ON f.id = s.file_id WHERE s.id = ? AND f.status != 'recycled'");
-    const rows = hits.slice(0, room).map((h) => get.get(terms[0], h.id)).filter(Boolean).map((r) => ({ part: 'list', kind: 'slide', ref: String(r.id), icon: SLIDE.icon, title: r.title || `第 ${r.idx} 页`, sub: `${r.name} · 第 ${r.idx} 页`, note: oneLine(r.snip) }));
+    const rows = hits.slice(0, room).map((h) => get.get(terms[0], h.id)).filter(Boolean).map((r) => ({ part: 'list', kind: 'slide', ref: String(r.id), icon: SLIDE.icon, title: r.title || `第 ${r.idx} 页`, sub: `${r.name} · 第 ${r.idx} 页`, note: tidy(r.snip) }));
     res.rows = [...res.rows.slice(0, limit - rows.length), ...rows];
   }
 

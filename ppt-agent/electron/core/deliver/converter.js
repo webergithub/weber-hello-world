@@ -5,15 +5,11 @@
 const fs = require('fs');
 const { ticker, jobCtx } = require('../base/yieldy');
 const path = require('path');
-const posix = path.posix;
+const { relsPathOf, resolveTarget, kids, all, NS_A, NS_P, NS_R, NS_C } = require('../base/ooxml');
 const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
 const { openZip } = require('../base/zip');
-const { ZipWriter } = require('../base/zipwriter');
+const { saveEdited } = require('../base/zipwriter');
 
-const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-const NS_P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
-const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const NS_C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
 
 // 默认转换规则（可在界面“转换规则设置”中编辑，保存为规则脚本 convert-rules.json，下次转换生效）
 // null 表示“无 / 透明”。logoMaxArea：小于该页面面积比例的图片视为 logo；fullBgMinArea：大于该比例的图片视为整页背景
@@ -31,12 +27,8 @@ const SPPR_AFTER_FILL = ['a:ln', 'a:effectLst', 'a:effectDag', 'a:scene3d', 'a:s
 const SPPR_AFTER_LN = ['a:effectLst', 'a:effectDag', 'a:scene3d', 'a:sp3d', 'a:extLst'];
 const RPR_AFTER_FILL = ['a:effectLst', 'a:effectDag', 'a:highlight', 'a:uLnTx', 'a:uLn', 'a:uFillTx', 'a:uFill', 'a:latin', 'a:ea', 'a:cs', 'a:sym', 'a:hlinkClick', 'a:hlinkMouseOver', 'a:rtl', 'a:extLst'];
 
-const relsPathOf = (part) => posix.join(posix.dirname(part), '_rels', posix.basename(part) + '.rels');
-const resolveTarget = (part, target) => (target.startsWith('/') ? target.slice(1) : posix.normalize(posix.join(posix.dirname(part), target)));
 
-const elems = (node) => { const out = []; for (let c = node.firstChild; c; c = c.nextSibling) if (c.nodeType === 1) out.push(c); return out; };
-const childEl = (node, tag) => elems(node).find((c) => c.nodeName === tag) || null;
-const all = (node, tag) => Array.from(node.getElementsByTagName(tag));
+const childEl = (node, tag) => kids(node).find((c) => c.nodeName === tag) || null;
 
 function make(doc, tag, attrs = {}, kids = []) {
   const ns = tag.startsWith('p:') ? NS_P : NS_A;
@@ -49,10 +41,10 @@ const solid = (doc, hex) => make(doc, 'a:solidFill', {}, [make(doc, 'a:srgbClr',
 
 /** 在 parent 中插入 el：放在第一个属于 before 列表的子元素之前，否则追加 */
 function insertBefore(parent, el, before) {
-  const ref = elems(parent).find((c) => before.includes(c.nodeName));
+  const ref = kids(parent).find((c) => before.includes(c.nodeName));
   if (ref) parent.insertBefore(el, ref); else parent.appendChild(el);
 }
-function removeFills(parent) { for (const c of elems(parent)) if (FILL_TAGS.has(c.nodeName)) parent.removeChild(c); }
+function removeFills(parent) { for (const c of kids(parent)) if (FILL_TAGS.has(c.nodeName)) parent.removeChild(c); }
 
 function hexColored(hex) {
   if (!hex || !/^[0-9a-f]{6}$/i.test(hex)) return false;
@@ -68,7 +60,7 @@ function hexColored(hex) {
 function isColoredFill(fillParent, theme) {
   const sf = fillParent && childEl(fillParent, 'a:solidFill');
   if (!sf) return false;
-  const c = elems(sf)[0];
+  const c = kids(sf)[0];
   if (!c) return false;
   if (c.nodeName === 'a:srgbClr') return hexColored(c.getAttribute('val'));
   if (c.nodeName === 'a:schemeClr') {
@@ -86,7 +78,7 @@ const PRESET = { black: '000000', white: 'FFFFFF', red: 'FF0000', green: '00FF00
 /** 读出 fillParent 下 solidFill 的颜色（十六进制），主题色按主题解析；没有显式颜色时返回 null */
 function colorHex(fillParent, theme) {
   const sf = fillParent && childEl(fillParent, 'a:solidFill');
-  const c = sf && elems(sf)[0];
+  const c = sf && kids(sf)[0];
   if (!c) return null;
   if (c.nodeName === 'a:srgbClr') return (c.getAttribute('val') || '').toUpperCase() || null;
   if (c.nodeName === 'a:schemeClr') { const map = { tx1: 'dk1', tx2: 'dk2', bg1: 'lt1', bg2: 'lt2' }; const v = c.getAttribute('val'); return (theme[map[v] || v] || '').toUpperCase() || null; }
@@ -134,7 +126,7 @@ function setLine(lnParent, hex, before, tag = 'a:ln', w = null) {
 }
 
 function hasExplicitFill(spPr) {
-  return elems(spPr).some((c) => ['a:solidFill', 'a:gradFill', 'a:pattFill'].includes(c.nodeName));
+  return kids(spPr).some((c) => ['a:solidFill', 'a:gradFill', 'a:pattFill'].includes(c.nodeName));
 }
 function styleRefIdx(sp, ref) {
   const style = childEl(sp, 'p:style');
@@ -196,15 +188,15 @@ function transformTree(doc, rule, theme, slideArea, stats, options = RULES.optio
   for (const tbl of all(doc, 'a:tbl')) {
     const tblPr = childEl(tbl, 'a:tblPr');
     const firstRow = tblPr && tblPr.getAttribute('firstRow') === '1';
-    elems(tbl).filter((e) => e.nodeName === 'a:tr').forEach((tr, ri) => {
-      for (const tc of elems(tr).filter((e) => e.nodeName === 'a:tc')) {
+    kids(tbl).filter((e) => e.nodeName === 'a:tr').forEach((tr, ri) => {
+      for (const tc of kids(tr).filter((e) => e.nodeName === 'a:tc')) {
         let tcPr = childEl(tc, 'a:tcPr');
         if (!tcPr) { tcPr = make(doc, 'a:tcPr'); tc.appendChild(tcPr); }
         const oldLn = childEl(tcPr, 'a:lnL') || childEl(tcPr, 'a:lnT') || childEl(tcPr, 'a:lnB') || childEl(tcPr, 'a:lnR');
         const cl = matchCustom(rule, 'tableLine', oldLn ? colorHex(oldLn, theme) : null);
         const cf = matchCustom(rule, 'tableFill', colorHex(tcPr, theme));
         if (cl || cf) stats.custom = (stats.custom || 0) + 1;
-        for (const c of elems(tcPr)) if ((/^a:ln[LRTB]$/.test(c.nodeName) && !(cl && cl.to === 'keep')) || (FILL_TAGS.has(c.nodeName) && !(cf && cf.to === 'keep'))) tcPr.removeChild(c);
+        for (const c of kids(tcPr)) if ((/^a:ln[LRTB]$/.test(c.nodeName) && !(cl && cl.to === 'keep')) || (FILL_TAGS.has(c.nodeName) && !(cf && cf.to === 'keep'))) tcPr.removeChild(c);
         if (!(cl && cl.to === 'keep')) {
           const lineTo = cl ? cl.to : rule.tableLine;
           const borders = ['a:lnL', 'a:lnR', 'a:lnT', 'a:lnB'].map((t) => make(doc, t, { w: '12700', cap: 'flat', cmpd: 'sng', algn: 'ctr' }, [lineTo ? solid(doc, lineTo) : make(doc, 'a:noFill'), make(doc, 'a:prstDash', { val: 'solid' })]));
@@ -228,7 +220,7 @@ function transformTree(doc, rule, theme, slideArea, stats, options = RULES.optio
     if (!isMedia && rule.logo && area > 0 && area <= options.logoMaxArea * slideArea) {
       const blip = all(pic, 'a:blip')[0];
       if (!blip) continue;
-      for (const c of elems(blip)) if (['a:duotone', 'a:clrChange', 'a:grayscl', 'a:biLevel'].includes(c.nodeName)) blip.removeChild(c);
+      for (const c of kids(blip)) if (['a:duotone', 'a:clrChange', 'a:grayscl', 'a:biLevel'].includes(c.nodeName)) blip.removeChild(c);
       insertBefore(blip, make(doc, 'a:duotone', {}, [make(doc, 'a:srgbClr', { val: 'FFFFFF' }), make(doc, 'a:srgbClr', { val: rule.logo })]), ['a:extLst']);
       stats.logos++;
     }
@@ -239,7 +231,7 @@ function transformTree(doc, rule, theme, slideArea, stats, options = RULES.optio
 function transformChart(doc, rule, theme, stats) {
   for (const tag of ['a:defRPr', 'a:rPr', 'a:endParaRPr']) for (const e of all(doc, tag)) setTextColor(e, rule, theme);
   const cs = all(doc, 'c:chartSpace')[0];
-  if (cs && !elems(cs).some((c) => c.nodeName === 'c:txPr')) {
+  if (cs && !kids(cs).some((c) => c.nodeName === 'c:txPr')) {
     // 图表没有统一文字样式时补一个，否则默认黑字在黑底上看不见
     const txPr = doc.createElementNS(NS_C, 'c:txPr');
     const p = make(doc, 'a:p', {}, [make(doc, 'a:pPr', {}, [make(doc, 'a:defRPr', {}, [solid(doc, rule.text)])]), make(doc, 'a:endParaRPr', { lang: 'zh-CN' })]);
@@ -288,7 +280,7 @@ function transformTheme(doc) {
   const scheme = doc.getElementsByTagName('a:clrScheme')[0];
   if (!scheme) return;
   const want = { 'a:dk1': '000000', 'a:lt1': 'FFFFFF', 'a:dk2': '262626', 'a:lt2': 'E7E6E6' };
-  for (const el of elems(scheme)) {
+  for (const el of kids(scheme)) {
     if (!want[el.nodeName]) continue;
     while (el.firstChild) el.removeChild(el.firstChild);
     el.appendChild(make(doc, 'a:srgbClr', { val: want[el.nodeName] }));
@@ -299,8 +291,8 @@ function themeColors(doc) {
   const t = { dk1: '000000', lt1: 'FFFFFF', dk2: '44546A', lt2: 'E7E6E6' };
   const scheme = doc && doc.getElementsByTagName('a:clrScheme')[0];
   if (!scheme) return t;
-  for (const el of elems(scheme)) {
-    const c = elems(el)[0];
+  for (const el of kids(scheme)) {
+    const c = kids(el)[0];
     if (!c) continue;
     t[el.nodeName.replace('a:', '')] = c.getAttribute('val') && c.nodeName === 'a:srgbClr' ? c.getAttribute('val') : (c.getAttribute('lastClr') || t[el.nodeName.replace('a:', '')]);
   }
@@ -381,21 +373,7 @@ async function convertTheme(inPath, outPath, directions, opts = {}) {
       stats.parts++;
     }
     // 写出：替换转换过的部件，其余原样拷贝
-    fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    const tmp = outPath + '.part';
-    const zw = new ZipWriter(tmp);
-    try {
-      const names = zip.names().filter((n) => !n.endsWith('/'));
-      names.sort((a, b) => (a === '[Content_Types].xml' ? -1 : b === '[Content_Types].xml' ? 1 : 0));
-      for (const n of names) {
-        if (out.has(n)) { zw.addBuffer(n, out.get(n)); continue; }
-        const e = zip.entries.get(n);
-        if (e.uncompressedSize > 16 * 1024 * 1024) await zw.addStream(n, await zip.stream(n), e.uncompressedSize, e.crc32);
-        else zw.addBuffer(n, await zip.buffer(n), { store: e.compressionMethod === 0 });
-      }
-      zw.finish();
-    } catch (err) { zw.abort(); fs.rmSync(tmp, { force: true }); throw err; }
-    fs.renameSync(tmp, outPath);
+    await saveEdited(zip, out, outPath);
     log.info(`黑白底转换完成：${outPath}（${directions.filter(Boolean).length} 页，改写部件 ${stats.parts} 个，文字 ${stats.text} 处，图形 ${stats.shapes} 个，表格 ${stats.tables} 个，logo ${stats.logos} 个，图表 ${stats.charts || 0} 个，SmartArt ${stats.diagrams || 0} 个，移除整页背景图 ${stats.bgPictures} 张）`);
     return { path: outPath, slides: slides.length, stats };
   } finally { zip.close(); }

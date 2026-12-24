@@ -5,11 +5,11 @@
 const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
 const { openZip } = require('../base/zip');
 const { saveEdited } = require('../base/zipwriter');
-const { kids, all, Deck, partsOf, phOf, samePh, drawn, TITLE_PH, FOOT_PH, NS_A } = require('./fontunify');
+const { Deck, partsOf, phOf, samePh, drawn, TITLE_PH, FOOT_PH } = require('./fontunify');
 const { encode, bare } = require('./ppttrans');
+const { kids, all, num, NS_A } = require('../base/ooxml');
 
 const EMU = 12700;
-const num = (el, a, d = null) => (el && el.hasAttribute(a) && el.getAttribute(a) !== '' ? Number(el.getAttribute(a)) : d);
 
 // ---------- 字宽 ----------
 const AR = {}; // Arial 字宽（千分之一字号）

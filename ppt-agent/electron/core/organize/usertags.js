@@ -6,6 +6,7 @@
 // 生效标签 files.tags = 手动添加 + （自动标签 → 别名 → 去掉屏蔽 / 隐藏），files.manual_tags = 手动添加的标签。
 // 每次修改记一条 tag_ops（含修改前的 file_tags / tag_defs 快照），可撤销。
 const { ticker } = require('../base/yieldy');
+const { J } = require('../base/util');
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS tag_defs (name TEXT PRIMARY KEY, color TEXT, note TEXT, alias_of TEXT, blocked INTEGER DEFAULT 0, created_at INTEGER, updated_at INTEGER);
@@ -14,7 +15,6 @@ CREATE INDEX IF NOT EXISTS idx_file_tags_tag ON file_tags(tag);
 CREATE TABLE IF NOT EXISTS tag_ops (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, op TEXT, title TEXT, files INTEGER, snapshot TEXT, undone INTEGER DEFAULT 0);
 `;
 const COLORS = ['', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8'];
-const J = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 const clean = (t) => String(t || '').replace(/[\r\n\t|,，;；]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
 const LIVE = "status IN ('parsed', 'duplicate')";
 

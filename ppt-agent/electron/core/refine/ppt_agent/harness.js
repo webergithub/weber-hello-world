@@ -10,12 +10,12 @@
 const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
+const { safeName } = require('../../base/util');
 
 const PLUGINS = [
   { id: 'summary', name: 'PPT_Agent', icon: '🤖', desc: '调用大模型（或 AI 调用脚本）为文档生成 Markdown 总结，另存为单独的 .md 文件，并入库供智能搜索 / RAG 检索' },
 ];
 
-const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80);
 
 /** 默认插件 */
 function defaultPipeline(h) {
@@ -53,7 +53,7 @@ function defaultPipeline(h) {
           fs.mkdirSync(h.dir, { recursive: true });
           const f = ctx.doc.row;
           ctx.body = String(ctx.text).replace(/^---\n[\s\S]*?\n---\n/, '');
-          ctx.mdPath = path.join(h.dir, `${ctx.fileId}_${safeName(path.parse(f.name || String(ctx.fileId)).name)}_总结.md`);
+          ctx.mdPath = path.join(h.dir, `${ctx.fileId}_${safeName(path.parse(f.name || String(ctx.fileId)).name, 80)}_总结.md`);
           const head = `---\n原文件: ${f.path || ''}\n解析 Markdown: ${f.md_path || ''}\n文档编号: ${ctx.fileId}\n生成方式: ${ctx.model}\n生成时间: ${new Date().toLocaleString('zh-CN', { hour12: false })}\n---\n\n`;
           fs.writeFileSync(ctx.mdPath, head + ctx.body, 'utf8');
         },
