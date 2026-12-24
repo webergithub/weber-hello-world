@@ -147,6 +147,7 @@
 - 写作经验（v3.40，用户要求“喂的 ppt 炼丹数据越多，ppt 生成效果应该越好”）：`electron/core/craft.js`。提炼（`distill`，炼丹时 `put`）→ 检索（`match` / `brief` / `storyline` / `related`）→ 使用反馈（`used` / `redo` / `settle`）。范例只给写法：骨架必须经过 `mask`（数字 → N、机构名 → 〔对象〕），提示中注明不是事实。**新增会写 PPT 内容的功能要接入 `craft.brief` 或 `craft.storyText`**；改动页型规则或排序后跑合成资料对比，资料增多时故事线覆盖与同主题范例不能下降。
 - 启动不黑屏（v3.40.1，用户反馈“启动时卡死，应用框为黑屏”）：主进程一忙，窗口就不能绘制。顺序固定为 建窗口 → 界面发 `ui-mounted` → 才 `new AgentService`；新增的启动工作放在界面显示之后并分块让出。`store.getTask` 含扫描清单（数 MB），只在要用清单时调用，其余一律 `getTaskLite` / `listTasksLite` / `taskNames`；大字段不放在经常整行读取的表里。窗口底色跟随主题。界面显示不出来走 `uiStuck`（系统对话框），图形加速开关是 `gpuSet`。
 - 选用技能与 MCP（v3.41，用户要求“skill 模块可手工多选、默认全选；mcp 模块可导入 mcp server”）：选用状态只存“不用的”（`config.wikiWork.skillsOff`），取技能一律走 `work.usedSkills / pageCatalog / askCatalog / methodSkills / styleSkills`，不要直接读技能库；影响结果的选择要进 `work.selKey()`（lastrun）。MCP：`mcpclient.js`（协议）+ `mcp.js`（管理），服务工具统一从 `svc.mcp.agentTools()` 取；导入后默认关闭、打开须确认且与命令摘要绑定、启动时不连接、密钥只在主进程解密（不进界面 / 日志 / 回收站 / 导出 / 崩溃报告，新增带密钥的接口要加进 main.js 的 `SECRET_IPC`）；工具结果只作数据。问答的工具循环在 `askagent.js`，失败回退到一次性提问。页头是毛玻璃层，里面打开的弹窗必须 `createPortal` 到 body。
+- 不上传 PPT 与历史文件（v3.42，用户要求“允许不上传 PPT”“ppt 选择部分提供历史记录弹窗”）：`work_runs.template` 为空 = 没有上传，取文件一律走 `work.tplPath(r)`（返回 `blankTemplate()`，来自 `electron/assets/blank-16x9.pptx`，由 `scripts/make-blank-template.py` 生成，必须带备注母版），界面和提示词里不得出现空白版式的文件名；凡是只对上传文件有意义的功能（original.md、选页、read_slides）先判断 `r.template`。历史文件用 `work.fileHistory()` + `src/components/FileHistory.jsx`；以后新增的“选择文件”处也给出历史记录。
 
 ## 结构
 

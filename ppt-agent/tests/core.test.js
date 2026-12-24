@@ -1798,7 +1798,7 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
     // 没有大模型时工作模式给出原因
     await assert.rejects(svc.workStart({ prompt: 'x', template: tpl }), /需要大模型/);
     svc.pptAgentSetConfig({ llm: { provider: 'custom', protocol: 'openai', baseURL: `http://127.0.0.1:${srvO.address().port}/v1`, model: 'm', apiKey: 'k' }, allowNetwork: true });
-    await assert.rejects(svc.workStart({ prompt: 'x' }), /上传/);
+    await assert.rejects(svc.workStart({ prompt: 'x', template: path.join(tmp, '没有这个文件.pptx') }), /找不到/); // v3.42 起可以不上传 PPT，但选了的文件必须存在
     const finished = new Promise((res) => svc.on('work', (e) => { if (e.ev.type === 'finish') res(e); }));
     const { runId } = await svc.workStart({ prompt: '做一份机场方案', template: tpl, projectId: pid, mode: 'agent' });
     await assert.rejects(svc.workStart({ prompt: 'y', template: tpl, mode: 'agent' }), /进行中/);
