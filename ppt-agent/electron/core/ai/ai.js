@@ -13,7 +13,7 @@ const path = require('path');
 const runner = require('../refine/ppt_agent/scriptRunner');
 const { PptAgentLlm } = require('../refine/ppt_agent/llm');
 
-const TASKS = { pptTranslate: 'PPT 翻译', pptShorten: 'PPT 译文精简', summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', convertRules: '转换规则', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合', workDecompose: '工作模式·拆解上传的 PPT', workFramework: '工作模式·整理 PPT 框架', workInsight: '工作模式·分析提示词与案例', workGap: '工作模式·检查资料缺口', workOutline: '工作模式·规划 PPT 页面', panoKeywords: '全景图·理解主题', panoBuild: '全景图·整理', panoTranslate: '全景图·翻译', panoArch: '全景图·业务与技术架构' };
+const TASKS = { pptTranslate: 'PPT 翻译', pptShorten: 'PPT 译文精简', summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合', workDecompose: '工作模式·拆解上传的 PPT', workFramework: '工作模式·整理 PPT 框架', workInsight: '工作模式·分析提示词与案例', workGap: '工作模式·检查资料缺口', workOutline: '工作模式·规划 PPT 页面', panoKeywords: '全景图·理解主题', panoBuild: '全景图·整理', panoTranslate: '全景图·翻译', panoArch: '全景图·业务与技术架构' };
 const isFake = () => process.env.PPTA_FAKE_LLM === '1';
 
 // v3.20：引擎选择、按任务调用、require / 测试替身都在通用模块 agent-model 的 TaskGateway 中；这里只补充 PPT智能体 自己的
@@ -119,7 +119,6 @@ const PROMPTS = {
   speakerNotes: { system: '你是资深演讲教练。根据幻灯片内容写一段中文讲解词（150~300 字），口语化、条理清楚，先点题再分点讲解，最后一句承上启下。只输出讲解词正文。', maxTokens: 1200, user: (i) => `文件：${i.fileName}\n标题：${i.title}\n页面内容：\n${String(i.text || '').slice(0, 2500)}\n${i.notes ? '原讲解词（可参考）：' + String(i.notes).slice(0, 800) : ''}` },
   translate: { system: '你是专业的演讲稿翻译。把用户给出的 PPT 讲解词翻译成目标语言，保持口语化与原有分段，专业术语准确，不要增删内容，不要解释。只输出译文。', maxTokens: 4000, user: (i) => `目标语言：${i.langName}\n\n${String(i.text || '').slice(0, 8000)}` },
   ragAnswer: { system: '你是 PPT 资料库问答助手。只依据给定的检索片段回答，用中文，条理清晰，并在句末用 [编号] 标注出处；资料不足时直接说明。', maxTokens: 2000, user: (i) => `问题：${i.q}\n\n检索片段：\n${(i.contexts || []).map((c, k) => `[${k + 1}] ${c.file} 第 ${c.idx} 页 ${c.title}\n${c.text}${c.notes ? `\n讲解词：${c.notes}` : ''}`).join('\n\n')}` },
-  convertRules: { system: '你是 PPT 配色转换规则助手。根据用户要求修改给定的 JSON 规则，只输出修改后的完整 JSON。颜色使用 6 位十六进制（不带#），null 表示无/透明。', maxTokens: 3000, user: (i) => `当前规则：${JSON.stringify(i.current)}\n修改要求：${i.request}` },
   // v3.18 智能生成：理解需求 → 规划大纲并从候选页面中选页（候选页编号 [S数字]）
   deckKeywords: { system: '你是 PPT 资料检索助手。把用户对新 PPT 的需求整理为检索用的 JSON：{"topic":"主题（10 字以内）","keywords":["中英文检索关键词，8~16 个，含同义词与英文术语"]}。只输出 JSON。', maxTokens: 800, user: (i) => `需求：${i.description}\n\n参考的 PPT 结构（Skill）：\n${String(i.skill || '').slice(0, 1500)}` },
   deckPlan: { system: '你是资深 PPT 策划。按给定的 PPT Skill（结构与规则），根据用户需求与 Wiki 资料，规划一份新 PPT 的大纲，并为每一页从“候选页面”中选出最合适的一页（用它的编号，例如 S123），可再给出最多 3 个备选。只能使用候选页面中的编号，不要编造；每页只用一次；没有合适页面时 slide 留空并在 purpose 中说明缺什么。只输出 JSON：{"title":"PPT 标题","summary":"一句话说明这份 PPT","sections":[{"name":"章节名","pages":[{"title":"本页标题","purpose":"本页要讲什么 / 为什么选这页","slide":"S123","alternatives":["S45"]}]}]}', maxTokens: 6000, user: (i) => `# 需求\n${i.description}\n${i.pages ? `\n目标页数：约 ${i.pages} 页\n` : ''}${i.theme === 'light' ? '\n底色：优先白底页面\n' : i.theme === 'dark' ? '\n底色：优先黑底页面\n' : ''}\n# PPT Skill\n${String(i.skill || '').slice(0, 6000)}${i.craft ? `\n\n${String(i.craft).slice(0, 3000)}` : ''}\n\n# Wiki 资料（概要与要点）\n${String(i.knowledge || '（无）').slice(0, 12000)}\n\n# 候选页面（编号｜来源｜标题｜底色｜内容摘要）\n${String(i.candidates || '').slice(0, 40000)}` },
@@ -259,7 +258,6 @@ function fakeRun(task, input) {
   if (task === 'speakerNotes') return `这一页讲的是“${input.title || ''}”。`;
   if (task === 'translate') return `[${input.langName}] ${input.text}`;
   if (task === 'ragAnswer') return `根据资料：${(input.contexts || []).map((c, k) => `${c.title} [${k + 1}]`).join('；')}`;
-  if (task === 'convertRules') return JSON.stringify(input.current || {});
   if (task === 'wikiQuery') return `关于“${input.question}”：\n\n${(input.pages || []).map((p) => `- 见 [[${p.slug}|${p.title}]]`).join('\n')}`;
   const pages = input.pages || [];
   return `# ${(input.file && input.file.name) || ''} · 总结\n\n## 一句话概要\n共 ${pages.length} 页。\n\n## 核心要点\n${pages.slice(0, 8).map((p) => `- ${p.title}`).join('\n')}\n`;

@@ -10,7 +10,6 @@
 const fs = require('fs');
 const path = require('path');
 const { relsPathOf, resolveTarget, relTarget, escXml, unescXml, NS_R, NS_A, NS_P, relsXml, BINARY_STORE } = require('../base/ooxml');
-const { uniquePath } = require('../base/util');
 const posix = path.posix;
 const crypto = require('crypto');
 const { ZipWriter } = require('../base/zipwriter');

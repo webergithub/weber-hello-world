@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { api } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';

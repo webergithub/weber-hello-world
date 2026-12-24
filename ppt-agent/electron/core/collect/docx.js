@@ -1,6 +1,5 @@
 'use strict';
 // Word（.docx）解析：按标题分节（每节相当于 PPT 的一页），提取段落/列表/表格/图片与批注，输出结构与 parsePptx 一致。
-const fs = require('fs');
 const path = require('path');
 const { relsPathOf, resolveTarget } = require('../base/ooxml');
 const posix = path.posix;

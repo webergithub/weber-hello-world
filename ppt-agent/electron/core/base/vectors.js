@@ -1,5 +1,5 @@
 'use strict';
-// 向量：内置离线"哈希向量"（词 + 概念 token，支持中英跨语言），可选接入 Ollama / OpenAI 兼容的语义向量模型。
+// 向量：内置离线“哈希向量”（词 + 概念 token，支持中英跨语言）。
 const { tokenize } = require('./textproc');
 
 const DIM = 768;
@@ -81,36 +81,4 @@ function mean(vecs) {
   return normalize(v);
 }
 
-async function postJson(url, body, headers = {}, timeoutMs = 60000) {
-  const ac = new AbortController();
-  const t = setTimeout(() => ac.abort(), timeoutMs);
-  try {
-    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal: ac.signal });
-    const txt = await r.text();
-    if (!r.ok) throw new Error(`HTTP ${r.status}: ${txt.slice(0, 300)}`);
-    return JSON.parse(txt);
-  } finally { clearTimeout(t); }
-}
-
-/** 语义向量提供方。cfg: {provider:'none'|'ollama'|'openai', baseUrl, apiKey, model} */
-function embedder(cfg) {
-  if (require('./offline').OFFLINE_ONLY) return null; // 单机版不联网：只用内置向量
-  if (!cfg || !cfg.provider || cfg.provider === 'none' || !cfg.model) return null;
-  const base = (cfg.baseUrl || (cfg.provider === 'ollama' ? 'http://127.0.0.1:11434' : 'https://api.openai.com/v1')).replace(/\/+$/, '');
-  return {
-    id: `${cfg.provider}:${cfg.model}`,
-    async embed(texts) {
-      const out = [];
-      for (let i = 0; i < texts.length; i += 16) {
-        const batch = texts.slice(i, i + 16).map((t) => String(t || ' ').slice(0, 6000));
-        let vecs;
-        if (cfg.provider === 'ollama') vecs = (await postJson(`${base}/api/embed`, { model: cfg.model, input: batch })).embeddings;
-        else vecs = (await postJson(`${base}/embeddings`, { model: cfg.model, input: batch }, cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {})).data.map((d) => d.embedding);
-        for (const v of vecs) out.push(normalize(Float32Array.from(v)));
-      }
-      return out;
-    },
-  };
-}
-
-module.exports = { SparseVec, sparsify, dense, hashVector, cosine, mean, normalize, embedder, postJson, DIM };
+module.exports = { SparseVec, sparsify, dense, hashVector, cosine, mean, normalize };

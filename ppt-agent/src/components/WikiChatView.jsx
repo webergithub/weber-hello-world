@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api, fmtTime, on, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import { AskPanel, Md, useSideFold, FoldedSide } from './LlmWikiView';

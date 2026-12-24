@@ -77,7 +77,7 @@ class PptProc {
   texts(p, no, over) { return pageTexts(this.real(path.resolve(p)), no, over || {}); }
 
   /**
-   * o = { items: [{ path, pages: [页码] | null, dirs: { 页码: toLight|toDark }, roles: { 页码: { key: 归类 } } }], seq: [{ path, no }]（合并时的页面顺序，可省略）,
+   * o = { items: [{ path, pages: [页码] | null, dirs: { 页码: toLight|toDark }, themes: [调用方已知的每页底色], roles: { 页码: { key: 归类 } } }], seq: [{ path, no }]（合并时的页面顺序，可省略）,
    *   convert: { direction: auto|toLight|toDark } | null, font: { title, sub, body, diagram, tables, masters } | null,
    *   translate: { to（ppttrans.LANGS 的代码或语言名称）, notes（含讲解词）, terms（每行 原文=译文）, fresh（不用以前的译文）, fix（检查并修正排版，默认是） } | null,
    *   out: { mode: 'each'|'merge', keep（each：保留没选的页面）, dir（空 = 原目录）, file（merge）, library } }
@@ -161,12 +161,13 @@ class PptProc {
   /** 一页要做什么：on = 被选中；dir = 要转换的方向（已经是目标底色的不转） */
   plan(f, s, it, convert, on) {
     let dir = null;
+    const theme = (it.themes && it.themes[s.no - 1]) || s.theme;
     if (on && convert) {
       const own = it.dirs && it.dirs[s.no];
       const d = own || convert.direction;
-      dir = own === 'keep' ? null : d === 'toLight' ? (s.theme === 'dark' ? 'toLight' : null) : d === 'toDark' ? (s.theme === 'dark' ? null : 'toDark') : s.theme === 'dark' ? 'toLight' : 'toDark';
+      dir = own === 'keep' ? null : d === 'toLight' ? (theme === 'dark' ? 'toLight' : null) : d === 'toDark' ? (theme === 'dark' ? null : 'toDark') : theme === 'dark' ? 'toLight' : 'toDark';
     }
-    return { src: f.path, file: f.name, no: s.no, theme: s.theme, section: s.section, on, dir, roles: it.roles && it.roles[s.no] };
+    return { src: f.path, file: f.name, no: s.no, theme, section: s.section, on, dir, roles: it.roles && it.roles[s.no] };
   }
 
   /** 生成一份输出 */

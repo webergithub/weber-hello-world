@@ -1,10 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, THEME_LABEL, unitOf, slideRatio } from '../api';
 import { useApp } from '../ctx';
-import { renderMarkdown, highlight } from '../md';
 import { PanelLayout, useStoredLayout, DEFAULT_LAYOUT, NotesBody, MdBody, onSlideUpdated } from './Panels';
 
-const esc = (t) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 import SlidePreview from './SlidePreview';
 import { loadSlide } from './SlideWorkspace';
 import { useKeymap, comboOf, isTyping, keysLabel } from '../keymap';
@@ -45,7 +43,6 @@ export default function SlideViewer({ fileIds, initialFileId, initialSlideId, te
   const [detail, setDetail] = useState(null);
   const [slideId, setSlideId] = useState(initialSlideId || null);
   const [slide, setSlide] = useState(null);
-  const [mdMode, setMdMode] = useState('render');
   const pendingLast = useRef(false);
   const strip = useRef(null);
   const root = useRef(null);

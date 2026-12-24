@@ -4,8 +4,6 @@
 //   内部 = 企业 Wiki + 资料库页面（排除上传的模板本身）；外部 = 联网搜索 + 读取网页（只在“允许工作模式联网搜集”打开且填写了搜索地址时）；
 //   取出与检索词相关的段落，去重，编号 S页-序号 写进 资料.md（可手工增删）；再由大模型核对缺口，换检索词补查一轮。
 // 撰写时把本页资料连同案例写法、槽位容量一起交给大模型，交稿由 workinsight.pageIssues 校验，不合格退回修改（最多两次）。
-const fs = require('fs');
-const path = require('path');
 const wp = require('./workplan');
 const wi = require('./workinsight');
 const agent = require('../agent-model/agent-loop.cjs');

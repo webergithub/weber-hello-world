@@ -6,7 +6,6 @@ import { useApp } from '../ctx';
 import { WaitTip, usePending } from '../waits';
 import { FileTagsBar } from './TagEditor';
 import { canProcess } from './PptProcView';
-import { renderMarkdown } from '../md';
 import SlidePreview from './SlidePreview';
 import { PanelLayout, useStoredLayout, NotesBody, MdBody, onSlideUpdated } from './Panels';
 import RelatedRail from './RelatedRail';

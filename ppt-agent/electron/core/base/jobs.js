@@ -31,8 +31,8 @@ const KINDS = {
   library: { label: '标签、分组与关联计算', icon: '🧮', view: { type: 'groups' } },
   mdExport: { label: '导出 Markdown', icon: '📝', view: { type: 'mdexport' } },
   pptProc: { label: 'PPT 处理', icon: '🎛', view: { type: 'pptproc' } },
-  convert: { label: '黑白底互转', icon: '🌓', view: { type: 'pptproc' } },
-  fontUnify: { label: '字体统一', icon: '🔤', view: { type: 'pptproc' } },
+  convert: { label: '黑白底互转', icon: '🌓', view: { type: 'pptproc' } }, // 以前版本的记录（现在都是 PPT 处理）
+  fontUnify: { label: '字体统一', icon: '🔤', view: { type: 'pptproc' } }, // 同上
   textFix: { label: '修复乱码文字', icon: '🔧', view: { type: 'settings' } },
   snap: { label: '重新统计', icon: '📊' },
 };

@@ -313,7 +313,6 @@ class Store {
   listRecycle() { return this.q('SELECT * FROM recycle ORDER BY id DESC').all(); }
   getRecycle(id) { return this.q('SELECT * FROM recycle WHERE id = ?').get(id) || null; }
   removeRecycle(id) { this.q('DELETE FROM recycle WHERE id = ?').run(id); }
-  setFilePath(id, p) { this.q('UPDATE files SET path = ? WHERE id = ?').run(p, id); }
   moveSlides(fromId, toId) { this.q('UPDATE slides SET file_id = ? WHERE file_id = ?').run(toId, fromId); }
   duplicatesOf(id) { return this.q("SELECT * FROM files WHERE dup_of = ? AND status = 'duplicate' ORDER BY id").all(id).map(this.fileRow); }
 
@@ -342,9 +341,6 @@ class Store {
   }
   fileTerms() {
     return this.q("SELECT id, terms FROM files WHERE status = 'parsed'").all().map((r) => ({ id: r.id, terms: J(r.terms, {}) }));
-  }
-  fileVectors() {
-    return this.q("SELECT id, vec, emb FROM files WHERE status = 'parsed'").all().map((r) => ({ id: r.id, vec: fromBlob(r.vec), emb: fromBlob(r.emb) }));
   }
   deleteFile(id) {
     const ids = this.q('SELECT id FROM slides WHERE file_id = ?').all(id).map((r) => r.id);
@@ -398,8 +394,8 @@ class Store {
     return ids.map((id) => m.get(id)).filter(Boolean);
   }
   slideVectors() {
-    return this.q(`SELECT s.id, s.file_id, s.theme, s.title, s.vec, s.emb, f.kind FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'`).all()
-      .map((r) => ({ id: r.id, file_id: r.file_id, theme: r.theme, title: r.title, kind: r.kind || 'ppt', vec: fromBlob(r.vec), emb: fromBlob(r.emb) }));
+    return this.q(`SELECT s.id, s.file_id, s.theme, s.title, s.vec, f.kind FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'`).all()
+      .map((r) => ({ id: r.id, file_id: r.file_id, theme: r.theme, title: r.title, kind: r.kind || 'ppt', vec: fromBlob(r.vec) }));
   }
   setSlideUser(id, f) {
     const sets = [], vals = [];
@@ -411,9 +407,6 @@ class Store {
     this.q('DELETE FROM slides_fts WHERE rowid = ?').run(id);
     this.q('INSERT INTO slides_fts(rowid, title, body, notes, meta) VALUES (?, ?, ?, ?, ?)').run(id, fts.title, fts.body, fts.notes, fts.meta);
   }
-  setSlideEmb(id, emb) { this.q('UPDATE slides SET emb = ? WHERE id = ?').run(toBlob(emb), id); }
-  setSlideThumb(id, thumb) { this.q('UPDATE slides SET thumb = ? WHERE id = ?').run(thumb, id); }
-  setSlideTheme(id, theme, bg) { this.q('UPDATE slides SET theme = ?, bg = ? WHERE id = ?').run(theme, JSON.stringify(bg), id); }
   ftsSearch(match, limit = 400) {
     try {
       return this.q(`SELECT rowid AS id, bm25(slides_fts, 4.0, 1.0, 0.8, 2.0) AS score FROM slides_fts WHERE slides_fts MATCH ? ORDER BY score LIMIT ?`).all(match, limit);
@@ -423,11 +416,7 @@ class Store {
   // ---------- 黑白底对应 ----------
   // ---------- 页面标签与页面关联 ----------
   /** 参与关联计算的页面（已解析文件）：向量、词项、标签 */
-  relationRow(r) { return ((r) => ({ id: r.id, file_id: r.file_id, title: r.title, text: r.text, notes: r.notes, theme: r.theme, kind: r.kind || 'ppt', vec: fromBlob(r.vec), emb: fromBlob(r.emb), kw: r.kw ? JSON.parse(r.kw) : null, tags: r.tags ? JSON.parse(r.tags) : null }))(r); }
-  relationRows() {
-    return this.q(`SELECT s.id, s.file_id, s.title, s.text, s.notes, s.theme, s.vec, s.emb, s.kw, s.tags, f.kind FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'`).all()
-      .map((r) => this.relationRow(r));
-  }
+  relationRow(r) { return ((r) => ({ id: r.id, file_id: r.file_id, title: r.title, text: r.text, notes: r.notes, theme: r.theme, kind: r.kind || 'ppt', vec: fromBlob(r.vec), kw: r.kw ? JSON.parse(r.kw) : null, tags: r.tags ? JSON.parse(r.tags) : null }))(r); }
   // ---------- 大批量分页读取：按 id 每次读 2000 行，页与页之间让出事件循环（上万个文件时一次性读取会卡住界面） ----------
   async paged(sql, params, map, idCol = 'id', size = 2000, onPage = null) {
     const stmt = this.db.prepare(`${sql} AND ${idCol} > ? ORDER BY ${idCol} LIMIT ?`);
@@ -460,20 +449,19 @@ class Store {
     if (!this._libCols) this._libCols = this.liteCols().split(', ').filter((c) => !['"md_path"', '"auto_tags"'].includes(c)).map((c) => (c === '"meta"' ? "json_object('slideSize', json_extract(meta, '$.slideSize'), 'legacy', json_extract(meta, '$.legacy')) AS meta" : c)).join(', ');
     return (await this.paged(`SELECT ${this._libCols} FROM files WHERE status != 'recycled'`, [], this.liteRow)).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   }
-  async listAllFilesAsync() { return (await this.paged('SELECT * FROM files WHERE 1 = 1', [], this.fileRow)).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)); }
   listFilesAsync(status, onPage) { return this.paged('SELECT * FROM files WHERE status = ?', [status], this.fileRow, 'id', 2000, onPage); }
   fileTermsAsync() { return this.paged("SELECT id, terms FROM files WHERE status = 'parsed'", [], (r) => ({ id: r.id, terms: J(r.terms, {}) })); }
-  fileVectorsAsync() { return this.paged("SELECT id, vec, emb FROM files WHERE status = 'parsed'", [], (r) => ({ id: r.id, vec: fromBlob(r.vec), emb: fromBlob(r.emb) })); }
+  fileVectorsAsync() { return this.paged("SELECT id, vec FROM files WHERE status = 'parsed'", [], (r) => ({ id: r.id, vec: fromBlob(r.vec) })); }
   slideVectorsAsync(onPage) {
-    return this.paged("SELECT s.id, s.file_id, s.theme, s.title, s.vec, s.emb, f.kind FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'", [],
-      (r) => ({ id: r.id, file_id: r.file_id, theme: r.theme, title: r.title, kind: r.kind || 'ppt', vec: fromBlob(r.vec), emb: fromBlob(r.emb) }), 's.id', 4000, onPage);
+    return this.paged("SELECT s.id, s.file_id, s.theme, s.title, s.vec, f.kind FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'", [],
+      (r) => ({ id: r.id, file_id: r.file_id, theme: r.theme, title: r.title, kind: r.kind || 'ppt', vec: fromBlob(r.vec) }), 's.id', 4000, onPage);
   }
   /** 检索缓存需要读取的行数（用于“准备检索索引”的进度） */
   searchLoadCounts() {
     return { files: this.q("SELECT COUNT(*) n FROM files WHERE status = 'parsed'").get().n, slides: this.q("SELECT COUNT(*) n FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'").get().n };
   }
   async relationRowsAsync() {
-    return this.paged("SELECT s.id, s.file_id, s.title, s.text, s.notes, s.theme, s.vec, s.emb, s.kw, s.tags, f.kind FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'", [], (r) => this.relationRow(r), 's.id');
+    return this.paged("SELECT s.id, s.file_id, s.title, s.text, s.notes, s.theme, s.vec, s.kw, s.tags, f.kind FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'", [], (r) => this.relationRow(r), 's.id');
   }
   setSlideKwTags(rows) {
     this.tx(() => { for (const r of rows) this.q('UPDATE slides SET kw = COALESCE(?, kw), tags = ? WHERE id = ?').run(r.kw ? JSON.stringify(r.kw) : null, JSON.stringify(r.tags || []), r.id); });
@@ -493,13 +481,6 @@ class Store {
       await new Promise((r) => setImmediate(r));
     }
   }
-  replaceLinks(links) {
-    this.tx(() => {
-      this.q('DELETE FROM slide_links').run();
-      const ins = this.q('INSERT OR REPLACE INTO slide_links(slide_id, other_id, score, kind, reasons) VALUES (?, ?, ?, ?, ?)');
-      for (const l of links) ins.run(l.a, l.b, l.score, l.kind, JSON.stringify(l.reasons || []));
-    });
-  }
   linksOf(slideId) {
     return this.q('SELECT other_id, score, kind, reasons FROM slide_links WHERE slide_id = ? ORDER BY score DESC').all(slideId).map((r) => ({ ...r, reasons: J(r.reasons, []) }));
   }
@@ -508,8 +489,6 @@ class Store {
   kbList(p, idx) { return this.q('SELECT * FROM notes_kb WHERE path = ? AND idx = ? ORDER BY at DESC').all(p, idx); }
   kbPut(r) { this.q('INSERT OR REPLACE INTO notes_kb(path, idx, variant, lang, text, source, written_back, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(r.path, r.idx, r.variant, r.lang, r.text, r.source || '', r.written_back ? 1 : 0, Date.now()); }
   kbMarkWritten(p, idx, variant, lang) { this.q('UPDATE notes_kb SET written_back = 1 WHERE path = ? AND idx = ? AND variant = ? AND lang = ?').run(p, idx, variant, lang); }
-  kbCount() { return this.q('SELECT COUNT(*) n FROM notes_kb').get().n; }
-  linkStats() { return this.q('SELECT kind, COUNT(*) n, COUNT(DISTINCT slide_id) pages FROM slide_links GROUP BY kind').all(); }
 
   replacePairs(pairs) {
     this.tx(() => {

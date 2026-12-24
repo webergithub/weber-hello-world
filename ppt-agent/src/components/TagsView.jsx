@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { api, fmtTime, on, setBusyTab } from '../api';
+import { api, fmtTime, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
 import { StatCards } from './DrillDialog';

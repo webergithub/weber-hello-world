@@ -2,8 +2,7 @@
 // 混合检索（RAG 召回）：查询中英解析扩展 → 文件名 > 标签 > 内容 分层排序；内容层 = BM25(FTS5) + 向量召回，RRF 融合。
 const glossary = require('../base/glossary');
 const { tokenize, cut, detectLang, ZH_STOP, EN_STOP, HAS_CJK } = require('../base/textproc');
-const { hashVector, cosine, embedder } = require('../base/vectors');
-const llm = require('../ai/llm');
+const { hashVector, cosine } = require('../base/vectors');
 const { ticker } = require('../base/yieldy');
 const { escapeRe } = require('../base/util');
 
@@ -220,15 +219,6 @@ class SearchEngine {
     }
     const hv = hvAll.sort((a, b) => b.s - a.s).slice(0, 400);
     lists.push({ w: 0.7, ids: hv.map((x) => x.id), name: 'vector' });
-    const emb = embedder(this.getConfig().embedding);
-    if (emb && vecs.some((v) => v.emb)) {
-      try {
-        const [ev] = await emb.embed([analysis.raw + ' ' + synonyms.join(' ')]);
-        const sv = pool.filter((v) => v.emb && v.emb.length === ev.length).map((v) => ({ id: v.id, s: cosine(ev, v.emb) })).sort((a, b) => b.s - a.s).slice(0, 400);
-        lists.push({ w: 1.0, ids: sv.map((x) => x.id), name: 'semantic' });
-        analysis.semantic = emb.id;
-      } catch (e) { this.log.warn('语义向量检索失败，已回退', e); analysis.semanticError = e.message; }
-    }
     result.timing.retrieve = Date.now() - t0;
     P.end(`${hv.length} 页`);
     const rrf = new Map();

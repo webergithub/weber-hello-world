@@ -9,7 +9,6 @@ import { parseSkillText, skillText } from '../skillMd';
  * WorkSkillManager：列表 + 表单 / SKILL.md 源码；视觉风格有颜色 / 字体 / 字号参数与实时示意；StylePicker / StyleSelect：选用视觉风格。
  */
 export const KINDS = [['style', '🎨 视觉风格'], ['method', '🧭 整体方法'], ['page', '✍ 页面写作'], ['ask', '💬 问答']];
-const KIND_NAME = Object.fromEntries(KINDS);
 export const KIND_CAT = { style: '视觉风格', method: '整体方法', page: '页面写作', ask: '问答' };
 const COLORS = [['primary', '主色'], ['text', '文字'], ['fill', '浅底'], ['line', '边框'], ['dash', '虚线'], ['background', '页面底'], ['onPrimary', '主色上的字']];
 const DEF = { primary: '9B1C1C', text: '111111', fill: 'EBEBEB', line: 'BBBBBB', dash: '888888', background: 'FFFFFF', onPrimary: 'FFFFFF', fontZh: '微软雅黑', fontEn: 'Arial', titleSize: '24', bodySize: '14', smallSize: '12' };

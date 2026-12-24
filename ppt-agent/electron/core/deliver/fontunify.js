@@ -4,7 +4,6 @@
 // 文字样式与主题字体（major = 标题、minor = 正文），让继承主题 / 母版的文字也一起统一。
 // v3.35：文字分四类——title 标题 / sub 小标题 / body 内容 / diagram 图示里的文字（形状、组合、SmartArt、图表），各自设置字体与字号；
 // 可只处理所选页面（pages），也可按段落手工改归类（roles）。页脚 / 日期 / 页码只统一字体、不改字号。
-const fs = require('fs');
 const { ticker, jobCtx } = require('../base/yieldy');
 const path = require('path');
 const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');

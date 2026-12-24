@@ -3,10 +3,6 @@ import { api } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
 
-// 黑白底互转的规则：摘要与设置对话框（v3.35 从原“PPT 黑白底互转”页移出，供“PPT 处理”使用）
-const FIELDS = [
-  ['bg', '背景'], ['text', '文字'], ['accentText', '原彩色文字'], ['shapeFill', '图形填充'], ['shapeLine', '图形线框'], ['tableLine', '表格框线'], ['headerFill', '表头填充'], ['logo', 'logo 重着色'],
-];
 const swatch = (v) => (v ? <span className="sw" style={{ background: '#' + v }} /> : <span className="sw none" />);
 
 function describe(rules) {

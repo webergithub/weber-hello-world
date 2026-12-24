@@ -2,9 +2,7 @@
 // PPT 黑白底互转：在 OOXML 层面重写背景、文字、图形、表格框线与 logo 颜色。
 // 黑底→白底：背景白；文字黑，原彩色文字→深红；表格框线浅灰；图形填充/线条浅灰；小图片（logo）重着色为深红。
 // 白底→黑底：背景黑；文字白；图形去填充（透明）并改为白色线框；表格去填充、框线白色。
-const fs = require('fs');
 const { ticker, jobCtx } = require('../base/yieldy');
-const path = require('path');
 const { relsPathOf, resolveTarget, kids, all, NS_A, NS_P, NS_R, NS_C } = require('../base/ooxml');
 const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
 const { openZip } = require('../base/zip');

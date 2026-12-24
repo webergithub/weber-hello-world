@@ -44,7 +44,7 @@ function pageTags(kw, df, N) {
 }
 
 /**
- * 计算页面关联。slides: [{ id, file_id, kind, theme, title, vec, emb, tags }]
+ * 计算页面关联。slides: [{ id, file_id, kind, theme, title, vec, tags }]
  * withWord：同时关联 Word 章节与 PPT 页（设置中同时选择了 PPT 与 Word）
  * 返回 [{ a, b, score, kind: 'ppt' | 'word'（b 的类型）, reasons }]，a 为推荐给谁
  */
@@ -95,7 +95,7 @@ async function computeLinks(slides, { withWord = false, pptK = 8, wordK = 6, min
       const o = slides[j];
       const shared = s._tags.filter((t) => o._tags.includes(t));
       const overlap = shared.length / Math.max(1, Math.min(s._tags.length, o._tags.length));
-      const cos = s.emb && o.emb ? cosine(s.emb, o.emb) : cosine(s.vec, o.vec);
+      const cos = cosine(s.vec, o.vec);
       const sameTitle = s._nt.length >= 4 && s._nt === o._nt;
       const score = Math.min(1, 0.55 * Math.max(0, cos) + 0.45 * overlap + (sameTitle ? 0.1 : 0));
       if (score < minScore) continue;

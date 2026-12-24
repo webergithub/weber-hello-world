@@ -15,7 +15,6 @@ const REL = {
   image: '/image', video: '/video', audio: '/audio', media: '/media', chart: '/chart', diagramData: '/diagramData',
 };
 const WEB_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.svg', '.webp']);
-const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.wmv', '.avi', '.mkv', '.webm', '.mpg', '.mpeg', '.flv', '.asf']);
 const SUB_EXT = ['.srt', '.vtt', '.ttml', '.dfxp'];
 const DEFAULT_THEME = { dk1: '000000', lt1: 'FFFFFF', dk2: '44546A', lt2: 'E7E6E6', accent1: '4472C4', accent2: 'ED7D31', accent3: 'A5A5A5', accent4: 'FFC000', accent5: '5B9BD5', accent6: '70AD47', hlink: '0563C1', folHlink: '954F72' };
 const DEFAULT_CLRMAP = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2', accent1: 'accent1', accent2: 'accent2', accent3: 'accent3', accent4: 'accent4', accent5: 'accent5', accent6: 'accent6', hlink: 'hlink', folHlink: 'folHlink' };
@@ -245,8 +244,6 @@ function phTextStyle(type, idx, layoutX, masterX, ctx) {
   take(st && child(child(st, title ? 'p:titleStyle' : 'p:bodyStyle'), 'a:lvl1pPr'));
   return out;
 }
-
-function phKey(ph) { return ph ? `${ph.attrs.type || 'body'}|${ph.attrs.idx || ''}` : null; }
 
 function placeholderMap(x) {
   const map = new Map();

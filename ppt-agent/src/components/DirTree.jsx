@@ -4,7 +4,6 @@ import { useApp } from '../ctx';
 import { usePageData } from '../usePageData';
 import { WaitBtn, WaitTip } from '../waits';
 
-const SORTS = [['name', '盘符 / 名称'], ['files', '文档数'], ['bytes', '大小'], ['mtime', '最近修改']];
 const STATE_LABEL = { same: '未变化', changed: '有变化', new: '未处理' };
 const MEMO = new Map(); // 任务 → { open, sort, dir, q, onlyChanged }（会话内记住展开与排序）
 const STEP = 400; // 一次渲染的行数，滚动到底部继续显示
@@ -28,7 +27,6 @@ export default function DirTree({ task }) {
   const [limit, setLimit] = useState(STEP);
   const busy = isActive(task);
   const wait = busy && { text: task.status === 'pending' ? '任务排队中' : task.status === 'pausing' ? '任务正在暂停' : task.phase === 'scan' || !task.total ? '正在扫描目录' : '正在解析文档', done: (task.parsed || 0) + (task.skipped || 0) + (task.duplicate || 0) + (task.failed || 0), total: task.total || 0, view: { type: 'tmonitor', tab: 'live', taskId: task.id } };
-  const load = () => pd.reload();
   useEffect(() => { if (tree && (!MEMO.has(task.id) || !(MEMO.get(task.id).open || []).length)) setOpen(new Set(tree.roots.concat(tree.nodes.filter((n) => n.depth <= 1).map((n) => n.path)))); }, [task.id, tree]);
   useEffect(() => { if (tree) MEMO.set(task.id, { open: [...open], sort, dir, q, onlyChanged }); }, [tree, open, sort, dir, q, onlyChanged]);
   const byParent = useMemo(() => {

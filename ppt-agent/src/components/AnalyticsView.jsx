@@ -2,7 +2,7 @@ import LoadLine from './LoadLine';
 import RefreshBar from './RefreshBar';
 import { useSnapshot } from '../useSnapshot';
 import { recall, remember, useLoadProgress } from '../lastNums';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { api, fmtSize, fmtTime, KIND_LABEL, unitOf, setBusyTab } from '../api';
 import { useApp } from '../ctx';
 import DataTable from './DataTable';
@@ -158,7 +158,6 @@ function Stats({ data, onPick }) {
     const out = [];
     for (let i = 29; i >= 0; i--) {
       const start = new Date(now - i * DAY); start.setHours(0, 0, 0, 0);
-      const end = start.getTime() + DAY;
       // v3.23：主进程已按天汇总（次数 + 文件 id）
       const hs = hDay.get(start.getTime()) || { n: 0, ids: [] };
       const vs = vDay.get(start.getTime()) || { n: 0, ids: [] };

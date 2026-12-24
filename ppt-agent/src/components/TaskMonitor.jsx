@@ -201,7 +201,6 @@ const STAGE = { file: '准备', parse: '解析内容', slide: '逐页扫描', th
 export function ReparseDialog({ files, onClose }) {
   const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const [sel, setSel] = useState(() => new Set(files.map((f) => f.link_path || f.path)));
-  const toggle = (p) => { const n = new Set(sel); if (n.has(p)) n.delete(p); else n.add(p); setSel(n); };
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()} style={{ width: 'min(900px, 94vw)' }}>
@@ -260,7 +259,6 @@ function HistoryPanel({ taskId }) {
     if (!livePath) return;
     if (!opened.current || follow) { setTimeout(locate, 60); opened.current = true; }
   }, [livePath, follow]);
-  const toggle = (id) => { const n = new Set(sel); if (n.has(id)) n.delete(id); else n.add(id); setSel(n); };
   const picked = rows.filter((r) => sel.has(r.hid));
   // 资源管理器：只选了一条时用所选，否则用最近点击的那条
   const target = (sel.size === 1 && all.find((r) => sel.has(r.hid))) || (cur && all.find((r) => r.hid === cur.hid || r.path === cur.path)) || null;

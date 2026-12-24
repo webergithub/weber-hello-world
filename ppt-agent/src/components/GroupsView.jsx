@@ -27,7 +27,6 @@ export default function GroupsView({ taskId }) {
   useEffect(() => { if (snapG.data) { setPart(null); remember(`groups.n.${taskId || 'all'}`, snapG.data.length); } }, [snapG.data]);
   const lastN = recall(`groups.n.${taskId || 'all'}`, null);
   const groups = snapG.data || part || [];
-  const setGroups = snapG.setData;
   const [onlyTheme, setOnlyTheme] = useState(false);
   const [curId, setCurId] = useState(MEMO.cur);
   // 重新扫描（v3.11）：检查原文件是否还在并重新计算相似分组，提示与上次相比的变化

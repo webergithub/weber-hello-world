@@ -127,7 +127,6 @@ export function NotesGenDialog({ slide, onClose, onGenerated }) {
     try { const s = await api.updateSlideText(slide.id, { notes: rec.text }); emitSlide(s); app.toast('已采用为修正讲解词'); } catch (e) { err(e); }
   };
   const aiOk = app.config && app.config.ai && app.config.ai.ok;
-  const running = busy || !!job;
   return (
     <div className="overlay" onClick={onClose}>
       <div className="modal notes-gen" onClick={(e) => e.stopPropagation()} data-noopen>

@@ -204,15 +204,10 @@ test('Windows：只去掉程序自身 exe 的下载标记（Zone.Identifier）�
   assert.strictEqual(calls.length, 0);
 });
 
-test('单机版：不创建大模型 / 语义向量客户端；搜索推荐词来自文档标签', async () => {
-  const llm = require('../electron/core/ai/llm');
-  const { embedder } = require('../electron/core/base/vectors');
-  assert.strictEqual(llm.client({ enabled: true, model: 'x', baseUrl: 'http://127.0.0.1:9' }), null, '单机版不应创建大模型客户端');
-  assert.strictEqual(embedder({ provider: 'ollama', model: 'bge-m3' }), null, '单机版不应创建语义向量客户端');
+test('单机版：旧版本保存的大模型设置不生效；搜索推荐词来自文档标签', async () => {
   const { AgentService } = require('../electron/core/service');
   const svc = new AgentService(path.join(tmp, 'data-sugg'));
   svc.setConfig({ thumbnails: 'off', llm: { enabled: true, model: 'x' } });
-  assert.strictEqual(svc.getConfig().offlineOnly, true);
   assert.strictEqual(typeof svc.testLlm, 'undefined', 'v3.16 删除了“其他大模型功能”的测试连接');
   const lib = path.join(tmp, 'lib-sugg');
   fs.cpSync(P('机场运营'), lib, { recursive: true });
@@ -896,7 +891,7 @@ test('讲解词译文：保存到知识库、写回 PPT 备注（同语言再次
   assert.strictEqual((notes.match(/【English】/g) || []).length, 1);
   assert.match(notes, /Updated\./);
   assert.ok(!/Line one/.test(notes));
-  assert.strictEqual(svc.notesI18n(s.id)[0].writtenBack, true);
+  assert.strictEqual(!!svc.store.kbList(f.path, s.idx)[0].written_back, true);
   // 写回后同步了文件记录，重新扫描时不会当作已修改而重新解析
   const p2 = new Promise((res) => { svc.on('task', (t) => { if (t.id === id && t.status === 'done' && t.finished_at) res(t); }); });
   svc.startTask(id);
@@ -1297,7 +1292,7 @@ test('LLMWiki 炼丹：增量吸收资料生成资料 / 概念 / 分类页与总
     // 问答（离线摘录）并存为页面
     const q = await w.query('航班过站保障');
     assert.ok(q.pages.length > 0 && q.answer.includes('[['));
-    const slug = await w.saveQuery(q.id);
+    const { slug } = await w.archiveThread(q.thread_id, true);
     assert.ok(fs.existsSync(path.join(w.dir, slug + '.md')));
     assert.ok((await w.readPage('index')).text.includes(slug), '问答页加入总目录');
     // 体检：资料重新解析后标记为需要更新，修复后恢复
@@ -3315,11 +3310,11 @@ test('问答与工作模式暂停（v3.37）：暂停立即中断请求、继续
     await until(() => (svc.wikiAskState() || {}).step === '等待大模型回答');
     await assert.rejects(svc.wikiQuery('另一个', {}), /上一个问题/);
     svc.wikiAskAct('pause'); await until(() => svc.wikiAskState().pausedAt > 0); assert.ok(svc.wikiAskState().paused);
-    await wait(900); assert.strictEqual(svc.wikiQueries().length, 0, '暂停期间不出结果');
+    await wait(900); assert.strictEqual(svc.wiki.queries().length, 0, '暂停期间不出结果');
     svc.wikiAskAct('resume'); let r = await q; assert.ok(r.answer && r.id && r.ms < 900, `用时不含暂停：${r.ms}`);
     assert.strictEqual(evs[evs.length - 1].ask, null); assert.strictEqual(evs[evs.length - 1].done.threadId, r.thread_id);
     q = svc.wikiQuery('白云机场收入', {}); await until(() => svc.wikiAskState().step === '等待大模型回答'); svc.wikiAskAct('pause'); await until(() => svc.wikiAskState().pausedAt); svc.wikiAskAct('stop');
-    r = await q; assert.ok(r.cancelled && r.q === '白云机场收入'); assert.strictEqual(svc.wikiQueries().length, 1, '中止不留记录'); assert.strictEqual(svc.wikiAskState(), null);
+    r = await q; assert.ok(r.cancelled && r.q === '白云机场收入'); assert.strictEqual(svc.wiki.queries().length, 1, '中止不留记录'); assert.strictEqual(svc.wikiAskState(), null);
 
     // 工作模式：撰写一页的中途暂停
     const fin = () => new Promise((res) => { const f = (e) => { if (e.ev.type === 'finish') { svc.off('work', f); res(e); } }; svc.on('work', f); });

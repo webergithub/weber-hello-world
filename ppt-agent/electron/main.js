@@ -520,7 +520,6 @@ app.whenReady().then(async () => {
   };
   const scheduleFlush = () => { if (!flushTimer) flushTimer = setTimeout(flushEvents, 120); };
   service.on('task', (t) => { taskBuf.set(t.id, t); scheduleFlush(); if (service.running !== trayRunning) { trayRunning = service.running; updateTrayMenu(); } });
-  service.on('embedding', (e) => send('embedding', e));
   service.on('progress', (p) => { progBuf.push(p); scheduleFlush(); });
   service.on('library', (e) => send('library', e));
   service.on('searchProgress', (p) => send('searchProgress', p));
@@ -597,7 +596,6 @@ app.whenReady().then(async () => {
     history: (opts) => service.history(opts),
     overview: (opts) => service.overview(opts),
     docTypes: () => service.docTypes(),
-    convertSlides: (items, out) => service.convertSlides(items, out),
     convertHistory: () => service.convertHistory(),
     procFile: (p) => service.proc.file(p),
     procPage: (p, no) => service.proc.page(p, no),
@@ -607,9 +605,6 @@ app.whenReady().then(async () => {
     procRun: (o) => service.proc.run(o),
     procPairs: (id) => service.proc.pairs(id),
     listPptx: (paths) => service.listPptx(paths),
-    convertFile: (src, opts) => service.convertFile(src, opts),
-    fontAnalyze: (src) => service.fontAnalyze(src),
-    fontUnify: (src, opts) => service.fontUnify(src, opts),
     tagFiles: (ids, c) => service.tagFiles(ids, c),
     tagCatalog: () => service.tagCatalog(),
     tagColors: () => service.tagColors(),
@@ -675,8 +670,6 @@ app.whenReady().then(async () => {
     wikiAskState: () => service.wikiAskState(),
     wikiAskAct: (action) => service.wikiAskAct(action), // pause / resume / stop
     clipWrite: (text) => { clipboard.writeText(String(text == null ? '' : text)); return true; },
-    wikiSaveQuery: (id) => service.wikiSaveQuery(id),
-    wikiQueries: () => service.wikiQueries(),
     wikiThreads: (o) => service.wikiThreads(o),
     wikiThread: (id) => service.wikiThread(id),
     wikiArchive: (id, on) => service.wikiArchive(id, on),
@@ -733,7 +726,6 @@ app.whenReady().then(async () => {
     mcpRemove: (ids) => service.mcp.remove(ids),
     workSkillsDir: () => { const d = path.join(service.dataDir, 'work-skills'); require('fs').mkdirSync(d, { recursive: true }); return shell.openPath(d); },
     wikiFilterInfo: () => service.wikiFilterInfo(),
-    wikiDeleteQueries: (ids) => service.wikiDeleteQueries(ids),
     wikiLint: () => service.wikiLint(),
     wikiLastLint: () => service.wikiLastLint(),
     wikiSources: () => service.wikiSources(),
@@ -784,10 +776,8 @@ app.whenReady().then(async () => {
     notesGenCancel: () => service.notesGenCancel(),
     getConvertRules: () => service.getConvertRules(),
     unifyDeck: (p, ids, theme) => service.unifyDeck(p, ids, theme),
-    defaultConvertRules: () => require('./core/deliver/converter').normalizeRules(null),
     setConvertRules: (r) => service.setConvertRules(r),
     resetConvertRules: () => service.resetConvertRules(),
-    convertRulesFromText: (t) => service.convertRulesFromText(t),
     generateDeck: (ids, out, opts) => service.generateDeck(ids, out, opts),
     localRoots: () => require('./core/service').localRoots(),
     systemTheme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
@@ -827,9 +817,7 @@ app.whenReady().then(async () => {
       return { changed: true, restarting: true };
     },
     resetDataDir: () => { service.assertIdle('切换目录'); const b = readBootstrap(); delete b.dataDir; b.skipAskOnce = true; writeBootstrap(b); setTimeout(() => { app.relaunch(); app.exit(0); }, 300); return true; },
-    rerunTask: (id) => service.rerunTask(id),
     cancelTask: (id) => service.cancelTask(id),
-    deleteTask: (id, removeFiles) => service.deleteTask(id, removeFiles),
     deleteTasks: (ids, removeFiles) => service.deleteTasks(ids, removeFiles),
     searchSuggestions: (opts) => service.searchSuggestions(opts),
     taskDetail: (id) => service.taskDetail(id),
@@ -845,7 +833,6 @@ app.whenReady().then(async () => {
     slideDetail: (id) => service.slideDetail(id),
     related: (id) => service.related(id),
     appVersion: () => app.getVersion(),
-    notesI18n: (id) => service.notesI18n(id),
     translateNotes: (id, opts) => service.translateNotes(id, opts),
     writeBackNotes: (id, opts) => service.writeBackNotes(id, opts),
     categories: (opts) => service.categories(opts),
@@ -892,10 +879,8 @@ app.whenReady().then(async () => {
     getConfig: () => service.getConfig(),
     setConfig: (patch) => service.setConfig(patch),
     engines: (force) => service.office.detect(force),
-    buildEmbeddings: (force) => service.buildEmbeddings(force),
     rebuild: () => service.rebuildAll(),
     repairText: () => service.repairTextEncoding(),
-    aiState: () => service.ai.state(),
     logTail: (n) => logger.tail(n),
     logClear: () => service.logClear(),
     logPath: () => logger.file,

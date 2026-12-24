@@ -811,7 +811,7 @@ class LlmWiki {
       return r || { cancelled: true, q: question };
     } catch (e) { done = { error: e.message, q: question }; a.h.finish('failed', { error: e.message }); throw e; } finally { this.asking = null; this.emitAsk({ id: a.id, ...done }); }
   }
-  async answer(q, { save = false, limit = 8, threadId = null, projectId = null }, { h, signal, step }) {
+  async answer(q, { limit = 8, threadId = null, projectId = null }, { h, signal, step }) {
     this.init();
     const t0 = Date.now();
     const question = String(q || '').trim();
@@ -885,11 +885,9 @@ class LlmWiki {
     this.log('query', question, `引用 ${pages.length} 个页面（${engine}）`);
     this.touchProject(pid);
     const res = { id, thread_id: tid || id, project_id: pid, ms: Date.now() - t0 - h.idleMs(), q: question, answer, engine, pages: pages.map((p) => ({ slug: p.slug, title: p.title, type: p.type, score: Math.round(p.score * 100) / 100 })) };
-    if (save) res.slug = await this.saveQuery(id);
     return res;
   }
   pageText(slug) { try { return fs.readFileSync(path.join(this.dir, slug + '.md'), 'utf8').replace(/^---\n[\s\S]*?\n---\n/, ''); } catch { return ''; } }
-  queries(limit = 200) { this.init(); return this.db.prepare('SELECT * FROM wiki_queries ORDER BY id DESC LIMIT ?').all(limit).map((r) => ({ ...r, pages: J(r.pages, []) })); }
 
   // ---------- 项目（v3.22）：问答会话与工作记录的归类，默认项目 id = 1（default，不可删除） ----------
   projectIdOf(id) { this.init(); const n = Number(id); return n && this.db.prepare('SELECT 1 FROM wiki_projects WHERE id = ?').get(n) ? n : 1; }
@@ -999,12 +997,6 @@ class LlmWiki {
     await this.compileIndexOnly();
     return this.thread(id);
   }
-  /** 兼容旧接口：把一次问答所在的会话归档，返回页面 slug */
-  async saveQuery(id) {
-    const r = this.db.prepare('SELECT thread_id FROM wiki_queries WHERE id = ?').get(id);
-    if (!r) throw new Error('问答记录不存在');
-    return (await this.archiveThread(r.thread_id || id, true)).slug;
-  }
   async deleteThreads(ids = []) {
     this.init();
     for (const id of ids) {
@@ -1017,18 +1009,6 @@ class LlmWiki {
     }
     await this.compileIndexOnly();
     return { deleted: ids.length };
-  }
-  deleteQueries(ids = []) {
-    this.init();
-    for (const id of ids) {
-      const r = this.db.prepare('SELECT slug, thread_id, question FROM wiki_queries WHERE id = ?').get(id);
-      if (!r) continue;
-      const last = !this.db.prepare('SELECT 1 FROM wiki_queries WHERE thread_id = ? AND id <> ? LIMIT 1').get(r.thread_id, id);
-      this.svc.trash.put({ kind: 'wikiQuery', title: r.question || `问答 #${id}`, rows: [this.svc.trash.snap('wiki_queries', 'id = ?', [id])], files: r.slug && last ? [path.join(this.dir, r.slug + '.md')] : [] });
-      this.db.prepare('DELETE FROM wiki_queries WHERE id = ?').run(id);
-      if (r.slug && last) this.cache = null;
-    }
-    return this.compileIndexOnly();
   }
   async compileIndexOnly() { await this.compile({ touched: { concepts: new Set(), tags: new Set(), topics: new Set() } }); }
 

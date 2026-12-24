@@ -1,6 +1,6 @@
 import LoadLine from './LoadLine';
 import { useLoadProgress } from '../lastNums';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import EtaLine from './Eta';
 import Notice from './Notice';
 import { api, fmtSize, fmtTime, THEME_LABEL, ACTION_LABEL, STATUS_LABEL, isActive, KIND_LABEL, unitOf, setBusyTab } from '../api';

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import Notice, { restoreNotices, dismissedCount } from './Notice';
+import { restoreNotices, dismissedCount } from './Notice';
 import { api, isActive } from '../api';
 import { useApp } from '../ctx';
 import KeymapEditor from './KeymapEditor';
@@ -120,7 +120,6 @@ export default function SettingsView({ focus }) {
   };
   if (!cfg) return null;
   const sec = (k) => ({ 'data-sec': k, className: focus === k ? 'flash-sec' : '' });
-  const offline = !!cfg.offlineOnly;
   const set = (patch) => setCfg({ ...cfg, ...patch });
   const save = async () => { const c = await api.setConfig(cfg); setCfg(c); app.setConfig(c); app.toast('设置已保存'); };
   // 立即生效的小项（鼠标滚轮）：保存后同步本页状态，避免之后“保存设置”用旧值覆盖

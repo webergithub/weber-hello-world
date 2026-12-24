@@ -13,7 +13,7 @@ const { parseDocx } = require('./collect/docx');
 const { parsePdf, quickPdfProps } = require('./collect/pdf');
 const { slideToMd, docToMd } = require('./collect/markdown');
 const { tokenize, detectLang } = require('./base/textproc');
-const { hashVector, mean, embedder } = require('./base/vectors');
+const { hashVector, mean } = require('./base/vectors');
 const { fileTerms, fileConcepts, computeTags } = require('./organize/tagger');
 const glossary = require('./base/glossary');
 const { computeGroups, computePairs, normSlideTitle } = require('./organize/similarity');
@@ -22,12 +22,10 @@ const { slideKeywords, pageTags, computeLinks } = require('./organize/relations'
 const { writeNotes, writeNotesBatch } = require('./deliver/noteswriter');
 const { SearchEngine } = require('./find/search');
 const { exportPptx, exportMarkdown } = require('./deliver/exporter');
-const { convertTheme, normalizeRules } = require('./deliver/converter');
+const { normalizeRules } = require('./deliver/converter');
 const gen = require('./make/generate');
 const { Office } = require('./collect/office');
 const { imageLuminance } = require('./collect/image');
-const llm = require('./ai/llm');
-const { OFFLINE_ONLY } = require('./base/offline');
 const { ticker } = require('./base/yieldy');
 const { splitFiles } = require('./collect/splitter');
 const { fixMojibake, fixParsed } = require('./base/textfix');
@@ -66,8 +64,6 @@ const LANG_TAGS = { zh: 'zh-CN', en: 'en-US', ja: 'ja-JP', ko: 'ko-KR', fr: 'fr-
 const DEFAULT_CONFIG = {
   thumbnails: 'auto', // auto | powerpoint | libreoffice | off
   thumbWidth: 1280,
-  llm: { enabled: false, baseUrl: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat', useForQuery: true, useForTags: false },
-  embedding: { provider: 'none', baseUrl: 'http://127.0.0.1:11434', apiKey: '', model: 'bge-m3' },
   similarityThreshold: 0.82,
   docTypes: ['ppt', 'word', 'pdf'],
   docTypesRev: 2,
@@ -209,10 +205,8 @@ class AgentService extends EventEmitter {
     J.register('mcp', { restart: (a) => { this.mcp.test(a.id).catch(() => {}); } });
     J.register('library', { restart: () => this.rebuildAll() });
     J.register('mdExport', { restart: (a) => this.mdExport(a.items, a.opts) });
-    J.register('convert', { restart: (a) => (a.call === 'slides' ? this.convertSlides(...a.a) : this.convertFile(...a.a)) });
     J.register('pptProc', { restart: (a) => this.proc.run(a) });
     J.register('pptShots', { run: (a, h) => this.proc.runShots(a, h) });
-    J.register('fontUnify', { restart: (a) => this.fontUnify(a.src, a.opts) });
     J.register('textFix', { restart: () => this.repairTextEncoding() });
     J.register('snap', { restart: (a) => this.snap(a.name, a.args, 'refresh') });
     // 解析任务（总任务；子任务随总任务）
@@ -274,29 +268,28 @@ class AgentService extends EventEmitter {
         if (!l.apiKeyEnc && l.baseURL === 'https://api.deepseek.com/anthropic' && ['deepseek-flash', 'deepseek-v4-pro'].includes(l.model)) { l.baseURL = ''; l.model = ''; }
         else if (l.baseURL) { l.protocol = /anthropic/i.test(l.baseURL) ? 'messages' : 'openai'; if (/api\.deepseek\.com/.test(l.baseURL)) l.provider = 'deepseek'; }
       }
-      return { ...DEFAULT_CONFIG, ...c, llm: { ...DEFAULT_CONFIG.llm, ...(c.llm || {}) }, embedding: { ...DEFAULT_CONFIG.embedding, ...(c.embedding || {}) }, watch: { ...DEFAULT_CONFIG.watch, ...(c.watch || {}) }, wheel: { ...DEFAULT_CONFIG.wheel, ...(c.wheel || {}) }, mail: { ...DEFAULT_CONFIG.mail, ...(c.mail || {}) }, split: { ...DEFAULT_CONFIG.split, ...(c.split || {}) }, plugins: { ...(c.plugins || {}), summary: { ...DEFAULT_CONFIG.plugins.summary, ...((c.plugins || {}).summary || {}) } } };
+      return { ...DEFAULT_CONFIG, ...c, watch: { ...DEFAULT_CONFIG.watch, ...(c.watch || {}) }, wheel: { ...DEFAULT_CONFIG.wheel, ...(c.wheel || {}) }, mail: { ...DEFAULT_CONFIG.mail, ...(c.mail || {}) }, split: { ...DEFAULT_CONFIG.split, ...(c.split || {}) }, plugins: { ...(c.plugins || {}), summary: { ...DEFAULT_CONFIG.plugins.summary, ...((c.plugins || {}).summary || {}) } } };
     } catch { return JSON.parse(JSON.stringify(DEFAULT_CONFIG)); }
   }
   getConfig() {
     const pa = mergeAgent(this.config.pptAgent);
     const llm = { ...pa.llm, hasApiKey: !!pa.llm.apiKeyEnc };
     delete llm.apiKeyEnc; // API Key 不发给界面
-    return { ...this.config, pptAgent: { ...pa, llm }, offlineOnly: OFFLINE_ONLY, ai: this.ai ? this.ai.state() : null };
+    return { ...this.config, pptAgent: { ...pa, llm }, ai: this.ai ? this.ai.state() : null };
   }
   setConfig(patch) {
-    if (patch && 'offlineOnly' in patch) { patch = { ...patch }; delete patch.offlineOnly; }
     if (patch && patch.pptAgent && patch.pptAgent.llm && !patch.__internal) { patch = { ...patch, pptAgent: { ...patch.pptAgent, llm: { ...patch.pptAgent.llm } } }; delete patch.pptAgent.llm.apiKeyEnc; delete patch.pptAgent.llm.apiKey; delete patch.pptAgent.llm.hasApiKey; }
     if (patch && patch.__internal) { patch = { ...patch }; delete patch.__internal; }
     const w0 = this.config.watch || DEFAULT_CONFIG.watch;
     const watch = { ...w0, ...(patch.watch || {}) };
     // 开启监测或修改时间点时，从“现在”开始计算下一次，避免立即补扫当天早已过去的时间点
     if (patch.watch && (watch.enabled !== w0.enabled || watch.time !== w0.time) && patch.watch.since === undefined) watch.since = Date.now();
-    this.config = { ...this.config, ...patch, llm: { ...this.config.llm, ...(patch.llm || {}) }, embedding: { ...this.config.embedding, ...(patch.embedding || {}) }, watch, wheel: { ...(this.config.wheel || DEFAULT_CONFIG.wheel), ...(patch.wheel || {}) }, mail: { ...(this.config.mail || DEFAULT_CONFIG.mail), ...(patch.mail || {}) }, split: { ...(this.config.split || DEFAULT_CONFIG.split), ...(patch.split || {}) }, perf: { ...DEFAULT_CONFIG.perf, ...(this.config.perf || {}), ...(patch.perf || {}) }, pptAgent: mergeAgent(this.config.pptAgent, patch.pptAgent), plugins: { ...(this.config.plugins || {}), ...(patch.plugins || {}), summary: { ...DEFAULT_CONFIG.plugins.summary, ...((this.config.plugins || {}).summary || {}), ...((patch.plugins || {}).summary || {}) } } };
+    this.config = { ...this.config, ...patch, watch, wheel: { ...(this.config.wheel || DEFAULT_CONFIG.wheel), ...(patch.wheel || {}) }, mail: { ...(this.config.mail || DEFAULT_CONFIG.mail), ...(patch.mail || {}) }, split: { ...(this.config.split || DEFAULT_CONFIG.split), ...(patch.split || {}) }, perf: { ...DEFAULT_CONFIG.perf, ...(this.config.perf || {}), ...(patch.perf || {}) }, pptAgent: mergeAgent(this.config.pptAgent, patch.pptAgent), plugins: { ...(this.config.plugins || {}), ...(patch.plugins || {}), summary: { ...DEFAULT_CONFIG.plugins.summary, ...((this.config.plugins || {}).summary || {}), ...((patch.plugins || {}).summary || {}) } } };
     if (patch.mail) setImmediate(() => this.flushFeedback().catch(() => {}));
     fs.writeFileSync(this.configFile, JSON.stringify(this.config, null, 2));
     // 文档类型变化会影响是否关联 Word 内容：后台重算页面关联
     if (patch.docTypes && this.store) setImmediate(() => this.computeRelations().catch((e) => this.log.warn('重算页面关联失败', e)));
-    this.log.info('配置已更新', { thumbnails: this.config.thumbnails, llm: this.config.llm.enabled ? this.config.llm.model : '未启用', embedding: this.config.embedding.provider });
+    this.log.info('配置已更新', { thumbnails: this.config.thumbnails });
     return this.getConfig();
   }
 
@@ -469,8 +462,6 @@ class AgentService extends EventEmitter {
     return id;
   }
 
-  rerunTask(id) { return this.startTask(id); }
-
   isTaskActive(id) { return this.runningSet.has(id) || this.queue.includes(id); }
   /** 第一个正在执行的任务（托盘、退出提示等只需要知道“有没有任务在跑”） */
   get running() { for (const id of this.runningSet) return id; return null; }
@@ -595,12 +586,6 @@ class AgentService extends EventEmitter {
     const i = this.queue.indexOf(id);
     if (i >= 0) { this.queue.splice(i, 1); this.store.updateTask(id, { status: 'cancelled' }); this.emitTask(id); }
     this.log.info(`[任务#${id}] 请求取消`);
-  }
-
-  deleteTask(id, removeFiles = false) {
-    const fam = this.store.familyIds(id);
-    if (fam.some((x) => this.runningSet.has(x))) throw new Error('任务正在运行，请先取消');
-    return this.deleteTasks([id], removeFiles);
   }
 
   /**
@@ -1071,7 +1056,6 @@ class AgentService extends EventEmitter {
     log.info(`${tag} 任务结束：${msg}`);
     this.emitProgress(id, { stage: 'done', message: msg, counts: { ...counts }, total: files.length, inc: incremental ? inc : null });
     if (incremental && !cancelled && !task.parent_id) this.emit('watch', { taskId: id, name: task.name, ...inc, reason: incremental });
-    if (changed && !OFFLINE_ONLY && this.config.embedding.provider !== 'none') this.buildEmbeddings().catch((e) => log.warn('语义向量生成失败', e));
   }
 
   /** 总任务扫描后拆分为子任务：旧的子任务移除（解析历史保留），新子任务插到队列最前面依次执行 */
@@ -1436,22 +1420,6 @@ class AgentService extends EventEmitter {
     }
     this.groupsCache = await computeGroups(files, vecs, titles, { threshold: this.config.similarityThreshold });
     return this.groupsCache;
-  }
-
-  async buildEmbeddings(force = false) {
-    const emb = embedder(this.config.embedding);
-    if (!emb) throw new Error('未配置语义向量模型');
-    const rows = this.store.db.prepare(`SELECT s.id, s.title, s.text, s.notes FROM slides s ${force ? '' : 'WHERE s.emb IS NULL'}`).all();
-    this.log.info(`开始生成语义向量（${emb.id}），共 ${rows.length} 页`);
-    for (let i = 0; i < rows.length; i += 32) {
-      const batch = rows.slice(i, i + 32);
-      const vecs = await emb.embed(batch.map((r) => `${r.title}\n${r.text}\n${r.notes}`.slice(0, 4000)));
-      this.store.tx(() => batch.forEach((r, k) => this.store.setSlideEmb(r.id, vecs[k])));
-      this.emit('embedding', { done: Math.min(rows.length, i + 32), total: rows.length });
-    }
-    this.search.invalidate();
-    this.log.info(`语义向量生成完成，共 ${rows.length} 页`);
-    return rows.length;
   }
 
   // ================= 查询接口 =================
@@ -1822,70 +1790,6 @@ class AgentService extends EventEmitter {
     return { ...r, files: r.files.length, fileCount: groups.length };
   }
 
-  /**
-   * 黑白底互转：items = [{slideId, dir: 'auto'|'toLight'|'toDark'}]，导出合并后改写配色，并生成转换后预览
-   */
-  convertSlides(items, outPath) {
-    return this.jobs.run('convert', { title: `${(items || []).length} 页 → ${path.basename(outPath || '')}`, args: { call: 'slides', a: [items, outPath] }, note: (r) => (r ? r.path : '') }, () => this.convertSlidesRun(items, outPath));
-  }
-  async convertSlidesRun(items, outPath) {
-    const log = logger.child('convert');
-    const t0 = Date.now();
-    const sels = [], dirs = [], srcNames = [];
-    for (const it of items) {
-      const s = this.store.getSlide(it.slideId, false);
-      if (!s) continue;
-      const f = this.store.getFile(s.file_id);
-      if (!f || (f.kind || 'ppt') !== 'ppt') continue;
-      let src = f.path;
-      if (f.meta && f.meta.legacy && f.meta.convertedFrom && fs.existsSync(f.meta.convertedFrom)) src = f.meta.convertedFrom;
-      if (!fs.existsSync(src)) throw new Error(`源文件不存在：${f.path}`);
-      const dir = it.dir === 'keep' ? null : it.dir === 'toLight' || it.dir === 'toDark' ? it.dir : (s.theme === 'dark' ? 'toLight' : 'toDark');
-      sels.push({ path: src, idx: s.idx, ns: dir || 'keep' });
-      dirs.push(dir);
-      srcNames.push({ file: f.name, path: f.path, idx: s.idx, theme: s.theme, dir: dir || 'keep' });
-    }
-    if (!sels.length) throw new Error('转换队列中没有可转换的 PPT 页面');
-    log.info(`开始黑白底互转：${sels.length} 页（黑→白 ${dirs.filter((d) => d === 'toLight').length}，白→黑 ${dirs.filter((d) => d === 'toDark').length}）`);
-    const tmp = path.join(this.cacheDir, 'convert', `merge-${Date.now()}.pptx`);
-    fs.mkdirSync(path.dirname(tmp), { recursive: true });
-    await exportPptx(sels, tmp, { log });
-    const r = await convertTheme(tmp, outPath, dirs, { log, rules: this.getConvertRules() });
-    fs.rmSync(tmp, { force: true });
-    // 转换后预览：解析输出文件；有 PowerPoint/LibreOffice 时生成真实截图
-    const key = 'conv-' + crypto.createHash('sha1').update(outPath + Date.now()).digest('hex').slice(0, 10);
-    if (!this.mediaSrc) this.mediaSrc = new Map();
-    this.mediaSrc.set(key, outPath);
-    const back = await parsePptx(outPath, { mediaDir: this.mediaDir, mediaKey: key, log });
-    let thumbs = null;
-    if (this.config.thumbnails !== 'off') {
-      try { thumbs = await this.office.thumbnails(outPath, path.join(this.thumbDir, key), key, this.config.thumbnails, 960); } catch (e) { log.warn('转换结果截图失败', e); }
-    }
-    const preview = back.slides.map((s, i) => ({ id: `${key}-${i}`, idx: s.index, title: s.title, theme: s.theme, bg: s.bg, layout: s.layout, text: s.text, dir: dirs[i], thumb: thumbs && thumbs.images ? thumbs.images[i] : null }));
-    // 转换结果加入资料库（“黑白底转换结果”任务），便于用逐页浏览窗口查看、检索与再次导出
-    let imported = null;
-    try { imported = await this.importOutput(outPath, '黑白底转换结果'); } catch (e) { log.warn('转换结果加入资料库失败', e); }
-    // 转换校验：逐页检查转换后的底色是否为目标底色（有截图时按真实渲染判断）
-    const got = imported ? this.store.getSlides(imported.slideIds) : [];
-    const checks = dirs.map((d, i) => {
-      const p = preview[i] || {};
-      const theme = (got[i] && got[i].theme) || p.theme;
-      const want = d === 'toLight' ? 'light' : d === 'toDark' ? 'dark' : null;
-      return { idx: i + 1, want, theme, ok: !want || theme === want };
-    });
-    const verify = { total: checks.filter((c) => c.want).length, ok: checks.filter((c) => c.want && c.ok).length, failed: checks.filter((c) => !c.ok) };
-    for (let i = 0; i < preview.length; i++) if (checks[i]) preview[i].check = checks[i];
-    if (verify.failed.length) log.warn(`转换校验：${verify.failed.length} 页未达到目标底色（第 ${verify.failed.map((c) => c.idx).join('、')} 页），可能含整页图片、图表图片或文字在图片中`);
-    else log.info(`转换校验：${verify.ok}/${verify.total} 页已转换为目标底色`);
-    const result = { ...r, preview, verify, size: fs.statSync(outPath).size, fileId: imported && imported.fileId, slideIds: imported ? imported.slideIds : [], path: outPath, sources: srcNames };
-    // 黑白底互转历史：每次转换记录一条（含完整结果，可在“转换历史”中重新查看）
-    try {
-      const info = this.store.db.prepare('INSERT INTO convert_history(at, ms, out_path, slides, to_light, to_dark, keep, sources, size, verify_ok, verify_total, file_id, result) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        .run(Date.now(), Date.now() - t0, outPath, sels.length, dirs.filter((d) => d === 'toLight').length, dirs.filter((d) => d === 'toDark').length, dirs.filter((d) => !d).length, JSON.stringify(srcNames), result.size, verify.ok, verify.total, result.fileId || null, JSON.stringify(result));
-      result.historyId = Number(info.lastInsertRowid);
-    } catch (e) { log.warn('保存转换历史失败', e); }
-    return result;
-  }
 
   // ---------- AI 智能生成 PPT（v3.18，见 deckagent.js） ----------
   deckState() { return this.deck.state(); }
@@ -1964,8 +1868,6 @@ class AgentService extends EventEmitter {
   wikiQuery(q, opts) { return this.wiki.query(q, opts); }
   wikiAskState() { return this.wiki.askState(); }
   wikiAskAct(action) { return this.wiki.askAct(action); }
-  wikiSaveQuery(id) { return this.wiki.saveQuery(id); }
-  wikiQueries() { return this.wiki.queries(); }
   wikiThreads(opts) { return this.wiki.threads(opts || {}); }
   wikiThread(id) { return this.wiki.thread(id); }
   wikiArchive(id, on) { return this.wiki.archiveThread(id, on !== false); }
@@ -1987,7 +1889,6 @@ class AgentService extends EventEmitter {
   async workTemplateInfo(file) { const pb = require('./make/pptbuild'); return pb.analyzeTemplate(file, { maxSlides: 200 }); }
   async workOutline(file) { return require('./make/pptbuild').outline(file); }
   wikiFilterInfo() { return this.wiki.filterInfo(); }
-  wikiDeleteQueries(ids) { return this.wiki.deleteQueries(ids || []); }
   craftOverview() { return this.craft.overview(); }
   craftPagesPage(arg = {}) { return this.pagedOut(arg, () => this.craft.list()); }
   craftDetail(id) { return this.craft.detail(id); }
@@ -2005,30 +1906,6 @@ class AgentService extends EventEmitter {
   wikiSaveSchema(text) { return this.wiki.saveSchema(text); }
 
   // ---------- 字体统一（v3.13）：导入一个 PPT，统一标题 / 正文字体与字号，另存为 *_字体统一.pptx（原文件只读） ----------
-  async fontAnalyze(src) {
-    if (!fs.existsSync(src)) throw new Error('文件不存在');
-    if (/\.ppt$/i.test(src)) throw new Error('旧版 .ppt 请先用 PowerPoint 另存为 .pptx');
-    const r = await require('./deliver/fontunify').analyzeFonts(src);
-    const st = fs.statSync(src);
-    return { ...r, path: src, name: path.basename(src), size: st.size, mtime: Math.round(st.mtimeMs) };
-  }
-  fontUnify(src, opts = {}) {
-    return this.jobs.run('fontUnify', { title: path.basename(String(src || '')), args: { src, opts }, note: (r) => (r ? r.path : '') }, () => this.fontUnifyRun(src, opts));
-  }
-  async fontUnifyRun(src, opts) {
-    const log = logger.child('fontunify');
-    if (!fs.existsSync(src)) throw new Error('文件不存在');
-    if (/\.ppt$/i.test(src)) throw new Error('旧版 .ppt 请先用 PowerPoint 另存为 .pptx');
-    const ext = path.extname(src), base = path.basename(src, ext);
-    const dir = opts.outDir && fs.existsSync(opts.outDir) ? opts.outDir : path.dirname(src);
-    let out = path.join(dir, `${base}_字体统一${ext}`);
-    for (let k = 2; fs.existsSync(out) || out === src; k++) out = path.join(dir, `${base}_字体统一 (${k})${ext}`);
-    const t0 = Date.now();
-    const clean = (x = {}) => ({ latin: String(x.latin || '').trim(), ea: String(x.ea || '').trim(), size: Number(x.size) > 0 ? Math.min(400, Number(x.size)) : 0 });
-    const r = await require('./deliver/fontunify').unifyFonts(src, out, { title: clean(opts.title), body: clean(opts.body), tables: opts.tables !== false, masters: opts.masters !== false });
-    log.info(`字体统一 ${src} → ${out}（${r.stats.slides} 页，修改 ${r.stats.runs} 处，${Date.now() - t0}ms）`);
-    return { ...r, ms: Date.now() - t0 };
-  }
 
   // ---------- 按文件 / 文件夹批量转换（整份 PPT）：原文件只读，结果另存 ----------
   /** 列出若干文件 / 文件夹中的 PPT（递归，跳过 Office 临时文件与本工具数据目录） */
@@ -2048,49 +1925,6 @@ class AgentService extends EventEmitter {
     };
     for (const p of paths || []) walk(p);
     return [...out.values()];
-  }
-  /**
-   * 转换一份 PPT 的全部页面。direction：toLight（黑底页转白底）| toDark（白底页转黑底）| auto（每页黑白互换）
-   * outMode：suffix（原目录下，文件名加 _白底 / _黑底 / _黑白互转）| dir（统一输出到 outDir）；同名文件已存在时自动加序号，绝不覆盖原文件
-   */
-  convertFile(src, opts = {}) {
-    return this.jobs.run('convert', { title: path.basename(String(src || '')), args: { call: 'file', a: [src, opts] }, note: (r) => (r ? r.path : '') }, () => this.convertFileRun(src, opts));
-  }
-  async convertFileRun(src, { direction = 'auto', outMode = 'suffix', outDir = '', themes: knownThemes = null } = {}) {
-    const log = logger.child('convert');
-    const t0 = Date.now();
-    src = path.resolve(src);
-    if (!fs.existsSync(src)) throw new Error('文件不存在');
-    if (/\.ppt$/i.test(src)) throw new Error('旧版 .ppt 请先用 PowerPoint 另存为 .pptx 后再转换');
-    if (outMode === 'dir' && !outDir) throw new Error('请先选择输出目录');
-    // 每页的底色：资料库中已解析且未修改的直接使用，否则临时解析一次
-    let themes = Array.isArray(knownThemes) && knownThemes.length ? knownThemes : null;
-    const f = this.store.fileByPath(src);
-    const st = fs.statSync(src);
-    if (themes) { /* 调用方已知每页底色（如智能生成：沿用资料库中源页面的底色） */ } else if (f && f.status === 'parsed' && Math.abs((f.mtime || 0) - st.mtimeMs) < 2000) themes = this.store.slidesOf(f.id).map((s) => s.theme);
-    else {
-      const tmpMedia = path.join(this.cacheDir, 'convert', `probe-${Date.now()}`);
-      try { themes = (await parsePptx(src, { mediaDir: tmpMedia, mediaKey: 'probe', log })).slides.map((s) => s.theme); } finally { fs.rmSync(tmpMedia, { recursive: true, force: true }); }
-    }
-    const dirs = themes.map((t) => (direction === 'toLight' ? (t === 'dark' ? 'toLight' : null) : direction === 'toDark' ? (t === 'dark' ? null : 'toDark') : (t === 'dark' ? 'toLight' : 'toDark')));
-    const suffix = direction === 'toLight' ? '_白底' : direction === 'toDark' ? '_黑底' : '_黑白互转';
-    const base = path.basename(src).replace(/\.[^.]+$/, '');
-    const ext = path.extname(src).toLowerCase() === '.pptm' ? '.pptx' : path.extname(src);
-    const dir = outMode === 'dir' ? path.resolve(outDir) : path.dirname(src);
-    fs.mkdirSync(dir, { recursive: true });
-    let out = path.join(dir, `${base}${suffix}${ext}`);
-    for (let k = 2; fs.existsSync(out) || out === src; k++) out = path.join(dir, `${base}${suffix} (${k})${ext}`);
-    log.info(`批量转换：${src} → ${out}（${direction === 'toLight' ? '黑底转白底' : direction === 'toDark' ? '白底转黑底' : '黑白互换'}，${dirs.filter(Boolean).length}/${dirs.length} 页需要转换）`);
-    const r = await convertTheme(src, out, dirs, { log, rules: this.getConvertRules() });
-    const size = fs.statSync(out).size;
-    const srcNames = themes.map((t, i) => ({ file: path.basename(src), path: src, idx: i + 1, theme: t, dir: dirs[i] || 'keep' }));
-    const result = { ...r, path: out, src, size, slides: dirs.length, converted: dirs.filter(Boolean).length, toLight: dirs.filter((d) => d === 'toLight').length, toDark: dirs.filter((d) => d === 'toDark').length, sources: srcNames, preview: [], verify: { total: 0, ok: 0, failed: [] }, mode: 'file' };
-    try {
-      const info = this.store.db.prepare('INSERT INTO convert_history(at, ms, out_path, slides, to_light, to_dark, keep, sources, size, verify_ok, verify_total, file_id, result) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        .run(Date.now(), Date.now() - t0, out, dirs.length, result.toLight, result.toDark, dirs.filter((d) => !d).length, JSON.stringify(srcNames), size, 0, 0, null, JSON.stringify(result));
-      result.historyId = Number(info.lastInsertRowid);
-    } catch (e) { log.warn('保存转换历史失败', e); }
-    return result;
   }
 
   convertHistory() {
@@ -2184,27 +2018,17 @@ class AgentService extends EventEmitter {
     return { rows: out, intent: { topic: intent.topic, formats: intent.formats.map((f) => f.label) }, analysis, candidates: cands.length, threshold };
   }
 
-  /** 生成 PPT：可选统一底色（不一致的页按黑白底互转规则转换） */
   /** 智能生成第二步：把生成的新 PPT 统一为白底 / 黑底，另存为 *_白底 / *_黑底（生成的 PPT 与原 PPT 都不改） */
   async unifyDeck(pptPath, slideIds, theme) {
     if (theme !== 'light' && theme !== 'dark') throw new Error('请选择统一为白底或黑底');
     const byId = new Map(this.store.getSlides(slideIds || []).map((s) => [s.id, s]));
-    // 生成时 Word / PDF 页面会被跳过：只按 PPT 页面的顺序对应新 PPT 的每一页
+    // 生成时 Word / PDF 页面会被跳过：只按 PPT 页面的顺序对应新 PPT 的每一页，底色沿用资料库中源页面的（有截图时比重新解析准）
     const pages = (slideIds || []).map((id) => byId.get(id)).filter((x) => x && ((this.store.getFile(x.file_id) || {}).kind || 'ppt') === 'ppt');
-    const themes = pages.map((x) => x.theme);
-    return this.convertFile(pptPath, { direction: theme === 'light' ? 'toLight' : 'toDark', outMode: 'suffix', themes: themes.length ? themes : null });
+    const r = await this.proc.run({ items: [{ path: pptPath, themes: pages.map((x) => x.theme) }], convert: { direction: theme === 'light' ? 'toLight' : 'toDark' } });
+    return r.rows[0];
   }
-  async generateDeck(slideIds, outPath, { unifyTheme = 'none', sections = null } = {}) {
-    // 第一步：把选择的页面生成新 PPT（保持原样）；sections = { 页面 id: 节名 }（v3.19：同一组的页面放在同一节）
-    const base = await this.exportSlides(slideIds, outPath, { includeNotes: true, sections });
-    if (unifyTheme !== 'light' && unifyTheme !== 'dark') return base;
-    // 第二步：调用黑白底互转，再生成统一为白底 / 黑底的 PPT 文件（另存为 *_白底 / *_黑底，原 PPT 与第一步的文件都不改动）
-    const byId = new Map(this.store.getSlides(slideIds).map((s) => [s.id, s]));
-    const items = slideIds.map((id) => byId.get(id)).filter(Boolean).map((s) => ({ slideId: s.id, dir: unifyTheme === 'light' ? (s.theme === 'dark' ? 'toLight' : 'keep') : (s.theme === 'dark' ? 'keep' : 'toDark') }));
-    const convPath = outPath.replace(/(\.pptx)?$/i, unifyTheme === 'light' ? '_白底.pptx' : '_黑底.pptx');
-    const conv = await this.convertSlides(items, convPath);
-    return { ...base, converted: { path: convPath, slides: conv.slides, size: conv.size, verify: conv.verify, fileId: conv.fileId, historyId: conv.historyId } };
-  }
+  /** 智能生成第一步：把选择的页面生成新 PPT（保持原样）；sections = { 页面 id: 节名 }（v3.19：同一组的页面放在同一节） */
+  generateDeck(slideIds, outPath, { sections = null } = {}) { return this.exportSlides(slideIds, outPath, { includeNotes: true, sections }); }
 
   // ================= 回收站 =================
   recycleDir() { return path.join(this.dataDir, 'recycle'); }
@@ -2368,13 +2192,6 @@ class AgentService extends EventEmitter {
   // ================= 讲解词多语言（翻译 + 写回 PPT 备注 / 应用知识库） =================
   /** 讲解词的三个版本：orig 原讲解词、ai 生成讲解词、final 修正讲解词（当前采用的版本） */
   notesVariant(s, variant) { return variant === 'orig' ? s.notes_orig || '' : variant === 'ai' ? s.notes_ai || '' : s.notes || ''; }
-  /** 某页已有的译文（来自知识库，重新解析后仍保留） */
-  notesI18n(slideId) {
-    const s = this.store.getSlide(slideId, false);
-    if (!s) return [];
-    const f = this.store.getFile(s.file_id);
-    return this.store.kbList(f.path, s.idx).map((r) => ({ variant: r.variant, lang: r.lang, text: r.text, source: r.source, writtenBack: !!r.written_back, at: r.at }));
-  }
   /** 翻译讲解词：已有译文直接返回；否则调用设置中的 Agent 接口翻译，保存到知识库，并按设置写回 PPT 备注 */
   async translateNotes(slideId, { variant = 'final', lang = 'en', force = false, writeBack } = {}) {
     const s = this.store.getSlide(slideId, false);
@@ -2475,12 +2292,6 @@ class AgentService extends EventEmitter {
     return n;
   }
   resetConvertRules() { if (fs.existsSync(this.rulesFile())) this.trash.put({ kind: 'convertRules', title: `自定义转换规则（${new Date().toLocaleString()}）`, files: [this.rulesFile()] }); this.log.info('转换规则已恢复默认（原规则移到回收站）'); return this.getConvertRules(); }
-  async convertRulesFromText(request) {
-    const out = await this.ai.require('convertRules', { current: this.getConvertRules(), request }); // v3.16：复用 PPT_Agent
-    const r = require('./ai/ai').parseJson(out.text);
-    if (!r) throw new Error('大模型没有返回有效的规则 JSON');
-    return normalizeRules({ ...r, description: request });
-  }
 
   recordView(fileId, kind = 'view') { try { this.store.addView(fileId, kind); } catch { /* ignore */ } }
   recordOpenPath(p) { const f = this.store.fileByPath(p); if (f) this.recordView(f.id, 'open'); }
