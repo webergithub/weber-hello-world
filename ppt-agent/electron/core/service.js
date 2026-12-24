@@ -4,35 +4,35 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
-const { sendMail } = require('./mailer');
+const { sendMail } = require('./base/mailer');
 const { EventEmitter } = require('events');
-const logger = require('./logger');
-const { Store } = require('./db');
-const { parsePptx, quickProps } = require('./pptx');
-const { parseDocx } = require('./docx');
-const { parsePdf, quickPdfProps } = require('./pdf');
-const { slideToMd, docToMd } = require('./markdown');
-const { tokenize, detectLang } = require('./textproc');
-const { hashVector, mean, embedder } = require('./vectors');
-const { fileTerms, fileConcepts, computeTags } = require('./tagger');
-const glossary = require('./glossary');
-const { computeGroups, computePairs, normSlideTitle } = require('./similarity');
+const logger = require('./base/logger');
+const { Store } = require('./base/db');
+const { parsePptx, quickProps } = require('./collect/pptx');
+const { parseDocx } = require('./collect/docx');
+const { parsePdf, quickPdfProps } = require('./collect/pdf');
+const { slideToMd, docToMd } = require('./collect/markdown');
+const { tokenize, detectLang } = require('./base/textproc');
+const { hashVector, mean, embedder } = require('./base/vectors');
+const { fileTerms, fileConcepts, computeTags } = require('./organize/tagger');
+const glossary = require('./base/glossary');
+const { computeGroups, computePairs, normSlideTitle } = require('./organize/similarity');
 const ZH_COLL = new Intl.Collator('zh');
-const { slideKeywords, pageTags, computeLinks } = require('./relations');
-const { writeNotes, writeNotesBatch } = require('./noteswriter');
-const { SearchEngine } = require('./search');
-const { exportPptx, exportMarkdown } = require('./exporter');
-const { convertTheme, RULES: DEFAULT_RULES, normalizeRules } = require('./converter');
-const gen = require('./generate');
-const { Office } = require('./office');
-const { imageLuminance } = require('./image');
-const llm = require('./llm');
-const { OFFLINE_ONLY, OFFLINE_MSG } = require('./offline');
-const { ticker } = require('./yieldy');
-const { splitFiles } = require('./splitter');
-const { fixMojibake, fixParsed } = require('./textfix');
-const { SummaryPlugin } = require('./plugins/summary');
-const { AiGateway } = require('./ai');
+const { slideKeywords, pageTags, computeLinks } = require('./organize/relations');
+const { writeNotes, writeNotesBatch } = require('./deliver/noteswriter');
+const { SearchEngine } = require('./find/search');
+const { exportPptx, exportMarkdown } = require('./deliver/exporter');
+const { convertTheme, RULES: DEFAULT_RULES, normalizeRules } = require('./deliver/converter');
+const gen = require('./make/generate');
+const { Office } = require('./collect/office');
+const { imageLuminance } = require('./collect/image');
+const llm = require('./ai/llm');
+const { OFFLINE_ONLY, OFFLINE_MSG } = require('./base/offline');
+const { ticker } = require('./base/yieldy');
+const { splitFiles } = require('./collect/splitter');
+const { fixMojibake, fixParsed } = require('./base/textfix');
+const { PptAgentHarness } = require('./refine/ppt_agent/harness');
+const { AiGateway } = require('./ai/ai');
 
 // 支持的文档类型（设置中多选启用）
 const DOC_TYPES = {
@@ -140,22 +140,22 @@ class AgentService extends EventEmitter {
     this.store = new Store(path.join(dataDir, 'ppt-agent.db'));
     this.office = new Office(logger.child('office'));
     this.ai = new AiGateway(this); // AI 调用模块：智能总结、搜索查询扩展、智能生成共用
-    this.wiki = new (require('./llmwiki').LlmWiki)(this); // LLMWiki 炼丹（v3.13）
-    this.utags = new (require('./usertags').UserTags)(this); // 手动标签与标签管理（v3.14）
-    this.deck = new (require('./deckagent').DeckAgent)(this); // AI 智能生成 PPT（v3.18）
-    this.notesGen = new (require('./notesgen').NotesGen)(this); // 讲解词生成：初稿 + 关键词（skill 工具选择讲解技能）→ LLMWiki → 按技能整合（v3.24）
-    this.work = new (require('./workagent').WorkAgent)(this); // LLMWiki 工作模式（v3.22，DeepSeek Harness Agent 框架）
-    this.mcp = new (require('./mcp').McpManager)(this); // MCP 服务：给问答与工作模式的外部工具（v3.41）
-    this.pano = new (require('./panorama').Panorama)(this); // 全景图（v3.29）
-    this.proc = new (require('./pptproc').PptProc)(this); // PPT 处理：黑白底互转 + 字体统一（v3.35）
+    this.wiki = new (require('./refine/llmwiki').LlmWiki)(this); // LLMWiki 炼丹（v3.13）
+    this.utags = new (require('./organize/usertags').UserTags)(this); // 手动标签与标签管理（v3.14）
+    this.deck = new (require('./make/deckagent').DeckAgent)(this); // AI 智能生成 PPT（v3.18）
+    this.notesGen = new (require('./deliver/notesgen').NotesGen)(this); // 讲解词生成：初稿 + 关键词（skill 工具选择讲解技能）→ LLMWiki → 按技能整合（v3.24）
+    this.work = new (require('./make/workagent').WorkAgent)(this); // LLMWiki 工作模式（v3.22，DeepSeek Harness Agent 框架）
+    this.mcp = new (require('./ai/mcp').McpManager)(this); // MCP 服务：给问答与工作模式的外部工具（v3.41）
+    this.pano = new (require('./refine/panorama').Panorama)(this); // 全景图（v3.29）
+    this.proc = new (require('./deliver/pptproc').PptProc)(this); // PPT 处理：黑白底互转 + 字体统一（v3.35）
     this.utags.init();
-    this.trash = new (require('./trash').Trash)({ db: this.store.db, root: path.join(dataDir, 'recycle-bin'), log: this.log }); // 应用回收站（v3.24）
+    this.trash = new (require('./base/trash').Trash)({ db: this.store.db, root: path.join(dataDir, 'recycle-bin'), log: this.log }); // 应用回收站（v3.24）
     this.trash.onChange = () => this.emit('trash', { count: this.trash.count() });
     this.registerTrashKinds();
-    this.gs = new (require('./appindex').AppIndex)(this); // 全局搜索（v3.39）
-    this.jobs = new (require('./jobs').Jobs)(this); // 异步任务中心（v3.34）
-    this.craft = new (require('./craft').Craft)(this); // 写作经验库：炼丹越多，生成的 PPT 越好（v3.40）
-    this.last = new (require('./lastrun').LastRun)(this); // 相同内容默认显示上次结果（v3.39）
+    this.gs = new (require('./find/appindex').AppIndex)(this); // 全局搜索（v3.39）
+    this.jobs = new (require('./base/jobs').Jobs)(this); // 异步任务中心（v3.34）
+    this.craft = new (require('./refine/craft').Craft)(this); // 写作经验库：炼丹越多，生成的 PPT 越好（v3.40）
+    this.last = new (require('./base/lastrun').LastRun)(this); // 相同内容默认显示上次结果（v3.39）
     this.registerJobs();
     try { glossary.configure(this.config.glossary); } catch (e) { this.log.warn('词条设置读取失败，使用内置词表', e); }
     this.search = new SearchEngine(this.store, () => this.config, logger.child('search'), () => this.ai);
@@ -175,12 +175,12 @@ class AgentService extends EventEmitter {
     this.leadSub = new Map(); // 总任务 → 解析动态跟随的子任务
     this.inLoop = new Set();
     this.runOpts = new Map(); // 任务 → 本次运行选项（按文件夹 / 强制重新分析 / 只扫描） // 正在逐个处理文件的任务（用户操作时只保留最早的一个继续）
-    require('./yieldy').setBusyProbe(() => this.perfCfg().yieldOnActivity !== false && this.userBusy());
+    require('./base/yieldy').setBusyProbe(() => this.perfCfg().yieldOnActivity !== false && this.userBusy());
     this.parentWatch = new Map(); // 总任务的增量扫描：子任务全部完成后汇总新增 / 更新 / 移除
     // v3.12：旧默认内存上限 3GB（只算主进程）改为 16GB（全部进程合计）
     if (this.config.split && this.config.split.enabled && !this.config.split.rev12) this.setConfig({ split: { enabled: false, rev12: 1 } });
     if (this.config.perf && this.config.perf.memLimitMB === 3072 && !this.config.perf.memRev) this.setConfig({ perf: { memLimitMB: 16384, memRev: 1 } });
-    this.summary = new SummaryPlugin(this); // 插件：智能总结（工作线程调用大模型）
+    this.summary = new PptAgentHarness(this); // 插件：智能总结（工作线程调用大模型）
     // v3.21：启动时不自动处理文档——PPT_Agent 有轮询范围时先暂停，用户点“继续 / 开始总结”后才轮询
     if (!this.autoProcess() && (this.config.pptAgent && (this.config.pptAgent.scopes || []).length)) {
       this.summary.paused = true; this.summary.heldAtStart = true;
@@ -795,7 +795,7 @@ class AgentService extends EventEmitter {
     let z = this.mediaZips.get(src);
     if (!z) {
       if (this.mediaZips.size >= 6) { const [k, old] = this.mediaZips.entries().next().value; this.mediaZips.delete(k); clearTimeout(old.timer); old.p.then((zz) => zz.close()).catch(() => {}); }
-      const { openZip } = require('./zip');
+      const { openZip } = require('./base/zip');
       z = { p: openZip(src) };
       this.mediaZips.set(src, z);
     }
@@ -1816,7 +1816,7 @@ class AgentService extends EventEmitter {
       slides = slides.sort((a, b) => a.idx - b.idx).map((s) => ({ id: s.id, idx: s.idx, title: s.title, md: s.md }));
       if (slides.length) groups.push({ file: { id: f.id, name: f.name, title: f.title, path: f.path, kind: t.kind || f.kind || 'ppt' }, slides });
     }
-    const { exportMd } = require('./mdexport');
+    const { exportMd } = require('./deliver/mdexport');
     const r = await exportMd(groups, { ...opts, onProgress: (done, total) => { h.update(done, total); this.emit('mdExport', { done, total }); } });
     log.info(`导出 Markdown（${{ one: '合并为一份', file: '每个文件一份', page: '每页一份' }[r.mode]}）：${groups.length} 个文件 ${r.pages} 页 → ${r.path}，用时 ${Date.now() - t0}ms`);
     return { ...r, files: r.files.length, fileCount: groups.length };
@@ -1984,8 +1984,8 @@ class AgentService extends EventEmitter {
   workRun(id) { return this.work.run(id); }
   workDeleteRuns(ids) { return this.work.deleteRuns(ids || []); }
   workSetConfig(p) { return this.work.setConfig(p || {}); }
-  async workTemplateInfo(file) { const pb = require('./pptbuild'); return pb.analyzeTemplate(file, { maxSlides: 200 }); }
-  async workOutline(file) { return require('./pptbuild').outline(file); }
+  async workTemplateInfo(file) { const pb = require('./make/pptbuild'); return pb.analyzeTemplate(file, { maxSlides: 200 }); }
+  async workOutline(file) { return require('./make/pptbuild').outline(file); }
   wikiFilterInfo() { return this.wiki.filterInfo(); }
   wikiDeleteQueries(ids) { return this.wiki.deleteQueries(ids || []); }
   craftOverview() { return this.craft.overview(); }
@@ -2008,7 +2008,7 @@ class AgentService extends EventEmitter {
   async fontAnalyze(src) {
     if (!fs.existsSync(src)) throw new Error('文件不存在');
     if (/\.ppt$/i.test(src)) throw new Error('旧版 .ppt 请先用 PowerPoint 另存为 .pptx');
-    const r = await require('./fontunify').analyzeFonts(src);
+    const r = await require('./deliver/fontunify').analyzeFonts(src);
     const st = fs.statSync(src);
     return { ...r, path: src, name: path.basename(src), size: st.size, mtime: Math.round(st.mtimeMs) };
   }
@@ -2025,7 +2025,7 @@ class AgentService extends EventEmitter {
     for (let k = 2; fs.existsSync(out) || out === src; k++) out = path.join(dir, `${base}_字体统一 (${k})${ext}`);
     const t0 = Date.now();
     const clean = (x = {}) => ({ latin: String(x.latin || '').trim(), ea: String(x.ea || '').trim(), size: Number(x.size) > 0 ? Math.min(400, Number(x.size)) : 0 });
-    const r = await require('./fontunify').unifyFonts(src, out, { title: clean(opts.title), body: clean(opts.body), tables: opts.tables !== false, masters: opts.masters !== false });
+    const r = await require('./deliver/fontunify').unifyFonts(src, out, { title: clean(opts.title), body: clean(opts.body), tables: opts.tables !== false, masters: opts.masters !== false });
     log.info(`字体统一 ${src} → ${out}（${r.stats.slides} 页，修改 ${r.stats.runs} 处，${Date.now() - t0}ms）`);
     return { ...r, ms: Date.now() - t0 };
   }
@@ -2477,7 +2477,7 @@ class AgentService extends EventEmitter {
   resetConvertRules() { if (fs.existsSync(this.rulesFile())) this.trash.put({ kind: 'convertRules', title: `自定义转换规则（${new Date().toLocaleString()}）`, files: [this.rulesFile()] }); this.log.info('转换规则已恢复默认（原规则移到回收站）'); return this.getConvertRules(); }
   async convertRulesFromText(request) {
     const out = await this.ai.require('convertRules', { current: this.getConvertRules(), request }); // v3.16：复用 PPT_Agent
-    const r = require('./ai').parseJson(out.text);
+    const r = require('./ai/ai').parseJson(out.text);
     if (!r) throw new Error('大模型没有返回有效的规则 JSON');
     return normalizeRules({ ...r, description: request });
   }
@@ -2935,7 +2935,7 @@ class AgentService extends EventEmitter {
   /** 插件脚本：检查（试运行一次示例文档）；通过后才把“生效”打开 */
   async pluginCheck(patch = {}) {
     const cfg = { ...((this.config.plugins || {}).summary || {}), ...patch };
-    const r = await require('./plugins/scriptRunner').check(cfg);
+    const r = await require('./refine/ppt_agent/scriptRunner').check(cfg);
     this.log[r.ok ? 'info' : 'warn'](`[智能总结] 检查脚本 ${cfg.script || '（未设置）'}：${r.ok ? `通过（${r.ms}ms）` : r.error}`);
     return r;
   }
@@ -2951,7 +2951,7 @@ class AgentService extends EventEmitter {
     this.summary.changed();
     return { ok: true, enabled: false };
   }
-  pluginExample() { return SummaryPlugin.examplePath(); }
+  pluginExample() { return PptAgentHarness.examplePath(); }
 
   // ================= 词条（v3.21） =================
   /** 词条清单：内置（可修改 / 停用 / 恢复）+ 自定义 */

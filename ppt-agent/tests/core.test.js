@@ -12,7 +12,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ppta-test-'));
 const P = (...p) => path.join(ROOT, ...p);
 
 test('解析：标题、备注、隐藏页、表格与图表', async () => {
-  const { parsePptx } = require('../electron/core/pptx');
+  const { parsePptx } = require('../electron/core/collect/pptx');
   const r = await parsePptx(P('机场运营', '航班过站保障Turnaround_v2(副本).pptx'), { mediaDir: tmp });
   assert.strictEqual(r.slides.length, 7);
   assert.match(r.slides[0].title, /航班过站保障/);
@@ -24,7 +24,7 @@ test('解析：标题、备注、隐藏页、表格与图表', async () => {
 });
 
 test('解析：黑底识别（页面背景 / 母版背景 / 整页图片）', async () => {
-  const { parsePptx } = require('../electron/core/pptx');
+  const { parsePptx } = require('../electron/core/collect/pptx');
   for (const f of [['机场运营', '航班过站保障Turnaround_黑底.pptx'], ['技术方案', 'Smart Airport AI Platform_dark.pptx'], ['技术方案', '数字孪生机场_图片背景.pptx']]) {
     const r = await parsePptx(P(...f), { mediaDir: tmp });
     assert.ok(r.slides.every((s) => s.theme === 'dark'), f[1]);
@@ -34,7 +34,7 @@ test('解析：黑底识别（页面背景 / 母版背景 / 整页图片）', as
 });
 
 test('视频：只提取字幕（内封字幕轨 + 隐藏式字幕 + 外挂 srt）', async () => {
-  const { parsePptx } = require('../electron/core/pptx');
+  const { parsePptx } = require('../electron/core/collect/pptx');
   const big = await parsePptx(P('培训视频', '地勤安全培训_含视频(大文件).pptx'), { mediaDir: tmp });
   const v = big.slides[1].media[0];
   assert.strictEqual(v.type, 'video');
@@ -50,12 +50,12 @@ test('视频：只提取字幕（内封字幕轨 + 隐藏式字幕 + 外挂 srt�
 });
 
 test('损坏文件给出明确错误', async () => {
-  const { parsePptx } = require('../electron/core/pptx');
+  const { parsePptx } = require('../electron/core/collect/pptx');
   await assert.rejects(() => parsePptx(P('其他', '边界情况', '损坏文件.pptx'), {}));
 });
 
 test('查询解析：中英互译扩展', async () => {
-  const { SearchEngine } = require('../electron/core/search');
+  const { SearchEngine } = require('../electron/core/find/search');
   const se = new SearchEngine(null, () => ({ llm: { enabled: false } }), { warn() {} });
   const a = await se.analyze('机航 turnaround');
   const all = a.groups.flatMap((g) => g.synonyms);
@@ -65,14 +65,14 @@ test('查询解析：中英互译扩展', async () => {
 });
 
 test('相似标题归一化', () => {
-  const { normTitle } = require('../electron/core/similarity');
+  const { normTitle } = require('../electron/core/organize/similarity');
   assert.strictEqual(normTitle('航班过站保障Turnaround_白底.pptx'), normTitle('航班过站保障Turnaround_v2(副本).pptx'));
   assert.strictEqual(normTitle('Smart Airport AI Platform_dark.pptx'), normTitle('Smart Airport AI Platform_light.pptx'));
 });
 
 test('导出：跨文件选页合并为新 PPTX（保留母版、视频、备注）', async () => {
-  const { exportPptx } = require('../electron/core/exporter');
-  const { parsePptx } = require('../electron/core/pptx');
+  const { exportPptx } = require('../electron/core/deliver/exporter');
+  const { parsePptx } = require('../electron/core/collect/pptx');
   const out = path.join(tmp, 'merged.pptx');
   const r = await exportPptx([
     { path: P('机场运营', '航班过站保障Turnaround_白底.pptx'), idx: 6 },
@@ -138,7 +138,7 @@ test('服务：去重（已解析过 / 重复文件）、标签 20 个、分组�
 });
 
 test('Word：按标题分节、表格、批注', async () => {
-  const { parseDocx } = require('../electron/core/docx');
+  const { parseDocx } = require('../electron/core/collect/docx');
   const r = await parseDocx(P('Word文档', '航班过站保障作业指导书.docx'), { mediaDir: tmp });
   assert.ok(r.slides.length >= 5);
   assert.ok(r.slides.some((s) => /2\.1 TOBT/.test(s.title)));
@@ -147,7 +147,7 @@ test('Word：按标题分节、表格、批注', async () => {
 });
 
 test('PDF：逐页提取文字与标题、黑底识别；服务解析入库并可检索（不改原文件）', async () => {
-  const { parsePdf } = require('../electron/core/pdf');
+  const { parsePdf } = require('../electron/core/collect/pdf');
   const man = await parsePdf(P('PDF文档', '行李系统运维手册.pdf'));
   assert.strictEqual(man.kind, 'pdf');
   assert.strictEqual(man.slides.length, 4);
@@ -181,7 +181,7 @@ test('PDF：逐页提取文字与标题、黑底识别；服务解析入库并�
 });
 
 test('PDF：字符映射 / 标准字体由程序自行读取（Windows 反斜杠路径、打包后的 app.asar 也可用）', async () => {
-  const { LocalDataFactory } = require('../electron/core/pdf');
+  const { LocalDataFactory } = require('../electron/core/collect/pdf');
   const f = new LocalDataFactory();
   const cmap = await f.fetch({ kind: 'cMapUrl', filename: 'UniGB-UCS2-H.bcmap' });
   assert.ok(cmap instanceof Uint8Array && cmap.length > 100);
@@ -192,7 +192,7 @@ test('PDF：字符映射 / 标准字体由程序自行读取（Windows 反斜杠
 });
 
 test('Windows：只去掉程序自身 exe 的下载标记（Zone.Identifier），其他平台不处理', () => {
-  const { clearDownloadMark } = require('../electron/core/winmark');
+  const { clearDownloadMark } = require('../electron/core/base/winmark');
   const calls = [];
   const fake = (code) => ({ unlinkSync: (p) => { calls.push(p); if (code) { const e = new Error(code); e.code = code; throw e; } } });
   assert.deepStrictEqual(clearDownloadMark('C:\\a\\PPT.exe', 'win32', fake()), { result: 'cleared', file: 'C:\\a\\PPT.exe' });
@@ -205,8 +205,8 @@ test('Windows：只去掉程序自身 exe 的下载标记（Zone.Identifier）�
 });
 
 test('单机版：不创建大模型 / 语义向量客户端；搜索推荐词来自文档标签', async () => {
-  const llm = require('../electron/core/llm');
-  const { embedder } = require('../electron/core/vectors');
+  const llm = require('../electron/core/ai/llm');
+  const { embedder } = require('../electron/core/base/vectors');
   assert.strictEqual(llm.client({ enabled: true, model: 'x', baseUrl: 'http://127.0.0.1:9' }), null, '单机版不应创建大模型客户端');
   assert.strictEqual(embedder({ provider: 'ollama', model: 'bge-m3' }), null, '单机版不应创建语义向量客户端');
   const { AgentService } = require('../electron/core/service');
@@ -253,7 +253,7 @@ test('不复制原文件：页面图片不写入数据目录，按需从原 PPT 
 });
 
 test('任务扫描清单单独存放：旧数据自动搬迁，列表不带清单（v3.40.1）', async () => {
-  const { Store } = require('../electron/core/db');
+  const { Store } = require('../electron/core/base/db');
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ppta-tl-')), 't.db');
   let st = new Store(file);
   const a = st.createTask('/a', '甲'), b = st.createTask('/b', '乙');
@@ -274,16 +274,16 @@ test('任务扫描清单单独存放：旧数据自动搬迁，列表不带清�
 });
 
 test('Markdown 只保留文字，不含图片', async () => {
-  const { parsePptx } = require('../electron/core/pptx');
-  const { slideToMd } = require('../electron/core/markdown');
+  const { parsePptx } = require('../electron/core/collect/pptx');
+  const { slideToMd } = require('../electron/core/collect/markdown');
   const r = await parsePptx(P('技术方案', '数字孪生机场_图片背景.pptx'), { mediaDir: tmp });
   for (const s of r.slides) assert.ok(!/!\[/.test(slideToMd(s)));
 });
 
 test('黑白底互转：黑→白、白→黑', async () => {
-  const { exportPptx } = require('../electron/core/exporter');
-  const { convertTheme } = require('../electron/core/converter');
-  const { parsePptx } = require('../electron/core/pptx');
+  const { exportPptx } = require('../electron/core/deliver/exporter');
+  const { convertTheme } = require('../electron/core/deliver/converter');
+  const { parsePptx } = require('../electron/core/collect/pptx');
   const f = P('技术方案', '黑白互转测试_黑底.pptx');
   const merged = path.join(tmp, 'cv-m.pptx'), out = path.join(tmp, 'cv.pptx');
   await exportPptx([{ path: f, idx: 1, ns: 'toLight' }, { path: P('机场运营', '航班过站保障Turnaround_白底.pptx'), idx: 5, ns: 'toDark' }], merged, {});
@@ -295,7 +295,7 @@ test('黑白底互转：黑→白、白→黑', async () => {
   assert.ok(runs.some((x) => x.color === 'C00000'), '彩色文字应变为深红');
   assert.ok(runs.filter((x) => x.text.trim()).every((x) => ['000000', 'C00000'].includes(x.color)));
   // 图表：文字与网格线一起转换
-  const { openZip } = require('../electron/core/zip');
+  const { openZip } = require('../electron/core/base/zip');
   const outC = path.join(tmp, 'chart_light.pptx');
   const rc = await convertTheme(P('技术方案/图表黑底测试.pptx'), outC, ['toLight']);
   assert.strictEqual(rc.stats.charts, 1);
@@ -305,7 +305,7 @@ test('黑白底互转：黑→白、白→黑', async () => {
   assert.ok(!/<a:srgbClr val="FFFFFF"\/>/.test(cx.split('<c:plotArea>')[0].replace(/<c:spPr>[\s\S]*?<\/c:spPr>/g, '')), '图表文字不应再是白色');
   assert.match(cx, /<c:majorGridlines><c:spPr><a:ln[^>]*><a:solidFill><a:srgbClr val="BFBFBF"/);
   // 自定义规则：指定原颜色的文字改为指定颜色，其余文字保持原色；规则脚本会被校验
-  const { normalizeRules } = require('../electron/core/converter');
+  const { normalizeRules } = require('../electron/core/deliver/converter');
   const nr = normalizeRules({ toLight: { custom: [{ el: 'text', from: '*', to: 'keep' }, { el: 'bogus', from: '*', to: '000000' }, { el: 'shapeFill', from: '#ff0000', tol: 999, to: null }] } });
   assert.strictEqual(nr.toLight.custom.length, 2);
   assert.strictEqual(nr.toLight.custom[1].from, 'FF0000');
@@ -328,7 +328,7 @@ test('黑白底互转：黑→白、白→黑', async () => {
 });
 
 test('智能生成：版式意图识别与相似聚类', () => {
-  const gen = require('../electron/core/generate');
+  const gen = require('../electron/core/make/generate');
   const it = gen.parseIntent('需要一个对比格式的模板页面');
   assert.deepStrictEqual(it.formats.map((f) => f.key), ['compare']);
   assert.strictEqual(it.topic, '');
@@ -402,7 +402,7 @@ test('任务中断后从断点继续；回收站移入 / 还原 / 彻底删除�
 
 test('大任务拆分为子任务：按文件夹不超过上限；子任务单独暂停 / 继续，总任务汇总数量与状态', async () => {
   const { AgentService } = require('../electron/core/service');
-  const { splitFiles } = require('../electron/core/splitter');
+  const { splitFiles } = require('../electron/core/collect/splitter');
   // 拆分规则：小文件夹合并、大文件夹向下拆、同一目录文件过多分段、不同盘符分开
   const fl = [];
   const add = (d, n) => { for (let i = 0; i < n; i++) fl.push(path.join(d, `f${i}.pptx`)); };
@@ -644,7 +644,7 @@ test('智能搜索进度：按阶段推送进度，最后为 100% 完成；列�
 });
 
 test('乱码兼容：修复 GBK / UTF-8 被错认的文件名与文字，正常西文不变；按声明编码解码 XML；解析与存量修复', async () => {
-  const { fixMojibake, decodeXml } = require('../electron/core/textfix');
+  const { fixMojibake, decodeXml } = require('../electron/core/base/textfix');
   const cp437 = 'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0';
   const gbkBytes = (t) => Buffer.from(execFileSync('iconv', ['-f', 'utf-8', '-t', 'gbk'], { input: t }));
   const as437 = (b) => [...b].map((x) => (x < 128 ? String.fromCharCode(x) : cp437[x - 128])).join('');
@@ -864,7 +864,7 @@ test('页面标签与页面关联：相似 PPT 页推荐；同时选择 Word 时
 
 test('讲解词译文：保存到知识库、写回 PPT 备注（同语言再次写入时替换）', async () => {
   const { AgentService } = require('../electron/core/service');
-  const { parsePptx } = require('../electron/core/pptx');
+  const { parsePptx } = require('../electron/core/collect/pptx');
   const lib = path.join(tmp, 'lib5');
   fs.mkdirSync(lib, { recursive: true });
   const file = path.join(lib, '过站.pptx');
@@ -907,7 +907,7 @@ test('讲解词译文：保存到知识库、写回 PPT 备注（同语言再次
 
 test('反馈邮件：SMTP 客户端（AUTH LOGIN、UTF-8 主题与正文）', async () => {
   const net = require('net');
-  const { sendMail } = require('../electron/core/mailer');
+  const { sendMail } = require('../electron/core/base/mailer');
   const got = { cmds: [], data: '' };
   const server = net.createServer((sock) => {
     let buf = '', inData = false;
@@ -953,8 +953,8 @@ test('反馈：未配置发件邮箱时保存在本机', async () => {
 });
 
 test('讲解词批量写回：同一文件多页一次写入（整段替换 + 追加译文段落），先备份', async () => {
-  const { writeNotesBatch } = require('../electron/core/noteswriter');
-  const { parsePptx } = require('../electron/core/pptx');
+  const { writeNotesBatch } = require('../electron/core/deliver/noteswriter');
+  const { parsePptx } = require('../electron/core/collect/pptx');
   const src = path.join(__dirname, '..', 'test-ppts', '财务报告', '2026Q3经营分析.pptx');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ppta-nw-'));
   const file = path.join(dir, 'a.pptx');
@@ -977,8 +977,8 @@ function procAlive(pid) {
 }
 
 test('外部进程（v3.10.1）：超时结束整个进程树；程序退出结束全部登记的进程', async () => {
-  const procs = require('../electron/core/procs');
-  const { run } = require('../electron/core/office');
+  const procs = require('../electron/core/base/procs');
+  const { run } = require('../electron/core/collect/office');
   const alive = procAlive;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   procs._reset();
@@ -1014,8 +1014,8 @@ test('外部进程（v3.10.1）：超时结束整个进程树；程序退出结�
 });
 
 test('Word / PowerPoint 自动化（v3.10.1）：只关闭自己启动的实例，未正常收尾时按 PID + 启动时间结束，异常退出后下次启动清理', async () => {
-  const procs = require('../electron/core/procs');
-  const { ps, comScript } = require('../electron/core/office');
+  const procs = require('../electron/core/base/procs');
+  const { ps, comScript } = require('../electron/core/collect/office');
   const calls = [];
   procs._reset({ runner: (script) => { calls.push(script); const out = (script.match(/Get-Process -Id (\d+)/g) || []).map((m) => `KILLED:${m.match(/\d+/)[0]}`).join('\n'); return Promise.resolve(out); } });
   const state = path.join(tmp, 'office-procs.json');
@@ -1056,7 +1056,7 @@ test('Word / PowerPoint 自动化（v3.10.1）：只关闭自己启动的实例�
 });
 
 test('AI 调用脚本（v3.10.1）：超时结束脚本及其启动的子进程', async () => {
-  const runner = require('../electron/core/plugins/scriptRunner');
+  const runner = require('../electron/core/refine/ppt_agent/scriptRunner');
   const sh = path.join(tmp, 'slow-ai.sh');
   fs.writeFileSync(sh, '#!/bin/sh\nsleep 30 &\necho $! > "$1"\nwait\n');
   fs.chmodSync(sh, 0o755);
@@ -1214,8 +1214,8 @@ test('文件夹特征值增量（v3.12）：未变化的文件夹整体跳过；
 });
 
 test('字体统一：标题 / 正文字体与字号统一，另存新文件且原文件不变', async () => {
-  const { analyzeFonts, unifyFonts } = require('../electron/core/fontunify');
-  const { parsePptx } = require('../electron/core/pptx');
+  const { analyzeFonts, unifyFonts } = require('../electron/core/deliver/fontunify');
+  const { parsePptx } = require('../electron/core/collect/pptx');
   const f = P('机场运营', '航班过站保障Turnaround_白底.pptx');
   const before = fs.readFileSync(f);
   const a = await analyzeFonts(f);
@@ -1500,7 +1500,7 @@ test('AI 智能生成（v3.18）：PPT Skill 管理与导入；大模型 + Wiki 
     const md = path.join(tmp, 'imp-SKILL.md');
     fs.writeFileSync(md, '---\nname: 导入的 Skill\ndescription: 测试\n---\n# 规则\n- 10 页\n');
     assert.strictEqual((await svc.deck.importSkill(md)).name, '导入的 Skill');
-    const { ZipWriter } = require('../electron/core/zipwriter');
+    const { ZipWriter } = require('../electron/core/base/zipwriter');
     const zp = path.join(tmp, 'imp.skill');
     const zw = new ZipWriter(zp); zw.addBuffer('my-skill/SKILL.md', Buffer.from('---\nname: 压缩包 Skill\n---\n正文')); zw.finish();
     assert.strictEqual((await svc.deck.importSkill(zp)).name, '压缩包 Skill');
@@ -1525,13 +1525,13 @@ test('AI 智能生成（v3.18）：PPT Skill 管理与导入；大模型 + Wiki 
     const secMap = Object.fromEntries(plan.rows.map((r) => [r.pick, r.section]));
     const out2 = path.join(tmp, 'deck-sec.pptx');
     await svc.generateDeck(plan.rows.map((r) => r.pick), out2, { sections: secMap });
-    const { openZip } = require('../electron/core/zip');
+    const { openZip } = require('../electron/core/base/zip');
     const z2 = await openZip(out2);
     const presX = await z2.text('ppt/presentation.xml'); z2.close();
     const secNames = [...presX.matchAll(/<p14:section name="([^"]+)"/g)].map((m) => m[1]);
     assert.deepStrictEqual(secNames, [...new Set(plan.rows.map((r) => r.section))]);
     assert.strictEqual((presX.match(/<p14:sldId /g) || []).length, plan.rows.length);
-    const back2 = await require('../electron/core/pptx').parsePptx(out2, { mediaDir: tmp });
+    const back2 = await require('../electron/core/collect/pptx').parsePptx(out2, { mediaDir: tmp });
     assert.strictEqual(back2.slides.length, plan.rows.length, '分节后的 PPT 可正常解析');
     // 生成历史（v3.19）
     const hid = svc.genHistorySave({ mode: 'ai', desc: '航班过站保障', title: plan.title, skill: plan.skill.name, engine: plan.engine, data: { data: { intent: {} }, rows: plan.rows } });
@@ -1595,7 +1595,7 @@ test('agent-model（v3.20）：通用大模型连接模块可脱离应用单独�
 
 test('启动不自动处理 + 词条设置（v3.21）：错过的定时扫描 / PPT_Agent 轮询默认不自动开始；自定义 / 修改 / 停用 / 导入导出词条，并重算概念', async () => {
   const { AgentService } = require('../electron/core/service');
-  const glossary = require('../electron/core/glossary');
+  const glossary = require('../electron/core/base/glossary');
   const dir = path.join(tmp, 'data-gloss');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ thumbnails: 'off', pptAgent: { scopes: [1] } }));
@@ -1663,7 +1663,7 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
   const crypto = require('crypto');
   const transport = require('../electron/core/agent-model/transport.cjs');
   const agentLoop = require('../electron/core/agent-model/agent-loop.cjs');
-  const pb = require('../electron/core/pptbuild');
+  const pb = require('../electron/core/make/pptbuild');
   const { AgentService } = require('../electron/core/service');
   delete process.env.PPTA_FAKE_LLM;
   // 1) Messages 协议：tools / tool_use / tool_result
@@ -1751,7 +1751,7 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
   const ol = await pb.outline(out);
   assert.deepStrictEqual(ol.map((s) => s.title), ['封面 & <测试>', '要点', '对比', '表格', '复用第二页', '不存在的序号用默认版式']);
   assert.ok(ol[0].notes.includes('讲解') && ol[1].text.includes('一点一') && ol[2].text.includes('右'));
-  const z = await require('../electron/core/zip').openZip(out);
+  const z = await require('../electron/core/base/zip').openZip(out);
   try {
     const names = z.names();
     assert.ok(!names.some((n) => /slides\/slide7\.xml/.test(n)), '原有页面不带入');
@@ -1860,8 +1860,8 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
 
 test('LLMWiki 工作模式分步生成（v3.25）：拆解 → plan.md（可改）→ 逐页撰写（技能 + 查资料）→ content.md（可改、单页重写）→ 生成 PPT 并检查', async () => {
   const { AgentService } = require('../electron/core/service');
-  const wp = require('../electron/core/workplan');
-  const pb = require('../electron/core/pptbuild');
+  const wp = require('../electron/core/make/workplan');
+  const pb = require('../electron/core/make/pptbuild');
   // Markdown 往返
   const c0 = { title: 'T', pages: [{ no: 1, title: '封面', subtitle: 's', layout: 'title', visual: '', section: '开篇', bullets: [], cases: [], table: null, notes: '', sources: [], fill: [], ref: null }, { no: 2, title: 'A', subtitle: '', layout: 'content', visual: 'cards', section: '正文', bullets: [{ text: 'a', level: 0 }, { text: 'a1', level: 1 }], cases: [{ text: '某客户', level: 0 }], table: { header: ['x', 'y'], rows: [['1', '2']] }, notes: '讲\n两行', sources: ['Wiki：x'], fill: [], ref: null }] };
   assert.deepStrictEqual(wp.parseContentMd(wp.contentToMd(c0)).content, c0, 'content.md 往返');
@@ -1962,8 +1962,8 @@ test('LLMWiki 工作模式分步生成（v3.25）：拆解 → plan.md（可改�
 
 test('PPT 整体方法技能（v3.26）：PPT Master 等内置方法 → plan.md（方法 / 阅读模式 / 沟通契约 / 节奏）→ 逐页撰写带方法 → 按方法检查；智能生成也可选', async () => {
   const { AgentService } = require('../electron/core/service');
-  const wp = require('../electron/core/workplan');
-  const pm = require('../electron/core/pptmethods');
+  const wp = require('../electron/core/make/workplan');
+  const pm = require('../electron/core/make/pptmethods');
   assert.deepStrictEqual(pm.resolveMethods('auto', '向投资人融资路演'), ['ppt-master', 'pitch-deck']);
   assert.deepStrictEqual(pm.resolveMethods('briefing-report', ''), ['ppt-master', 'briefing-report']);
   assert.deepStrictEqual(pm.resolveMethods('ppt-master', ''), ['ppt-master']);
@@ -2037,7 +2037,7 @@ test('PPT 整体方法技能（v3.26）：PPT Master 等内置方法 → plan.md
 
 test('导出 Markdown（v3.26）：所选文件 / 页面合并为一份、每个文件一份、每页一份；讲解词与来源可选；不改原文件', async () => {
   const { AgentService } = require('../electron/core/service');
-  const mx = require('../electron/core/mdexport');
+  const mx = require('../electron/core/deliver/mdexport');
   assert.strictEqual(mx.safeName('a/b:c*?.md'), 'a_b_c__.md');
   assert.strictEqual(mx.stripNotes('## 第 1 页：x\n正文\n\n### 🗣 备注（讲解词）\n讲解'), '## 第 1 页：x\n正文\n');
   const svc = new AgentService(path.join(tmp, 'data-mdx'));
@@ -2092,7 +2092,7 @@ test('导出 Markdown（v3.26）：所选文件 / 页面合并为一份、每个
 
 test('按模板提示词写洞察报告（v3.35）：识别蓝色提示词 → 内外部检索写 资料.md → 逐槽位作答并校验 → 在模板原页上填充', async () => {
   const { AgentService } = require('../electron/core/service');
-  const wp = require('../electron/core/workplan'), wi = require('../electron/core/workinsight'), pb = require('../electron/core/pptbuild'), pf = require('../electron/core/pptfill');
+  const wp = require('../electron/core/make/workplan'), wi = require('../electron/core/make/workinsight'), pb = require('../electron/core/make/pptbuild'), pf = require('../electron/core/make/pptfill');
   // 颜色：常用提示蓝 / 主题蓝；深红、灰、黑不是
   assert.deepStrictEqual(['0000FF', '0070C0', '4472C4', '9B1C1C', '262D3A', '808080', '00B050'].map(pf.blueOf), ['bright', 'bright', 'bright', '', '', '', '']);
   const src = path.join(__dirname, 'fixtures', 'tpl-insight.pptx');
@@ -2192,7 +2192,7 @@ test('按模板提示词写洞察报告（v3.35）：识别蓝色提示词 → �
 
 test('工作模式上传与原始内容（v3.27）：上传的 PPT 保存到会话、按所选页面生成 original.md（可编辑）、拆解与撰写以它为准', async () => {
   const { AgentService } = require('../electron/core/service');
-  const wp = require('../electron/core/workplan');
+  const wp = require('../electron/core/make/workplan');
   const o = wp.parseOriginalMd('# 原始内容：x\n\n## 第 3 页：背景\n<sub>白底</sub>\n\n- 要点一\n- 要点二\n\n### 🗣 备注（讲解词）\n讲解\n\n## 第 5 页：方案\n正文');
   assert.deepStrictEqual(o.pages.map((p) => [p.no, p.title]), [[3, '背景'], [5, '方案']]);
   assert.ok(o.pages[0].body.includes('要点二') && !o.pages[0].body.includes('<sub>') && o.pages[0].notes === '讲解');
@@ -2316,7 +2316,7 @@ test('异步任务中心（v3.34）：登记 / 排队、暂停 / 继续、强制
     h.finish('stopped');
     assert.ok(stopped === 1 && row(h.id).status === 'stopped' && !row(h.id).can.restart && row(h.id).can.remove);
     // 逐块执行的循环（ticker）自动成为检查点
-    const { ticker } = require('../electron/core/yieldy');
+    const { ticker } = require('../electron/core/base/yieldy');
     let n = 0;
     const p = svc.jobs.run('library', { title: 'F' }, async () => { const t = ticker(); for (let i = 0; i < 1e6; i++) { n++; const x = t(); if (x) await x; if (i % 50 === 0) await new Promise((r) => setTimeout(r, 1)); } });
     p.catch(() => {});
@@ -2354,7 +2354,7 @@ test('异步任务中心（v3.34）：登记 / 排队、暂停 / 继续、强制
 
 test('全景图（v3.29 / v3.30 业务与技术架构）：主题词 → 检索资料 → 按维度整理（每条有来源、没有资料的维度留白）；离线 / 大模型；中英文切换；增量更新与重建；导出；回收站', async () => {
   const { AgentService } = require('../electron/core/service');
-  const { parsePptx } = require('../electron/core/pptx');
+  const { parsePptx } = require('../electron/core/collect/pptx');
   const D = path.join(tmp, 'pano-data');
   fs.rmSync(D, { recursive: true, force: true });
   const lib = path.join(tmp, 'pano-lib');
@@ -2519,7 +2519,7 @@ test('全景图（v3.29 / v3.30 业务与技术架构）：主题词 → 检索�
 
 test('讲解词生成（v3.24）：初稿与关键词（skill 工具选择讲解技能）→ 检索 LLMWiki → 按技能整合；技能管理；整份文件批量生成与中止', async () => {
   const { AgentService } = require('../electron/core/service');
-  const sk = require('../electron/core/skillstore');
+  const sk = require('../electron/core/ai/skillstore');
   // SKILL.md 解析与 DSH 约定：名字 kebab-case、description 必填、开关只认 true/false 等
   assert.ok(sk.toSkill(sk.parseSkillMd('---\nname: Bad Name\ndescription: x\n---\nbody')).error);
   assert.ok(sk.toSkill(sk.parseSkillMd('---\nname: ok-name\n---\nbody')).error, '缺少 description');
@@ -2763,7 +2763,7 @@ test('统计快照（v3.24）：先给上次保存的统计，数据变化时 fr
 });
 
 test('崩溃日志（v3.25）：日志放在程序目录、崩溃报告带原因 / 堆栈 / 状态 / 最近操作、上次没有正常退出的报告、旧日志合并为一份', () => {
-  const cl = require('../electron/core/crashlog');
+  const cl = require('../electron/core/base/crashlog');
   const D = fs.mkdtempSync(path.join(os.tmpdir(), 'ppta-crash-'));
   // 日志目录：便携版 exe 目录优先，不可写时退回下一个
   const save = process.env.PORTABLE_EXECUTABLE_DIR;
@@ -2788,7 +2788,7 @@ test('崩溃日志（v3.25）：日志放在程序目录、崩溃报告带原因
   assert.ok(last && last.version === '9.9.9');
   assert.ok(/上次运行没有正常退出/.test(lines[0].t) && /打开页面 wikichat\/work/.test(lines[0].t) && /界面页面：wikichat/.test(lines[0].t));
   // 旧位置（数据目录）的日志合并到程序目录的日志，旧文件删除，只剩一份
-  const logger = require('../electron/core/logger');
+  const logger = require('../electron/core/base/logger');
   const keep = logger.file;
   const old = path.join(D, 'data', 'ppt-agent.log');
   fs.mkdirSync(path.dirname(old), { recursive: true });
@@ -2802,10 +2802,10 @@ test('崩溃日志（v3.25）：日志放在程序目录、崩溃报告带原因
 });
 
 test('工作模式 PPT 版面组件（v3.31）：按内容自动选择卡片 / 数字 / 流程 / 时间线 / 分层 / 案例 / 表格；“呈现”可指定；版面不超出页面；深色背景换文字色；检查能识别重排后的要点', async () => {
-  const pb = require('../electron/core/pptbuild');
-  const pv = require('../electron/core/pptvisual');
-  const wp = require('../electron/core/workplan');
-  const { openZip } = require('../electron/core/zip');
+  const pb = require('../electron/core/make/pptbuild');
+  const pv = require('../electron/core/make/pptvisual');
+  const wp = require('../electron/core/make/workplan');
+  const { openZip } = require('../electron/core/base/zip');
   // 数字识别
   assert.deepStrictEqual(pv.kpiOf('放行正常率 78%，低于行业均值 86%'), { value: '78%', label: '放行正常率', note: '低于行业均值 86%' });
   assert.strictEqual(pv.kpiOf('放行正常率从 79% 提升到 88%').value, '79% → 88%');
@@ -2867,11 +2867,11 @@ test('工作模式 PPT 版面组件（v3.31）：按内容自动选择卡片 / �
 });
 
 test('工作模式 PPT 图表与企业模板（v3.32）：数据表画成原生图表（内嵌工作簿）；避开模板的标题线 / 色条 / 封面图；宽屏放大；原图表数据可读出', async () => {
-  const pb = require('../electron/core/pptbuild');
-  const pv = require('../electron/core/pptvisual');
-  const pc = require('../electron/core/pptchart');
-  const wp = require('../electron/core/workplan');
-  const { openZip } = require('../electron/core/zip');
+  const pb = require('../electron/core/make/pptbuild');
+  const pv = require('../electron/core/make/pptvisual');
+  const pc = require('../electron/core/make/pptchart');
+  const wp = require('../electron/core/make/workplan');
+  const { openZip } = require('../electron/core/base/zip');
   // 能不能画图
   const T = (header, ...rows) => pc.chartOf({ header, rows });
   assert.strictEqual(T(['月份', '正常率（%）'], ['5 月', '82'], ['6 月', '84'], ['7 月', '87'], ['8 月', '89']).type, 'line');
@@ -2950,8 +2950,8 @@ test('工作模式 PPT 图表与企业模板（v3.32）：数据表画成原生�
 
 test('视觉风格与技能编辑（v3.33）：内置 HW PPT；内置技能可修改 / 恢复；按风格参数画版面，三色三字号、来源在备注', async () => {
   const { AgentService } = require('../electron/core/service');
-  const ps = require('../electron/core/pptstyle'), wp = require('../electron/core/workplan'), pb = require('../electron/core/pptbuild');
-  const { openZip } = require('../electron/core/zip');
+  const ps = require('../electron/core/make/pptstyle'), wp = require('../electron/core/make/workplan'), pb = require('../electron/core/make/pptbuild');
+  const { openZip } = require('../electron/core/base/zip');
   const D = path.join(tmp, 'v333-data');
   const svc = new AgentService(D);
   try {
@@ -3039,7 +3039,7 @@ test('视觉风格与技能编辑（v3.33）：内置 HW PPT；内置技能可�
 
 test('工作模式参考附件（v3.36）：案例单独成页 / 另附案例与资料 → 只学写法、资料优先进 资料.md', async () => {
   const { AgentService } = require('../electron/core/service');
-  const wp = require('../electron/core/workplan'), wi = require('../electron/core/workinsight'), pb = require('../electron/core/pptbuild');
+  const wp = require('../electron/core/make/workplan'), wi = require('../electron/core/make/workinsight'), pb = require('../electron/core/make/pptbuild');
   const F = (n) => path.join(__dirname, 'fixtures', 'insight', n);
   const tpl = F('模板-客户洞察.pptx'), caseF = F('江北机场洞察.pptx'), dataF = F('白云年报摘录.docx');
   const info = await pb.analyzeTemplate(tpl); // 没有标题占位符、提示词在组合里、主题色蓝、一段里半蓝半黑
@@ -3084,7 +3084,7 @@ test('工作模式参考附件（v3.36）：案例单独成页 / 另附案例与
     fin = next(); svc.work.pipeBuild(runId, {}).catch(() => {}); e = await fin;
     const out = e.run.outputs[e.run.outputs.length - 1].path;
     const all = (await pb.outline(out)).map((x) => `${x.title}\n${x.text}`).join('\n');
-    { const z = await require('../electron/core/zip').openZip(out); let x = ''; for (let i = 1; i <= 4; i++) { const t = await z.text(`ppt/slides/slide${i}.xml`); if (/<a:tbl>/.test(t || '')) x = t; } z.close && z.close(); const rows = (x.match(/<a:tr\b[\s\S]*?<\/a:tr>/g) || []).slice(1).join(''); const szs = new Set((rows.match(/<a:rPr\b[^>]*>/g) || []).map((r) => (/\bsz="(\d+)"/.exec(r) || [])[1])); assert.deepStrictEqual([...szs].length, 1, `表格正文字号一致：${[...szs]}`); }
+    { const z = await require('../electron/core/base/zip').openZip(out); let x = ''; for (let i = 1; i <= 4; i++) { const t = await z.text(`ppt/slides/slide${i}.xml`); if (/<a:tbl>/.test(t || '')) x = t; } z.close && z.close(); const rows = (x.match(/<a:tr\b[\s\S]*?<\/a:tr>/g) || []).slice(1).join(''); const szs = new Set((rows.match(/<a:rPr\b[^>]*>/g) || []).map((r) => (/\bsz="(\d+)"/.exec(r) || [])[1])); assert.deepStrictEqual([...szs].length, 1, `表格正文字号一致：${[...szs]}`); }
     assert.ok(!/滨海机场|江北|甲科技|【案例】/.test(all), '成品不留案例对象');
     assert.deepStrictEqual(svc.work.refSet(runId, txt, { remove: true }).refs.length, 2);
     assert.strictEqual(svc.work.refSet(runId, dataF, { use: 'case' }).refs[1].use, 'case');
@@ -3101,10 +3101,10 @@ test('工作模式参考附件（v3.36）：案例单独成页 / 另附案例与
 
 test('PPT 翻译（v3.38）：文本框 / 表格 / 图表 / SmartArt / 讲解词写回原位并保留格式，排版检查精简与缩小字号，译文复用', async () => {
   const { AgentService } = require('../electron/core/service');
-  const { openZip } = require('../electron/core/zip');
-  const { ZipWriter } = require('../electron/core/zipwriter');
-  const { encode, skip, langOf, parseTerms } = require('../electron/core/ppttrans');
-  const { repairLayout } = require('../electron/core/pptlayout');
+  const { openZip } = require('../electron/core/base/zip');
+  const { ZipWriter } = require('../electron/core/base/zipwriter');
+  const { encode, skip, langOf, parseTerms } = require('../electron/core/deliver/ppttrans');
+  const { repairLayout } = require('../electron/core/deliver/pptlayout');
   const { DOMParser, XMLSerializer } = require('@xmldom/xmldom');
   const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
   // 混合格式：标记往返，加粗 / 颜色 / 页码域各归各位
@@ -3192,8 +3192,8 @@ test('PPT 翻译（v3.38）：文本框 / 表格 / 图表 / SmartArt / 讲解词
 
 test('PPT 处理（v3.35）：按页黑白底互转 + 四类字体，保留未选页面 / 合并导出 / 历史，原文件不变', async () => {
   const { AgentService } = require('../electron/core/service');
-  const { analyzeFonts, pageTexts, unifyFonts } = require('../electron/core/fontunify');
-  const { parsePptx } = require('../electron/core/pptx');
+  const { analyzeFonts, pageTexts, unifyFonts } = require('../electron/core/deliver/fontunify');
+  const { parsePptx } = require('../electron/core/collect/pptx');
   const svc = new AgentService(path.join(tmp, 'data-proc'));
   svc.setConfig({ thumbnails: 'off' });
   try {
@@ -3233,7 +3233,7 @@ test('PPT 处理（v3.35）：按页黑白底互转 + 四类字体，保留未�
     const m = await svc.proc.run({ items: [{ path: f, pages: [1] }, { path: g, pages: [4], dirs: { 4: 'keep' } }], seq: [{ path: g, no: 4 }, { path: f, no: 1 }], convert: { direction: 'toDark' }, font, out: { mode: 'merge', file: mg, library: true } });
     assert.deepStrictEqual([m.rows[0].slides, m.rows[0].converted, m.rows[0].sources[0].file, m.rows[0].slideIds.length], [2, 1, '洞察.pptx', 2]);
     assert.ok((await analyzeFonts(mg)).diagram.runs >= 0);
-    const { openZip } = require('../electron/core/zip');
+    const { openZip } = require('../electron/core/base/zip');
     const z = await openZip(mg); const cn = z.names().find((n) => /charts\/chart\d+\.xml$/.test(n)); const cx = await z.text(cn); z.close();
     assert.ok(/<a:ea typeface="仿宋"/.test(cx), '图表文字使用图示字体');
     // 只处理字体、全部页面：在原结构上改，母版 / 主题一起改
@@ -3285,7 +3285,7 @@ test('暂停真实的流式请求（v3.37）：暂停断开连接，继续重新
 });
 
 test('问答与工作模式暂停（v3.37）：暂停立即中断请求、继续后重发、中止不留记录、暂停不计用时', async () => {
-  const { pausable, track, Jobs } = require('../electron/core/jobs');
+  const { pausable, track, Jobs } = require('../electron/core/base/jobs');
   const { AgentService } = require('../electron/core/service');
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = async (f, ms = 15000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('等待超时'); await wait(20); } };
@@ -3336,7 +3336,7 @@ test('问答与工作模式暂停（v3.37）：暂停立即中断请求、继续
 
 test('v3.39 全局搜索：词库覆盖所有菜单与设置；三部分索引增量更新、可定位；相同内容默认用上次结果；后台任务互斥', { timeout: 90000 }, async () => {
   const { AgentService } = require('../electron/core/service');
-  const { ENTRIES } = require('../electron/core/lexicon');
+  const { ENTRIES } = require('../electron/core/find/lexicon');
   const root = path.join(__dirname, '..');
   // 词库：编号不重复；每个菜单、每个设置分区都有条目；要点的按钮、要高亮的文字在界面源码中都存在
   assert.strictEqual(new Set(ENTRIES.map((e) => e.id)).size, ENTRIES.length);
@@ -3403,14 +3403,14 @@ test('v3.39 全局搜索：词库覆盖所有菜单与设置；三部分索引�
     svc.wiki.job = { op: 'x' }; assert.throws(() => svc.wikiFree(), /炼丹正在进行中/); svc.wiki.job = null;
     svc.wiki.fixing = true; assert.throws(() => svc.wikiFree(), /正在修复/); svc.wiki.fixing = false; svc.wikiFree();
     const h = svc.jobs.track('work', { title: '甲' }); assert.throws(() => svc.assertIdle('切换数据目录'), /还在进行/); h.finish('done'); svc.assertIdle('切换数据目录');
-    let free; const name = Object.keys(require('../electron/core/workagent').PREP).find((k) => k !== 'start'); assert.ok(name); { svc.work[name] = () => new Promise((r) => { free = r; }); const run = svc.work.step(name, 5, {}); await assert.rejects(svc.work.step('pipeWrite', 5), /完成后再继续/); free(1); assert.strictEqual(await run, 1); assert.strictEqual(svc.work.preps.size, 0); }
+    let free; const name = Object.keys(require('../electron/core/make/workagent').PREP).find((k) => k !== 'start'); assert.ok(name); { svc.work[name] = () => new Promise((r) => { free = r; }); const run = svc.work.step(name, 5, {}); await assert.rejects(svc.work.step('pipeWrite', 5), /完成后再继续/); free(1); assert.strictEqual(await run, 1); assert.strictEqual(svc.work.preps.size, 0); }
   } finally { svc.close(); delete process.env.PPTA_FAKE_LLM; }
 });
 
 test('v3.40 写作经验：炼丹提炼页型 / 版面 / 骨架（隐去数字与对象名）；资料越多范例越近、故事线越稳；拆解与撰写会带上；采用加分、重写减分、手工改过的页存成范例；Wiki 检索按稀有度加权', async () => {
   const { AgentService } = require('../electron/core/service');
-  const cr = require('../electron/core/craft');
-  const wp = require('../electron/core/workplan');
+  const cr = require('../electron/core/refine/craft');
+  const wp = require('../electron/core/make/workplan');
   // 页型：结论式标题里顺带出现的词不误判
   for (const [t, l, want] of [['目标：两年内放行正常率达到行业前列', ['指标：改善 10 个百分点'], 'goal'], ['请批准首期试点范围与预算', [], 'next'], ['同类机场上线协同平台后，延误明显改善', ['挑战：割裂', '做法：平台', '结果：下降'], 'case'], ['三个阶段完成建设，首期 6 个月见效', ['一期（0-6 个月）：打通', '二期（6-12 个月）：优化'], 'roadmap'], ['信息安全保障体系', [], 'risk'], ['机场行业发展趋势', [], 'background'], ['随便一句话', [], 'other']]) assert.strictEqual(cr.scoreRole({ title: t, lines: l }), want, t);
   assert.strictEqual(cr.scoreRole({ title: '运行情况', table: { rows: [['月份', '正常率'], ['1 月', '70%'], ['2 月', '74%']] } }), 'data', '数字表格按数据页');
@@ -3476,8 +3476,8 @@ test('v3.40 写作经验：炼丹提炼页型 / 版面 / 骨架（隐去数字�
 });
 
 test('v3.41 MCP：导入各种配置、密钥不外露、确认后才连接、stdio / HTTP / SSE、工具开关、失败不影响', { timeout: 90000 }, async () => {
-  const { parseConfig, splitArgs, maskArgs, risky, knownFiles } = require('../electron/core/mcp');
-  const { winCommand, which, baseEnv, sseParser } = require('../electron/core/mcpclient');
+  const { parseConfig, splitArgs, maskArgs, risky, knownFiles } = require('../electron/core/ai/mcp');
+  const { winCommand, which, baseEnv, sseParser } = require('../electron/core/ai/mcpclient');
   // 解析
   const P1 = parseConfig('{ // 注释\n "mcpServers": { "a": { "command": "npx", "args": ["-y", "x // y"], "env": { "K": "v1" }, }, "b": { "url": "https://h.example/mcp?api_key=ABC" }, "bad": { "foo": 1 } } }');
   assert.deepStrictEqual(P1.map((x) => (x.config ? `${x.config.name}:${x.config.type}` : `${x.name}!`)), ['a:stdio', 'b:http', 'bad!']); assert.strictEqual(P1[0].config.args[1], 'x // y');
@@ -3549,7 +3549,7 @@ test('v3.41 MCP：导入各种配置、密钥不外露、确认后才连接、st
 });
 
 test('v3.41 手工选用技能：默认全选、只记不用的；方法 / 风格 / 页面写作 / 问答按选用生效', async () => {
-  const { AgentService } = require('../electron/core/service'); const pm = require('../electron/core/pptmethods');
+  const { AgentService } = require('../electron/core/service'); const pm = require('../electron/core/make/pptmethods');
   assert.deepStrictEqual(pm.resolveMethods('auto', '培训教程', ['ppt-master', 'pyramid-principle']), ['ppt-master', 'pyramid-principle']);
   assert.deepStrictEqual(pm.resolveMethods('auto', '培训教程', ['storytelling-arc']), ['storytelling-arc']); assert.deepStrictEqual(pm.resolveMethods('auto', '培训', []), []);
   process.env.PPTA_FAKE_LLM = '1'; const svc = new AgentService(path.join(tmp, 'data-v341s')); svc.setConfig({ thumbnails: 'off' });

@@ -37,10 +37,10 @@ if (!gotLock) app.quit();
 else app.on('second-instance', () => showWindow());
 
 // v3.25：唯一的运行日志放在程序（exe）同级目录，程序一启动就打开，崩溃 / 异常 / 上次没有正常退出都写成崩溃报告
-const crashlog = require('./core/crashlog');
+const crashlog = require('./core/base/crashlog');
 let uiView = ''; // 界面当前页面（崩溃报告用）
 if (gotLock) {
-  logger = require('./core/logger');
+  logger = require('./core/base/logger');
   let fb = null; try { fb = app.isPackaged ? null : resolveDataDirEarly(); } catch { /* ignore */ }
   const where = crashlog.logDirFor({ app, fallback: fb });
   logger.init(where.dir);
@@ -219,7 +219,7 @@ function memInfo() {
     label: m.type === 'Utility' && /network/i.test(m.serviceName || m.name || '') ? '网络服务进程（Chromium 自带）' : PROC_LABEL[m.type] || m.type,
     mb: Math.round(((m.memory && m.memory.workingSetSize) || 0) / 1024), cpu: Math.round(((m.cpu && m.cpu.percentCPUUsage) || 0) * 10) / 10,
   }));
-  const ext = require('./core/procs').state().children.map((c) => ({ pid: c.pid, type: 'External', name: c.name, label: `外部程序：${c.name}`, mb: null, cpu: null }));
+  const ext = require('./core/base/procs').state().children.map((c) => ({ pid: c.pid, type: 'External', name: c.name, label: `外部程序：${c.name}`, mb: null, cpu: null }));
   return { rows: [...rows, ...ext], totalMB: rows.reduce((a, r) => a + r.mb, 0), main: process.memoryUsage() };
 }
 
@@ -471,7 +471,7 @@ app.whenReady().then(async () => {
   service.totalMemMB = () => app.getAppMetrics().reduce((a, m) => a + ((m.memory && m.memory.workingSetSize) || 0), 0) / 1024;
   service.onReleaseMemory = () => { if (win && !win.isDestroyed()) { win.webContents.session.clearCache().catch(() => {}); win.webContents.send('releaseMemory'); } };
   // 外部进程登记（v3.10.1）：退出时结束全部外部进程；上次异常退出留下的 Word / PowerPoint 后台进程启动时清理
-  const procs = require('./core/procs');
+  const procs = require('./core/base/procs');
   procs.configure({ file: path.join(app.getPath('userData'), 'office-procs.json'), logger: logger.child('procs') });
   setTimeout(async () => {
     await procs.cleanupStale().catch(() => 0);
@@ -483,7 +483,7 @@ app.whenReady().then(async () => {
   }, 8000);
   logger.child('app').info(`PPT智能体 v${app.getVersion()} 启动（Electron ${process.versions.electron}，${process.platform}）`);
   // 去掉程序 exe 的下载标记，以后启动不再每次弹出 SmartScreen（便携版为外层 exe）
-  const mark = require('./core/winmark').clearDownloadMark(process.env.PORTABLE_EXECUTABLE_FILE || process.execPath);
+  const mark = require('./core/base/winmark').clearDownloadMark(process.env.PORTABLE_EXECUTABLE_FILE || process.execPath);
   if (mark.result === 'cleared') logger.child('app').info(`已去掉程序文件的下载标记（等同于“属性 → 解除锁定”），以后启动不再弹出 SmartScreen：${mark.file}`);
   else if (mark.result === 'failed') logger.child('app').warn(`无法去掉程序文件的下载标记（SmartScreen 可能每次启动都会询问，可右键 exe → 属性 → 勾选“解除锁定”）：${mark.error}`);
   setTimeout(() => service.flushFeedback().catch(() => {}), 15000);
@@ -561,10 +561,10 @@ app.whenReady().then(async () => {
 
   const api = {
     stats: () => service.stats(),
-    officeProcs: () => require('./core/procs').findOrphans(),
+    officeProcs: () => require('./core/base/procs').findOrphans(),
     userActivity: () => service.userActivity(),
     memInfo: () => memInfo(),
-    killOfficeProcs: (list) => require('./core/procs').killOrphans(list),
+    killOfficeProcs: (list) => require('./core/base/procs').killOrphans(list),
     tasks: () => service.tasks(),
     addTask: (dir, opts) => service.addTask(dir, opts),
     addAllLocalTask: (opts) => service.addAllLocalTask(opts),
@@ -784,7 +784,7 @@ app.whenReady().then(async () => {
     notesGenCancel: () => service.notesGenCancel(),
     getConvertRules: () => service.getConvertRules(),
     unifyDeck: (p, ids, theme) => service.unifyDeck(p, ids, theme),
-    defaultConvertRules: () => require('./core/converter').normalizeRules(null),
+    defaultConvertRules: () => require('./core/deliver/converter').normalizeRules(null),
     setConvertRules: (r) => service.setConvertRules(r),
     resetConvertRules: () => service.resetConvertRules(),
     convertRulesFromText: (t) => service.convertRulesFromText(t),
@@ -989,7 +989,7 @@ app.on('web-contents-created', (_e, wc) => wc.on('context-menu', (_ev, p) => {
 }));
 // 退出时结束程序启动的全部外部进程（PowerShell / Word / PowerPoint / LibreOffice / pdftoppm / ffmpeg / AI 脚本），
 // app.exit()（切换数据目录后重启）不触发 will-quit，由 process 'exit' 兜底
-const killChildren = () => { try { require('./core/procs').killAll(); } catch { /* ignore */ } };
+const killChildren = () => { try { require('./core/base/procs').killAll(); } catch { /* ignore */ } };
 app.on('will-quit', killChildren);
 process.on('exit', killChildren);
 app.on('window-all-closed', () => {
