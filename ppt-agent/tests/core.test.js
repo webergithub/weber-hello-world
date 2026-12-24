@@ -1386,8 +1386,8 @@ test('手动标签（v3.14）：加 / 去标签、重新计算后保留、重命
     const auto = a.tags.find((t) => !/底|页|PPT/.test(t)) || a.tags[0];
     assert.ok(auto, '有自动标签');
     // 加标签、去掉一个自动标签
-    await svc.tagFiles([a.id, b.id], { add: ['重点项目'] });
-    await svc.tagFiles([a.id], { remove: [auto] });
+    await svc.utags.tagFiles([a.id, b.id], { add: ['重点项目'] });
+    await svc.utags.tagFiles([a.id], { remove: [auto] });
     let fa = svc.store.getFile(a.id);
     assert.strictEqual(fa.tags[0], '重点项目', '手动标签排在前面');
     assert.deepStrictEqual(fa.manual_tags, ['重点项目']);
@@ -1396,28 +1396,28 @@ test('手动标签（v3.14）：加 / 去标签、重新计算后保留、重命
     await svc.afterLibraryChange(svc.log, '[测试]');
     fa = svc.store.getFile(a.id);
     assert.ok(fa.tags.includes('重点项目') && !fa.tags.includes(auto), '重新计算后手动修改仍然有效');
-    let cat = await svc.tagCatalog();
+    let cat = await svc.utags.catalog();
     assert.strictEqual(cat.find((t) => t.name === '重点项目').manual, 2);
     assert.deepStrictEqual(svc.tagFileRows('重点项目').map((r) => r.id).sort(), [a.id, b.id].sort());
     // 重命名
-    await svc.tagRename('重点项目', '重点');
+    await svc.utags.rename('重点项目', '重点');
     assert.ok(svc.store.getFile(b.id).tags.includes('重点') && !svc.store.getFile(b.id).tags.includes('重点项目'));
     // 合并：把 b 的一个自动标签合并到“重点”
     const autoB = svc.store.getFile(b.id).auto_tags.find((t) => t !== auto);
-    await svc.tagRename([autoB], '重点');
+    await svc.utags.rename([autoB], '重点');
     await svc.afterLibraryChange(svc.log, '[测试]');
     assert.ok(!svc.store.getFile(b.id).tags.includes(autoB), '合并后的自动标签以新名称显示');
     // 删除（屏蔽）后撤销
     const r = await svc.tagBlock(['重点']);
     assert.ok(!svc.store.getFile(a.id).tags.includes('重点'));
-    await svc.tagUndo(r.opId);
+    await svc.utags.undo(r.opId);
     assert.ok(svc.store.getFile(a.id).tags.includes('重点'), '撤销删除');
-    const ops = svc.tagOps();
+    const ops = svc.utags.ops();
     assert.ok(ops.length >= 5 && ops[0].undone === 1);
-    await assert.rejects(() => svc.tagUndo(ops[3].id), /依次撤销/);
+    await assert.rejects(() => svc.utags.undo(ops[3].id), /依次撤销/);
     // 颜色与说明
-    await svc.tagSaveDef('重点', { color: 'c3', note: '领导关注' });
-    assert.strictEqual(svc.tagColors()['重点'], 'c3');
+    await svc.utags.saveDef('重点', { color: 'c3', note: '领导关注' });
+    assert.strictEqual(svc.utags.colors()['重点'], 'c3');
   } finally { svc.close(); }
 });
 
@@ -1478,20 +1478,20 @@ test('AI 智能生成（v3.18）：PPT Skill 管理与导入；大模型 + Wiki 
     svc.startTask(id);
     await done;
     // Skill：内置自动装载；新建 / 复制 / 设为当前 / 导入 .md 与 .skill / 删除；内置不能改
-    let sk = svc.deckSkills();
+    let sk = svc.deck.skills();
     assert.ok(sk[0].id === 'builtin-report' && sk[0].builtin && sk[0].active && sk.every((x) => x.builtin), '内置：报告 + v3.26 的整体方法');
     // v3.33 内置可以修改（存为数据目录中的同 id 文件）并恢复；修改移到回收站
-    const ed = svc.deckSaveSkill({ id: 'builtin-report', name: '我改过的汇报', description: 'd', body: '# 改过' });
-    assert.ok(ed.builtin && ed.modified && ed.body === '# 改过' && svc.deckSkills().filter((x) => x.id === 'builtin-report').length === 1);
-    const back = svc.deckRestoreSkill('builtin-report');
-    assert.ok(!back.modified && back.body.includes('## 结构') && svc.trashList().some((x) => /修改过的内置 Skill/.test(x.title)));
+    const ed = svc.deck.saveSkill({ id: 'builtin-report', name: '我改过的汇报', description: 'd', body: '# 改过' });
+    assert.ok(ed.builtin && ed.modified && ed.body === '# 改过' && svc.deck.skills().filter((x) => x.id === 'builtin-report').length === 1);
+    const back = svc.deck.restoreSkill('builtin-report');
+    assert.ok(!back.modified && back.body.includes('## 结构') && svc.trash.list().some((x) => /修改过的内置 Skill/.test(x.title)));
     assert.ok(sk.some((x) => x.id === 'builtin-hwppt'), 'HW PPT 也在智能生成中');
-    const mine = svc.deckSaveSkill({ text: svc.deckSkillTemplate().replace('我的 PPT Skill', '培训课件') });
+    const mine = svc.deck.saveSkill({ text: svc.deck.template().replace('我的 PPT Skill', '培训课件') });
     assert.strictEqual(mine.name, '培训课件');
-    const cp = svc.deckCopySkill('builtin-report');
+    const cp = svc.deck.copySkill('builtin-report');
     assert.ok(/副本/.test(cp.name) && cp.body.includes('## 结构'));
-    svc.deckSetSkill(mine.id);
-    assert.ok(svc.deckSkills().find((x) => x.id === mine.id).active);
+    svc.deck.setActive(mine.id);
+    assert.ok(svc.deck.skills().find((x) => x.id === mine.id).active);
     const md = path.join(tmp, 'imp-SKILL.md');
     fs.writeFileSync(md, '---\nname: 导入的 Skill\ndescription: 测试\n---\n# 规则\n- 10 页\n');
     assert.strictEqual((await svc.deck.importSkill(md)).name, '导入的 Skill');
@@ -1499,19 +1499,19 @@ test('AI 智能生成（v3.18）：PPT Skill 管理与导入；大模型 + Wiki 
     const zp = path.join(tmp, 'imp.skill');
     const zw = new ZipWriter(zp); zw.addBuffer('my-skill/SKILL.md', Buffer.from('---\nname: 压缩包 Skill\n---\n正文')); zw.finish();
     assert.strictEqual((await svc.deck.importSkill(zp)).name, '压缩包 Skill');
-    svc.deckDeleteSkill(mine.id);
-    assert.ok(svc.deckSkills().find((x) => x.id === 'builtin-report').active, '删除当前 Skill 后回到内置');
+    svc.deck.deleteSkill(mine.id);
+    assert.ok(svc.deck.skills().find((x) => x.id === 'builtin-report').active, '删除当前 Skill 后回到内置');
     // 没有大模型时给出去设置的提示
     delete process.env.PPTA_FAKE_LLM;
-    await assert.rejects(svc.deckPlan('航班过站保障汇报'), /智能生成需要大模型/);
+    await assert.rejects(svc.deck.plan('航班过站保障汇报', {}), /智能生成需要大模型/);
     // 测试替身：理解需求 → Wiki → 检索 → 规划 → 校验
     process.env.PPTA_FAKE_LLM = '1';
     await svc.wiki.ingest();
-    const plan = await svc.deckPlan('航班过站保障 汇报 准点率', { pages: 5 });
+    const plan = await svc.deck.plan('航班过站保障 汇报 准点率', { pages: 5 });
     assert.ok(plan.rows.length >= 3 && plan.rows.every((r) => r.items.length >= 1 && r.pick === r.items[0].id));
     assert.ok(plan.rows[0].section && plan.title && plan.sources.length > 0, '用到了 Wiki 资料');
     assert.strictEqual(new Set(plan.rows.map((r) => r.pick)).size, plan.rows.length, '每页只用一次');
-    const feed = svc.deckState().feed.map((x) => x.kind);
+    const feed = svc.deck.state().feed.map((x) => x.kind);
     for (const k of ['start', 'understand', 'wiki', 'search', 'reply', 'missing', 'done']) assert.ok(feed.includes(k), k);
     const out = path.join(tmp, 'deck-out.pptx');
     const g = await svc.generateDeck(plan.rows.map((r) => r.pick), out);
@@ -1531,12 +1531,12 @@ test('AI 智能生成（v3.18）：PPT Skill 管理与导入；大模型 + Wiki 
     // 生成历史（v3.19）
     const hid = svc.genHistorySave({ mode: 'ai', desc: '航班过站保障', title: plan.title, skill: plan.skill.name, engine: plan.engine, data: { data: { intent: {} }, rows: plan.rows } });
     svc.genHistorySave({ id: hid, out_path: out2, slides: plan.rows.length, sections: 2, made_at: Date.now() });
-    const hl = svc.genHistory();
+    const hl = svc.deck.history();
     assert.ok(hl[0].id === hid && hl[0].exists && hl[0].rows === plan.rows.length && hl[0].sections === 2);
-    assert.strictEqual(svc.genHistoryGet(hid).data.rows.length, plan.rows.length);
-    svc.genHistoryDelete([hid]);
-    assert.strictEqual(svc.genHistory().length, 0);
-    const rep = svc.deckReport(out, { title: plan.title, desc: '航班过站保障', skill: plan.skill.name, engine: plan.engine, rows: plan.rows.map((r) => ({ ...r.items[0], section: r.section, title: r.title, purpose: r.purpose })), sources: plan.sources });
+    assert.strictEqual(svc.deck.historyGet(hid).data.rows.length, plan.rows.length);
+    svc.deck.historyDelete([hid]);
+    assert.strictEqual(svc.deck.history().length, 0);
+    const rep = svc.deck.writeReport(out, { title: plan.title, desc: '航班过站保障', skill: plan.skill.name, engine: plan.engine, rows: plan.rows.map((r) => ({ ...r.items[0], section: r.section, title: r.title, purpose: r.purpose })), sources: plan.sources });
     assert.ok(fs.readFileSync(rep, 'utf8').includes('## ' + plan.rows[0].section));
     delete process.env.PPTA_FAKE_LLM;
   } finally { svc.close(); }
@@ -1777,19 +1777,19 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
   svc.setConfig({ thumbnails: 'off' });
   try {
     // 项目
-    assert.deepStrictEqual(svc.wikiProjects().map((p) => p.name), ['default']);
-    const { id: pid } = svc.wikiProjectSave({ name: '机场项目' });
-    assert.throws(() => svc.wikiProjectSave({ name: '机场项目' }), /同名/);
-    assert.throws(() => svc.wikiProjectDelete(1), /不能删除/);
-    const q1 = await svc.wikiQuery('过站保障', {});
-    const q2 = await svc.wikiQuery('行李', { projectId: pid });
+    assert.deepStrictEqual(svc.wiki.projects().map((p) => p.name), ['default']);
+    const { id: pid } = svc.wiki.projectSave({ name: '机场项目' });
+    assert.throws(() => svc.wiki.projectSave({ name: '机场项目' }), /同名/);
+    assert.throws(() => svc.wiki.projectDelete(1), /不能删除/);
+    const q1 = await svc.wiki.query('过站保障', {});
+    const q2 = await svc.wiki.query('行李', { projectId: pid });
     assert.strictEqual(q1.project_id, 1);
     assert.strictEqual(q2.project_id, pid);
-    const q3 = await svc.wikiQuery('追问一下', { threadId: q2.thread_id });
+    const q3 = await svc.wiki.query('追问一下', { threadId: q2.thread_id });
     assert.strictEqual(q3.project_id, pid, '追问留在原项目');
-    assert.deepStrictEqual(svc.wikiThreads({ projectId: pid }).map((t) => t.id), [q2.thread_id]);
-    svc.wikiMoveToProject({ threads: [q1.thread_id], projectId: pid });
-    assert.strictEqual(svc.wikiThreads({ projectId: pid }).length, 2);
+    assert.deepStrictEqual(svc.wiki.threads({ projectId: pid }).map((t) => t.id), [q2.thread_id]);
+    svc.wiki.moveToProject({ threads: [q1.thread_id], projectId: pid });
+    assert.strictEqual(svc.wiki.threads({ projectId: pid }).length, 2);
     // 没有大模型时工作模式给出原因
     await assert.rejects(svc.workStart({ prompt: 'x', template: tpl }), /需要大模型/);
     svc.pptAgentSetConfig({ llm: { provider: 'custom', protocol: 'openai', baseURL: `http://127.0.0.1:${srvO.address().port}/v1`, model: 'm', apiKey: 'k' }, allowNetwork: true });
@@ -1799,7 +1799,7 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
     await assert.rejects(svc.workStart({ prompt: 'y', template: tpl, mode: 'agent' }), /进行中/);
     const fin = await finished;
     assert.strictEqual(fin.ev.status, 'done', JSON.stringify(fin.ev));
-    const run = svc.workRun(runId);
+    const run = svc.work.run(runId);
     assert.strictEqual(run.project_id, pid);
     assert.strictEqual(run.answer, '已生成 2 页。');
     assert.strictEqual(run.outputs.length, 1, JSON.stringify(run.feed.filter((x) => x.type === 'tool')));
@@ -1811,37 +1811,37 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
     assert.ok(m2.some((x) => x.role === 'assistant' && x.tool_calls && x.tool_calls[0].function.name === 'template_info'));
     assert.ok(m2.some((x) => x.role === 'tool' && x.tool_call_id === 'c1' && /版式/.test(x.content)), '工具结果以 role: tool 回传');
     assert.ok(run.feed.some((x) => x.type === 'tool' && x.name === 'create_deck' && x.ok));
-    assert.strictEqual(svc.wikiProjects().find((p) => p.id === pid).runs, 1);
+    assert.strictEqual(svc.wiki.projects().find((p) => p.id === pid).runs, 1);
     // 追问：在同一条记录上继续（带上之前的对话）
     reqs.length = 0;
     const fin2 = new Promise((res) => svc.on('work', (e) => { if (e.ev.type === 'finish') res(e); }));
     await svc.workStart({ runId, prompt: '再加一页总结' });
     await fin2;
     assert.ok(reqs[0].messages.filter((x) => x.role === 'user').length >= 2, '追问带上之前的对话');
-    assert.strictEqual(svc.workRun(runId).turns.length, 2);
-    assert.strictEqual(svc.workRun(runId).outputs.length, 2, '第二版');
+    assert.strictEqual(svc.work.run(runId).turns.length, 2);
+    assert.strictEqual(svc.work.run(runId).outputs.length, 2, '第二版');
     // 联网开关
-    assert.throws(() => svc.workSetConfig({ searchUrl: 'ftp://x' }), /http/);
-    svc.workSetConfig({ allowWeb: true, searchUrl: 'http://127.0.0.1:1/s?q={q}' });
+    assert.throws(() => svc.work.setConfig({ searchUrl: 'ftp://x' }), /http/);
+    svc.work.setConfig({ allowWeb: true, searchUrl: 'http://127.0.0.1:1/s?q={q}' });
     // 删除项目：内容移回 default
-    const del = svc.wikiProjectDelete(pid);
+    const del = svc.wiki.projectDelete(pid);
     assert.ok(del.moved >= 2 && del.runs === 1);
-    assert.strictEqual(svc.workRun(runId).project_id, 1);
+    assert.strictEqual(svc.work.run(runId).project_id, 1);
     // v3.24：项目与工作记录先进回收站，还原时移回
-    const tp = svc.trashList().find((x) => x.kind === 'wikiProject');
+    const tp = svc.trash.list().find((x) => x.kind === 'wikiProject');
     assert.ok(tp && tp.kindLabel === 'LLMWiki 项目');
-    assert.strictEqual((await svc.trashRestore([tp.id])).ok, 1);
-    assert.strictEqual(svc.workRun(runId).project_id, pid, '还原项目时内容移回');
-    const runDir = path.join(svc.dataDir, svc.workRun(runId).dir);
+    assert.strictEqual((await svc.trash.restore([tp.id])).ok, 1);
+    assert.strictEqual(svc.work.run(runId).project_id, pid, '还原项目时内容移回');
+    const runDir = path.join(svc.dataDir, svc.work.run(runId).dir);
     assert.ok(fs.existsSync(runDir));
-    assert.strictEqual(svc.workDeleteRuns([runId]).deleted, 1);
-    assert.ok(!fs.existsSync(runDir) && !svc.workRun(runId), '工作文件夹移到回收站');
-    const tw = svc.trashList().find((x) => x.kind === 'workRun');
-    await svc.trashRestore([tw.id]);
-    assert.ok(fs.existsSync(runDir) && svc.workRun(runId).outputs.length === 2, '还原工作记录与文件夹');
-    assert.strictEqual(svc.workDeleteRuns([runId]).deleted, 1);
-    await svc.trashPurge(svc.trashList().filter((x) => x.kind === 'workRun').map((x) => x.id));
-    assert.ok(!fs.existsSync(runDir) && !svc.trashList().some((x) => x.kind === 'workRun'), '彻底删除');
+    assert.strictEqual(svc.work.deleteRuns([runId]).deleted, 1);
+    assert.ok(!fs.existsSync(runDir) && !svc.work.run(runId), '工作文件夹移到回收站');
+    const tw = svc.trash.list().find((x) => x.kind === 'workRun');
+    await svc.trash.restore([tw.id]);
+    assert.ok(fs.existsSync(runDir) && svc.work.run(runId).outputs.length === 2, '还原工作记录与文件夹');
+    assert.strictEqual(svc.work.deleteRuns([runId]).deleted, 1);
+    await svc.trash.purge(svc.trash.list().filter((x) => x.kind === 'workRun').map((x) => x.id));
+    assert.ok(!fs.existsSync(runDir) && !svc.trash.list().some((x) => x.kind === 'workRun'), '彻底删除');
     // 测试替身
     svc.pptAgentSetConfig({ allowNetwork: false });
     process.env.PPTA_FAKE_LLM = '1';
@@ -1849,7 +1849,7 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
     const r3 = await svc.workStart({ prompt: '测试替身', template: tpl, mode: 'agent' });
     const e3 = await fin3;
     assert.strictEqual(e3.ev.status, 'done');
-    assert.strictEqual(svc.workRun(r3.runId).outputs[0].slides, 5);
+    assert.strictEqual(svc.work.run(r3.runId).outputs[0].slides, 5);
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); srvO.close(); }
 });
 
@@ -1904,7 +1904,7 @@ test('LLMWiki 工作模式分步生成（v3.25）：拆解 → plan.md（可改�
     let c = svc.work.doc(runId, 'content');
     assert.deepStrictEqual(c.pages.map((x) => x.no), [1, 2, 3, 4, 5, 6]);
     assert.strictEqual(c.pages[1].title, '数据与对比');
-    const feed = svc.workRun(runId).feed;
+    const feed = svc.work.run(runId).feed;
     assert.ok(feed.some((x) => x.type === 'tool' && x.name === 'skill' && x.ok && x.page === 2), '加载写作技能');
     assert.ok(feed.some((x) => x.type === 'tool' && x.name === 'write_page' && x.ok));
     assert.strictEqual(feed.filter((x) => x.type === 'page' && x.ok).length, 6);
@@ -1918,13 +1918,13 @@ test('LLMWiki 工作模式分步生成（v3.25）：拆解 → plan.md（可改�
     await fin;
     c = svc.work.doc(runId, 'content');
     assert.strictEqual(c.pages[2].title, '手工改的标题');
-    assert.ok(svc.workRun(runId).feed.some((x) => x.type === 'tool' && x.name === 'write_page' && x.page === 2 && x.seq > feed.length));
+    assert.ok(svc.work.run(runId).feed.some((x) => x.type === 'tool' && x.name === 'write_page' && x.page === 2 && x.seq > feed.length));
     // ④ 生成 PPT 并检查
     fin = next();
     await svc.work.pipeBuild(runId, {});
     e = await fin;
     assert.strictEqual(e.ev.status, 'done', JSON.stringify(e.ev));
-    const run = svc.workRun(runId);
+    const run = svc.work.run(runId);
     assert.strictEqual(run.stage, 'done');
     assert.strictEqual(run.outputs.length, 1);
     assert.strictEqual(run.outputs[0].slides, 6);
@@ -1944,12 +1944,12 @@ test('LLMWiki 工作模式分步生成（v3.25）：拆解 → plan.md（可改�
     // 中止：停在撰写，可接着写
     fin = next();
     await svc.work.pipeWrite(runId, { redo: true });
-    svc.workCancel();
+    svc.work.cancel();
     e = await fin;
     assert.strictEqual(e.ev.status, 'stopped');
     assert.strictEqual(e.run.stage, 'write');
     // 全部历史：列表带 mode / stage
-    const list = svc.workRuns({});
+    const list = svc.work.runs({});
     assert.ok(list.some((x) => x.id === runId && x.mode === 'pipeline' && x.stage === 'write'));
     assert.ok(svc.work.skillList().skills.some((x) => x.name === 'case-story') && svc.work.skillList().skills.find((x) => x.name === 'office-pptx-check').modelInvocable === false);
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
@@ -2007,7 +2007,7 @@ test('PPT 整体方法技能（v3.26）：PPT Master 等内置方法 → plan.md
     assert.ok(pl.pages.every((p) => p.rhythm));
     assert.ok(pl.pages.some((p) => p.rhythm === '留白页'), '大模型调整的节奏');
     assert.ok(pl.pages[0].asks.some((a) => /封面钩子/.test(a)) && pl.pages[pl.pages.length - 1].asks.some((a) => /结尾收束/.test(a)));
-    assert.deepStrictEqual(svc.workRun(runId).methods, ['ppt-master', 'briefing-report']);
+    assert.deepStrictEqual(svc.work.run(runId).methods, ['ppt-master', 'briefing-report']);
     assert.ok(e.run.feed.some((x) => x.type === 'stage' && /整体方法：PPT Master 方法 \+ 汇报简报/.test(x.text)));
     // 手工把方法改成金字塔原理，重新拆解后保留
     svc.work.docSave(runId, 'plan', d.text.replace(/- 方法：.*/, '- 方法：ppt-master + pyramid-principle'));
@@ -2022,7 +2022,7 @@ test('PPT 整体方法技能（v3.26）：PPT Master 等内置方法 → plan.md
     fin = next();
     const r2 = await svc.workStart({ prompt: '客户故事：某机场的转型之路', template: tpl });
     await fin;
-    assert.deepStrictEqual(svc.workRun(r2.runId).methods, ['ppt-master', 'storytelling-arc']);
+    assert.deepStrictEqual(svc.work.run(r2.runId).methods, ['ppt-master', 'storytelling-arc']);
     // 智能生成的 PPT Skill 也内置这些方法
     const ds = svc.deck.skills();
     assert.ok(ds.some((x) => x.id === 'builtin-ppt-master' && x.builtin) && ds.some((x) => x.id === 'builtin-pitch-deck'));
@@ -2212,7 +2212,7 @@ test('工作模式上传与原始内容（v3.27）：上传的 PPT 保存到会�
     const { runId } = await svc.workStart({ prompt: '智慧机场协同\n面向高层', template: tpl, pages: [1, 3] });
     let e = await fin;
     assert.strictEqual(e.run.stage, 'plan');
-    const run = svc.workRun(runId);
+    const run = svc.work.run(runId);
     assert.ok(run.upload && /上传/.test(run.upload));
     const copy = path.join(svc.dataDir, run.upload);
     assert.ok(fs.existsSync(copy) && fs.readFileSync(copy).equals(before), '会话中保存了上传文件的副本');
@@ -2537,41 +2537,41 @@ test('讲解词生成（v3.24）：初稿与关键词（skill 工具选择讲解
     process.env.PPTA_FAKE_LLM = '1';
     await svc.wiki.ingest({});
     // 技能：内置不可改 / 删除，可复制；自定义按分类保存在本地、校验、改名、设为默认
-    const st0 = svc.notesGenState();
+    const st0 = svc.notesGen.state();
     const cs = st0.skills.find((s) => s.name === 'case-narration');
     assert.ok(cs && cs.builtin && cs.category === '售前讲解' && cs.steps.join('>') === '客户痛点>我们的方案>效果与价值', '预置“方案 / 案例讲解”：痛点 → 方案 → 效果');
     assert.strictEqual(st0.defaultSkill, 'auto');
-    const csText = svc.notesSkillGet('case-narration').text;
+    const csText = svc.notesGen.skillGet('case-narration').text;
     // v3.33 内置讲解技能可以修改并恢复
-    const cm = svc.notesSkillSave({ text: csText.replace('客户痛点', '客户的难处'), category: '售前讲解', orig: 'case-narration' });
-    assert.ok(cm.builtin && cm.modified && cm.steps[0] === '客户的难处' && svc.notesGenState().skills.filter((s) => s.name === 'case-narration').length === 1);
-    assert.ok(!svc.notesSkillRestore('case-narration').modified && svc.notesSkillGet('case-narration').steps[0] === '客户痛点');
-    assert.throws(() => svc.notesSkillSave({ text: csText.replace('name: case-narration', 'name: other-name'), category: 'x', orig: 'case-narration' }), /标识/);
-    assert.throws(() => svc.notesSkillSave({ text: csText, category: 'x' }), /内置技能的名字/);
-    assert.throws(() => svc.notesSkillDelete('case-narration'), /内置技能不能删除/);
-    const cp = svc.notesSkillCopy('case-narration');
+    const cm = svc.notesGen.skillSave({ text: csText.replace('客户痛点', '客户的难处'), category: '售前讲解', orig: 'case-narration' });
+    assert.ok(cm.builtin && cm.modified && cm.steps[0] === '客户的难处' && svc.notesGen.state().skills.filter((s) => s.name === 'case-narration').length === 1);
+    assert.ok(!svc.notesGen.skillRestore('case-narration').modified && svc.notesGen.skillGet('case-narration').steps[0] === '客户痛点');
+    assert.throws(() => svc.notesGen.skillSave({ text: csText.replace('name: case-narration', 'name: other-name'), category: 'x', orig: 'case-narration' }), /标识/);
+    assert.throws(() => svc.notesGen.skillSave({ text: csText, category: 'x' }), /内置技能的名字/);
+    assert.throws(() => svc.notesGen.skillDelete('case-narration'), /内置技能不能删除/);
+    const cp = svc.notesGen.skillCopy('case-narration');
     assert.ok(!cp.builtin && cp.name === 'case-narration-copy' && cp.category === '我的技能' && cp.steps.length === 3);
     assert.ok(fs.existsSync(path.join(D, 'notes-skills', '我的技能', 'case-narration-copy', 'SKILL.md')), '保存为本地 SKILL.md');
-    const tpl = svc.notesSkillTemplate('机场');
+    const tpl = svc.notesGen.skillTemplate('机场');
     assert.ok(tpl.text.includes('name: my-narration'));
     const myText = sk.skillMd({ name: 'airport-case', description: '机场客户的方案讲解', whenToUse: '机场', metadata: { title: '机场方案', minLen: 100, maxLen: 300, tone: '正式' }, body: '# 机场方案\n\n## 1. 机场的痛点\n运营\n\n## 2. 我们的产品组合\n\n## 3. 上线后的效果\n' });
-    assert.throws(() => svc.notesSkillSave({ text: myText.replace('description: 机场客户的方案讲解\n', ''), category: '机场' }), /description/);
-    svc.notesGenSetConfig({ defaultSkill: 'case-narration-copy' });
-    const my = svc.notesSkillSave({ text: myText, category: '机场', orig: 'case-narration-copy' });
+    assert.throws(() => svc.notesGen.skillSave({ text: myText.replace('description: 机场客户的方案讲解\n', ''), category: '机场' }), /description/);
+    svc.notesGen.setConfig({ defaultSkill: 'case-narration-copy' });
+    const my = svc.notesGen.skillSave({ text: myText, category: '机场', orig: 'case-narration-copy' });
     assert.deepStrictEqual(my.steps, ['机场的痛点', '我们的产品组合', '上线后的效果']);
     assert.ok(!fs.existsSync(path.join(D, 'notes-skills', '我的技能')), '改名 / 换分类后删除旧文件夹（空分类一并删除）');
-    assert.strictEqual(svc.notesGenState().defaultSkill, 'airport-case', '默认技能随改名');
-    assert.deepStrictEqual(svc.notesGenState().categories, ['机场']);
-    assert.strictEqual(svc.notesGenSetConfig({ defaultSkill: 'nope' }).defaultSkill, 'auto', '不存在的技能回到自动');
+    assert.strictEqual(svc.notesGen.state().defaultSkill, 'airport-case', '默认技能随改名');
+    assert.deepStrictEqual(svc.notesGen.state().categories, ['机场']);
+    assert.strictEqual(svc.notesGen.setConfig({ defaultSkill: 'nope' }).defaultSkill, 'auto', '不存在的技能回到自动');
     // 导入：同名自动加后缀
     const impF = path.join(tmp, 'imp-SKILL.md'); fs.writeFileSync(impF, myText);
-    const imp = await svc.notesSkillImport(impF, '导入');
+    const imp = await svc.notesGen.skillImport(impF, '导入');
     assert.ok(imp.name === 'airport-case-2' && imp.category === '导入');
-    svc.notesSkillDelete(imp.name);
+    svc.notesGen.skillDelete(imp.name);
     // 无效的本地技能被跳过并列出
     fs.mkdirSync(path.join(D, 'notes-skills', '坏的', 'bad'), { recursive: true });
     fs.writeFileSync(path.join(D, 'notes-skills', '坏的', 'bad', 'SKILL.md'), '---\nname: Bad\n---\nx');
-    assert.ok(svc.notesGenState().bad.some((b) => b.category === '坏的'));
+    assert.ok(svc.notesGen.state().bad.some((b) => b.category === '坏的'));
     fs.rmSync(path.join(D, 'notes-skills', '坏的'), { recursive: true });
   // 生成一页：三步过程、关键词、Wiki 资料、按套路的段落，写入“生成讲解词”，不改修正讲解词
     const f = (await svc.library()).find((x) => x.status === 'parsed' && x.kind === 'ppt' && x.slide_count >= 3);
@@ -2598,7 +2598,7 @@ test('讲解词生成（v3.24）：初稿与关键词（skill 工具选择讲解
     assert.ok(['case-narration', 'general-narration'].includes(g2.record.skill) && g2.record.pick === 'tool', '自动选择技能（skill 工具）');
     assert.ok(st2.includes('skill'), '报告大模型加载了哪个技能');
     assert.strictEqual(g2.record.sources.length, 0);
-    assert.deepStrictEqual(svc.notesGenHistory(sl.id).map((x) => x.id), [g2.record.id, rec.id], '生成记录（最新在前）');
+    assert.deepStrictEqual(svc.notesGen.history(sl.id).map((x) => x.id), [g2.record.id, rec.id], '生成记录（最新在前）');
     // 整份文件：逐页生成，可跳过已有、可中止
     const fin = new Promise((res) => { const h = (e) => { if (e.finished) { svc.off('notesGen', h); res(e); } }; svc.on('notesGen', h); });
     assert.throws(() => svc.notesGenFile(f.id, { skill: 'nope' }), /不存在/);
@@ -2610,12 +2610,12 @@ test('讲解词生成（v3.24）：初稿与关键词（skill 工具选择讲解
     assert.ok(svc.store.slidesOf(f.id).every((x) => x.notes_ai), '整份文件都有生成讲解词');
     const fin2 = new Promise((res) => { const h = (ev) => { if (ev.finished) { svc.off('notesGen', h); res(ev); } }; svc.on('notesGen', h); });
     svc.notesGenFile(f.id, {});
-    svc.notesGenCancel();
+    svc.notesGen.cancel();
     const e2 = await fin2;
     assert.ok(e2.finished.cancelled && e2.finished.done < f.slide_count, '中止');
     // 删除自定义技能：默认技能回到自动
-    svc.notesGenSetConfig({ defaultSkill: my.name });
-    assert.strictEqual(svc.notesSkillDelete(my.name).defaultSkill, 'auto');
+    svc.notesGen.setConfig({ defaultSkill: my.name });
+    assert.strictEqual(svc.notesGen.skillDelete(my.name).defaultSkill, 'auto');
   } finally { delete process.env.PPTA_FAKE_LLM; svc.close(); }
 });
 
@@ -2640,10 +2640,10 @@ test('应用回收站（v3.24）：任务、搜索历史、问答会话、技能
     assert.deepStrictEqual(del.deleted, [id]);
     assert.ok(!svc.tasks().some((t) => t.id === id));
     assert.strictEqual((await svc.library()).filter((f) => f.status === 'parsed').length, 0);
-    let tt = svc.trashList().find((x) => x.kind === 'task');
+    let tt = svc.trash.list().find((x) => x.kind === 'task');
     assert.ok(tt && tt.title && /个文档从资料库移除/.test(tt.detail));
     assert.strictEqual(svc.recycleList().length, parsed, '文档进文档回收站（仅移出资料库）');
-    assert.strictEqual((await svc.trashRestore([tt.id])).ok, 1);
+    assert.strictEqual((await svc.trash.restore([tt.id])).ok, 1);
     assert.ok(svc.tasks().some((t) => t.id === id), '任务还原');
     assert.strictEqual((await svc.library()).filter((f) => f.status === 'parsed').length, parsed, '文档随任务还原');
     assert.strictEqual(svc.recycleList().length, 0);
@@ -2655,59 +2655,59 @@ test('应用回收站（v3.24）：任务、搜索历史、问答会话、技能
     assert.ok(fs.existsSync(hf));
     svc.searchHistoryClear();
     assert.ok(!fs.existsSync(hf) && !svc.store.db.prepare('SELECT 1 FROM search_history').get());
-    const ts = svc.trashList().find((x) => x.kind === 'searchHistory');
-    await svc.trashRestore([ts.id]);
+    const ts = svc.trash.list().find((x) => x.kind === 'searchHistory');
+    await svc.trash.restore([ts.id]);
     assert.ok(fs.existsSync(hf) && svc.searchHistoryResult(h[0].id), '搜索历史与结果文件还原');
     // 讲解技能：文件夹移到回收站；原位置被占用时不能还原
-    const cp = svc.notesSkillCopy('general-narration');
-    svc.notesSkillDelete(cp.name);
-    assert.ok(!svc.notesGenState().skills.some((x) => x.name === cp.name));
-    const tk = svc.trashList().find((x) => x.kind === 'notesSkill');
-    svc.notesSkillCopy('general-narration'); // 同名的又建了一个
-    const r1 = await svc.trashRestore([tk.id]);
+    const cp = svc.notesGen.skillCopy('general-narration');
+    svc.notesGen.skillDelete(cp.name);
+    assert.ok(!svc.notesGen.state().skills.some((x) => x.name === cp.name));
+    const tk = svc.trash.list().find((x) => x.kind === 'notesSkill');
+    svc.notesGen.skillCopy('general-narration'); // 同名的又建了一个
+    const r1 = await svc.trash.restore([tk.id]);
     assert.ok(r1.ok === 0 && /原位置已有/.test(r1.errors[0]), '冲突时不覆盖');
-    svc.notesSkillDelete(cp.name);
-    const later = svc.trashList().filter((x) => x.kind === 'notesSkill');
+    svc.notesGen.skillDelete(cp.name);
+    const later = svc.trash.list().filter((x) => x.kind === 'notesSkill');
     assert.strictEqual(later.length, 2);
-    await svc.trashRestore([tk.id]);
-    assert.ok(svc.notesGenState().skills.some((x) => x.name === cp.name), '讲解技能还原');
+    await svc.trash.restore([tk.id]);
+    assert.ok(svc.notesGen.state().skills.some((x) => x.name === cp.name), '讲解技能还原');
     // 自定义词条
     const g = svc.glossarySave({ cat: 'airport', zh: ['回收测试词'], en: ['trash term'] });
     const mine = g.rows.find((x) => (x.zh || []).includes('回收测试词'));
     svc.glossaryDelete([mine.id]);
-    const tg = svc.trashList().find((x) => x.kind === 'glossary');
-    await svc.trashRestore([tg.id]);
+    const tg = svc.trash.list().find((x) => x.kind === 'glossary');
+    await svc.trash.restore([tg.id]);
     assert.ok(svc.glossaryList().rows.some((x) => x.id === mine.id), '词条还原');
     // 标签
-    const tag = (await svc.tagCatalog()).find((t) => !t.blocked && t.files > 0).name;
+    const tag = (await svc.utags.catalog()).find((t) => !t.blocked && t.files > 0).name;
     await svc.tagBlock([tag]);
-    const tb = svc.trashList().find((x) => x.kind === 'tags');
+    const tb = svc.trash.list().find((x) => x.kind === 'tags');
     assert.ok(tb && tb.detail.includes(tag));
-    await svc.trashRestore([tb.id]);
-    assert.ok((await svc.tagCatalog()).some((x) => x.name === tag && !x.blocked), '标签还原');
+    await svc.trash.restore([tb.id]);
+    assert.ok((await svc.utags.catalog()).some((x) => x.name === tag && !x.blocked), '标签还原');
     // 自定义转换规则（恢复默认 = 原规则进回收站）
     svc.setConvertRules({ ...svc.getConvertRules(), description: '我的规则' });
     svc.resetConvertRules();
-    const tr = svc.trashList().find((x) => x.kind === 'convertRules');
-    await svc.trashRestore([tr.id]);
+    const tr = svc.trash.list().find((x) => x.kind === 'convertRules');
+    await svc.trash.restore([tr.id]);
     assert.strictEqual(svc.getConvertRules().description, '我的规则');
     // 运行日志
     svc.log.info('回收站日志测试行');
     svc.logClear();
-    const tl = svc.trashList().find((x) => x.kind === 'log');
+    const tl = svc.trash.list().find((x) => x.kind === 'log');
     assert.ok(tl && tl.files === 1);
-    await svc.trashRestore([tl.id]);
+    await svc.trash.restore([tl.id]);
     // 界面中的通知
     const restored = new Promise((res) => svc.once('trashRestore', res));
     svc.trashPut('notices', '2 条通知', { items: [{ id: 'a', at: 1, msg: 'x' }, { id: 'b', at: 2, msg: 'y' }] });
     assert.throws(() => svc.trashPut('tasks', 'x', {}), /不支持/);
-    await svc.trashRestore([svc.trashList().find((x) => x.kind === 'notices').id]);
+    await svc.trash.restore([svc.trash.list().find((x) => x.kind === 'notices').id]);
     assert.strictEqual((await restored).data.items.length, 2);
     // 彻底删除：清空
-    const all = svc.trashList().map((x) => x.id);
+    const all = svc.trash.list().map((x) => x.id);
     assert.ok(all.length >= 1);
-    assert.strictEqual((await svc.trashPurge(all)).ok, all.length);
-    assert.strictEqual(svc.trashList().length, 0);
+    assert.strictEqual((await svc.trash.purge(all)).ok, all.length);
+    assert.strictEqual(svc.trash.list().length, 0);
     assert.ok(events.length > 0, 'trash 事件');
   } finally { svc.close(); }
 });
@@ -2732,7 +2732,7 @@ test('统计快照（v3.24）：先给上次保存的统计，数据变化时 fr
     assert.ok(b.cached && b.fresh && b.at === a.at, '之后直接给快照');
     // 数据变化：仍给旧快照，但标记有更新
     const f = (await svc.library()).find((x) => x.status === 'parsed');
-    await svc.tagFiles([f.id], { add: ['快照测试标签'] });
+    await svc.utags.tagFiles([f.id], { add: ['快照测试标签'] });
     const c = await svc.snap('tagCatalog', {});
     assert.ok(c.cached && c.fresh === false && !c.data.some((t) => t.name === '快照测试标签'), '不主动重算，只标记有更新');
     assert.strictEqual((await svc.snapInfo('tagCatalog', {})).fresh, false);
@@ -2973,20 +2973,20 @@ test('视觉风格与技能编辑（v3.33）：内置 HW PPT；内置技能可�
     assert.ok(l.bad.length === 1 && l.skills.find((x) => x.name === 'hwppt').style.primary === '9B1C1C');
     fs.writeFileSync(m.path, good);
     assert.strictEqual(W.skillRestore('hwppt').style.primary, '9B1C1C');
-    const tr = svc.trashList().find((x) => x.kind === 'workSkill');
+    const tr = svc.trash.list().find((x) => x.kind === 'workSkill');
     assert.ok(tr && !fs.existsSync(m.path));
-    svc.trashRestore([tr.id]);
+    svc.trash.restore([tr.id]);
     assert.strictEqual(W.skillGet('hwppt').style.primary, '0B5CAD', '还原修改');
     W.skillRestore('hwppt');
     // 复制 / 改名（默认设置跟着改）/ 删除；整体方法也可修改
     const cp = W.skillCopy('hwppt');
-    svc.workSetConfig({ style: cp.name });
+    svc.work.setConfig({ style: cp.name });
     const rn = W.skillSave({ text: cp.text.replace(`name: ${cp.name}`, 'name: blue-style'), category: cp.category, orig: cp.name });
     assert.ok(rn.name === 'blue-style' && W.cfg().style === 'blue-style' && !fs.existsSync(cp.path));
     W.skillDelete('blue-style');
     assert.strictEqual(W.cfg().style, 'hwppt');
-    assert.strictEqual(svc.workSetConfig({ style: 'template' }).style, 'template');
-    assert.strictEqual(svc.workSetConfig({ style: '不存在' }).style, 'hwppt');
+    assert.strictEqual(svc.work.setConfig({ style: 'template' }).style, 'template');
+    assert.strictEqual(svc.work.setConfig({ style: '不存在' }).style, 'hwppt');
     const pm = W.skillGet('ppt-master');
     assert.ok(W.skillSave({ text: `${pm.text}\n- 我加的一条`, category: pm.category, orig: 'ppt-master' }).modified && W.methodSkills().find((x) => x.name === 'ppt-master').body.includes('我加的一条'));
     for (const k of ['style', 'method', 'page']) { const t = W.skillTemplate(k); assert.strictEqual(W.skillSave({ text: t.text, category: t.category }).kind, k); }
@@ -3265,16 +3265,16 @@ test('暂停真实的流式请求（v3.37）：暂停断开连接，继续重新
     const evs = []; let fin = null; svc.on('work', (e) => { evs.push(e.ev); if (e.ev.type === 'finish') fin = e; });
     const { runId } = await svc.workStart({ prompt: '问个问题', template: path.join(__dirname, 'fixtures/insight/模板-客户洞察.pptx'), mode: 'agent' });
     await until(() => evs.some((e) => e.type === 'delta' && /说到一半/.test(e.text)));
-    svc.workPause(); await until(() => svc.workState().job.pausedAt); await until(() => cut === 1); await wait(200); assert.strictEqual(n, 1);
-    svc.workResume(); await until(() => n >= 2); await until(() => (svc.work.run(runId).feed || []).some((x) => x.text === '完整的回答') || evs.some((e) => e.type === 'feed' && e.item.text === '完整的回答'));
+    svc.work.pause(); await until(() => svc.work.state().job.pausedAt); await until(() => cut === 1); await wait(200); assert.strictEqual(n, 1);
+    svc.work.resume(); await until(() => n >= 2); await until(() => (svc.work.run(runId).feed || []).some((x) => x.text === '完整的回答') || evs.some((e) => e.type === 'feed' && e.item.text === '完整的回答'));
     assert.ok(!evs.some((e) => e.type === 'feed' && /一半/.test(e.item.text || '')), '中断的半截回答不进过程'); assert.ok(evs.filter((e) => e.type === 'delta-reset').length >= 2);
-    if (!fin) svc.workCancel(); await until(() => fin);
+    if (!fin) svc.work.cancel(); await until(() => fin);
     // 问答
     const lib = path.join(tmp, 'v337b-lib'); fs.mkdirSync(lib, { recursive: true }); fs.copyFileSync(path.join(__dirname, 'fixtures/insight/白云年报摘录.docx'), path.join(lib, '白云年报摘录.docx'));
     const tid = svc.addTask(lib); svc.startTask(tid); await until(() => ['done', 'failed'].includes(svc.store.getTask(tid).status));
     await svc.wikiIngest({ mode: 'all' }); await until(() => !svc.wiki.job); svc.setConfig({ llmwiki: { ...(svc.config.llmwiki || {}), useAi: true } });
-    if (n % 2) n++; const n0 = n, c0 = cut; const q = svc.wikiQuery('白云机场年报', {}); await until(() => n === n0 + 1); await wait(100);
-    svc.wikiAskAct('pause'); await until(() => cut === c0 + 1); await wait(150); assert.strictEqual(n, n0 + 1); svc.wikiAskAct('resume');
+    if (n % 2) n++; const n0 = n, c0 = cut; const q = svc.wiki.query('白云机场年报', {}); await until(() => n === n0 + 1); await wait(100);
+    svc.wiki.askAct('pause'); await until(() => cut === c0 + 1); await wait(150); assert.strictEqual(n, n0 + 1); svc.wiki.askAct('resume');
     assert.strictEqual((await q).answer, '完整的回答'); assert.strictEqual(n, n0 + 2);
   } finally { srv.closeAllConnections && srv.closeAllConnections(); srv.close(); svc.close(); }
 });
@@ -3306,25 +3306,25 @@ test('问答与工作模式暂停（v3.37）：暂停立即中断请求、继续
     await svc.wikiIngest({ mode: 'all' }); await until(() => !svc.wiki.job);
     svc.setConfig({ llmwiki: { ...(svc.config.llmwiki || {}), useAi: true } });
     const evs = []; svc.on('wikiAsk', (e) => evs.push(e));
-    let q = svc.wikiQuery('白云机场年报', {}); q.catch(() => {});
-    await until(() => (svc.wikiAskState() || {}).step === '等待大模型回答');
-    await assert.rejects(svc.wikiQuery('另一个', {}), /上一个问题/);
-    svc.wikiAskAct('pause'); await until(() => svc.wikiAskState().pausedAt > 0); assert.ok(svc.wikiAskState().paused);
+    let q = svc.wiki.query('白云机场年报', {}); q.catch(() => {});
+    await until(() => (svc.wiki.askState() || {}).step === '等待大模型回答');
+    await assert.rejects(svc.wiki.query('另一个', {}), /上一个问题/);
+    svc.wiki.askAct('pause'); await until(() => svc.wiki.askState().pausedAt > 0); assert.ok(svc.wiki.askState().paused);
     await wait(900); assert.strictEqual(svc.wiki.queries().length, 0, '暂停期间不出结果');
-    svc.wikiAskAct('resume'); let r = await q; assert.ok(r.answer && r.id && r.ms < 900, `用时不含暂停：${r.ms}`);
+    svc.wiki.askAct('resume'); let r = await q; assert.ok(r.answer && r.id && r.ms < 900, `用时不含暂停：${r.ms}`);
     assert.strictEqual(evs[evs.length - 1].ask, null); assert.strictEqual(evs[evs.length - 1].done.threadId, r.thread_id);
-    q = svc.wikiQuery('白云机场收入', {}); await until(() => svc.wikiAskState().step === '等待大模型回答'); svc.wikiAskAct('pause'); await until(() => svc.wikiAskState().pausedAt); svc.wikiAskAct('stop');
-    r = await q; assert.ok(r.cancelled && r.q === '白云机场收入'); assert.strictEqual(svc.wiki.queries().length, 1, '中止不留记录'); assert.strictEqual(svc.wikiAskState(), null);
+    q = svc.wiki.query('白云机场收入', {}); await until(() => svc.wiki.askState().step === '等待大模型回答'); svc.wiki.askAct('pause'); await until(() => svc.wiki.askState().pausedAt); svc.wiki.askAct('stop');
+    r = await q; assert.ok(r.cancelled && r.q === '白云机场收入'); assert.strictEqual(svc.wiki.queries().length, 1, '中止不留记录'); assert.strictEqual(svc.wiki.askState(), null);
 
     // 工作模式：撰写一页的中途暂停
     const fin = () => new Promise((res) => { const f = (e) => { if (e.ev.type === 'finish') { svc.off('work', f); res(e); } }; svc.on('work', f); });
     let f = fin(); const { runId } = await svc.workStart({ prompt: '生成一份白云机场的数字化洞察报告', template: path.join(__dirname, 'fixtures/insight/模板-客户洞察.pptx') });
-    await until(() => svc.workState().job && svc.workState().job.label.startsWith('拆解第')); svc.workPause(); await until(() => svc.workState().job.pausedAt); assert.ok(svc.workState().job.paused && !svc.workState().job.pausing);
-    await wait(700); assert.strictEqual(svc.work.run(runId).stage, 'analyze'); svc.workResume(); let e = await f; assert.strictEqual(e.run.stage, 'plan', e.run.error);
+    await until(() => svc.work.state().job && svc.work.state().job.label.startsWith('拆解第')); svc.work.pause(); await until(() => svc.work.state().job.pausedAt); assert.ok(svc.work.state().job.paused && !svc.work.state().job.pausing);
+    await wait(700); assert.strictEqual(svc.work.run(runId).stage, 'analyze'); svc.work.resume(); let e = await f; assert.strictEqual(e.run.stage, 'plan', e.run.error);
     f = fin(); svc.work.pipeWrite(runId, {}).catch(() => {});
-    await until(() => svc.workState().job && /^撰写第/.test(svc.workState().job.label)); await wait(150); svc.workPause(); await until(() => svc.workState().job.pausedAt);
+    await until(() => svc.work.state().job && /^撰写第/.test(svc.work.state().job.label)); await wait(150); svc.work.pause(); await until(() => svc.work.state().job.pausedAt);
     const steps = svc.work.job.h.idleMs(); await wait(700); assert.ok(svc.work.job.h.idleMs() - steps > 600);
-    svc.workResume(); await wait(100); svc.workPause(); await until(() => svc.workState().job.pausedAt); svc.workCancel(); e = await f; assert.strictEqual(e.run.status, 'stopped', '暂停中可以中止');
+    svc.work.resume(); await wait(100); svc.work.pause(); await until(() => svc.work.state().job.pausedAt); svc.work.cancel(); e = await f; assert.strictEqual(e.run.status, 'stopped', '暂停中可以中止');
     f = fin(); svc.work.pipeWrite(runId, {}).catch(() => {}); e = await f; assert.strictEqual(e.run.stage, 'content', e.run.error);
   } finally { delete process.env.PPTA_FAKE_DELAY; delete process.env.PPTA_FAKE_LLM; svc.close(); }
 });
@@ -3438,7 +3438,7 @@ test('v3.40 写作经验：炼丹提炼页型 / 版面 / 骨架（隐去数字�
     const p2 = svc.craft.probe('机场运行协同'); assert.ok(p2.fit > p1.fit, `匹配度随资料上升 ${p1.fit} → ${p2.fit}`); assert.ok(p2.curve.every((x, i, l) => !i || x.fit >= l[i - 1].fit) && p2.curve[0].fit === 0, JSON.stringify(p2.curve));
     // 模板自己不算范例；停用、进回收站的不用
     assert.ok(!svc.craft.brief(pg, { topic: '机场运行协同', skip: new Set([cr.flat('机场运行协同汇报2')]) }).list.some((x) => x.file_id === a1));
-    const id0 = b.list[0].id; svc.craftToggle({ ids: [id0], on: false }); assert.ok(!svc.craft.brief(pg, { topic: '机场运行协同' }).ids.includes(id0)); svc.craft.put(svc.craft.detail(id0).file_id, 'f'); assert.strictEqual(svc.craft.overview().off, 1, '重新提炼后仍保持停用');
+    const id0 = b.list[0].id; svc.craft.toggle({ ids: [id0], on: false }); assert.ok(!svc.craft.brief(pg, { topic: '机场运行协同' }).ids.includes(id0)); svc.craft.put(svc.craft.detail(id0).file_id, 'f'); assert.strictEqual(svc.craft.overview().off, 1, '重新提炼后仍保持停用');
     db.prepare("UPDATE craft_pages SET off = 0").run();
     db.prepare("UPDATE files SET status = 'recycled' WHERE name LIKE '机场%'").run(); assert.ok(!/机场/.test(svc.craft.brief(pg, { topic: '机场运行协同' }).list.map((x) => x.doc).join())); db.prepare("UPDATE files SET status = 'parsed'").run();
     // 故事线与空模板
@@ -3466,7 +3466,7 @@ test('v3.40 写作经验：炼丹提炼页型 / 版面 / 骨架（隐去数字�
     for (let i = 0; i < 40; i++) add(T[0], { title: `系统建设汇报 ${i}`, summary: '机场系统建设汇报' }); const rare = add(T[0], { title: '行李错运', summary: '错运率下降的办法' });
     assert.strictEqual((await svc.wiki.retrieve('机场系统建设 错运', 5))[0].file_id, rare);
     // 移出资料库 → 写法一并移除；后台任务
-    svc.craft.dropFile(a1); assert.ok(!svc.craft.list().some((x) => x.file_id === a1)); const r = await svc.craftBuild(); assert.ok(r.done === r.total && svc.jobs.list().rows.some((j) => j.kind === 'craft' && j.status === 'done'));
+    svc.craft.dropFile(a1); assert.ok(!svc.craft.list().some((x) => x.file_id === a1)); const r = await svc.craft.build(); assert.ok(r.done === r.total && svc.jobs.list().rows.some((j) => j.kind === 'craft' && j.status === 'done'));
   } finally { svc.close(); delete process.env.PPTA_FAKE_LLM; }
 });
 
@@ -3523,7 +3523,7 @@ test('v3.41 MCP：导入各种配置、密钥不外露、确认后才连接、st
     const ms = row('miss'); M.setEnabled(ms.id, true, ms.target); const notes = []; A = await M.agentTools({ note: (t) => notes.push(t) }); assert.strictEqual(A.tools.length, 1); assert.match(notes[0], /miss.*找不到命令/); assert.strictEqual(row('miss').status, 'failed');
     // 问答：没有匹配的 Wiki 页面也能用 MCP 回答，记录用到的服务
     svc.setConfig({ llmwiki: { ...(svc.config.llmwiki || {}), useAi: true } });
-    let a = await svc.wikiQuery('MCP 查广州天气', {}); assert.match(a.answer, /晴 26 度/); let th = svc.wiki.thread(a.thread_id); assert.strictEqual(th.turns[0].used.mcp[0].server, '天气'); assert.match(th.turns[0].used.notes[0], /miss/);
+    let a = await svc.wiki.query('MCP 查广州天气', {}); assert.match(a.answer, /晴 26 度/); let th = svc.wiki.thread(a.thread_id); assert.strictEqual(th.turns[0].used.mcp[0].server, '天气'); assert.match(th.turns[0].used.notes[0], /miss/);
     assert.ok(svc.last.find('ask', { q: 'MCP 查广州天气', projectId: 1 })); M.setEnabled(w.id, false); assert.strictEqual(svc.last.find('ask', { q: 'MCP 查广州天气', projectId: 1 }), null, '换了 MCP 服务不算相同内容'); M.setEnabled(ms.id, false);
     assert.strictEqual(svc.work.selKey('ask'), null);
     // HTTP（会话过期自动重连、同站跳转、401）与旧 SSE（自动改用）
@@ -3536,8 +3536,8 @@ test('v3.41 MCP：导入各种配置、密钥不外露、确认后才连接、st
     const aw = M.save({ name: 'away', type: 'http', url: `${h}/away` }); M.setEnabled(aw.id, true, aw.target); await assert.rejects(M.test(aw.id), /另一个站点/);
     // 导出、回收站、日志、数据库中都没有密钥明文
     assert.ok(!/TOPSECRET1|HSECRET/.test(M.exportJson()) && /DEMO_KEY/.test(M.exportJson()));
-    M.remove([w.id]); assert.ok(!row('天气')); const t = svc.trashList().find((y) => y.kind === 'mcpServer'); assert.ok(t && !/TOPSECRET1/.test(JSON.stringify(svc.store.db.prepare('SELECT * FROM trash_items').all()))); assert.match(t.detail, /密钥没有保留/);
-    await svc.trashRestore([t.id]); w = row('天气'); assert.ok(!w.enabled && w.env.every((e) => !e.has));
+    M.remove([w.id]); assert.ok(!row('天气')); const t = svc.trash.list().find((y) => y.kind === 'mcpServer'); assert.ok(t && !/TOPSECRET1/.test(JSON.stringify(svc.store.db.prepare('SELECT * FROM trash_items').all()))); assert.match(t.detail, /密钥没有保留/);
+    await svc.trash.restore([t.id]); w = row('天气'); assert.ok(!w.enabled && w.env.every((e) => !e.has));
     svc.close(); svc = new AgentService(dir); assert.strictEqual(svc.mcp.conns.size, 0, '启动时不连接'); assert.strictEqual(svc.mcp.list().length, 4);
     for (const f of fs.readdirSync(dir).filter((y) => /log$|config/.test(y))) assert.ok(!/TOPSECRET1|HSECRET/.test(fs.readFileSync(path.join(dir, f), 'utf8')), f);
   } finally { for (const c of kids) c.kill(); delete process.env.PPTA_FAKE_LLM; delete process.env.PPTA_LEAK; svc.close(); }
