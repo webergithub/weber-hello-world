@@ -121,6 +121,17 @@ const SKILL_TOOL = {
 
 const safeCat = (c) => String(c || '').replace(/[\\/:*?"<>|]+/g, '-').replace(/^\.+/, '').trim().slice(0, 40) || '未分类';
 
+/** 技能文件的文本：.md（SKILL.md）或 .skill / .zip（其中的 SKILL.md） */
+async function skillFileText(file) {
+  if (!/\.(skill|zip)$/i.test(file)) return fs.readFileSync(file, 'utf8');
+  const zip = await require('../base/zip').openZip(file);
+  try {
+    const n = zip.names().find((x) => /(^|\/)SKILL\.md$/i.test(x));
+    if (!n) throw new Error('压缩包中没有 SKILL.md');
+    return await zip.text(n);
+  } finally { zip.close(); }
+}
+
 class SkillStore {
   /** root：本地技能根目录；builtin：[{ category, text }]（内置技能的 SKILL.md 文本）；log：{ warn } */
   constructor({ root, builtin = [], log = null }) {
@@ -210,13 +221,9 @@ class SkillStore {
     if (meta.title) meta.title = `${meta.title}（副本）`;
     return this.save({ text: skillMd({ ...s, name: n, metadata: meta }), category: category || (s.builtin ? (s.metadata && s.metadata.kind === 'style' ? '视觉风格' : '我的技能') : s.category) });
   }
-  /** 导入 .md（SKILL.md）或 .skill / .zip（其中的 SKILL.md）；重名时自动加后缀 */
+  /** 导入（见 skillFileText）；重名时自动加后缀 */
   async importFile(file, category) {
-    let text = '';
-    if (/\.(skill|zip)$/i.test(file)) {
-      const zip = await require('../base/zip').openZip(file);
-      try { const n = zip.names().find((x) => /(^|\/)SKILL\.md$/i.test(x)); if (!n) throw new Error('压缩包中没有 SKILL.md'); text = await zip.text(n); } finally { zip.close(); }
-    } else text = fs.readFileSync(file, 'utf8');
+    const text = await skillFileText(file);
     const p = toSkill(parseSkillMd(text));
     if (p.error) throw new Error(`导入失败：${p.error}`);
     const names = new Set(this.list().map((x) => x.name));
@@ -226,4 +233,57 @@ class SkillStore {
   }
 }
 
-module.exports = { SkillStore, parseSkillMd, toSkill, skillMd, renderCatalog, renderSkillContent, SKILL_TOOL, NAME_RE, safeCat };
+/**
+ * 技能的管理动作（工作模式与讲解词共用，混入各自的类）：查看 / 保存 / 复制 / 导入 / 删除 / 恢复内置；删掉与恢复前的内容都进回收站。
+ * 使用的类提供 skillSpec() → { store, kind（回收站类型）, tag（日志前缀）, view(技能)（界面用的摘要）, list()（删除后返回）,
+ *   check(技能)（保存前检查）, renamed(旧名, 新名), removed(名字) }，后三个可省略。
+ */
+const skillActions = {
+  skillGet(name) {
+    const { store, view } = this.skillSpec(); const s = store.load(name);
+    if (!s) throw new Error('技能不存在');
+    return { ...view(s), text: skillMd(s), body: s.body, metadata: s.metadata, userInvocable: s.userInvocable };
+  },
+  skillSave({ text, category, orig = null } = {}) {
+    const { store, tag, check, renamed } = this.skillSpec();
+    const next = toSkill(parseSkillMd(text));
+    if (!next.error && check) check(next);
+    const s = store.save({ text, category, orig });
+    if (orig && orig !== s.name && renamed) renamed(orig, s.name);
+    this.svc.log.info(`${tag} 保存技能 ${s.category}/${s.name}${s.builtin ? '（内置，已修改）' : ''}`);
+    return this.skillGet(s.name);
+  },
+  skillCopy(name, category) {
+    const { store, tag } = this.skillSpec(); const s = store.copy(name, category);
+    this.svc.log.info(`${tag} 复制技能 ${name} → ${s.category}/${s.name}`);
+    return this.skillGet(s.name);
+  },
+  async skillImport(file, category) {
+    const { store, tag } = this.skillSpec(); const s = await store.importFile(file, category);
+    this.svc.log.info(`${tag} 导入技能 ${file} → ${s.category}/${s.name}`);
+    return this.skillGet(s.name);
+  },
+  skillDelete(name) {
+    const { store, tag, removed, list } = this.skillSpec(); const s = store.load(name);
+    if (!s) throw new Error('技能不存在');
+    if (s.builtin) throw new Error('内置技能不能删除');
+    this.skillToTrash(s, '');
+    if (removed) removed(name);
+    this.svc.log.info(`${tag} 删除技能 ${name}`);
+    return list();
+  },
+  /** 恢复内置：把修改过的内容移到回收站，重新使用程序自带的版本 */
+  skillRestore(name) {
+    const { store, tag } = this.skillSpec(); const s = store.load(name);
+    if (!s || !s.builtin) throw new Error('只有内置技能可以恢复');
+    if (s.modified) { this.skillToTrash(s, '，修改过的内置技能'); this.svc.log.info(`${tag} 恢复内置技能 ${name}`); }
+    return this.skillGet(name);
+  },
+  skillToTrash(s, note) {
+    const { store, kind, view } = this.skillSpec();
+    this.svc.trash.put({ kind, title: `${view(s).title}（${s.name}${note}）`, detail: `分类：${s.category}`, files: [s.dir] });
+    store.removeDir(s.dir); // 技能文件夹已移走，这里只清理空的分类文件夹
+  },
+};
+
+module.exports = { SkillStore, skillActions, skillFileText, parseSkillMd, toSkill, skillMd, renderCatalog, renderSkillContent, SKILL_TOOL, NAME_RE, safeCat };

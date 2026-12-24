@@ -257,7 +257,13 @@ const methods = {
     const kind = kindOf(s);
     return { name: s.name, title: m.title || s.name, description: s.description, whenToUse: s.whenToUse, category: s.category, builtin: !!s.builtin, modified: !!s.modified, modelInvocable: s.modelInvocable, path: s.path || null, mtime: s.mtime || null, kind, used: !this.skillsOff().has(s.name), selectable: kind === 'method' || kind === 'style' || s.modelInvocable, mode: m.mode || '', source: m.source || '', license: m.license || '', ...(kind === 'style' ? { style: ps.styleOf(s) } : {}) };
   },
-  skillGet(name) { const s = this.workSkills().load(name); if (!s) throw new Error('技能不存在'); return { ...this.skillView(s), text: sk.skillMd(s), body: s.body, metadata: s.metadata, userInvocable: s.userInvocable }; },
+  ...sk.skillActions,
+  skillSpec() {
+    return { store: this.workSkills(), kind: 'workSkill', tag: '[工作]', view: (s) => this.skillView(s), list: () => this.skillList(),
+      check: (s) => { if (s.metadata.kind !== 'style') return; const w = ps.styleOf(s).warnings; if (w.length) throw new Error(w[0].replace(/，已用.*$/, '')); },
+      renamed: (from, to) => this.renameStyle(from, to),
+      removed: (name) => { if (this.cfg().style === name) this.svc.setConfig({ wikiWork: { ...this.cfg(), style: ps.DEFAULT_STYLE } }); } };
+  },
   skillTemplate(kind = 'page') {
     const names = new Set(this.workSkills().list().map((x) => x.name));
     const base = { method: 'my-method', style: 'my-style', ask: 'my-ask-skill' }[kind] || 'my-page-skill';
@@ -272,44 +278,12 @@ const methods = {
       : { category: '页面写作', title: '我的页面写作', description: '一句话说明适合写哪一类页面', body: '# 我的页面写作\n\n## 1. 先定结论\n- 标题写什么。\n\n## 2. 组织要点\n- 几条、每条怎么写。\n\n## 3. 依据\n- 只写有依据的内容。' };
     return { category: t.category, text: sk.skillMd({ name: n, description: t.description, whenToUse: '', modelInvocable: kind !== 'method', metadata: { title: t.title, ...(kind === 'method' || kind === 'ask' ? { kind } : {}) }, body: t.body }) };
   },
-  skillSave({ text, fields, category, orig = null } = {}) {
-    const store = this.workSkills();
-    const next = sk.toSkill(sk.parseSkillMd(text != null ? text : sk.skillMd(fields || {})));
-    if (!next.error && next.metadata.kind === 'style') { const w = ps.styleOf(next).warnings; if (w.length) throw new Error(w[0].replace(/，已用.*$/, '')); }
-    const s = store.save({ text: text != null ? text : sk.skillMd(fields || {}), category, orig });
-    this.renameStyle(orig, s.name);
-    this.svc.log.info(`[工作] 保存技能 ${s.category}/${s.name}${s.builtin ? '（内置，已修改）' : ''}`);
-    return this.skillGet(s.name);
-  },
   /** 风格技能改名后，默认设置与已有工作跟着改 */
   renameStyle(orig, name) {
-    if (!orig || orig === name) return;
     if (this.skillsOff().has(orig)) this.svc.setConfig({ wikiWork: { ...this.cfg(), skillsOff: [...this.skillsOff()].map((n) => (n === orig ? name : n)) } });
     if (this.cfg().style === orig) this.svc.setConfig({ wikiWork: { ...this.cfg(), style: name } });
     this.init(); this.db.prepare('UPDATE work_runs SET style = ? WHERE style = ?').run(name, orig);
   },
-  skillCopy(name) { const s = this.workSkills().copy(name); this.svc.log.info(`[工作] 复制技能 ${name} → ${s.category}/${s.name}`); return this.skillGet(s.name); },
-  skillDelete(name) {
-    const s = this.workSkills().load(name);
-    if (!s) throw new Error('技能不存在');
-    if (s.builtin) throw new Error('内置技能不能删除');
-    this.svc.trash.put({ kind: 'workSkill', title: `${this.skillView(s).title}（${s.name}）`, detail: `分类：${s.category}`, files: [s.dir] });
-    this.workSkills().removeDir(s.dir);
-    if (this.cfg().style === name) this.svc.setConfig({ wikiWork: { ...this.cfg(), style: ps.DEFAULT_STYLE } });
-    this.svc.log.info(`[工作] 删除技能 ${name}`);
-    return this.skillList();
-  },
-  skillRestore(name) {
-    const s = this.workSkills().load(name);
-    if (!s || !s.builtin) throw new Error('只有内置技能可以恢复');
-    if (s.modified) {
-      this.svc.trash.put({ kind: 'workSkill', title: `${this.skillView(s).title}（${s.name}，修改过的内置技能）`, detail: `分类：${s.category}`, files: [s.dir] });
-      this.workSkills().removeDir(s.dir);
-      this.svc.log.info(`[工作] 恢复内置技能 ${name}`);
-    }
-    return this.skillGet(name);
-  },
-  async skillImport(file, category) { const s = await this.workSkills().importFile(file, category); this.svc.log.info(`[工作] 导入技能 ${file} → ${s.category}/${s.name}`); return this.skillGet(s.name); },
   skillList() {
     const { skills, bad } = this.workSkills().scan();
     return { root: path.join(this.svc.dataDir, 'work-skills'), defaultStyle: this.checkStyle(this.cfg().style), categories: this.workSkills().categories(), skills: skills.map((s) => this.skillView(s)), bad };

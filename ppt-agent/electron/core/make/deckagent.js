@@ -10,6 +10,7 @@ const path = require('path');
 const { track } = require('../base/jobs');
 const { ticker } = require('../base/yieldy');
 const { J, oneLine } = require('../base/util');
+const sk = require('../ai/skillstore');
 
 const BUILTIN = [{
   id: 'builtin-report', builtin: true, name: '通用汇报 PPT（内置）',
@@ -37,7 +38,6 @@ const BUILTIN = [{
 
 // v3.26 业界流行的方法（PPT Master、金字塔原理、咨询报告、故事线、断言—证据、教学、简报、路演、发布展示）也作为内置 PPT Skill
 {
-  const sk = require('../ai/skillstore');
   for (const b of require('./pptmethods').BUILTIN_METHOD_SKILLS) {
     const p = sk.parseSkillMd(b.text);
     const title = (p.metadata && p.metadata.title) || p.fm.name;
@@ -47,7 +47,6 @@ const BUILTIN = [{
 
 // v3.33 HW PPT 风格：智能生成只挑选原有页面（不重画版面），这里用它的结构与写法要求；按这个风格重新绘制版面用“LLMWiki 问答与工作 → 工作”
 {
-  const sk = require('../ai/skillstore');
   const p = sk.parseSkillMd(require('./pptstyle').BUILTIN_STYLE_SKILLS[0].text);
   const cut = (n) => (p.body.match(new RegExp(`## ${n}\\. [\\s\\S]*?(?=\\n## |$)`)) || [''])[0].trim();
   BUILTIN.push({ id: 'builtin-hwppt', builtin: true, name: `${p.metadata.title}（内置）`, description: '标题写结论、每页一句摘要、数据优先用图表、来源写备注；智能生成按它挑选原有页面，不改页面外观', body: `# ${p.metadata.title}\n\n${[1, 2, 3, 4].map(cut).join('\n\n')}\n\n## 用于挑选页面时\n- 每页只选一个结论；优先选有图表、关键数字、分层图、时间轴、对比表的页面，少选整页文字的页面。\n- 整份尽量选同一底色（白底优先）、配色接近的页面；同一内容有白底 / 黑底两个版本时选白底。\n- 找不到合适页面的章节，在 purpose 中写明缺什么内容，slide 留空。\n` });
@@ -139,12 +138,7 @@ class DeckAgent {
   }
   /** 导入：.md（SKILL.md）或 .skill / .zip（其中的 SKILL.md） */
   async importSkill(file) {
-    let text = '';
-    if (/\.(skill|zip)$/i.test(file)) {
-      const zip = await require('../base/zip').openZip(file);
-      try { const n = zip.names().find((x) => /(^|\/)SKILL\.md$/i.test(x)); if (!n) throw new Error('压缩包中没有 SKILL.md'); text = await zip.text(n); } finally { zip.close(); }
-    } else text = fs.readFileSync(file, 'utf8');
-    const p = parseSkill(text);
+    const p = parseSkill(await sk.skillFileText(file));
     if (!p.name) p.name = path.basename(file).replace(/\.(md|skill|zip)$/i, '');
     return this.saveSkill(p);
   }

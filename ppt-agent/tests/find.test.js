@@ -72,15 +72,15 @@ test('v3.39 全局搜索：词库覆盖所有菜单与设置；三部分索引�
   const root = path.join(__dirname, '..');
   // 词库：编号不重复；每个菜单、每个设置分区都有条目；要点的按钮、要高亮的文字在界面源码中都存在
   assert.strictEqual(new Set(ENTRIES.map((e) => e.id)).size, ENTRIES.length);
-  const ml = fs.readFileSync(path.join(root, 'src/menuLayout.js'), 'utf8');
+  const ml = fs.readFileSync(path.join(root, 'src/app/menuLayout.js'), 'utf8');
   const menus = [...ml.slice(ml.indexOf('MENU_ITEMS'), ml.indexOf('MENU_COLORS')).matchAll(/^\s+([a-z]+): (?:\{|\[)/gm)].map((m) => m[1]);
-  const st = fs.readFileSync(path.join(root, 'src/components/SettingsView.jsx'), 'utf8');
+  const st = fs.readFileSync(path.join(root, 'src/pages/system/SettingsView.jsx'), 'utf8');
   const secs = [...st.slice(st.indexOf('SET_SECS'), st.indexOf('];', st.indexOf('SET_SECS'))).matchAll(/\['([a-z]+)',/g)].map((m) => m[1]);
   assert.ok(secs.length > 10);
   for (const k of secs) assert.ok(ENTRIES.some((e) => e.view && e.view.type === 'settings' && e.view.focus === k), `设置分区 ${k} 没有词库条目`);
   for (const k of menus) assert.ok(ENTRIES.some((e) => e.id === `menu.${k}` || (e.view && e.view.type === k)), `菜单 ${k} 没有词库条目`);
   const norm = (s) => s.replace(/\s+/g, '');
-  const src = norm([path.join(root, 'src'), path.join(root, 'src/components')].flatMap((d) => fs.readdirSync(d).filter((f) => /\.jsx?$/.test(f)).map((f) => fs.readFileSync(path.join(d, f), 'utf8'))).join('\n'));
+  const src = norm(fs.readdirSync(path.join(root, 'src'), { recursive: true }).filter((f) => /\.jsx?$/.test(f)).map((f) => fs.readFileSync(path.join(root, 'src', f), 'utf8')).join('\n'));
   const parts = (t) => t.split(/[（）()]/)[0];
   const lost = ENTRIES.flatMap((e) => [...(e.click || []), ...(e.find ? [e.find] : [])].filter((t) => !src.includes(norm(parts(t))) && !src.includes(norm(parts(t)).replace(/^\p{Extended_Pictographic}\uFE0F?/u, ''))).map((t) => `${e.id}:${t}`));
   assert.deepStrictEqual(lost, []);

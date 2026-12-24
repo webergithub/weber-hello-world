@@ -107,7 +107,11 @@ class NotesGen {
     const { skills, bad } = this.skills.scan();
     return { skills: skills.map(view), bad, categories: this.skills.categories(), root: this.skills.root, defaultSkill: c.defaultSkill, useWiki: c.useWiki !== false, wikiTop: c.wikiTop, job: this.jobState() };
   }
-  skillGet(name) { const s = this.skills.load(name); if (!s) throw new Error('技能不存在'); return { ...view(s), text: sk.skillMd(s), body: s.body, metadata: s.metadata }; }
+  skillSpec() {
+    return { store: this.skills, kind: 'notesSkill', tag: '[讲解词]', view, list: () => this.state(),
+      renamed: (from, to) => { if (this.cfg().defaultSkill === from) this.svc.setConfig({ notesGen: { ...this.cfg(), defaultSkill: to } }); },
+      removed: (name) => { if (this.cfg().defaultSkill === name) this.svc.setConfig({ notesGen: { ...this.cfg(), defaultSkill: 'auto' } }); } };
+  }
   setConfig(patch = {}) {
     const c = this.cfg();
     const next = { ...c };
@@ -125,38 +129,6 @@ class NotesGen {
     while (names.has(n)) n = `my-narration-${k++}`;
     return { category, text: md(n, '一句话说明这个讲解技能做什么', '适用的页面类型或场景', { title: '我的讲解技能', minLen: 150, maxLen: 300, tone: '口语化' }, '# 我的讲解技能\n\n## 1. 第一步\n说明这一步讲什么。\n\n## 2. 第二步\n说明这一步讲什么。\n\n## 要求\n- 以页面内容为主，不要编造。') };
   }
-  /** 保存：text = 完整 SKILL.md（源码编辑），或 fields = { name, description, whenToUse, metadata, body, modelInvocable, userInvocable }（表单编辑） */
-  skillSave({ text, fields, category, orig = null } = {}) {
-    const s = this.skills.save({ text: text != null ? text : sk.skillMd(fields || {}), category, orig });
-    const c = this.cfg();
-    if (orig && orig !== s.name && c.defaultSkill === orig) this.svc.setConfig({ notesGen: { ...c, defaultSkill: s.name } });
-    this.svc.log.info(`[讲解词] 保存技能 ${s.category}/${s.name}「${view(s).title}」（${stepsOf(s.body).join(' → ') || '无编号步骤'}）`);
-    return this.skillGet(s.name);
-  }
-  skillCopy(name, category) { const s = this.skills.copy(name, category); this.svc.log.info(`[讲解词] 复制技能 ${name} → ${s.category}/${s.name}`); return this.skillGet(s.name); }
-  skillDelete(name) {
-    const s = this.skills.load(name);
-    if (!s) throw new Error('技能不存在');
-    if (s.builtin) throw new Error('内置技能不能删除');
-    this.svc.trash.put({ kind: 'notesSkill', title: `${view(s).title}（${s.name}）`, detail: `分类：${s.category}`, files: [s.dir] });
-    this.skills.removeDir(s.dir); // 只清理空的分类文件夹（技能文件夹已移到回收站）
-    const c = this.cfg();
-    if (c.defaultSkill === name) this.svc.setConfig({ notesGen: { ...c, defaultSkill: 'auto' } });
-    this.svc.log.info(`[讲解词] 删除技能 ${name}`);
-    return this.state();
-  }
-  /** 恢复内置：把修改过的内容移到回收站，重新使用程序自带的版本 */
-  skillRestore(name) {
-    const s = this.skills.load(name);
-    if (!s || !s.builtin) throw new Error('只有内置技能可以恢复');
-    if (s.modified) {
-      this.svc.trash.put({ kind: 'notesSkill', title: `${view(s).title}（${s.name}，修改过的内置技能）`, detail: `分类：${s.category}`, files: [s.dir] });
-      this.skills.removeDir(s.dir);
-      this.svc.log.info(`[讲解词] 恢复内置技能 ${name}`);
-    }
-    return this.skillGet(name);
-  }
-  async skillImport(file, category) { const s = await this.skills.importFile(file, category); this.svc.log.info(`[讲解词] 导入技能 ${file} → ${s.category}/${s.name}`); return this.skillGet(s.name); }
 
   // ---------- 生成 ----------
   /** 一页的输入：Markdown（解析文件中该页的内容）为主，没有时用标题 + 正文 */
@@ -352,5 +324,7 @@ class NotesGen {
   }
   cancel() { if (this.job) { if (this.job.h.stop) this.job.h.stop(); else { this.job.cancel = true; this.job.abort.abort(); this.emit(); } } return this.jobState(); }
 }
+
+Object.assign(NotesGen.prototype, sk.skillActions);
 
 module.exports = { NotesGen, BUILTIN_SKILLS, DEFAULT_NOTES_GEN, stepsOf };

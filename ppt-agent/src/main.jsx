@@ -1,10 +1,10 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App';
-import StartupDataDir from './components/DataDirDialog';
+import App from './app/App';
+import StartupDataDir from './app/DataDirDialog';
 import './styles.css';
 
-import ErrorBoundary from './components/ErrorBoundary';
+import ErrorBoundary from './app/ErrorBoundary';
 
 // v3.25：界面的未捕获错误与未处理的 Promise 拒绝都写入运行日志（带堆栈），便于分析崩溃
 const clientErr = (msg) => { try { window.ppta && window.ppta.call('clientLog', 'error', msg); } catch { /* ignore */ } };
