@@ -158,6 +158,24 @@ class SearchEngine {
     return { raw, lang: detectLang(raw), words: (req.length ? req : groups).flatMap((g) => g.typed).length, groups, zh, en, intent, llmUsed, llmError };
   }
 
+  /** 页面 id → 检索缓存中的页面；同时统计每个文件含中文的页数 */
+  indexPages(vecs) {
+    if (this.byIdOf === vecs) return;
+    this.byId = new Map(); this.cjkPages = new Map();
+    for (const v of vecs) {
+      this.byId.set(v.id, v);
+      const c = this.cjkPages.get(v.file_id) || [0, 0]; c[0] += v.cjk ? 1 : 0; c[1]++; this.cjkPages.set(v.file_id, c);
+    }
+    this.byIdOf = vecs;
+  }
+
+  /** 文件的主要语言：中文资料里常夹英文术语（解析时记为中英双语），过半页含中文就算中文 */
+  mainLang(file) {
+    if (file.lang === 'zh' || file.lang === 'en') return file.lang;
+    const c = this.cjkPages && this.cjkPages.get(file.id);
+    return file.lang === 'mixed' && c ? (c[0] * 2 >= c[1] ? 'zh' : 'en') : null;
+  }
+
   coverage(hay, groups) {
     const req = groups.filter((g) => g.required);
     const list = req.length ? req : groups;
@@ -209,10 +227,12 @@ class SearchEngine {
     const synonyms = [...new Set(groups.flatMap((g) => g.synonyms))];
     const tokens = [...new Set(synonyms.flatMap((s) => tokenize(s)))].slice(0, 80);
     const lists = [];
+    let ftsIds = [];
     P.start('fts');
     if (tokens.length) {
       const match = tokens.map((t) => `"${t.replace(/"/g, '')}"`).join(' OR ');
-      lists.push({ w: 1.0, ids: this.store.ftsSearch(match, scope ? 5000 : 500).map((r) => r.id), name: 'bm25' });
+      ftsIds = this.store.ftsSearch(match, opts.slideLimit ? 5000 : 20000).map((r) => r.id);
+      lists.push({ w: 1.0, ids: ftsIds.slice(0, scope ? 5000 : 500), name: 'bm25' });
     }
     P.end(`${lists.length ? lists[0].ids.length : 0} 页`);
     const qv = hashVector(synonyms.join(' '));
@@ -237,6 +257,19 @@ class SearchEngine {
       const expr = (words) => words.map((s) => tokenize(s)).filter((t) => t.length).map((t) => `(${t.map((w) => `"${w.replace(/"/g, '')}"`).join(' AND ')})`).join(' OR ');
       for (const every of [req.flatMap((g) => g.typed.map((t) => expr([t]))), req.map((g) => expr(g.synonyms))]) { // 先原词，再含同义词
         if (every.every(Boolean)) for (const r of this.store.ftsSearch(every.map((x) => `(${x})`).join(' AND '), 1000)) if (!rrf.has(r.id)) rrf.set(r.id, 0);
+      }
+    }
+    // 界面可按原文语言、底色过滤：中文 / 英文 × 白底 / 黑底各留够候选，结果很多时过滤后不会漏（内部调用不需要）
+    const kindOf = (id) => { const v = this.byId.get(id); return v && `${v.theme === 'dark' ? 'dark' : 'light'}-${v.cjk ? 'zh' : 'en'}`; };
+    if (!opts.slideLimit) {
+      this.indexPages(vecs);
+      const n = {};
+      for (const id of ftsIds) {
+        const v = this.byId.get(id);
+        if (!v || (scope && !scope.has(v.file_id))) continue;
+        const k = kindOf(id);
+        n[k] = (n[k] || 0) + 1;
+        if (n[k] <= 300 && !rrf.has(id)) rrf.set(id, 0);
       }
     }
     const candIds = [...rrf.keys()];
@@ -282,8 +315,13 @@ class SearchEngine {
       for (const f of [...ranked].sort((a, b) => b.rank - a.rank).slice(0, cap)) keep.add(f);
       const opened = this.store.lastOpened(ranked.map((f) => f.file.id));
       for (const f of ranked.filter((x) => opened[x.file.id]).sort((a, b) => opened[b.file.id] - opened[a.file.id]).slice(0, 100)) keep.add(f);
+      if (!opts.slideLimit) {
+        const by = new Map(ranked.map((f) => [f.file.id, f])), n = {};
+        for (const x of scored) { const k = kindOf(x.s.id), g = n[k] || (n[k] = new Set()); if (g.size < 100 && by.has(x.f.id)) { g.add(x.f.id); keep.add(by.get(x.f.id)); } }
+      }
     }
     result.files = ranked.filter((f) => keep.has(f));
+    if (!opts.slideLimit) for (const f of result.files) f.mainLang = this.mainLang(f.file);
 
     // 页面推荐：附带备注讲解词与 黑/白底 对应页；返回全部命中页（界面按文件筛选时与“命中 N 页”一致，全部结果分批显示）
     const limit = opts.slideLimit || 3000;

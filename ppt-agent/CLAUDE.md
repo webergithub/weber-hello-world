@@ -151,6 +151,7 @@
 
 - 公共部分只留一份（v261224）：时间 / 大小 / 文件名格式用 `src/lib/format.js` 与 `electron/core/base/util.js`；localStorage 用 `src/lib/store.js`；选择文件 / 页面的窗口用 `src/ui/PickDialog.jsx`、`pickers.jsx`；技能管理用 `src/ui/SkillManager.jsx` + `skillstore.js` 的 `skillActions`。写新代码前先在这几处找。
 - 搜索结果排序（v261225，用户要求“相关性最高、多个词优先匹配最多的页面；按最近打开时间”）：规则只在 `src/pages/find/sortResults.js`（加排序方式改 `SORTS`）：全部查询词原样出现 → 匹配词数（含同义词）→ 原样出现的词数 → 相关度，与 `search.js` 的 `coverage().rank` 一致，左侧文件与右侧页面用同一种；`search.js` 截断文件时要保留匹配词最多的和最近打开的。最近打开 = `file_views` 的最近时间（`store.lastOpened`），只在出结果和点排序时读取，浏览时顺序不能变。
+- 搜索结果过滤（v4.2，用户要求“可以多选过滤原文是英文还是中文、黑底还是白底”）：只在 `src/pages/find/filterResults.js`（加条件改 `FILTERS`），在界面上过滤已有结果；`SearchView` 的结果区一律用过滤后的 `view`，不要直接用 `result`。`search.js` 给中文 / 英文 × 白底 / 黑底各留候选（`slideLimit` 的内部调用不需要）；文件主要语言用 `mainLang`，不要用 `files.lang`（夹英文术语的中文文件都是 mixed）。
 
 ## 结构
 

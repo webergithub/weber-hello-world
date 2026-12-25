@@ -401,8 +401,8 @@ class Store {
     return ids.map((id) => m.get(id)).filter(Boolean);
   }
   slideVectors() {
-    return this.q(`SELECT s.id, s.file_id, s.theme, s.title, s.vec, f.kind FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'`).all()
-      .map((r) => ({ id: r.id, file_id: r.file_id, theme: r.theme, title: r.title, kind: r.kind || 'ppt', vec: fromBlob(r.vec) }));
+    return this.q(`SELECT s.id, s.file_id, s.theme, s.title, s.vec, s.text GLOB '*[一-鿿]*' AS cjk, f.kind FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'`).all()
+      .map((r) => ({ id: r.id, file_id: r.file_id, theme: r.theme, cjk: !!r.cjk, title: r.title, kind: r.kind || 'ppt', vec: fromBlob(r.vec) }));
   }
   setSlideUser(id, f) {
     const sets = [], vals = [];
@@ -460,8 +460,8 @@ class Store {
   fileTermsAsync() { return this.paged("SELECT id, terms FROM files WHERE status = 'parsed'", [], (r) => ({ id: r.id, terms: J(r.terms, {}) })); }
   fileVectorsAsync() { return this.paged("SELECT id, vec FROM files WHERE status = 'parsed'", [], (r) => ({ id: r.id, vec: fromBlob(r.vec) })); }
   slideVectorsAsync(onPage) {
-    return this.paged("SELECT s.id, s.file_id, s.theme, s.title, s.vec, f.kind FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'", [],
-      (r) => ({ id: r.id, file_id: r.file_id, theme: r.theme, title: r.title, kind: r.kind || 'ppt', vec: fromBlob(r.vec) }), 's.id', 4000, onPage);
+    return this.paged("SELECT s.id, s.file_id, s.theme, s.title, s.vec, s.text GLOB '*[一-鿿]*' AS cjk, f.kind FROM slides s JOIN files f ON f.id = s.file_id WHERE f.status = 'parsed'", [],
+      (r) => ({ id: r.id, file_id: r.file_id, theme: r.theme, cjk: !!r.cjk, title: r.title, kind: r.kind || 'ppt', vec: fromBlob(r.vec) }), 's.id', 4000, onPage);
   }
   /** 检索缓存需要读取的行数（用于“准备检索索引”的进度） */
   searchLoadCounts() {

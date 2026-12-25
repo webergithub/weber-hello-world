@@ -247,6 +247,10 @@ table.grid tr:hover td { background: var(--hover2); }
 .sr-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 320px 1fr; }
 .sr-files { border-right: 1px solid var(--line); overflow-y: auto; }
 .sr-cover.full { color: var(--accent-fg); font-weight: 600; }
+.sr-filter { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 9px; }
+.sr-filter.on { border-color: var(--accent); background: var(--accent-soft); }
+.sf-group { display: inline-flex; align-items: center; gap: 8px; }
+.search-landing .sr-filter { align-self: center; margin-top: 8px; }
 .sr-sort { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 4px 10px 8px; background: var(--bg); border-bottom: 1px solid var(--line2); }
 .sr-file { padding: 9px 12px; border-bottom: 1px solid var(--line2); cursor: pointer; border-left: 3px solid transparent; }
 .sr-file:hover { background: var(--bg3); }

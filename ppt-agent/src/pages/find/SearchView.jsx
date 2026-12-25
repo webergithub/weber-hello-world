@@ -15,6 +15,8 @@ import Storyline from './Storyline';
 import SearchTasks from './SearchTasks';
 import { searchQueue, useSearchQueue } from './searchQueue';
 import { SORTS, sortResults } from './sortResults';
+import { filterResults, filtering } from './filterResults';
+import FilterBar from './FilterBar';
 import { useJson, useText } from '../../lib/store';
 
 let TASKS_OPEN = false; // 搜索任务与历史面板是否展开（会话内记住）
@@ -86,7 +88,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
   useEffect(() => { if (!result) api.searchHistory({ limit: 30 }).then((h) => { const seen = new Set(); setRecent(h.filter((x) => x.status === 'done' && !seen.has(x.q) && seen.add(x.q)).slice(0, 8)); }).catch(() => {}); }, [result, qs.items.length]);
   const curScope = () => ({ useLlm: aiOn && useLlm, taskIds: scopeIds, taskNames: scopeIds.map((id) => (ran.find((t) => t.id === id) || {}).name || `#${id}`) });
   const show = (q, r) => {
-    setState({ q, result: r, tab: state.tab === 'viewer' ? 'viewer' : firstTab(r) });
+    setState({ q, result: r, tab: state.tab === 'viewer' ? 'viewer' : firstTab(filterResults(r, filter)) });
     setInput(q); setAnswer(null); setFileFilter(null); setSel(new Set()); setCmpSel(new Set());
   };
   const run = async (text = input, scope = curScope(), force = false) => {
@@ -108,6 +110,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
   const busyQ = qs.items.filter((x) => x.status === 'queued' || x.status === 'running').length;
   const tasksBtn = <button className={`btn ${tasksOpen ? 'primary' : ''}`} onClick={() => setTasksOpen(!tasksOpen)}>🗂 搜索任务与历史{busyQ ? `（${busyQ}）` : ''}</button>;
   const terms = result ? [...result.analysis.zh, ...result.analysis.en] : [];
+  const [filter, saveFilter] = useJson('ppta.searchFilter', {});
   const [sortBy, setSortBy] = useText('ppta.searchSort', 'rel');
   const [opened, setOpened] = useState(() => OPENED.get(result) || {});
   const loadOpened = async (r) => {
@@ -122,7 +125,19 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
     setSortBy(k);
     if (bodyRef.current) for (const el of bodyRef.current.querySelectorAll('.sr-files, .sr-slides, .card-grid')) el.scrollTop = 0;
   };
-  const sorted = useMemo(() => (result ? sortResults(result, sortBy, opened) : EMPTY), [result, sortBy, opened]);
+  // 原文语言、底色过滤：下面的文件、页签、页面都来自过滤后的 view
+  const view = useMemo(() => filterResults(result, filter), [result, filter]);
+  const setFilter = (f) => {
+    saveFilter(f);
+    if (!result) return;
+    const v = filterResults(result, f);
+    const pages = new Set(Object.values(v.slides).flat().map((x) => x.id)), files = new Set(v.files.map((x) => x.file.id));
+    // 看不到的页面、文件不留在已选里，避免导出时混进去
+    setSel(new Set([...sel].filter((id) => pages.has(id)))); setCmpSel(new Set([...cmpSel].filter((id) => files.has(id))));
+    if (fileFilter && !files.has(fileFilter)) setFileFilter(null);
+    if (tab === 'summary' ? !v.summaries.length : tab !== 'viewer' && !(v.slides[tab] || []).length) setState({ ...state, tab: firstTab(v) });
+  };
+  const sorted = useMemo(() => (view ? sortResults(view, sortBy, opened) : EMPTY), [view, sortBy, opened]);
   // 与排序方式无关的“最相关”：逐页浏览的起始页、对比起始页、RAG 回答的依据
   const byRel = sorted.all;
   const slidesAll = sorted.pages[tab] || [];
@@ -132,25 +147,25 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
   const [viewerStart, setViewerStart] = useState(null);
   // 选中左侧某个文件时，页签数字与页面都只统计该文件的搜索结果；再次单击取消选择回到全部结果
   const ofFile = (arr) => (fileFilter ? (arr || []).filter((s) => s.file_id === fileFilter) : arr || []);
-  const counts = result ? { light: ofFile(result.slides.light).length, dark: ofFile(result.slides.dark).length, word: ofFile(result.slides.word).length, pdf: ofFile(result.slides.pdf).length } : {};
+  const counts = result ? { light: ofFile(view.slides.light).length, dark: ofFile(view.slides.dark).length, word: ofFile(view.slides.word).length, pdf: ofFile(view.slides.pdf).length } : {};
   const slidesFiltered = ofFile(slidesAll);
   // 全部结果较多时分批显示，避免一次渲染上千张页面
   const [shown, setShown] = useState(PAGE);
-  useEffect(() => { setShown(PAGE); }, [result, tab, fileFilter, sortBy]);
+  useEffect(() => { setShown(PAGE); }, [view, tab, fileFilter, sortBy]);
   const slides = slidesFiltered.slice(0, shown);
   const pickFile = (fid) => {
     const next = fileFilter === fid ? null : fid;
     setFileFilter(next);
     // 当前页签没有该文件的结果时，自动切到有结果的页签
-    if (next && result && tab !== 'viewer' && !(result.slides[tab] || []).some((x) => x.file_id === next)) {
-      const t = ['light', 'dark', 'word', 'pdf'].find((k) => (result.slides[k] || []).some((x) => x.file_id === next));
+    if (next && result && tab !== 'viewer' && !(view.slides[tab] || []).some((x) => x.file_id === next)) {
+      const t = ['light', 'dark', 'word', 'pdf'].find((k) => (view.slides[k] || []).some((x) => x.file_id === next));
       if (t) setState({ ...state, tab: t });
     }
   };
   const toggle = (id) => { const n = new Set(sel); if (n.has(id)) n.delete(id); else n.add(id); setSel(n); };
   const jumpCounterpart = (cp) => {
     const other = cp.theme === 'dark' ? 'dark' : 'light';
-    const inList = result.slides[other].some((s) => s.id === cp.id);
+    const inList = view.slides[other].some((s) => s.id === cp.id);
     if (inList) {
       setState({ ...state, tab: other });
       setFileFilter(null);
@@ -191,6 +206,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
           </div>
           {busy && <SearchProgress prog={prog} />}
           <div className="row center sl-actions">{scopeSeg}<button className="btn" disabled={!input.trim()} title="加入搜索队列，按顺序依次执行" onClick={enqueue}>＋ 加入队列</button>{tasksBtn}<RefreshBar label="统计于" /></div>
+          <FilterBar value={filter} onChange={setFilter} />
           {recent.length > 0 && <div className="chips sl-recent"><span className="muted small">最近搜索：</span>{recent.map((h) => <span key={h.id} className="chip link" title={`${fmtTime(h.at)} · 文件 ${h.files}`} onClick={() => viewHistory(h.id)}>🕘 {h.q}</span>)}</div>}
           {aiOn && <label className="chk"><input type="checkbox" checked={useLlm} onChange={(e) => setUseLlm(e.target.checked)} /> AI 扩展查询</label>}
           {suggest.length > 0 && <div className="chips sl-chips">{suggest.map((x) => <span key={x.tag} className="chip link" title={`${x.files} 个文档带有该标签`} onClick={() => { const q = tagQuery(x.tag); setInput(q); run(q); }}>{x.tag}</span>)}</div>}
@@ -207,6 +223,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
           {aiOn && <label className="chk"><input type="checkbox" checked={useLlm} onChange={(e) => setUseLlm(e.target.checked)} /> AI 扩展查询</label>}
           {scopeSeg}
           <RefreshBar />
+          <FilterBar value={filter} onChange={setFilter} />
           <button className="btn ghost" title="清空结果，回到搜索首页" onClick={() => { setState({}); setInput(''); }}>✕ 清空</button>
         </div>
       )}
@@ -228,7 +245,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
           </div>
           <div className="sr-body" ref={bodyRef}>
             <div className="sr-files">
-              <div className="side-title">相关 PPT（{result.files.length}）{fileFilter && <button className="btn tiny" onClick={() => setFileFilter(null)}>显示全部页面</button>}
+              <div className="side-title">相关 PPT（{view.files.length}{view.files.length < result.files.length ? ` / ${result.files.length}` : ''}）{fileFilter && <button className="btn tiny" onClick={() => setFileFilter(null)}>显示全部页面</button>}
                 {cmpSel.size > 0 && <button className="btn tiny primary" disabled={cmpSel.size < 2 || cmpSel.size > 4} title="勾选 2–4 个文件后并排对比（从各自命中度最高的页开始）" onClick={() => compareFiles([...cmpSel])}>⧉ 对比（{cmpSel.size}）</button>}</div>
               <div className="sr-sort"><span className="muted small">排序</span><div className="seg small">{SORTS.map(([k, l]) => <button key={k} data-sort={k} className={sortBy === k ? 'on' : ''} onClick={() => pickSort(k)}>{l}</button>)}</div></div>
               {sorted.files.map((f) => (
@@ -252,7 +269,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
                 <button className={tab === 'dark' ? 'on' : ''} onClick={() => setState({ ...state, tab: 'dark' })}>⬛ 黑底（{counts.dark}）</button>
                 <button className={tab === 'word' ? 'on' : ''} onClick={() => setState({ ...state, tab: 'word' })}>📄 Word（{counts.word}）</button>
                 <button className={tab === 'pdf' ? 'on' : ''} onClick={() => setState({ ...state, tab: 'pdf' })}>📕 PDF（{counts.pdf}）</button>
-                {(result.summaries || []).length > 0 && <button className={tab === 'summary' ? 'on' : ''} onClick={() => setState({ ...state, tab: 'summary' })}>🧠 文档总结（{result.summaries.length}）</button>}
+                {(view.summaries || []).length > 0 && <button className={tab === 'summary' ? 'on' : ''} onClick={() => setState({ ...state, tab: 'summary' })}>🧠 文档总结（{view.summaries.length}）</button>}
                 <button className={tab === 'viewer' ? 'on' : ''} onClick={() => setState({ ...state, tab: 'viewer' })}>⛶ 逐页浏览</button>
                 <div className="spacer" />
                 <span className="badge">已选 {sel.size}</span>
@@ -273,15 +290,15 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
                   )}
                 </div>
               )}
-              {tab === 'viewer' && (
+              {tab === 'viewer' && (!viewerFiles.length ? <div className="empty-tip">没有可浏览的文件</div> : (
                 <div className="viewer-wrap">
                   <SlideViewer fileIds={viewerFiles} active={tab === 'viewer' && !app.modalOpen} compact terms={terms} matched={allHits.map((x) => x.id)}
                     initialFileId={(viewerStart && viewerStart.fileId) || (fileFilter) || (topHit && topHit.file_id) || viewerFiles[0]}
                     initialSlideId={(viewerStart && viewerStart.slideId) || (!fileFilter && topHit ? topHit.id : null)} />
                 </div>
-              )}
+              ))}
               {tab === 'summary' && (
-                <div className="sum-hits">{(result.summaries || []).map((h) => (
+                <div className="sum-hits">{(view.summaries || []).map((h) => (
                   <div key={h.file_id} className="sum-hit">
                     <div className="sh-head"><span className="link" title={h.path} onClick={() => app.openFile(h.file_id)}>🧠 {h.name}</span><span className="spacer" />
                       <button className="btn tiny" onClick={() => api.openPath(h.md_path)}>打开总结 MD</button>
@@ -294,7 +311,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
                   </div>
                 ))}</div>
               )}
-              {tab !== 'viewer' && tab !== 'summary' && slides.length === 0 && <div className="empty-tip">{tab === 'dark' ? '没有匹配的黑底页面' : tab === 'word' ? '没有匹配的 Word 文档章节' : tab === 'pdf' ? '没有匹配的 PDF 页面' : '没有匹配的白底页面'}{counts[tab === 'dark' ? 'light' : 'dark'] ? `，可切换到${tab === 'dark' ? '白底' : '黑底'}页签查看` : ''}</div>}
+              {tab !== 'viewer' && tab !== 'summary' && slides.length === 0 && <div className="empty-tip">{filtering(filter) && !view.files.length ? <>没有符合过滤条件的结果 <button className="btn small" onClick={() => setFilter({})}>清除过滤</button></> : tab === 'dark' ? '没有匹配的黑底页面' : tab === 'word' ? '没有匹配的 Word 文档章节' : tab === 'pdf' ? '没有匹配的 PDF 页面' : '没有匹配的白底页面'}{counts[tab === 'dark' ? 'light' : 'dark'] ? `，可切换到${tab === 'dark' ? '白底' : '黑底'}页签查看` : ''}</div>}
               {tab !== 'viewer' && tab !== 'summary' && <div className="card-grid">
                 {slides.map((s) => (
                   <div key={s.id} data-rid={s.id} className={`slide-card ${sel.has(s.id) ? 'sel' : ''} ${flash === s.id ? 'flash' : ''}`}>

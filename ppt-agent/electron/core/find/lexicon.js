@@ -61,6 +61,7 @@ on('task', '任务概览', [
 on('search', '智能搜索', [
   ['ai', 'AI 扩展查询', 'AI query expansion', '大模型 扩展 同义词'],
   ['queue', '＋ 加入队列', 'Add to search queue', '搜索队列'],
+  ['filter', '搜索结果过滤', 'Filter search results', '原文 中文 英文 语言 底色 白底 黑底 筛选'],
   ['sort', '搜索结果排序', 'Sort search results', '相关性 最近打开 排序 匹配'],
   ['hist', '🗂 搜索任务与历史', 'Search tasks and history', '搜索历史 历史记录'],
 ]);

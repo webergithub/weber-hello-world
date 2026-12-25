@@ -33,7 +33,7 @@ class Find {
       for (const h of r.summaries) {
         if (have.has(h.file_id)) { const f = r.files.find((x) => x.file.id === h.file_id); if (f) f.summaryHit = true; continue; }
         const file = this.store.getFile(h.file_id);
-        if (file) { r.files.push({ file: { ...file, terms: undefined }, tier: 4, tierLabel: '总结命中', nameScore: 0, tagScore: 0, contentScore: 0, hits: 0, matched: h.matched, summary: h.md_path, summaryHit: true }); have.add(h.file_id); }
+        if (file) { r.files.push({ file: { ...file, terms: undefined }, mainLang: this.search.mainLang(file), tier: 4, tierLabel: '总结命中', nameScore: 0, tagScore: 0, contentScore: 0, hits: 0, matched: h.matched, summary: h.md_path, summaryHit: true }); have.add(h.file_id); }
       }
     } catch (e) { this.log.warn('关联文档总结失败', e); }
     if (opts.record !== false) { r.historyId = this.recordSearch(q, opts, useLlm, r); if (r.historyId) this.last.save('search', { q, taskIds: opts.taskIds, useLlm: opts.useLlm }, r.historyId); }

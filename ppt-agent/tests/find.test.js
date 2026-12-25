@@ -192,3 +192,31 @@ test('搜索结果排序：多个词时先看匹配到几个词；最近打开�
   assert.ok(few.files.some((x) => x.file.id === a) && few.files.some((x) => x.file.id === b));
   svc.close();
 });
+
+test('搜索结果过滤：原文语言与底色可多选；命中页数随之变化；结果很多时各类都有候选', async () => {
+  const { langsOf, filterResults, filtering } = await import('../src/pages/find/filterResults.js');
+  assert.deepStrictEqual(langsOf('航班过站保障 Aircraft Turnaround 概述，涉及加油、配餐、清洁等 20 余个保障节点'), ['zh']);
+  assert.deepStrictEqual(langsOf('Smart Airport AI Platform: data, models and operations 内部资料'), ['en']);
+  assert.deepStrictEqual(langsOf('保障节点流程 turnaround process of aircraft'), ['zh', 'en']);
+  assert.deepStrictEqual(langsOf('2024 35%'), []);
+  const p = (id, file_id, theme, text) => ({ id, file_id, theme, text });
+  const f = (id, mainLang, theme = 'light') => ({ file: { id, theme, lang: 'mixed' }, mainLang, hits: 9 });
+  const r = { files: [f(1, 'zh'), f(2, 'en', 'dark'), f(3, 'en')], summaries: [{ file_id: 1 }, { file_id: 3 }], slides: {
+    light: [p(11, 1, 'light', '机场运行指标'), p(12, 1, 'light', '')], dark: [p(21, 2, 'dark', 'airport operations')], word: [], pdf: [p(22, 2, 'dark', '机场运行')] } };
+  const ids = (x) => Object.values(x.slides).flat().map((s) => s.id), files = (x) => x.files.map((y) => [y.file.id, y.hits]);
+  assert.strictEqual(filterResults(r, {}), r); assert.strictEqual(filterResults(r, { langs: ['zh', 'en'], themes: ['dark', 'light'] }), r, '全选等于不限'); assert.ok(!filtering({ langs: ['zh', 'en'] }));
+  const zh = filterResults(r, { langs: ['zh'] });
+  assert.deepStrictEqual([ids(zh), files(zh), zh.summaries.length], [[11, 12, 22], [[1, 2], [2, 1]], 1], '没有文字的页按文件的语言');
+  const ed = filterResults(r, { langs: ['en'], themes: ['dark'] });
+  assert.deepStrictEqual([ids(ed), files(ed), ed.summaries.length], [[21], [[2, 1]], 0]);
+  assert.deepStrictEqual(files(filterResults(r, { themes: ['light'] })), [[1, 2], [3, 0]]);
+
+  // 很多中文白底页时，英文黑底页仍在结果里
+  const { SearchEngine } = require('../electron/core/find/search');
+  const n = 3000, V = Array.from({ length: n + 5 }, (_, i) => { const en = i >= n; return { id: i + 1, file_id: en ? 2 : 1, idx: i + 1, theme: en ? 'dark' : 'light', cjk: !en, title: '', text: en ? 'airport' : '机场 airport', notes: '', vec: new Float32Array(256) }; });
+  const store = { ftsSearch: (m, k) => V.slice(0, k).map((v) => ({ id: v.id })), getSlides: (l) => l.map((i) => V[i - 1]), counterparts: () => new Map(), lastOpened: () => ({}) };
+  const se = new SearchEngine(store, () => ({}), { warn() {} });
+  se.cache = { files: [], fileMap: null, vecs: V }; se.cache.files = [1, 2].map((id) => ({ id, name: `f${id}`, dir: '', tags: [], lang: 'mixed', kind: 'ppt' })); se.cache.fileMap = new Map(se.cache.files.map((x) => [x.id, x]));
+  const out = await se.search('airport', { useLlm: false });
+  assert.strictEqual(out.slides.dark.length, 5); assert.deepStrictEqual(out.files.map((x) => [x.file.id, x.mainLang]).sort(), [[1, 'zh'], [2, 'en']]);
+});
