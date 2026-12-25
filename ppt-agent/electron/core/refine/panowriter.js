@@ -8,7 +8,7 @@ const { ZipWriter } = require('../base/zipwriter');
 const archm = require('./panoarch');
 const { archSvgFit, cssVars } = require('./archsvg');
 const { escXml } = require('../base/ooxml');
-const { dateTime } = require('../base/util');
+const { dateTime, tx } = require('../base/util');
 
 const L = {
   zh: { c: '：', lp: '（', rp: '）', title: '全景图', topic: '主题', built: '生成时间', material: '资料', pages: '页', files: '份文件', dims: '维度', blanks: '待补充', blank: '待补充（留白）', sources: '来源', no: '编号', file: '文件', page: '页码', ptitle: '页标题', more: (n) => `… 另 ${n} 条`, arch: { biz: '业务架构', tech: '技术架构' }, notesT: '架构解读', comps: '组件', layers: '层', compN: '个组件', newN: '新', newTag: '新', legendC: '组件（S 编号 = 来源）', legendN: '增量补充（未读）', gen: '由 PPT智能体 根据资料库生成；每一条都注明来源编号，资料中没有的内容留白。' },
@@ -16,7 +16,6 @@ const L = {
 };
 const T = (lang) => L[lang] || L.zh;
 /** 取某语言的文字：缺译文时回退到另一种语言 */
-const tx = (v, lang) => (v == null ? '' : typeof v === 'string' ? v : v[lang] || v[lang === 'en' ? 'zh' : 'en'] || '');
 
 function stats(p) {
   const dims = p.dims || [];

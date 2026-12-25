@@ -4,7 +4,7 @@
 // 规则与全景图相同（UI 规范“知识构建类 AI 输出”）：每个组件 / 解读都必须注明来源编号（S…），没有的丢弃；没有资料的层留空
 // （界面显示“待补充（留白）”）；增量补充的组件带 unread（红色角标）；文字节点都是 { zh, en }，层名内置双语。
 // 数据：p.arch = { biz: { layers: [{ key, name, items: [{ name, desc, refs, unread? }] }], notes: [{ text, refs, unread? }] }, tech: {...} }
-const { oneLine, bare, hasCjk } = require('../base/util');
+const { oneLine, bare, hasCjk, tx } = require('../base/util');
 
 const BIZ = [
   { key: 'actors', zh: '参与方与客户', en: 'Stakeholders & Customers', re: /客户|用户|旅客|乘客|参与方|角色|部门|组织|伙伴|机构|航司|航空公司|customer|user|passenger|stakeholder|role|partner|organi[sz]ation|airline/i },
@@ -30,7 +30,6 @@ const KIND_KEYS = ['biz', 'tech'];
 const MAX_ARCH_ITEMS = 8;
 const MAX_NOTES = 8;
 
-const tx = (v, lang) => (v == null ? '' : typeof v === 'string' ? v : v[lang] || v[lang === 'en' ? 'zh' : 'en'] || '');
 const fixRef = (r) => `S${String(r).replace(/^\[?S/i, '').replace(/\]$/, '')}`;
 
 function empty(kind) { return { layers: KINDS[kind].layers.map((f) => ({ key: f.key, name: { zh: f.zh, en: f.en }, items: [] })), notes: [] }; }

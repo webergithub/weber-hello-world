@@ -5,7 +5,7 @@ const { relsPathOf, resolveTarget } = require('../base/ooxml');
 const posix = path.posix;
 const crypto = require('crypto');
 const { openZip } = require('../base/zip');
-const { parseXml, child, kids, findAll, findFirst } = require('../base/xml');
+const { parseXml, child, kids, findAll, findFirst, textOf } = require('../base/xml');
 
 const WEB_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.svg', '.webp']);
 const MAX_SECTION_CHARS = 2500;
@@ -33,12 +33,6 @@ function readProps(core, app) {
     lastModifiedBy: g(core, 'cp:lastModifiedBy'), created: g(core, 'dcterms:created'), modified: g(core, 'dcterms:modified'),
     app: g(app, 'Application'), company: g(app, 'Company'), pages: Number(g(app, 'Pages')) || 0,
   };
-}
-
-function textOf(node) {
-  if (!node) return '';
-  if (node.tag === '#text') return node.text;
-  return node.children.map(textOf).join('');
 }
 
 /** 样式表：styleId -> 标题级别（1..9，0 表示文档标题） */

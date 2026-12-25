@@ -15,7 +15,8 @@ const { slideKeywords } = require('../organize/relations');
 const { imageLuminance } = require('../collect/image');
 const { ticker } = require('../base/yieldy');
 const { fixMojibake, fixParsed } = require('../base/textfix');
-const { DOC_TYPES, KIND_OF, DEFAULT_CONFIG, fmtBytes } = require('./common');
+const { DOC_TYPES, KIND_OF, DEFAULT_CONFIG } = require('./common');
+const { fmtBytes } = require('../base/util');
 
 const ZH_COLL = new Intl.Collator('zh');
 const FORMAT_NAME = { ppt: 'PPTX', word: 'DOCX', pdf: 'PDF' };

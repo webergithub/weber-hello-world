@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { fmtSize, fmtTime } from '../../lib/format';
 import { useApp } from '../../app/ctx';
-import DataTable from '../../ui/DataTable';
+import PickDialog from '../../ui/PickDialog';
 
 /**
  * 🕘 历史记录（v3.42）：以前的工作会话里选择或上传过的文件（模板与参考附件），选中后再次使用。
@@ -11,7 +11,6 @@ import DataTable from '../../ui/DataTable';
 export default function FileHistory({ title = '🕘 历史记录', id = 'workFileHistory', single = false, filter = null, exclude = new Set(), okLabel = '使用这个文件', onClose, onPick }) {
   const app = useApp();
   const [rows, setRows] = useState(null);
-  const [sel, setSel] = useState(new Set());
   useEffect(() => { let on = true; api.workFileHistory().then((l) => { if (on) setRows(l.filter((f) => !filter || filter(f))); }).catch((e) => { if (on) { setRows([]); app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); } }); return () => { on = false; }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const can = (f) => !f.gone && !exclude.has(f.path);
   const cols = [
@@ -26,16 +25,5 @@ export default function FileHistory({ title = '🕘 历史记录', id = 'workFil
     { key: 'src', label: '原位置', className: 'muted small', hidden: true },
     { key: 'ops', label: '', nosort: true, nofilter: true, className: 'nowrap', render: (f) => (f.gone ? null : <button className="btn tiny ghost" title="在资源管理器中显示" onClick={(e) => { e.stopPropagation(); api.showItem(f.path); }}>📂</button>) },
   ];
-  const picked = (rows || []).filter((f) => sel.has(f.key) && can(f));
-  const pickOne = (s) => { if (!single) return setSel(s); const add = [...s].find((x) => !sel.has(x)); return setSel(add ? new Set([add]) : new Set()); };
-  const toggle = (f) => { if (!can(f)) return; if (single) { setSel(new Set([f.key])); return; } const n = new Set(sel); if (n.has(f.key)) n.delete(f.key); else n.add(f.key); setSel(n); };
-  return (
-    <div className="overlay" onClick={onClose}>
-      <div className="modal drill-modal fh-dlg" onClick={(e) => e.stopPropagation()} data-noopen>
-        <div className="detail-head"><div className="dh-title">{title}</div><span className="muted small">{rows ? `${rows.length} 个文件` : '加载中…'}</span><div className="spacer" /><button className="icon-btn" onClick={onClose}>✕</button></div>
-        <div className="drill-body">{rows && <DataTable id={id} columns={cols} rows={rows} rowKey={(f) => f.key} selectable selected={sel} onSelect={pickOne} selectableRow={can} onRowClick={toggle} rowClass={(f) => (f.gone ? 'tm-off' : '')} empty="历史会话里还没有用过文件" />}</div>
-        <div className="detail-head"><div className="spacer" /><button className="btn" onClick={onClose}>取消</button><button className="btn primary" disabled={!picked.length} onClick={() => onPick(picked)}>{okLabel}{single ? '' : `（${picked.length}）`}</button></div>
-      </div>
-    </div>
-  );
+  return <PickDialog {...{ id, title, okLabel, single, rows, onClose, onPick }} className="fh-dlg" columns={cols} rowKey={(f) => f.key} can={can} rowClass={(f) => (f.gone ? 'tm-off' : '')} empty="历史会话里还没有用过文件" />;
 }

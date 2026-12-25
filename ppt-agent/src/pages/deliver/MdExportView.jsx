@@ -3,7 +3,7 @@ import { api, on } from '../../lib/api';
 import { KIND_LABEL, unitOf, fileName } from '../../lib/format';
 import { useApp } from '../../app/ctx';
 import DataTable from '../../ui/DataTable';
-import { LibraryPicker } from '../make/MergeView';
+import { LibraryPicker } from '../../ui/pickers';
 import RefreshBar from '../../ui/RefreshBar';
 import { usePageRefresh } from '../../lib/usePageData';
 import { WaitBtn, WaitTip, firstWait, pending, usePending } from '../../ui/waits';

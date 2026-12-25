@@ -49,7 +49,6 @@ const DEFAULT_CONFIG = {
   glossary: { disabled: [], edits: {}, custom: [] },
   pptAgent: { allowNetwork: false, auto: false, pollSec: 30, scopes: [], prompt: '', llm: { provider: '', protocol: '', baseURL: '', model: '', reasoningEffort: 'off', maxTokens: 4096, timeoutSec: 300 } }, // v3.15：不默认任何服务商
 };
-const fmtBytes = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n >= 1048576 ? `${Math.round(n / 1048576)} MB` : `${Math.round((n || 0) / 1024)} KB`);
 
 /** 全盘扫描的起点：各盘符（Windows）或根目录 */
 function localRoots() {
@@ -62,4 +61,4 @@ function localRoots() {
   return ['/'];
 }
 
-module.exports = { localRoots, DOC_TYPES, KIND_OF, DEFAULT_CONFIG, fmtBytes };
+module.exports = { localRoots, DOC_TYPES, KIND_OF, DEFAULT_CONFIG };

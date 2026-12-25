@@ -3,7 +3,7 @@ import { api, on, setBusyTab } from '../../lib/api';
 import { fmtTime, fileName, dayLabel, fmtSecs } from '../../lib/format';
 import { useApp } from '../../app/ctx';
 import { AskPanel, Md, useSideFold, FoldedSide } from '../refine/LlmWikiView';
-import { LibraryPicker } from './MergeView';
+import { LibraryPicker } from '../../ui/pickers';
 import { Stepper, PipeActions, DocPanel, CheckPanel, PageProgress, SkillCard, MethodPicker, OriginalPanel, UploadPagesDialog, useDrafts, useFeedWindow, workWait, STAGES } from './WorkPipeline';
 import { WaitBtn, firstWait } from '../../ui/waits';
 import { StylePicker, WorkSkillManager } from './WorkSkills';

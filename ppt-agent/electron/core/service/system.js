@@ -6,7 +6,8 @@ const os = require('os');
 const { sendMail } = require('../base/mailer');
 const logger = require('../base/logger');
 const { ticker } = require('../base/yieldy');
-const { DEFAULT_CONFIG, fmtBytes } = require('./common');
+const { DEFAULT_CONFIG } = require('./common');
+const { fmtBytes } = require('../base/util');
 
 /** PPT_Agent 设置合并（llm 子项单独合并） */
 function mergeAgent(cur, patch) {

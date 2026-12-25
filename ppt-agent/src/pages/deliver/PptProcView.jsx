@@ -8,7 +8,7 @@ import DataTable from '../../ui/DataTable';
 import RefreshBar from '../../ui/RefreshBar';
 import ProcResult, { Thumb, THUMBS } from './ProcResult';
 import { RunCtl } from '../../ui/copy';
-import { LibraryPicker } from '../make/MergeView';
+import { BasketPicker, LibraryPicker } from '../../ui/pickers';
 import { UploadSlideViewer } from '../make/WorkPipeline';
 import { RulesDialog, RulesSummary } from './ConvertRules';
 import { WaitTip, firstWait, pending, usePending } from '../../ui/waits';
@@ -72,33 +72,6 @@ const removeFiles = (paths) => { const r = new Set(paths); const files = S.files
 
 /** 一页会变成什么底色（与主进程规则一致）：null = 不变 */
 const dirOf = (s, own, direction) => { if (own === 'keep') return null; const d = own || direction; if (d === 'toLight') return s.theme === 'dark' ? 'toLight' : null; if (d === 'toDark') return s.theme === 'dark' ? null : 'toDark'; return s.theme === 'dark' ? 'toLight' : 'toDark'; };
-
-/** 从导出篮选择页面 */
-function BasketPicker({ onClose, onPick }) {
-  const app = useApp();
-  const d = usePageData('basket.slides', () => Promise.all(app.basket.items.map((id) => api.slideDetail(id).catch(() => null))).then((l) => l.filter(Boolean)), { light: true, deps: [app.basket.items] });
-  const rows = useMemo(() => (d.data || []).filter((s) => app.basket.items.includes(s.id) && canProcess(s.file)), [d.data, app.basket.items]);
-  const [sel, setSel] = useState(null);
-  const cur = sel || new Set(rows.map((r) => r.id));
-  const meta = app.basket.meta || { groups: [], items: {} };
-  const gName = (s) => { const it = meta.items[s.id]; const g = it && meta.groups.find((x) => x.id === it.g); return g ? g.name : ''; };
-  const cols = [
-    { key: 'title', label: '页面', render: (s) => s.title || `第 ${s.idx} 页` },
-    { key: 'idx', label: '页码', type: 'number' },
-    { key: 'theme', label: '底色', filterValue: (s) => THEME_LABEL[s.theme], render: (s) => <span className={`tag theme-${s.theme}`}>{THEME_LABEL[s.theme]}</span> },
-    { key: 'file', label: '来源文件', sort: (s) => s.file.name, filterValue: (s) => s.file.name, render: (s) => <span title={s.file.path}>{s.file.name}</span> },
-    { key: 'group', label: '归类', sort: gName, filterValue: gName, render: gName },
-  ];
-  return (
-    <div className="overlay" onClick={onClose}>
-      <div className="modal drill-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="detail-head"><div className="dh-title">🧺 从导出篮选择页面</div><span className="muted small">{rows.length} 页</span><div className="spacer" /><button className="icon-btn" onClick={onClose}>✕</button></div>
-        <div className="drill-body"><DataTable id="procBasket" columns={cols} rows={rows} rowKey={(s) => s.id} selectable selected={cur} onSelect={(n) => setSel(new Set(n))} empty="导出篮中没有 PPT 页面" /></div>
-        <div className="detail-head"><div className="spacer" /><button className="btn" onClick={onClose}>取消</button><button className="btn primary" disabled={!cur.size} onClick={() => onPick(rows.filter((r) => cur.has(r.id)).map((r) => r.id))}>加入所选（{cur.size} 页）</button></div>
-      </div>
-    </div>
-  );
-}
 
 /** 一页中每段文字的归类：自动识别，可手工改 */
 function TextRoles({ file, no, onClose }) {

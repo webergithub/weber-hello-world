@@ -63,3 +63,7 @@ export const api = new Proxy({}, {
 export const on = (channel, cb) => (bridge ? bridge.on(channel, cb) : () => {});
 
 export const assetUrl = (kind, rel) => (rel ? `ppta://${kind}/${String(rel).split('/').map(encodeURIComponent).join('/')}` : '');
+
+// 界面里的错误写进运行日志（带堆栈，便于分析崩溃；v3.25）
+export const stackOf = (e) => (e && e.stack ? `\n堆栈：\n${String(e.stack).split('\n').slice(1, 8).join('\n')}` : '');
+export const logError = (msg) => { try { window.ppta.call('clientLog', 'error', msg); } catch { /* 忽略 */ } };

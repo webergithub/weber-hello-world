@@ -42,5 +42,7 @@ function uniquePath(p, avoid = []) {
 }
 /** 字节数 → 1.5 GB / 20 MB / 300 KB */
 const fmtBytes = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : n >= 1048576 ? `${Math.round(n / 1048576)} MB` : `${Math.round((n || 0) / 1024)} KB`);
+/** 双语内容（{ zh, en } 或一段文字）取指定语言，没有时用另一种 */
+const tx = (v, lang) => (v == null ? '' : typeof v === 'string' ? v : v[lang] || v[lang === 'en' ? 'zh' : 'en'] || '');
 
-module.exports = { J, tidy, clip, oneLine, flat, bare, hasCjk, escapeRe, dateTime, fileStamp, safeName, uniquePath, fmtBytes };
+module.exports = { J, tidy, clip, oneLine, flat, bare, hasCjk, escapeRe, dateTime, fileStamp, safeName, uniquePath, fmtBytes, tx };

@@ -5,6 +5,7 @@
 // 增量补充的未读组件右上角红色“新”。css = true 时颜色写成 var(--ad-*, 默认值)，由界面 / HTML 的浅色深色变量控制。
 const archm = require('./panoarch');
 const { escXml } = require('../base/ooxml');
+const { tx } = require('../base/util');
 
 const HUES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17'];
 const BASE = { bg: '#ffffff', fg: '#191919', fg2: '#666666', line: '#e0e0e0', card: '#ffffff', new: '#dc3c3d', accent: '#257de0' };
@@ -13,7 +14,6 @@ const L = {
   zh: { blank: '待补充（留白）', new: '新', legend: ['组件（S 编号 = 来源）', '待补充（留白）', '增量补充（未读）'], layers: '层', comps: '个组件' },
   en: { blank: 'To be filled (no material yet)', new: 'NEW', legend: ['Component (S = source)', 'To be filled', 'New (unread)'], layers: 'layers', comps: 'components' },
 };
-const tx = (v, lang) => (v == null ? '' : typeof v === 'string' ? v : v[lang] || v[lang === 'en' ? 'zh' : 'en'] || '');
 // 估算文字宽度：中日韩字符 1em，其余 0.56em
 const width = (s, size) => [...String(s)].reduce((w, ch) => w + (/[⺀-鿿豈-﫿＀-￯]/.test(ch) ? 1 : 0.56), 0) * size;
 /** 按宽度折行，最多 max 行，超出加省略号 */
