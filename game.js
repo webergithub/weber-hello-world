@@ -1262,6 +1262,8 @@ function makeTextSprite(text, bg = 'rgba(15,30,80,0.92)', fg = '#ffffff') {
   const tex = new THREE.CanvasTexture(c);
   const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
   spr.scale.set(tw / 44 * 2.6, 2.6, 1);
+  // 走近时淡出，避免站牌文字糊满屏幕
+  spr.onBeforeRender = (r, sc, cam) => { spr.material.opacity = clamp((Math.hypot(spr.position.x - cam.position.x, spr.position.z - cam.position.z) - 10) / 14, 0, 1); };
   return spr;
 }
 
