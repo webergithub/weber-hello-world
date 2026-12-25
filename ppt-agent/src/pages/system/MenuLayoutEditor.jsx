@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api';
 import { useApp } from '../../app/ctx';
-import { MENU_ITEMS, MENU_COLORS, DEFAULT_MENU, normalizeMenu, compactMenu, moveItem, moveGroup, sameMenu } from '../../app/menuLayout';
+import { MENU_ITEMS, MENU_COLORS, DEFAULT_MENU, MENU_REV, normalizeMenu, compactMenu, moveItem, moveGroup, sameMenu } from '../../app/menuLayout';
 
 // 设置 → 菜单布局（v3.24）：拖动 ⋮⋮ 调整分组顺序、菜单项顺序与所属分组；勾选框控制显示 / 隐藏；修改立即生效
 export default function MenuLayoutEditor() {
@@ -14,6 +14,8 @@ export default function MenuLayoutEditor() {
   const [over, setOver] = useState(null); // 放置位置提示 { g, i }（i 为空 = 分组末尾；type group 时 g 为分组下标）
   const seq = useRef(0);
 
+  const cfg = app.config || {};
+  const old = cfg.menuOld || (cfg.menu && !cfg.menu.rev && cfg.menu.groups ? cfg.menu : null); // v261223 及以前保存的布局
   const save = (m, msg, delay = 0) => {
     if (sameMenu(m, menu)) return;
     setLocal(m);
@@ -21,7 +23,7 @@ export default function MenuLayoutEditor() {
     timer.current = setTimeout(async () => {
       const my = ++seq.current;
       try {
-        const c = await api.setConfig({ menu: m });
+        const c = await api.setConfig({ menu: { ...m, rev: MENU_REV }, ...(old && !cfg.menuOld ? { menuOld: old } : {}) }); // 旧版布局留一份，可随时恢复
         if (my === seq.current) { app.setConfig(c); setLocal(null); }
         if (msg) app.toast(msg, 'ok', { cat: '设置' });
       } catch (e) { app.toast(`保存菜单布局失败：${e.message}`, 'error', { cat: '设置' }); }
@@ -61,8 +63,9 @@ export default function MenuLayoutEditor() {
       <div className="row">
         <button className="btn small" onClick={addGroup}>＋ 新建分组</button>
         <button className="btn small ghost" onClick={reset}>恢复默认</button>
+        {old && <button className="btn small ghost" onClick={() => { if (window.confirm('恢复 v261223 的菜单布局（分组与顺序）？')) save(normalizeMenu(old, true), '已恢复旧版菜单布局'); }}>恢复旧版布局</button>}
       </div>
-      <div className="me-fixed"><span className="me-grip off">⋮⋮</span>📂 解析任务<span className="muted small">（固定在顶部）</span></div>
+      <div className="me-fixed"><span className="me-grip off">⋮⋮</span>① 解析任务<span className="muted small">（固定在顶部）</span></div>
       {menu.groups.map((g, gi) => {
         const shown = g.items.filter((k) => !hidden.has(k)).length;
         return (

@@ -33,7 +33,7 @@ function install() {
   ctx.logger.init(where.dir);
   ctx.log().info(`运行日志：${ctx.logger.file}（${where.why}${where.tried.length ? `；不可写：${where.tried.join('、')}` : ''}）`);
   crashlog.install({
-    app, logger: ctx.logger, dir: where.dir, version: app.getVersion(), crashReporter, getContext: context,
+    app, logger: ctx.logger, dir: where.dir, version: require('../core/base/version').label.slice(1), crashReporter, getContext: context,
     notify: (msg) => ctx.notice(msg, { kind: 'error', label: '查看日志', link: { type: 'view', view: { type: 'logs' } } }),
   });
   let gpuGone = 0; const uiGone = [];

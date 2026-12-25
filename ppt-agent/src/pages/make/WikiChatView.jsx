@@ -19,19 +19,17 @@ import { useJson } from '../../lib/store';
 const NO_ROWS = [];
 
 // 会话内记住模式、项目与选中的工作；项目栏折叠记在 localStorage
-const MEMO = { mode: 'ask', projectId: 1, runId: null, file: '', prompt: '', refs: [], workMode: 'pipeline', method: 'auto', style: null, allProjects: false, tab: {} };
+const MEMO = { projectId: 1, runId: null, file: '', prompt: '', refs: [], workMode: 'pipeline', method: 'auto', style: null, allProjects: false, tab: {} };
 const STATUS = { running: ['运行中', 'run'], done: ['完成', 'ok'], review: ['待确认', 'wait'], stopped: ['已中止', 'warn'], failed: ['失败', 'danger'] };
 const STAGE_NAME = Object.fromEntries(STAGES.concat([['build', '生成']]));
 
 /**
- * 智能模块 → LLMWiki 问答与工作（v3.22）：左侧项目（默认 default），上方切换“问答 / 工作”。
+ * LLMWiki 问答、LLMWiki 工作（v3.22；v261224 起是两个菜单）：左侧项目（默认 default）两边共用。mode = 'ask' | 'work'。
  * 问答 = 原 LLMWiki 问答（会话按项目归类）；工作 = DeepSeek Harness Agent 按上传的 PPT / 模板 + Wiki / 资料库（可选联网）生成新 PPT。
  */
-export default function WikiChatView() {
+export default function WikiChatView({ mode }) {
   const app = useApp();
-  const [mode, setModeS] = useState(MEMO.mode);
   setBusyTab(mode); // 加载提示只在这个模式显示
-  const setMode = (m) => { MEMO.mode = m; setModeS(m); };
   const pj = usePageData('wiki.projects', () => api.wikiProjects(), { light: true });
   const projects = pj.data || NO_ROWS;
   const [pid, setPidS] = useState(MEMO.projectId);
@@ -40,15 +38,14 @@ export default function WikiChatView() {
   const loadProjects = () => pj.reload();
   useEffect(() => { if (pj.data && !pj.saved && !projects.some((p) => p.id === MEMO.projectId)) setPid(1); }, [pj.data, pj.saved]);
   // 从探索页“去问”跳转：view.ask；从通知跳到某次工作：view.runId
-  const v = app.view && app.view.type === 'wikichat' ? app.view : {};
+  const v = app.view && app.view.type === mode ? app.view : {};
   const [autoAsk, setAutoAsk] = useState(null);
-  useEffect(() => { if (v.mode) setMode(v.mode); if (v.ask) setAutoAsk(v.ask); if (v.runId) { MEMO.runId = v.runId; setMode('work'); } if (v.projectId) setPid(v.projectId); }, [v.askAt, v.runId, v.mode, v.projectId, v.at]);
+  useEffect(() => { if (v.ask) setAutoAsk(v.ask); if (v.runId) MEMO.runId = v.runId; if (v.projectId) setPid(v.projectId); }, [v.askAt, v.runId, v.projectId, v.at]);
   const cur = projects.find((p) => p.id === pid) || { id: 1, name: 'default' };
   return (
     <div className="view">
       <div className="view-head">
-        <div className="vh-title">💬 LLMWiki 问答与工作</div>
-        <div className="seg wc-mode">{[['ask', '💬 问答'], ['work', '🛠 工作']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
+        <div className="vh-title">{mode === 'ask' ? '💬 LLMWiki 问答' : '🛠 LLMWiki 工作'}</div>
         <span className="tag wc-cur" title="当前项目">🗂 {cur.name}</span>
         <ToolButtons mode={mode} open={v.mcp ? { what: 'mcp', at: v.at } : null} />
         <div className="spacer" />
@@ -134,7 +131,7 @@ function WorkPanel({ projectId, projects, onChanged }) {
   useEffect(() => { setShown(200); }, [projectId, kw, allProj]);
   useEffect(() => { setDelta(''); loadRun(runId); }, [runId]);
   // 全局搜索 / 通知定位到某次工作：已经在工作模式时也要切换过去
-  const sentRun = app.view && app.view.type === 'wikichat' ? app.view : {};
+  const sentRun = app.view && app.view.type === 'work' ? app.view : {};
   useEffect(() => { if (sentRun.runId) setRunId(sentRun.runId); }, [sentRun.runId, sentRun.at]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (run && !MEMO.allProjects && (run.project_id || 1) !== projectId) setRunId(null); }, [projectId]);
   useEffect(() => {
@@ -155,8 +152,8 @@ function WorkPanel({ projectId, projects, onChanged }) {
         if (e.run) setRun(e.run); else loadRun(e.runId);
         loadRuns(); onChanged();
         const ok = ev.status === 'done';
-        if (ev.status === 'review') { app.toast(ev.did === 'research' ? '资料已更新' : ev.stage === 'plan' ? '已生成 plan.md，请检查后确认' : '已生成 content.md，请检查后生成 PPT', 'info', { cat: 'LLMWiki 工作', label: '查看', link: { type: 'view', view: { type: 'wikichat', mode: 'work', runId: e.runId } } }); return; }
-        app.toast(ok ? `工作完成${e.run && e.run.outputs.length ? `：${fileName(e.run.outputs[e.run.outputs.length - 1].path)}` : ''}` : ev.reason === 'cancelled' ? '工作已中止' : `工作失败：${ev.error || ev.reason}`, ok ? 'info' : ev.reason === 'cancelled' ? 'warn' : 'error', { cat: 'LLMWiki 工作', label: '查看', link: { type: 'view', view: { type: 'wikichat', mode: 'work', runId: e.runId } } });
+        if (ev.status === 'review') { app.toast(ev.did === 'research' ? '资料已更新' : ev.stage === 'plan' ? '已生成 plan.md，请检查后确认' : '已生成 content.md，请检查后生成 PPT', 'info', { cat: 'LLMWiki 工作', label: '查看', link: { type: 'view', view: { type: 'work', runId: e.runId } } }); return; }
+        app.toast(ok ? `工作完成${e.run && e.run.outputs.length ? `：${fileName(e.run.outputs[e.run.outputs.length - 1].path)}` : ''}` : ev.reason === 'cancelled' ? '工作已中止' : `工作失败：${ev.error || ev.reason}`, ok ? 'info' : ev.reason === 'cancelled' ? 'warn' : 'error', { cat: 'LLMWiki 工作', label: '查看', link: { type: 'view', view: { type: 'work', runId: e.runId } } });
       }
     });
   }, []);

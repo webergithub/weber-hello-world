@@ -134,7 +134,7 @@ function CraftDetail({ d, onClose, onChange }) {
           {d.learn && <><div className="td-label">值得学</div><blockquote className="sd-sum">{d.learn}</blockquote></>}
           <div className="td-label">交给大模型的骨架</div>
           <ul className="sd-list"><li>标题：{u.mtitle}</li>{u.header && <li>表头：{u.header.join(' | ')}</li>}{u.chart && <li>图表：{u.chart}</li>}{(u.lines || []).map((x, k) => <li key={k}>{x}</li>)}</ul>
-          {d.runs.length > 0 && <><div className="td-label">用在哪些工作</div><ul className="sd-list">{d.runs.map((x) => <li key={`${x.run_id}-${x.no}`}><span className="link" onClick={() => { onClose(); app.go({ type: 'wikichat', mode: 'work', runId: x.run_id, at: Date.now() }); }}>{x.title}</span> 第 {x.no} 页 · {RESULT[x.result] || x.result} · {fmtTime(x.at)}</li>)}</ul></>}
+          {d.runs.length > 0 && <><div className="td-label">用在哪些工作</div><ul className="sd-list">{d.runs.map((x) => <li key={`${x.run_id}-${x.no}`}><span className="link" onClick={() => { onClose(); app.go({ type: 'work', runId: x.run_id, at: Date.now() }); }}>{x.title}</span> 第 {x.no} 页 · {RESULT[x.result] || x.result} · {fmtTime(x.at)}</li>)}</ul></>}
         </div>
         <div className="tag-dialog-foot">
           {d.file_id && <button className="btn primary" onClick={() => { onClose(); app.go({ type: 'file', id: d.file_id, slideId: d.slide_id, back: { type: 'llmwiki', tab: 'craft' } }); }}>查看原页</button>}

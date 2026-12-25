@@ -91,6 +91,7 @@ export default function App() {
     if (v.type === 'task' && v.id) { const pid = parentOf(v.id); T.setCur(pid || v.id); setTaskMenu(true); setView({ type: 'task', back, ...(pid ? { sub: v.id } : {}) }); return; }
     if (v.type === 'library') { setView({ type: 'alllib' }); return; }
     if (v.type === 'convert' || v.type === 'fontunify') { setView({ ...v, type: 'pptproc', op: v.type === 'convert' ? 'convert' : 'font' }); return; } // v3.35 合并前的页面（旧通知等）
+    if (v.type === 'wikichat') { const { mode, ...x } = v; setView({ ...x, type: mode === 'work' || v.runId ? 'work' : 'ask', back }); return; } // 问答与工作分成两个菜单之前的链接
     leaveTo(v);
   };
   /** 通知里保存的跳转目标 */

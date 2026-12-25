@@ -44,7 +44,7 @@ function TagForm({ title, init, names, onSubmit, onClose, nameOnly }) {
 }
 
 /**
- * 总览分析 → 🏷 标签管理（v3.14）：全部标签（自动 + 手动）的目录，文档数可下钻；
+ * 🏷 标签管理（v3.14）：全部标签（自动 + 手动）的目录，文档数可下钻；
  * 新建、编辑（重命名 / 颜色 / 说明）、合并、删除（屏蔽，以后重新计算也不再出现）、恢复；每次修改记入“操作记录”，可依次撤销。
  */
 export default function TagsView() {

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import PageTabs from '../../ui/PageTabs';
 import { api } from '../../lib/api';
 import { KIND_LABEL, unitOf, fileName } from '../../lib/format';
 import { useApp } from '../../app/ctx';
@@ -12,7 +13,7 @@ const KIND_OF_EXT = (p) => (/\.pdf$/i.test(p) ? 'pdf' : /\.docx?$|\.docm$/i.test
 let PICKED = [];
 
 /**
- * 智能模块 → 智能合成（建设中）：选择多个本机文件，或从已解析的资料库中选择整个文件，
+ * 智能生成 → 智能合成（建设中）：选择多个本机文件，或从已解析的资料库中选择整个文件，
  * 分析内容后智能合并，遇到冲突（同一内容的不同版本、黑白底不一致、讲解词不同等）提示用户选择。
  * 当前已实现“选择文件”，分析与合并在建设中。
  */
@@ -41,7 +42,7 @@ export default function MergeView() {
   return (
     <div className="view">
       <div className="view-head">
-        <div className="vh-title">🧬 智能合成 <span className="wip">建设中</span></div>
+        <PageTabs page="merge"><span className="wip">建设中</span></PageTabs>
         <div className="spacer" />
         <RefreshBar />
         <button className="btn" onClick={upload}>📁 上传文件…</button>

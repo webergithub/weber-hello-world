@@ -103,7 +103,7 @@ test('v3.39 全局搜索：词库覆盖所有菜单与设置；三部分索引�
     const qa = (await hit('吞吐量')).find((x) => x.kind === 'qa');
     assert.ok(qa, '动态生成的内容能搜到');
     const to = svc.gs.open({ part: qa.part, kind: 'qa', ref: qa.ref });
-    assert.ok(to && to.view.type === 'wikichat' && to.view.threadId, JSON.stringify(to));
+    assert.ok(to && to.view.type === 'ask' && to.view.threadId, JSON.stringify(to));
 
     // 3. 相同内容 → 上次的结果；大小写、空白、句末标点不同也算相同；换项目不同
     const L = svc.last;

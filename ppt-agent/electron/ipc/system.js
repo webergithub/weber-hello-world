@@ -6,6 +6,7 @@ const { app, clipboard, nativeTheme, shell } = require('electron');
 const crashlog = require('../core/base/crashlog');
 const procs = require('../core/base/procs');
 const ctx = require('../app/ctx');
+const ver = require('../core/base/version');
 const boot = require('../app/bootstrap');
 const startup = require('../app/startup');
 const { memInfo } = require('../app/monitor');
@@ -19,8 +20,8 @@ module.exports = (service) => ({
   ...forward(service.jobs, 'list remove', 'jobs'),
   jobsAct: (ids, action) => service.jobs.actAll([].concat(ids || []), action),
   engines: (force) => service.office.detect(force),
-  sendFeedback: (fb) => service.sendFeedback(fb, { version: app.getVersion() }),
-  appVersion: () => app.getVersion(),
+  sendFeedback: (fb) => service.sendFeedback(fb, { version: ver.label }),
+  appVersion: () => ver.label,
   systemTheme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
   setUiTheme: (t) => { applyTheme(t); return service.setConfig({ uiTheme: t }); },
   clipWrite: (text) => { clipboard.writeText(String(text == null ? '' : text)); return true; },
@@ -55,7 +56,7 @@ module.exports = (service) => ({
     const ext = kind === 'md' ? 'md' : 'docx';
     const src = path.join(__dirname, '..', '..', 'docs', `需求文档.${ext}`);
     if (!fs.existsSync(src)) throw new Error('未找到内置的需求文档');
-    const out = await saveFile(`PPT智能体需求文档_v${app.getVersion()}.${ext}`, ext, 'reqdoc');
+    const out = await saveFile(`PPT智能体需求文档_${ver.release}_${ver.version}.${ext}`, ext, 'reqdoc');
     if (out) fs.copyFileSync(src, out);
     return out;
   },

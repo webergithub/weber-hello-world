@@ -7,7 +7,7 @@ const { pickFile, saveFile } = require('./dialogs');
 module.exports = (service) => ({
   ...forward(service, `libraryPage fileDetail slideDetail related categories updateSlideText recycleFiles recycleList restoreRecycled purgeRecycled
     groupsPage rescanGroups computeRelationsNow tagEdit tagBlock tagFileRows
-    stats overview analyticsPage snap snapInfo dataRev`),
+    stats overview analyticsPage snap snapInfo dataRev storyline`),
   ...forward(service, { rebuild: 'rebuildAll', repairText: 'repairTextEncoding' }),
   ...forward(service.utags, 'catalog colors saveDef rename restore ops undo', 'tag'),
   ...forward(service.utags, 'tagFiles'),

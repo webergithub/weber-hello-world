@@ -1,6 +1,6 @@
 'use strict';
 // 启动选择窗口：在打开资料库之前选定数据目录，选完直接进入主界面（不需要重启）；关闭窗口 = 退出程序
-const { app, BrowserWindow, dialog, ipcMain, nativeTheme } = require('electron');
+const { BrowserWindow, dialog, ipcMain, nativeTheme } = require('electron');
 const ctx = require('./ctx');
 const boot = require('./bootstrap');
 const { PREFS, BG, loadUi } = require('./window');
@@ -23,7 +23,7 @@ function chooseDataDir(current) {
     };
     const api = {
       info: () => ({
-        version: app.getVersion(), current: { ...boot.dirInfo(current), current: true },
+        version: require('../core/base/version').release, current: { ...boot.dirInfo(current), current: true },
         history: (boot.read().dataDirHistory || []).filter((d) => !boot.same(d, current)).map(boot.dirInfo),
         defaultDir: boot.defaultDir(), lastEstimate: boot.lastEstimate(),
       }),

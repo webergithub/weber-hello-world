@@ -47,7 +47,7 @@ app.whenReady().then(async () => {
   try { ctx.service = openLibrary(dataDir); } catch (e) { await window.openFailed(e, dataDir); return; }
   ctx.log().info(`启动耗时：界面显示 ${tUi - T0} 毫秒，打开资料库 ${Date.now() - tUi} 毫秒`);
   ctx.logger.adopt(path.join(dataDir, 'ppt-agent.log')); // 旧版本写在数据目录的日志合并进来，始终只有一份
-  ctx.log().info(`PPT智能体 v${app.getVersion()} 启动（Electron ${process.versions.electron}，${process.platform}）`);
+  ctx.log().info(`PPT智能体 ${require('./core/base/version').label} 启动（Electron ${process.versions.electron}，${process.platform}）`);
 
   monitor.watchProcs();
   const { buildApi, dispatcher } = require('./ipc');

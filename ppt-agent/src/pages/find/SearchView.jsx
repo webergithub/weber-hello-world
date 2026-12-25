@@ -11,6 +11,7 @@ import { usePageData, usePageRefresh } from '../../lib/usePageData';
 import { highlight } from '../../lib/md';
 import SlidePreview from '../viewer/SlidePreview';
 import SlideViewer from '../viewer/SlideViewer';
+import Storyline from './Storyline';
 import SearchTasks from './SearchTasks';
 import { searchQueue, useSearchQueue } from './searchQueue';
 import { useJson } from '../../lib/store';
@@ -29,7 +30,7 @@ function snippet(text, terms, n = 140) {
   return (start > 0 ? '…' : '') + t.slice(start, start + n) + (start + n < t.length ? '…' : '');
 }
 
-/** 智能搜索（总览分析模块）：默认在所有资料库中检索，可切换为只搜当前选择的任务 */
+/** 智能搜索：默认在所有资料库中检索，可切换为只搜当前选择的任务 */
 // 最近一次检索的进度（切换页面再回来时仍显示）
 let LAST_PROG = null;
 
@@ -172,7 +173,7 @@ export default function SearchView({ state, setState, taskId, taskName, defaultA
           {aiOn && <label className="chk"><input type="checkbox" checked={useLlm} onChange={(e) => setUseLlm(e.target.checked)} /> AI 扩展查询</label>}
           {suggest.length > 0 && <div className="chips sl-chips">{suggest.map((x) => <span key={x.tag} className="chip link" title={`${x.files} 个文档带有该标签`} onClick={() => { const q = tagQuery(x.tag); setInput(q); run(q); }}>{x.tag}</span>)}</div>}
           {stats && <div className="sl-stats"><span><b>{stats.files}</b> 个文档</span><span><b>{stats.slides}</b> 页 / 节</span><span>本地 RAG · 不上传数据</span></div>}
-          <div className="sl-flow muted small">中英文解析（分词 + 双语词表互译{aiOn ? ' + AI 扩展' : ''}）→ 文件名命中 → 标签命中 → 内容（BM25 全文 + 向量语义召回）→ 按白底 / 黑底 / Word / PDF 分开推荐页面</div>
+          <Storyline />
         </div>
       ) : (
         <div className="search-bar">

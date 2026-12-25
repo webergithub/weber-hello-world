@@ -34,7 +34,7 @@ const PAGES = {
   tmonitor: ({ view, cur, open }) => (cur ? <TaskMonitor scoped tab={view.tab || 'live'} taskId={cur.id} setTab={(tab) => open({ type: 'tmonitor', tab, back: view.back })} back={view.back} onBack={() => open(view.back)} /> : <NoTask />),
   monitor: ({ view, open }) => <TaskMonitor tab={view.tab || 'queue'} taskId={view.taskId} setTab={(tab, taskId) => open({ type: 'monitor', tab, taskId: taskId || view.taskId })} />,
   // ② 整理资料
-  alllib: ({ keep }) => <LibraryView title="🗂 所有资料库" mode={keep.libMode} setMode={keep.setLibMode} />,
+  alllib: ({ keep }) => <LibraryView mode={keep.libMode} setMode={keep.setLibMode} />,
   analytics: () => <AnalyticsView />,
   groups: () => <GroupsView />,
   tags: ({ view }) => <TagsView key={view.tab || 'tags'} />,
@@ -45,8 +45,9 @@ const PAGES = {
   panorama: () => <PanoramaView />,
   // ④ 查找问答
   search: ({ cur, keep }) => <SearchView defaultAll taskId={cur ? cur.id : undefined} taskName={cur ? cur.name : ''} state={keep.search} setState={keep.setSearch} />,
-  wikichat: () => <WikiChatView />,
+  ask: () => <WikiChatView mode="ask" />,
   // ⑤ 生成 PPT
+  work: () => <WikiChatView mode="work" />,
   generate: ({ keep }) => <GenerateView state={keep.gen} setState={keep.setGen} />,
   merge: () => <MergeView />,
   // ⑥ 处理交付

@@ -469,3 +469,37 @@ test('崩溃日志（v3.25）：日志放在程序目录、崩溃报告带原因
   assert.ok(!fs.existsSync(old) && all.indexOf('旧日志行') < all.indexOf('新日志行') && all.includes('以上为旧位置的日志'));
   logger.file = keep;
 });
+
+test('v261224 两套版本号：发布名与语义化版本在各处一致', () => {
+  const root = path.join(__dirname, '..');
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const v = require('../electron/core/base/version');
+  assert.match(pkg.release, /^v\d{6}$/); assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
+  assert.strictEqual(v.label, `${pkg.release} · ${pkg.version}`);
+  for (const a of [pkg.build.artifactName, pkg.build.portable.artifactName]) assert.ok(a.startsWith(`PPT-Agent-${pkg.release}-\${version}-`), a);
+  const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  assert.strictEqual(lock.version, pkg.version); assert.strictEqual(lock.packages[''].version, pkg.version);
+  const doc = fs.readFileSync(path.join(root, 'docs/需求文档.md'), 'utf8');
+  assert.ok(doc.includes(`| v${pkg.version} / ${pkg.release} |`), '需求文档的版本记录里没有当前版本');
+});
+
+test('v261224 菜单布局：旧布局换成新的默认分组、隐藏的仍隐藏，可恢复旧分组；合并的菜单不丢', async () => {
+  const M = await import(require('url').pathToFileURL(path.join(__dirname, '../src/app/menuLayout.js')).href);
+  const all = (m) => m.groups.flatMap((g) => g.items).sort();
+  const keys = Object.keys(M.MENU_ITEMS).sort();
+  assert.deepStrictEqual(all(M.DEFAULT_MENU), keys, '默认布局包含全部菜单，且不重复');
+  const old = { groups: [
+    { key: 'over', title: '我的总览', icon: '📊', color: 'over', items: ['search', 'analytics', 'alllib', 'monitor', 'groups', 'tags', 'notesreview'] },
+    { key: 'custom1', title: '常用', icon: '📁', color: 'over', items: ['wikichat', 'mdexport'] },
+    { key: 'smart', title: '智能模块', icon: '🤖', color: 'smart', items: ['basket', 'pptproc', 'generate', 'merge', 'llmwiki', 'panorama', 'plugins'] },
+    { key: 'maint', title: '维护', icon: '🧰', color: 'maint', items: ['recycle', 'logs', 'notices'] },
+  ], hidden: ['merge', 'wikichat', 'tags', 'mdexport', 'basket'] };
+  const n = M.normalizeMenu(old);
+  assert.deepStrictEqual(n.groups, M.DEFAULT_MENU.groups);
+  assert.deepStrictEqual(n.hidden.sort(), ['ask', 'basket', 'tags', 'work'], '合并的菜单全部隐藏过才隐藏');
+  const k = M.normalizeMenu(old, true);
+  assert.deepStrictEqual(all(k), keys); assert.strictEqual(k.rev, M.MENU_REV);
+  assert.strictEqual(k.groups[0].title, '我的总览'); assert.deepStrictEqual(k.groups[1].items, ['ask', 'work', 'basket']);
+  assert.deepStrictEqual(M.normalizeMenu(k), k, '保存后再读取不变');
+  assert.strictEqual(M.menuOf('merge'), 'generate'); assert.strictEqual(M.menuOf('analytics'), 'alllib'); assert.strictEqual(M.menuOf('task'), 'task');
+});

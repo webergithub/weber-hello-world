@@ -5,7 +5,7 @@ import { keysLabel, resolveKeymap } from '../lib/keymap';
 import { recall, remember } from '../lib/lastNums';
 import { useJson } from '../lib/store';
 import EtaLine from '../ui/Eta';
-import { MENU_ITEMS, normalizeMenu } from './menuLayout';
+import { MENU_ITEMS, menuOf, normalizeMenu } from './menuLayout';
 
 const TASK_NAV = [
   { key: 'task', icon: '📁', label: '任务概览' },
@@ -38,7 +38,7 @@ export default function Sidebar({ collapsed, setCollapsed, view, open, toggle, T
     open({ type: n.key, tab: n.sub ? n.sub[0][0] : undefined });
   };
   const item = (n) => {
-    const on = view.type === n.key, sub = n.sub && on && subOpen[n.key] !== false, badge = badges[n.key];
+    const on = menuOf(view.type) === n.key, sub = n.sub && on && subOpen[n.key] !== false, badge = badges[n.key];
     return (
       <React.Fragment key={n.key}>
         <div className={`sb-item ${on ? 'active' : ''}`} data-tour={`nav-${n.key}`} title={n.label} onClick={() => clickNav(n)}>
@@ -56,7 +56,7 @@ export default function Sidebar({ collapsed, setCollapsed, view, open, toggle, T
     <aside className={`sidebar ${scrolled ? 'scrolled' : ''}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)}>
       <div className="sb-top">
         <div className="sb-head">
-          {!collapsed && <div className="logo" title={version ? `PPT智能体 v${version}` : ''}>PPT<span>智能体</span>{version && <sup className="sb-ver">v{version}</sup>}</div>}
+          {!collapsed && <div className="logo" title={version ? `PPT智能体 ${version}` : ''}>PPT<span>智能体</span>{version && <sup className="sb-ver">{version.split(' ')[0]}</sup>}</div>}
           {!collapsed && <button className={`sb-helpbtn ${view.type === 'help' ? 'active' : ''}`} data-tour="help" title={view.type === 'help' ? '收起帮助指南，回到原来的界面' : '帮助指南：功能详解、快捷键、新手指引'} onClick={() => toggle('help')}>{view.type === 'help' ? '收起' : '❓ 帮助'}</button>}
           <div className="spacer" />
           <button className="icon-btn" title={collapsed ? '展开菜单' : '折叠菜单'} onClick={() => setCollapsed(!collapsed)}>{collapsed ? '»' : '«'}</button>
@@ -73,7 +73,7 @@ export default function Sidebar({ collapsed, setCollapsed, view, open, toggle, T
           )}
         </div>
         <div className={`sb-mod m-detail ${folded.tasks ? 'is-folded' : ''}`}>
-          {head('tasks', '📂', <>📂 解析任务{T.tasks.length ? <span className="sb-count">{T.tasks.length}</span> : null}</>,
+          {head('tasks', '①', <>① 解析任务{T.tasks.length ? <span className="sb-count">{T.tasks.length}</span> : null}</>,
             <button className={`sb-head-btn ${view.type === 'monitor' ? 'on' : ''}`} data-tour="all-tasks" title={view.type === 'monitor' ? '收起全部任务与历史，回到原来的界面' : '在右侧查看全部任务与历史'} onClick={() => toggle('monitor')}>🗂 全部</button>)}
           {!folded.tasks && <TaskList {...{ T, view, open, item, config, collapsed, startParse }} menuOpen={taskMenu} setMenuOpen={setTaskMenu} />}
         </div>

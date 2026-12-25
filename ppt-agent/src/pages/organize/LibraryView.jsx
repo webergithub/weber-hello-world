@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import PageTabs from '../../ui/PageTabs';
 import { useIncremental } from '../../lib/useIncremental';
 import { api } from '../../lib/api';
 import { fmtSize, fmtTime, THEME_LABEL, KIND_LABEL, KIND_ICON, STATUS_LABEL, unitOf } from '../../lib/format';
@@ -27,7 +28,7 @@ const NAME_COLLATOR = new Intl.Collator('zh-CN');
 const MODES = { overview: '📋 总览', gallery: '🖼 PPT 总览库', folder: '📂 按文件夹', name: '🔤 按文件名称', tags: '🏷 按名称与内容归类（标签）' };
 
 /** 资料库浏览：taskId 为空时是“所有资料库”（全部解析过的文档），否则只显示该任务解析到的文档 */
-export default function LibraryView({ mode, setMode, taskId, title = '📚 资料库' }) {
+export default function LibraryView({ mode, setMode, taskId }) {
   const app = useApp();
   // v3.25：先显示上次的数量，文件清单分块逐步到达（第一块很快，之后每块 3000 行）
   const numKey = `library.parsed.${taskId || 'all'}`;
@@ -42,7 +43,7 @@ export default function LibraryView({ mode, setMode, taskId, title = '📚 资�
   return (
     <div className="view">
       <div className="view-head">
-        <div className="vh-title">{title} <span className={`muted small${done ? '' : ' stale-num'}`}>{done || lastN == null ? files.filter((f) => f.status === 'parsed').length : lastN} 个已解析文件</span></div>
+        <PageTabs page="alllib"><span className={`muted small${done ? '' : ' stale-num'}`}>{done || lastN == null ? files.filter((f) => f.status === 'parsed').length : lastN} 个已解析文件</span></PageTabs>
         <LoadLine p={done ? null : prog} what="文档清单" />
         <div className="spacer" />
         <RefreshBar />

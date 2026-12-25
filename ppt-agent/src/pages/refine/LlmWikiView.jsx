@@ -73,7 +73,7 @@ export function Md({ text, onLink }) {
 }
 
 /**
- * 智能模块 → LLMWiki 炼丹（v3.13）：把资料库中已解析的文档“炼”成持续维护的 Markdown 知识库
+ * LLMWiki 炼丹（v3.13）：把资料库中已解析的文档“炼”成持续维护的 Markdown 知识库
  * （LLM Wiki 模式：原始资料只读 → Wiki 页面 → 规则 schema）。炼丹 = 增量吸收资料；浏览 = 页面与链接；
  * 问答 = 先读总目录挑页面再作答，可存为页面；体检 = 过期 / 未炼化 / 断链 / 孤立页面与修复；日志；规则。
  */
@@ -96,8 +96,8 @@ export default function LlmWikiView() {
   const sentTab = app.view && app.view.type === 'llmwiki' ? app.view.tab : null;
   useEffect(() => { if (sentTab) setTab(sentTab === 'ask' ? 'ingest' : sentTab); }, [sentTab, app.view]);
   useEffect(() => { if (!TABS.some(([k]) => k === tab)) setTab('ingest'); }, []);
-  // v3.22：问答移到“LLMWiki 问答与工作”
-  const askNow = (q) => app.go({ type: 'wikichat', mode: 'ask', ask: q, askAt: Date.now() });
+  // v3.22：问答是单独的菜单“LLMWiki 问答”
+  const askNow = (q) => app.go({ type: 'ask', ask: q, askAt: Date.now() });
   const job = st.job;
   // 炼丹、体检、修复读写同一批页面：一个没做完时另一个不能开始（v3.39）
   const live = useJobs();
@@ -294,7 +294,7 @@ export function AskPanel({ onOpen, projectId = 1, projects = [], autoAsk = null,
   const tidRef = React.useRef(ASK_MEMO.threadId);
   const setTid = (x) => { ASK_MEMO.threadId = x; tidRef.current = x; setTidS(x); };
   const td = usePageData(`ask.threads.${projectId}.${filter === 'archived' ? 'a' : ''}.${kw}`, () => api.wikiThreads({ archived: filter === 'archived' ? true : null, q: kw, projectId }), { light: true, persist: !kw });
-  const sentAsk = app.view && app.view.type === 'wikichat' ? app.view : {}; // 全局搜索定位到某个会话（v3.39）
+  const sentAsk = app.view && app.view.type === 'ask' ? app.view : {}; // 全局搜索定位到某个会话（v3.39）
   useEffect(() => { if (sentAsk.threadId) setTid(sentAsk.threadId); }, [sentAsk.threadId, sentAsk.at]); // eslint-disable-line react-hooks/exhaustive-deps
   const threads = td.data || NO_ROWS;
   const loadThreads = () => td.reload();

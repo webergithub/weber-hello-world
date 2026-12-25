@@ -1,4 +1,5 @@
 import LoadLine from '../../ui/LoadLine';
+import PageTabs from '../../ui/PageTabs';
 import RefreshBar from '../../ui/RefreshBar';
 import { useSnapshot } from '../../lib/useSnapshot';
 import { recall, remember, useLoadProgress } from '../../lib/lastNums';
@@ -89,7 +90,7 @@ export default function AnalyticsView() {
   return (
     <div className="view">
       <div className="view-head">
-        <div className="vh-title">📈 总览分析</div>
+        <PageTabs page="analytics" />
         {data && data.nextAt ? <span className="muted small">下次刷新：{fmtTime(data.nextAt)}</span> : null}
         <div className="spacer" />
         <span className="muted small">刷新频率</span>

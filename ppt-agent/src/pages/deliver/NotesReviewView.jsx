@@ -33,7 +33,7 @@ const typeLabel = (c) => (c.type === 'final' ? '修正讲解词' : `译文 · ${
 const clip = (s, n = 60) => { const t = String(s || '').replace(/\s+/g, ' '); return t.length > n ? t.slice(0, n) + '…' : t; };
 
 const NO_ROWS = [];
-/** 总览分析 → 完善讲解词：在本应用中修改过的讲解词（默认不改原 PPT），对比后可多选批量写回 PPT 对应页的备注 */
+/** 完善讲解词：在本应用中修改过的讲解词（默认不改原 PPT），对比后可多选批量写回 PPT 对应页的备注 */
 export default function NotesReviewView() {
   const app = useApp();
   const [tab, setTab] = useState('pending');

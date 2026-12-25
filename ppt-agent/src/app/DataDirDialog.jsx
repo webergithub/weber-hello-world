@@ -51,7 +51,7 @@ export default function StartupDataDir() {
   return (
     <div className="boot-dd">
       <div className="boot-head">
-        <div className="logo">PPT<span>智能体</span>{info && <sup className="sb-ver">v{info.version}</sup>}</div>
+        <div className="logo">PPT<span>智能体</span>{info && <sup className="sb-ver">{info.version}</sup>}</div>
       </div>
       <div className="boot-title">🗄 选择保存解析数据的目录</div>
       <div className="dd-list boot-list">

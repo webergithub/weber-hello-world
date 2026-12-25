@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import PageTabs from '../../ui/PageTabs';
 import { api } from '../../lib/api';
 import { THEME_LABEL, fmtDate, fmtTime } from '../../lib/format';
 import { useApp } from '../../app/ctx';
@@ -86,7 +87,7 @@ export default function BasketView() {
   return (
     <div className="view">
       <div className="view-head">
-        <div className="vh-title">🧺 导出篮 <span className="muted small">{items.length} 页</span></div>
+        <PageTabs page="basket"><span className="muted small">{items.length} 页</span></PageTabs>
         <div className="spacer" />
         <RefreshBar compact />
         <label className="muted small" htmlFor="bk-cur">加入到</label>
@@ -98,7 +99,6 @@ export default function BasketView() {
         <button className="btn ghost" disabled={!items.length} onClick={() => confirm('清空导出篮？') && clear()}>清空</button>
         <WaitTip w={exporting} />
         <button className="btn" disabled={!scopeIds.length || !!exporting} onClick={() => app.exportSlides(scopeIds, 'md')}>⇩ 导出 Markdown{scopeTip}</button>
-        <button className="btn" disabled={!scopeIds.length} onClick={() => app.go({ type: 'mdexport', slideIds: scopeIds, at: Date.now() })}>📝 按页导出 Markdown…</button>
         <button className="btn" disabled={!scopeIds.length} onClick={() => app.go({ type: 'pptproc', slideIds: scopeIds, at: Date.now() })}>🎛 PPT 处理…</button>
         <button className="btn primary" disabled={!scopeIds.length || !!exporting} onClick={() => app.exportSlides(scopeIds, 'pptx')}>⇩ 导出为新 PPT{scopeTip}</button>
       </div>

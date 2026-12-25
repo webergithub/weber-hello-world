@@ -15,8 +15,8 @@ const Num = ({ onClick, children }) => <span className="num-link" onClick={(e) =
 // 解析任务：任务队列（手动开始、排队、调整顺序）+ 实时解析动态 + 全部解析历史
 const SUB_TITLE = { queue: '任务队列', live: '解析动态（实时）', history: '解析历史' };
 
-// 解析任务：子视图（任务队列 / 解析动态 / 解析历史）由左侧子菜单切换；添加目录等入口统一在左侧
-// scoped：只显示所选任务（任务详情 → 解析过程）；否则为全部任务（总览分析 → 全部任务与历史）
+// 解析任务：子视图（任务队列 / 解析动态 / 解析历史）：全部任务在页头切换，单个任务在左侧子菜单切换；添加目录等入口统一在左侧
+// scoped：只显示所选任务（任务详情 → 解析过程）；否则为全部任务（解析任务 → 🗂 全部）
 export default function TaskMonitor({ tab = 'queue', taskId, setTab, scoped = false, back, onBack }) {
   const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore
   const t = scoped && app.tasks.find((x) => x.id === taskId);
@@ -25,7 +25,8 @@ export default function TaskMonitor({ tab = 'queue', taskId, setTab, scoped = fa
     <div className="view">
       <div className="view-head">
         {back && <button className="btn vh-back" onClick={onBack}>← 返回</button>}
-        <div className="vh-title">{scoped ? <>⚙️ 解析过程 <span className="crumb">› {t ? `#${t.id} ${t.name}` : ''} › {SUB_TITLE[tab]}</span></> : <>🗂 全部任务与历史 <span className="crumb">› {SUB_TITLE[tab]}</span></>}</div>
+        <div className="vh-title">{scoped ? <>⚙️ 解析过程 <span className="crumb">› {t ? `#${t.id} ${t.name}` : ''} › {SUB_TITLE[tab]}</span></> : <>🗂 全部任务与历史</>}</div>
+        {!scoped && <div className="seg">{Object.entries(SUB_TITLE).map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>}
         <div className="spacer" />
         <RefreshBar />
         {tab === 'queue' && <button className="btn primary" onClick={async () => { const n = await api.startAll(); app.refreshTasks(); app.toast(n ? `已将 ${n} 个任务加入解析队列` : '没有待解析的任务'); if (n) setTab('live'); }}>▶ 全部开始</button>}

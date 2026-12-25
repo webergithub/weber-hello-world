@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import PageTabs from '../../ui/PageTabs';
 import { api, on } from '../../lib/api';
 import { fmtSize, fmtTime, THEME_LABEL, fmtClock, fileName } from '../../lib/format';
 import DataTable from '../../ui/DataTable';
@@ -144,7 +145,7 @@ export default function GenerateView({ state, setState }) {
   return (
     <div className="view">
       <div className="view-head">
-        <div className="vh-title">✨ 智能生成</div>
+        <PageTabs page="generate" />
         <div className="seg">{[['ai', '🤖 大模型生成'], ['match', '🧩 按页匹配（离线）']].map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => set({ mode: k, data: null, rows: null, made: null, last: null })}>{l}</button>)}</div>
         <button className={`btn small ${showHist ? 'primary' : 'ghost'}`} onClick={() => set({ showHist: !showHist })}>🕘 生成历史</button>
         <div className="spacer" />

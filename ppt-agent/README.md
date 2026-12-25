@@ -2,11 +2,22 @@
 
 把电脑上的 PPT（以及 Word、PDF 文档） **按页解析 → 归档入库 → 中英文智能检索（RAG）→ 多选页面编排导出新 PPT** 的桌面工具（Windows 便携版 exe，Electron 构建）。
 
-> 下载：[`download/PPT-Agent-3.42.0-win-x64-portable.exe`](download/PPT-Agent-3.42.0-win-x64-portable.exe)（免安装，双击运行）。
-> 直接下载链接：<https://github.com/webergithub/weber-hello-world/raw/claude/trusting-dijkstra-6yrvoy/ppt-agent/download/PPT-Agent-3.42.0-win-x64-portable.exe>
+> 下载：[`download/PPT-Agent-v261224-4.0.0-win-x64-portable.exe`](download/PPT-Agent-v261224-4.0.0-win-x64-portable.exe)（免安装，双击运行）。
+> 直接下载链接：<https://github.com/webergithub/weber-hello-world/raw/claude/trusting-dijkstra-6yrvoy/ppt-agent/download/PPT-Agent-v261224-4.0.0-win-x64-portable.exe>
 > 也可在 GitHub Actions 的 **PPT Agent Windows Build** 工作流里下载在 Windows 上构建的同版本产物。
 
-## v1.6 新增
+> 历史版本统称 **v261223**（1.0 – 3.42.0），最后一版：[`download/PPT-Agent-v261223-3.42.0-win-x64-portable.exe`](download/PPT-Agent-v261223-3.42.0-win-x64-portable.exe)。
+
+## v261224（4.0.0）
+
+菜单按使用顺序分为六步：① 解析任务 → ② 整理资料 → ③ 提炼知识 → ④ 查找问答 → ⑤ 生成 PPT → ⑥ 处理交付。
+
+- 重复的入口合并：总览分析在“资料库”里，智能合成在“智能生成”里，导出篮与导出 Markdown 合成“导出”；功能不减。
+- LLMWiki 问答与 LLMWiki 工作分成两个菜单；搜索首页显示六步和每步已有的内容。
+- 两套版本号：发布名 `v261224`（按日期）与语义化版本 `4.0.0`，写在 `package.json` 的 `release` 与 `version`。
+- 旧版本的数据目录与设置直接可用。新旧菜单对照见 [`docs/需求文档.md`](docs/需求文档.md) 2.30。
+
+## v1.6 新增（以下均属 v261223）
 
 - 白底转黑底时原深红色字显示为金色 #FFC000（默认自定义规则，可修改）。
 - **页面无级缩放**：原始页 Ctrl + 滚轮 / 缩放条 / = - 键缩放，放大后拖动查看，“⤢ 适配窗口”恢复。
@@ -61,7 +72,7 @@
 - **全部解析历史**；重复文件提示并可选择重新解析
 - **资料库总览**页签；目录 / 文件 / 页数三列可折叠
 - **逐页浏览**（搜索页签 + 弹窗）：←→ 翻页、↑↓ 切换文件等键盘操控；可最大化 / 全屏；PPT、讲解词、解析 MD 三个模块支持上1下2 / 左1右2、拖拽换位、拖动调整大小、最小化到底栏
-- **智能生成**（左侧菜单“智能模块”）：描述主题或版式（如“对比格式模板页”）→ 自动匹配页面 → 纵向不同内容、横向相似页挑选（相似阈值可调）→ 生成 PPT
+- **智能生成**（左侧菜单“⑤ 生成 PPT”）：描述主题或版式（如“对比格式模板页”）→ 自动匹配页面 → 纵向不同内容、横向相似页挑选（相似阈值可调）→ 生成 PPT
 - **PPT 处理**：上传、从资料库或导出篮选择 PPT，逐页多选做翻译（写回原位、检查并修正排版）、黑白底互转与字体统一（标题 / 小标题 / 内容 / 图示），完成后直接查看新页面
 - 界面主题：黑 / 白 / 跟随系统；数据保存目录可配置
 - 解析出的 Markdown 只保留文字
@@ -121,7 +132,7 @@ Electron 主进程 (electron/main.js)
 
 ## 使用
 
-1. 运行 `PPT-Agent-3.42.0-win-x64-portable.exe`（未签名，第一次运行时 Windows SmartScreen 提示请选择“更多信息 → 仍要运行”；之后程序会自动解除下载锁定，不再每次提示）。
+1. 运行 `PPT-Agent-v261224-4.0.0-win-x64-portable.exe`（未签名，第一次运行时 Windows SmartScreen 提示请选择“更多信息 → 仍要运行”；之后程序会自动解除下载锁定，不再每次提示）。
 2. 点击左上角 **＋ 添加目录解析**（可多选目录），任务在左侧列表中显示进度。
 3. 解析完成后在任务的三个页签中查看页面 / 文件统计 / 日志；或进入「智能搜索」「资料库浏览」「相似分组」。
 4. 多选页面 → **导出为新 PPT** 或加入 **导出篮**。
@@ -146,4 +157,4 @@ npm run make:testdata    # 重新生成 test-ppts/（需 python-pptx、Pillow，
 - exe 在 Linux 上交叉打包；解析、检索、导出的核心逻辑与打包后的程序已在 Linux 上做过端到端测试，PowerPoint COM 截图这条路径只能在装有 PowerPoint 的 Windows 上运行，本仓库的测试没有覆盖到。
 - 内置版式渲染是近似预览（不渲染艺术字、渐变形状等），需要原样预览请安装 PowerPoint 或 LibreOffice。
 - 旧版 `.ppt` 需要 PowerPoint 或 LibreOffice 转换后才能解析。
-- 不配置大模型时，标签和查询扩展基于内置词表与 TF-IDF，领域外的专有词需要配置大模型或扩充 `electron/core/glossary.js`。
+- 不配置大模型时，标签和查询扩展基于内置词表与 TF-IDF，领域外的专有词需要配置大模型或扩充 `electron/core/base/glossary.js`。

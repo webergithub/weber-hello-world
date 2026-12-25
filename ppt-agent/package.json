@@ -1,7 +1,8 @@
 {
   "name": "ppt-agent",
   "productName": "PPT智能体",
-  "version": "3.42.0",
+  "version": "4.0.0",
+  "release": "v261224",
   "description": "PPT 智能解析、归档、搜索与编排工具（Electron）",
   "author": "weber",
   "license": "MIT",
@@ -40,7 +41,7 @@
     "appId": "com.weber.pptagent",
     "productName": "PPT智能体",
     "copyright": "MIT",
-    "artifactName": "PPT-Agent-${version}-win-${arch}-portable.${ext}",
+    "artifactName": "PPT-Agent-v261224-${version}-win-${arch}-portable.${ext}",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -83,7 +84,7 @@
       "signExecutable": false
     },
     "portable": {
-      "artifactName": "PPT-Agent-${version}-win-${arch}-portable.${ext}",
+      "artifactName": "PPT-Agent-v261224-${version}-win-${arch}-portable.${ext}",
       "unpackDirName": "PPT-Agent"
     },
     "linux": {

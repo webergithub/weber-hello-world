@@ -89,6 +89,16 @@ class Stats {
     return [f.n, f.i, f.m, f.r, f.p, f.d, t].join('|');
   }
 
+  /** 使用故事线（首页）：每一步做到哪里了，只数个数 */
+  storyline() {
+    const n = (sql) => { try { return this.store.db.prepare(`SELECT ${sql}`).get().n || 0; } catch { return 0; } }; // 还没用过的功能，表还没有建
+    return {
+      tasks: n('COUNT(*) n FROM tasks WHERE parent_id IS NULL'), files: n("COUNT(*) n FROM files WHERE status = 'parsed'"),
+      wiki: n('COUNT(*) n FROM wiki_sources'), panos: n('COUNT(*) n FROM panoramas'),
+      asks: n('COUNT(DISTINCT thread_id) n FROM wiki_queries'), works: n('COUNT(*) n FROM work_runs'), procs: n('COUNT(*) n FROM convert_history'),
+    };
+  }
+
   wikiVer() {
     const f = this.store.db.prepare("SELECT COUNT(*) n, MAX(parsed_at) m, MAX(id) i FROM files WHERE status = 'parsed'").get();
     let w = { n: 0, m: 0 }; try { w = this.store.db.prepare('SELECT COUNT(*) n, MAX(at) m FROM wiki_sources').get(); } catch { /* ignore */ }

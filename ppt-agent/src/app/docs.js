@@ -18,13 +18,13 @@ function splitItems(text) {
 
 const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
 
-/** 版本变更记录：[{ ver, date, items }]，最新的在前 */
+/** 版本变更记录：[{ ver, rel, date, items }]，最新的在前。版本一栏写“v4.0.0 / v261224”；只写语义化版本的是历史版本，归在 v261223 */
 export function changelog() {
   const sec = REQ_MD.split(/\n## /).find((s) => /^\d+\.\s*版本变更记录/.test(s)) || '';
   const rows = sec.split('\n').filter((l) => /^\|\s*v\d/.test(l)).map(cells);
   const num = (v) => v.replace(/^v/, '').split('.').map(Number);
   const cmp = (a, b) => { const x = num(a.ver), y = num(b.ver); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (y[i] || 0) - (x[i] || 0); return 0; };
-  return rows.map(([ver, date, ...rest]) => ({ ver, date, items: splitItems(rest.join('|')) })).sort(cmp);
+  return rows.map(([v, date, ...rest]) => { const [ver, rel = 'v261223'] = v.split(/\s*\/\s*/); return { ver, rel, date, items: splitItems(rest.join('|')) }; }).sort(cmp);
 }
 
 /** Markdown → 块：h（标题）、table、ul / ol、quote、p */

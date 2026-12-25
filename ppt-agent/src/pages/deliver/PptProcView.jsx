@@ -158,7 +158,7 @@ function History({ hist }) {
 }
 
 /**
- * 智能模块 → PPT 处理（v3.35）：翻译 + 黑白底互转 + 字体统一；处理后在“新结果”中看新页面（ProcResult）。左：文件（上传 / 资料库 / 导出篮）；中：逐页勾选；右：处理设置与输出。
+ * PPT 处理（v3.35）：翻译 + 黑白底互转 + 字体统一；处理后在“新结果”中看新页面（ProcResult）。左：文件（上传 / 资料库 / 导出篮）；中：逐页勾选；右：处理设置与输出。
  * 从其他页面发送：app.go({ type: 'pptproc', op: 'translate' | 'convert' | 'font', paths | slideIds, at: Date.now() })
  */
 export default function PptProcView() {

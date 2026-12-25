@@ -24,7 +24,7 @@ import { usePageData } from '../../lib/usePageData';
 const TAB_MEMO = new Map();
 
 // “← 返回”提示回到哪里（back 为打开任务前的视图）
-const BACK_LABEL = { monitor: '全部任务与历史', alllib: '所有资料库', analytics: '总览分析', search: '智能搜索', notices: '通知管理', file: '文件详情', task: '任务概览', tmonitor: '解析过程' };
+const BACK_LABEL = { monitor: '全部任务与历史', alllib: '资料库', analytics: '总览分析', search: '智能搜索', notices: '通知管理', file: '文件详情', task: '任务概览', tmonitor: '解析过程' };
 
 export default function TaskView({ taskId, back, onBack }) {
   const app = { ...useApp(), ...useLive() }; // v3.23：实时任务 / 进度来自 liveStore

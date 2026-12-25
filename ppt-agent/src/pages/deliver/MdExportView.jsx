@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import PageTabs from '../../ui/PageTabs';
 import { api, on } from '../../lib/api';
 import { KIND_LABEL, unitOf, fileName } from '../../lib/format';
 import { useApp } from '../../app/ctx';
@@ -129,7 +130,7 @@ export default function MdExportView() {
   return (
     <div className="view">
       <div className="view-head">
-        <div className="vh-title">📝 导出 Markdown <span className="muted small">{files.length} 个文件 · 已选 {total} 页</span></div>
+        <PageTabs page="mdexport"><span className="muted small">{files.length} 个文件 · 已选 {total} 页</span></PageTabs>
         <div className="spacer" />
         <RefreshBar />
         <button className="btn" disabled={!!wait} onClick={() => setPicker(true)}>🗂 从资料库选择文件</button>
