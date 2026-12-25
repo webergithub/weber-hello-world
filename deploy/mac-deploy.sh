@@ -48,7 +48,11 @@ V=$(git rev-parse --short HEAD)
 perl -pi -e 's/(<script src="[^"?]+\.js)"/$1?v='"$V"'"/g' index.html
 SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
 $SSH "$SRV" "mkdir -p $DEST"
-rsync -avz -e "$SSH" $(cat deploy/manifest.txt) "$SRV:$DEST/"
+if command -v rsync >/dev/null && $SSH "$SRV" "command -v rsync >/dev/null"; then
+  rsync -az -e "$SSH" $(cat deploy/manifest.txt) "$SRV:$DEST/"
+else   # 任一端没有 rsync 时改用 tar 直传
+  COPYFILE_DISABLE=1 tar -czf - $(cat deploy/manifest.txt) | $SSH "$SRV" "tar -xzf - -C $DEST"
+fi
 
 # 4) 验证
 L=$(cat index.html game.js lib/ct-engine.js assets/models/*.js | cksum | cut -d' ' -f1)
