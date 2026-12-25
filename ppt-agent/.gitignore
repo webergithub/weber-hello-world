@@ -3,3 +3,4 @@ dist/
 release/
 *.part
 __pycache__/
+scripts/.shard-tmp.js
