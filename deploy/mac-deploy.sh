@@ -12,7 +12,7 @@
 # 私钥找不到时手动指定：
 #   KEY="/path/to/ssh-key-2026-05-05.key" BASE="..." bash mac-deploy.sh
 # ============================================================
-set -e
+set -e; export LC_ALL=C
 
 BASE="${BASE:-$HOME}"
 DIR="$BASE/CityTwin"
@@ -43,11 +43,16 @@ fi
 echo "📦 代码就绪：$DIR ($(git rev-parse --short HEAD))"
 
 # 3) 部署（rsync over SSH）
-SSH="ssh -i $KEY -o StrictHostKeyChecking=no"
+# 给脚本地址加版本号，避免 Cloudflare / 浏览器继续用旧缓存（只改部署副本，不入库）
+V=$(git rev-parse --short HEAD)
+perl -pi -e 's/(<script src="[^"?]+\.js)"/$1?v='"$V"'"/g' index.html
+SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
 $SSH "$SRV" "mkdir -p $DEST"
 rsync -avz -e "$SSH" $(cat deploy/manifest.txt) "$SRV:$DEST/"
 
 # 4) 验证
-$SSH "$SRV" "ls -lh $DEST/index.html && echo VERIFY_OK"
+L=$(cat index.html game.js lib/ct-engine.js assets/models/*.js | cksum | cut -d' ' -f1)
+R=$($SSH "$SRV" "export LC_ALL=C; cd $DEST && cat index.html game.js lib/ct-engine.js assets/models/*.js | cksum | cut -d' ' -f1")
+if [ "$L" != "$R" ]; then echo "❌ 服务器文件与本地不一致，请把以上输出发给 Claude"; exit 1; fi
 echo ""
-echo "✅ 部署完成 → http://145.241.235.191/citytwin/"
+echo "✅ 部署完成（版本 $V，已校验）→ https://opcstudio.cc/citytwin/"

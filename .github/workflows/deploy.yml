@@ -61,6 +61,8 @@ jobs:
           # 因此后端服务、数据库、.env 绝不能放在 $DEPLOY_PATH 下（应放 /opt/citytwin）。
           # 清单在 deploy/manifest.txt（deploy/check.mjs 会核对页面引用的脚本是否都在其中）
           node deploy/check.mjs
+          V=$(git rev-parse --short HEAD)   # 脚本地址带版本号，避开 CDN 旧缓存
+          perl -pi -e 's/(<script src="[^"?]+\.js)"/$1?v='"$V"'"/g' index.html
           rsync -avz --delete \
             -e "$SSH" \
             $(cat deploy/manifest.txt) \

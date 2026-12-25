@@ -8,6 +8,7 @@ window.CTMapCity = function (X) {
   const INFO = { istanbul: { play: 'istanbul', zh: '伊斯坦布尔', en: 'Istanbul' }, umraniye: { play: 'istanbul-umraniye', zh: '于姆拉尼耶', en: 'Umraniye' } };
   let world = null, worldKey = null, loading = null, loadingKey = null;
 
+  const V = ((document.currentScript || {}).src || '').split('?')[1], ver = V ? '?' + V : '';   // 部署时写入的版本号
   const script = (src) => new Promise((ok, no) => {
     const s = document.createElement('script');
     s.src = src; s.onload = ok; s.onerror = () => { s.remove(); no(new Error('load failed: ' + src)); };
@@ -23,7 +24,7 @@ window.CTMapCity = function (X) {
   /** 写实资产（人物/车辆/街具/树/实拍材质）。任一包失败只影响观感，不影响开局 */
   const got = {};
   async function assets(names, onp) {
-    if (!window.CT_ASSET_MANIFEST) await script('assets/models/manifest.js');
+    if (!window.CT_ASSET_MANIFEST) await script('assets/models/manifest.js' + ver);
     let n = 0;
     await Promise.all(names.map((k) => got[k] || (got[k] = (async () => {
       const m = window.CT_ASSET_MANIFEST[k]; await script('assets/models/' + m.file + (location.protocol === 'file:' ? '' : '?v=' + m.v));
@@ -39,7 +40,7 @@ window.CTMapCity = function (X) {
     loadingKey = key;
     loading = (loading || Promise.resolve()).catch(() => {}).then(async () => {
       if (worldKey === key) return;
-      if (!window.CITY_MAP_MANIFEST) await script('assets/maps/manifest.js');
+      if (!window.CITY_MAP_MANIFEST) await script('assets/maps/manifest.js' + ver);
       for (const f of FILES[key]) {
         const m = window.CITY_MAP_MANIFEST[f];
         if (!(window.CITY_MAPS && window.CITY_MAPS[f])) await script('assets/maps/' + m.file + (location.protocol === 'file:' ? '' : '?v=' + m.v));
