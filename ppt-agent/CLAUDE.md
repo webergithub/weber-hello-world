@@ -150,6 +150,7 @@
 - 不上传 PPT 与历史文件（v3.42，用户要求“允许不上传 PPT”“ppt 选择部分提供历史记录弹窗”）：`work_runs.template` 为空 = 没有上传，取文件一律走 `work.tplPath(r)`（返回 `blankTemplate()`，来自 `electron/assets/blank-16x9.pptx`，由 `scripts/make-blank-template.py` 生成，必须带备注母版），界面和提示词里不得出现空白版式的文件名；凡是只对上传文件有意义的功能（original.md、选页、read_slides）先判断 `r.template`。历史文件用 `work.fileHistory()` + `src/pages/make/FileHistory.jsx`；以后新增的“选择文件”处也给出历史记录。
 
 - 公共部分只留一份（v261224）：时间 / 大小 / 文件名格式用 `src/lib/format.js` 与 `electron/core/base/util.js`；localStorage 用 `src/lib/store.js`；选择文件 / 页面的窗口用 `src/ui/PickDialog.jsx`、`pickers.jsx`；技能管理用 `src/ui/SkillManager.jsx` + `skillstore.js` 的 `skillActions`。写新代码前先在这几处找。
+- 搜索结果排序（v261225，用户要求“相关性最高、多个词优先匹配最多的页面；按最近打开时间”）：规则只在 `src/pages/find/sortResults.js`（加排序方式改 `SORTS`）：全部查询词原样出现 → 匹配词数（含同义词）→ 原样出现的词数 → 相关度，与 `search.js` 的 `coverage().rank` 一致，左侧文件与右侧页面用同一种；`search.js` 截断文件时要保留匹配词最多的和最近打开的。最近打开 = `file_views` 的最近时间（`store.lastOpened`），只在出结果和点排序时读取，浏览时顺序不能变。
 
 ## 结构
 

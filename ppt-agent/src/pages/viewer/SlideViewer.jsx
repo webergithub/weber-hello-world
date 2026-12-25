@@ -15,6 +15,7 @@ import ZoomStage, { FIT, zoomBy } from '../../ui/ZoomStage';
 const fileCache = new Map();
 export function loadFile(id) {
   if (!fileCache.has(id)) fileCache.set(id, api.fileDetail(id));
+  else api.recordView(id).catch(() => {}); // 用缓存显示时也记下“最近打开”
   return fileCache.get(id);
 }
 export function clearFileCache() { fileCache.clear(); }

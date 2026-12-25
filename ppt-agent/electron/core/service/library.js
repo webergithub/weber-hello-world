@@ -118,7 +118,7 @@ class Library {
   }
 
   recordView(fileId, kind = 'view') { try { this.store.addView(fileId, kind); } catch { /* ignore */ } }
-  recordOpenPath(p) { const f = this.store.fileByPath(p); if (f) this.recordView(f.id, 'open'); }
+  recordOpenPath(p) { const f = this.store.fileByPath(p); if (f) this.recordView(f.status === 'duplicate' && f.dup_of ? f.dup_of : f.id, 'open'); }
   recycleDir() { return path.join(this.dataDir, 'recycle'); }
 
   /**

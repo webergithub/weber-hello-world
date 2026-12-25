@@ -105,11 +105,13 @@ class SearchEngine {
       term = term.trim();
       if (!term) return;
       const lower = term.toLowerCase();
-      if (groups.some((g) => g.synonyms.includes(lower))) return;
+      const same = groups.find((g) => g.synonyms.includes(lower));
+      // 输入了同义的两个词（如“过站 turnaround”）：检索时是一组，但每个词都要记下，判断是否完全匹配
+      if (same) { if (required && !same.typed.some((t) => t.toLowerCase() === lower)) same.typed.push(term); return; }
       const exp = glossary.expandTerm(term);
       const syn = new Set([lower]);
       if (exp) for (const s of exp.synonyms) syn.add(s.toLowerCase());
-      groups.push({ term, synonyms: [...syn], source: exp ? 'glossary' : source, concept: exp ? exp.concept.label : null, required });
+      groups.push({ term, typed: [term], synonyms: [...syn], source: exp ? 'glossary' : source, concept: exp ? exp.concept.label : null, required });
     };
     // 中文片段：先最长匹配词表术语，其余用 jieba 分词
     const chunks = raw.split(/[\s,，;；、/|]+/).filter(Boolean);
@@ -152,15 +154,20 @@ class SearchEngine {
     }
     const zh = [...new Set(groups.flatMap((g) => g.synonyms.filter((s) => HAS_CJK.test(s))))];
     const en = [...new Set(groups.flatMap((g) => g.synonyms.filter((s) => !HAS_CJK.test(s))))];
-    return { raw, lang: detectLang(raw), groups, zh, en, intent, llmUsed, llmError };
+    const req = groups.filter((g) => g.required);
+    return { raw, lang: detectLang(raw), words: (req.length ? req : groups).flatMap((g) => g.typed).length, groups, zh, en, intent, llmUsed, llmError };
   }
 
   coverage(hay, groups) {
     const req = groups.filter((g) => g.required);
     const list = req.length ? req : groups;
-    if (!list.length) return { score: 0, matched: [] };
+    if (!list.length) return { score: 0, matched: [], words: 0, exact: 0, rank: 0 };
     const matched = list.filter((g) => g.synonyms.some((s) => contains(hay, s)));
-    return { score: matched.length / list.length, matched: matched.map((g) => g.term) };
+    // 完全匹配：查询词原样出现（不靠同义词、互译）。rank：全部查询词原样出现的最高，其次匹配到的词多的，再次原样出现的词多的
+    const typed = matched.flatMap((g) => g.typed), words = typed.length;
+    const exact = typed.filter((t) => contains(hay, t)).length;
+    const total = list.reduce((n, g) => n + g.typed.length, 0);
+    return { score: matched.length / list.length, matched: matched.map((g) => g.term), words, exact, rank: (exact === total ? 1e6 : 0) + words * 1000 + exact };
   }
 
   async search(q, opts = {}) {
@@ -193,7 +200,7 @@ class SearchEngine {
       const nameCov = this.coverage(name, groups);
       const tagHay = (f.tags || []).join(' | ').toLowerCase() + ' | ' + (f.category || '').toLowerCase();
       const tagCov = this.coverage(tagHay, groups);
-      fileScores.set(f.id, { nameScore: nameCov.score, nameMatched: nameCov.matched, tagScore: tagCov.score, tagMatched: tagCov.matched, content: 0, hits: 0, pages: 0 });
+      fileScores.set(f.id, { nameScore: nameCov.score, nameMatched: nameCov.matched, tagScore: tagCov.score, tagMatched: tagCov.matched, content: 0, hits: 0, pages: 0, nameWords: nameCov.words, nameExact: nameCov.exact, rank: nameCov.rank });
     }
     result.timing.meta = Date.now() - t0;
     P.end(`${[...fileScores.values()].filter((x) => x.nameScore || x.tagScore).length} 个文档的名称或标签命中`);
@@ -224,6 +231,14 @@ class SearchEngine {
     const rrf = new Map();
     for (const l of lists) l.ids.forEach((id, rank) => rrf.set(id, (rrf.get(id) || 0) + l.w / (60 + rank)));
     const maxR = Math.max(1e-9, ...rrf.values());
+    // 输入多个词：同时含有所有词的页面一定要列入候选（上面的召回有条数上限，资料多时可能漏掉），不改变已有页面的得分
+    const req = groups.filter((g) => g.required);
+    if (analysis.words > 1) {
+      const expr = (words) => words.map((s) => tokenize(s)).filter((t) => t.length).map((t) => `(${t.map((w) => `"${w.replace(/"/g, '')}"`).join(' AND ')})`).join(' OR ');
+      for (const every of [req.flatMap((g) => g.typed.map((t) => expr([t]))), req.map((g) => expr(g.synonyms))]) { // 先原词，再含同义词
+        if (every.every(Boolean)) for (const r of this.store.ftsSearch(every.map((x) => `(${x})`).join(' AND '), 1000)) if (!rrf.has(r.id)) rrf.set(r.id, 0);
+      }
+    }
     const candIds = [...rrf.keys()];
     const slides = this.store.getSlides(candIds);
     const scored = [];
@@ -240,6 +255,7 @@ class SearchEngine {
       if (!cov.score && rrf.get(s.id) / maxR < 0.35) continue;
       const score = 0.55 * (rrf.get(s.id) / maxR) + 0.3 * cov.score + 0.1 * fs_.nameScore + 0.05 * fs_.tagScore;
       scored.push({ s, f, score, cov });
+      fs_.rank = Math.max(fs_.rank, cov.rank);
       fs_.pages++; // 返回给界面的命中页数 = 该文件出现在结果中的页面数
       if (cov.score > 0) { fs_.content = Math.max(fs_.content, score); fs_.hits++; }
     }
@@ -255,10 +271,19 @@ class SearchEngine {
       const tierScore = tier === 1 ? sc.nameScore : tier === 2 ? sc.tagScore : sc.content;
       ranked.push({ file: fileMap.get(id), tier, tierLabel: ['', '文件名命中', '标签命中', '内容命中'][tier], nameScore: sc.nameScore, tagScore: sc.tagScore,
         contentScore: Math.round(sc.content * 1000) / 1000, hits: sc.pages, matched: [...new Set([...sc.nameMatched, ...sc.tagMatched])],
+        nameWords: sc.nameWords, nameExact: sc.nameExact, rank: sc.rank,
         sort: tier * -10 + tierScore * 2 + sc.content + Math.min(sc.hits, 10) * 0.01 });
     }
     ranked.sort((a, b) => b.sort - a.sort);
-    result.files = ranked.slice(0, opts.fileLimit || 200);
+    // 界面可按“匹配的词最多”或“最近打开”排序，这两种排序靠前的文件也要留下，不能被条数上限截掉
+    const cap = opts.fileLimit || 200;
+    const keep = new Set(ranked.slice(0, cap));
+    if (ranked.length > cap) {
+      for (const f of [...ranked].sort((a, b) => b.rank - a.rank).slice(0, cap)) keep.add(f);
+      const opened = this.store.lastOpened(ranked.map((f) => f.file.id));
+      for (const f of ranked.filter((x) => opened[x.file.id]).sort((a, b) => opened[b.file.id] - opened[a.file.id]).slice(0, 100)) keep.add(f);
+    }
+    result.files = ranked.filter((f) => keep.has(f));
 
     // 页面推荐：附带备注讲解词与 黑/白底 对应页；返回全部命中页（界面按文件筛选时与“命中 N 页”一致，全部结果分批显示）
     const limit = opts.slideLimit || 3000;
@@ -275,7 +300,7 @@ class SearchEngine {
       const other = c && cpSlides.get(c.id);
       const of = other && fileMap.get(other.file_id);
       return {
-        ...x.s, text: String(x.s.text || '').slice(0, 3000), notes: String(x.s.notes || '').slice(0, 3000), kind: x.f.kind || 'ppt', fileName: x.f.name, filePath: x.f.path, fileTheme: x.f.theme, score: Math.round(x.score * 1000) / 1000, matched: x.cov.matched,
+        ...x.s, text: String(x.s.text || '').slice(0, 3000), notes: String(x.s.notes || '').slice(0, 3000), kind: x.f.kind || 'ppt', fileName: x.f.name, filePath: x.f.path, fileTheme: x.f.theme, score: Math.round(x.score * 1000) / 1000, matched: x.cov.matched, words: x.cov.words, exact: x.cov.exact,
         counterpart: other ? { id: other.id, theme: other.theme, idx: other.idx, title: other.title, fileName: of ? of.name : '', fileId: other.file_id, score: c.score } : null,
       };
     };

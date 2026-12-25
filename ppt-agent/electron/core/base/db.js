@@ -300,9 +300,16 @@ class Store {
 
   // ---------- 本工具内的查看 / 打开记录 ----------
   addView(fileId, kind) {
-    const last = this.q('SELECT at FROM file_views WHERE file_id = ? AND kind = ? ORDER BY at DESC LIMIT 1').get(fileId, kind);
-    if (kind === 'view' && last && Date.now() - last.at < 10 * 60 * 1000) return; // 10 分钟内重复浏览只记一次
+    const last = this.q('SELECT rowid AS id, at FROM file_views WHERE file_id = ? AND kind = ? ORDER BY at DESC LIMIT 1').get(fileId, kind);
+    // 10 分钟内重复浏览只记一次，但时间更新为最近这次
+    if (kind === 'view' && last && Date.now() - last.at < 10 * 60 * 1000) { this.q('UPDATE file_views SET at = ? WHERE rowid = ?').run(Date.now(), last.id); return; }
     this.q('INSERT INTO file_views(file_id, kind, at) VALUES (?, ?, ?)').run(fileId, kind, Date.now());
+  }
+  /** 这些文件最近一次在本工具中浏览或打开的时间：{ id: at }，没有打开过的不返回 */
+  lastOpened(ids) {
+    const own = new Set(ids), out = {};
+    for (const r of this.q('SELECT file_id, MAX(at) at FROM file_views GROUP BY file_id').all()) if (own.has(r.file_id)) out[r.file_id] = r.at;
+    return out;
   }
   viewStats() { return this.q("SELECT file_id, SUM(kind = 'view') views, SUM(kind = 'open') opens, MAX(at) last FROM file_views GROUP BY file_id").all(); }
   viewDaily(since) { return this.q('SELECT at, file_id FROM file_views WHERE at >= ?').all(since); }

@@ -40,7 +40,8 @@ async function pump() {
   it.status = 'running'; it.startedAt = Date.now(); emit();
   try {
     const l = it.opts.force ? null : await api.lastRun('search', { q: it.q, taskIds: it.opts.taskIds || [], useLlm: it.opts.useLlm }).catch(() => null);
-    const r = l ? await api.searchHistoryResult(l.data.historyId) : await api.search(it.q, { useLlm: it.opts.useLlm, taskIds: it.opts.taskIds || [] });
+    const old = l && await api.searchHistoryResult(l.data.historyId).catch(() => null);
+    const r = old && old.analysis.words !== undefined ? old : await api.search(it.q, { useLlm: it.opts.useLlm, taskIds: it.opts.taskIds || [] });
     Object.assign(it, { status: 'done', historyId: r.historyId, files: r.files.length, light: r.slides.light.length, dark: r.slides.dark.length, word: r.slides.word.length, pdf: (r.slides.pdf || []).length, ms: r.timing.total });
     emit();
     if (onDone) onDone(it, r);

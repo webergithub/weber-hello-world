@@ -138,3 +138,57 @@ test('v3.39 全局搜索：词库覆盖所有菜单与设置；三部分索引�
     let free; const name = Object.keys(require('../electron/core/make/workagent').PREP).find((k) => k !== 'start'); assert.ok(name); { svc.work[name] = () => new Promise((r) => { free = r; }); const run = svc.work.step(name, 5, {}); await assert.rejects(svc.work.step('pipeWrite', 5), /完成后再继续/); free(1); assert.strictEqual(await run, 1); assert.strictEqual(svc.work.preps.size, 0); }
   } finally { svc.close(); delete process.env.PPTA_FAKE_LLM; }
 });
+
+test('搜索结果排序：多个词时先看匹配到几个词；最近打开按时间；含有所有词的页面不会漏', async () => {
+  const { sortResults } = await import('../src/pages/find/sortResults.js');
+  const s = (id, file_id, matched, score, exact = 0) => ({ id, file_id, matched, score, exact });
+  const f = (id, nameScore) => ({ file: { id }, nameScore });
+  const groups = ['航班', '过站'].map((term) => ({ term, required: true })).concat({ term: 'llm', required: false });
+  const r = { analysis: { groups }, files: [f(1, 0.5), f(2, 0), f(3, 0)], slides: { light: [s(11, 1, ['航班'], 0.9), s(21, 2, ['航班', '过站'], 0.4), s(31, 3, ['过站'], 0.6), s(22, 2, ['航班', '过站'], 0.5)], dark: [] } };
+  const rel = sortResults(r, 'rel');
+  assert.deepStrictEqual(rel.files.map((x) => x.file.id), [2, 1, 3]);
+  assert.deepStrictEqual(rel.pages.light.map((x) => x.id), [22, 21, 11, 31]);
+  assert.deepStrictEqual([rel.total, rel.fileFit(2).words, rel.fileFit(1).words], [2, 2, 1]);
+  // 所有查询词原样出现的在最前，靠同义词匹配的在后；以前保存的结果按文字判断
+  const ex = sortResults({ analysis: { groups }, files: [f(1, 0), f(2, 0), f(3, 0)], slides: { light: [s(11, 1, ['航班', '过站'], 0.9, 1), s(21, 2, ['航班', '过站'], 0.2, 2), { id: 31, file_id: 3, matched: ['航班', '过站'], score: 0.3, text: '航班的过站' }] } }, 'rel');
+  assert.deepStrictEqual(ex.pages.light.map((x) => x.id), [31, 21, 11]); assert.deepStrictEqual(ex.files.map((x) => x.file.id), [2, 3, 1]);
+  assert.deepStrictEqual([ex.fit({ id: 31 }).full, ex.fit({ id: 11 }).full], [true, false]);
+  const rec = sortResults(r, 'recent', { 3: 200, 1: 100 });
+  assert.deepStrictEqual(rec.files.map((x) => x.file.id), [3, 1, 2], '没有打开过的在后面');
+  assert.deepStrictEqual(rec.pages.light.map((x) => x.id), [31, 11, 22, 21]);
+  // 只有一个词：保持原来的相关性顺序
+  const one = sortResults({ ...r, analysis: { groups: groups.slice(0, 1) } }, 'rel');
+  assert.deepStrictEqual(one.files.map((x) => x.file.id), [1, 2, 3]);
+  assert.deepStrictEqual(one.pages.light.map((x) => x.id), [11, 31, 22, 21]);
+
+  const { AgentService } = require('../electron/core/service');
+  const svc = new AgentService(path.join(tmp, 'data-sort'));
+  svc.setConfig({ thumbnails: 'off', docTypes: ['ppt'] });
+  const id = svc.addTask(P('机场运营'));
+  const done = new Promise((res) => { const h = (t) => { if (t.id === id && t.status === 'done') { svc.off('task', h); res(); } }; svc.on('task', h); });
+  svc.startTask(id); await done;
+  // 普通召回什么都没找到时，也能列出同时含有所有词的页面
+  const fts = svc.store.ftsSearch.bind(svc.store);
+  const all = await svc.searchQuery('航班 过站', { record: false, useLlm: false });
+  const both = (x) => Object.values(x.slides).flat().filter((p) => p.matched.length === 2).map((p) => p.id).sort();
+  assert.ok(both(all).length > 0);
+  const en = await svc.searchQuery('flight 过站', { record: false, useLlm: false });
+  const bi = await svc.searchQuery('过站 turnaround', { record: false, useLlm: false });
+  assert.strictEqual(bi.analysis.words, 2, '同义的两个词仍按两个词');
+  const bp = sortResults(bi, 'rel').pages.light, hay = (p) => `${p.title}\n${p.text}\n${p.notes}`.toLowerCase(), full = bp.map((p) => hay(p).includes('过站') && hay(p).includes('turnaround'));
+  assert.ok(full[0] && full.includes(false) && full.lastIndexOf(true) < full.indexOf(false), `两个词都出现的页面全部在前 ${full}`);
+  assert.ok(Object.values(en.slides).flat().some((p) => p.matched.length === 2 && p.exact < 2), '同义词匹配不算完全匹配');
+  svc.store.ftsSearch = (m, n) => (m.includes(' AND ') ? fts(m, n) : []);
+  assert.deepStrictEqual(both(await svc.searchQuery('航班 过站', { record: false, useLlm: false })), both(all));
+  svc.store.ftsSearch = fts;
+  // 最近打开：10 分钟内再次打开也更新时间，次数不重复计
+  const [a, b] = all.files.map((x) => x.file.id);
+  const now = Date.now(); const real = Date.now;
+  try { Date.now = () => now; svc.recordView(a); Date.now = () => now + 1000; svc.recordView(b); Date.now = () => now + 2000; svc.recordView(a); } finally { Date.now = real; }
+  assert.deepStrictEqual(svc.store.lastOpened([a, b, 99999]), { [a]: now + 2000, [b]: now + 1000 });
+  assert.strictEqual(svc.store.viewStats().find((v) => v.file_id === a).views, 1);
+  // 超过条数上限时，最近打开的文件仍在结果中
+  const few = await svc.searchQuery('航班 过站', { record: false, useLlm: false, fileLimit: 1 });
+  assert.ok(few.files.some((x) => x.file.id === a) && few.files.some((x) => x.file.id === b));
+  svc.close();
+});
