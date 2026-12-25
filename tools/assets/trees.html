@@ -1,0 +1,21 @@
+<!-- ez-tree（MIT）生成四种行道树：悬铃木 / 意大利柏 / 石松 / 橄榄；导出几何，树皮叶片贴图取自 ez-tree 自带素材 -->
+<script type="importmap">{"imports":{"three":"/npm/node_modules/three/build/three.module.js"}}</script><script type="module">
+import * as THREE from 'three'; import { Tree, TreePreset } from '/npm/node_modules/@dgreenheck/ez-tree/build/ez-tree.es.js';
+const K = {
+  plane: ['Oak Medium', 11.5, (o) => { o.seed = 4021; o.branch.length[0] = 30; o.branch.children[0] = 8; o.branch.start[1] = .46; o.branch.angle[1] = 50; o.branch.force.strength = .02; o.leaves.count = 14; o.leaves.size = 3.4; }],
+  cypress: ['Pine Medium', 13, (o) => { o.seed = 77; o.branch.angle[1] = 26; o.branch.children[0] = 96; o.branch.length[1] = 11; o.branch.start[1] = .04; o.branch.radius[0] = .8; o.leaves.size = 1.9; o.leaves.count = 16; }],
+  stone: ['Ash Medium', 12, (o) => { o.seed = 912; o.branch.length[0] = 46; o.branch.start[1] = .74; o.branch.angle[1] = 62; o.branch.children[0] = 9; o.leaves.type = 'pine'; o.leaves.size = 3.6; o.leaves.count = 16; o.bark.type = 'pine'; }],
+  olive: ['Ash Small', 6.4, (o) => { o.seed = 31; o.branch.start[1] = .25; o.leaves.size = 2.2; o.leaves.count = 22; o.bark.type = 'willow'; }],
+};
+const b64 = (a) => { const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
+/** 去掉垂到人身高以下的枝叶（留主干） */
+const prune = (t, y0, H) => { const top = new THREE.Box3().setFromObject(t).max.y, y = y0 / H * top, r = top * .055; for (const [m, leaf] of [[t.leavesMesh, 1], [t.branchesMesh, 0]]) { const g = m.geometry, p = g.attributes.position, ix = g.index.array, k = []; const st = leaf ? 6 : 3; for (let i = 0; i < ix.length; i += st) { let lo = 1e9, d = 0; for (let j = 0; j < st; j++) { const v = ix[i + j]; lo = Math.min(lo, p.getY(v)); d = Math.max(d, Math.hypot(p.getX(v), p.getZ(v))); } if (leaf ? lo < y : lo < y * .55 && d > r * 1.6) continue; for (let j = 0; j < st; j++) k.push(ix[i + j]); } g.setIndex(k); } };
+const out = {};
+for (const [k, [preset, H, tune]] of Object.entries(K)) for (const lod of [0, 1, 2]) {
+  const t = new Tree(); t.loadPreset(preset); const o = t.options; tune(o);
+  if (lod) { const f = lod === 1 ? .42 : .13; o.leaves.size *= lod === 1 ? 1.55 : 2.6; o.leaves.count = Math.max(1, Math.round(o.leaves.count * f)); o.leaves.billboard = 'double'; for (const i in o.branch.segments) o.branch.segments[i] = Math.max(3, Math.round(o.branch.segments[i] * (lod === 1 ? .6 : .4))); for (const i in o.branch.sections) o.branch.sections[i] = Math.max(1, Math.round(o.branch.sections[i] * (lod === 1 ? .5 : .3))); }
+  t.generate(); prune(t, { plane: 2.6, cypress: .35, stone: 6.5, olive: 1.5 }[k], H); const box = new THREE.Box3().setFromObject(t), s = H / box.max.y, G = (m) => { const g = m.geometry; g.scale(s, s, s); return { p: b64(new Float32Array(g.attributes.position.array)), n: b64(new Float32Array(g.attributes.normal.array)), u: b64(new Float32Array(g.attributes.uv.array)), i: b64(new Uint32Array(g.index.array)), tris: g.index.count / 3 }; };
+  out[k + '#' + lod] = { bark: G(t.branchesMesh), leaf: G(t.leavesMesh), leafType: o.leaves.type, barkType: o.bark.type, w: (box.max.x - box.min.x) * s };
+}
+window.out = out; window.done = 1;
+</script>

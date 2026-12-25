@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { bindTerrain, T } from './terrain.js';
-import { NOISE } from './glsl.js';
+import { NOISE, SURF } from './glsl.js';
 
 export function makeSplat(pack) {
   const L = ['road', 'ped', 'green', 'coast'].map((k) => pack.grid(k)), { w, h } = L[0], d = new Uint8Array(w * h * 4);
@@ -24,7 +24,7 @@ export function districtGround(dist, hf, sat, full) {
       uF: { value: new THREE.Vector4(full.minX, full.minZ, 1 / (full.maxX - full.minX), 1 / (full.maxZ - full.minZ)) } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = position.xz;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec2 vW; uniform sampler2D tS,tSat; uniform vec4 uB,uF; uniform float ctWet,ctNight; float gRough=.92; ${NOISE}
+      varying vec2 vW; uniform sampler2D tS,tSat; uniform vec4 uB,uF; uniform float ctWet,ctNight; float gRough=.92; ${NOISE}${SURF}
       vec2 tiles(vec2 p, vec2 sz, float px){ p/=sz; p.x+=.5*mod(floor(p.y),2.); vec2 f=abs(fract(p)-.5); vec2 e=(0.5-f)*sz; float g=1.-smoothstep(.012,.03+px,min(e.x,e.y)); return vec2(g, h12(floor(p))); }`)
       .replace('#include <color_fragment>', `
       vec4 sd = (texture2D(tS,(vW-uB.xy)*uB.zw)*255.-128.)/10.;
@@ -33,24 +33,27 @@ export function districtGround(dist, hf, sat, full) {
       vec3 satc = texture2D(tSat,vec2((vW.x-uF.x)*uF.z,(vW.y-uF.y)*uF.w)).rgb; satc = pow(satc,vec3(1.05));
       vec2 tb = tiles(vW, vec2(.62,.42), px);
       vec3 stone = mix(vec3(.240,.218,.188), vec3(.185,.172,.156), big);
-      vec3 c = mix(stone*(.86+.22*tb.y*nr+.10*fin), satc*.55, .22) * (1.-.32*tb.x*nr);
+      float tk = ctTK*nr, pj = 1.-tk; mat2 rt = mat2(.966,.259,-.259,.966); float mixr = smoothstep(.42,.58,vn(vW*.13+4.));
+      float wG0 = smoothstep(-.12,.25,sd.b+(fin-.5)*.5*nr+(mid-.5)*.7), wP0 = smoothstep(-.08,.08,sd.g), wR0 = smoothstep(-.05,.05,sd.r), wS0 = smoothstep(-2.5,-2.38,sd.r)*(1.-smoothstep(0.,.1,sd.r))*(1.-smoothstep(.2,.6,sd.b))*.92;
+      vec3 c = mix(stone*(.86+.22*tb.y*nr*pj+.10*fin), satc*.55, .22) * (1.-.32*tb.x*nr*pj) * surf(6, vW/2.6, tk*(1.-wG0)*(1.-wP0)*(1.-wS0)*(1.-wR0));
       // 绿地
       float gE = sd.b + (fin-.5)*.5*nr + (mid-.5)*.7;
       vec3 grass = mix(vec3(.062,.098,.026), vec3(.135,.150,.052), clamp(big*1.3-.15+mid*.25,0.,1.)); grass = mix(grass, satc*.5, .25)*(.75+.5*fin*nr+.25*(1.-nr));
+      { float w = tk*wG0*(1.-wP0)*(1.-wR0)*(1.-wS0); vec3 q = mix(surf(5, vW/3.4, w*(1.-mixr)), surf(5, vW*mat2(.6,.8,-.8,.6)/4.7, w*mixr), mixr); grass *= mix(vec3(dot(q,vec3(.33))), q, .45); }
       c = mix(c, grass, smoothstep(-.12,.25,gE));
       // 步行街与广场：花岗岩石板
       vec2 tp = tiles(vW*mat2(.966,.259,-.259,.966), vec2(.80,.40), px);
-      vec3 pav = mix(vec3(.300,.272,.232), vec3(.232,.214,.190), tp.y)*(.88+.18*mid+.08*fin)*(1.-.30*tp.x*nr);
+      vec3 pav = mix(vec3(.300,.272,.232), vec3(.232,.214,.190), tp.y)*(.88+.18*mid+.08*fin)*(1.-.30*tp.x*nr*pj); { vec3 q = surf(4, vW*rt/2.4, tk*wP0*(1.-wR0)); pav *= mix(vec3(dot(q,vec3(.33))), q, .5); }
       c = mix(c, pav, smoothstep(-.08,.08,sd.g));
       // 人行道（路缘外 2.4 m）与路缘石
       float side = smoothstep(-2.5,-2.38,sd.r)*(1.-smoothstep(0.,.1,sd.r))*(1.-smoothstep(.2,.6,sd.b));
       vec2 ts = tiles(vW, vec2(.4,.4), px);
-      c = mix(c, vec3(.265,.250,.228)*(.84+.24*ts.y*nr+.12*mid)*(1.-.25*ts.x*nr), side*.92);
+      c = mix(c, vec3(.265,.250,.228)*(.84+.24*ts.y*nr*pj+.12*mid)*(1.-.25*ts.x*nr*pj)*mix(vec3(1.),surf(6, vW/1.9, tk*wS0*(1.-wP0)),.8), side*.92);
       c = mix(c, vec3(.42,.41,.39)*(.9+.15*fin), aaline(sd.r+.12,.13,px)*nr);
       // 沥青：骨料颗粒、修补块、轮迹
       float rd = smoothstep(-.05,.05,sd.r);
       float agg = h12(floor(vW*38.)), patch_ = smoothstep(.62,.66,vn(vW*.11+3.7))*.35;
-      vec3 asph = vec3(.068,.069,.072)*(.86+.30*big+.22*mid) + (agg-.5)*.030*nr; asph *= 1.-patch_*.35;
+      vec3 asph = vec3(.068,.069,.072)*(.86+.30*big+.22*mid) + (agg-.5)*.030*nr; asph *= 1.-patch_*.35; { vec3 q = mix(surf(3, vW/3.8, tk*wR0*(1.-mixr)), surf(3, vW*mat2(.8,-.6,.6,.8)/5.1, tk*wR0*mixr), mixr); asph *= mix(vec3(1.), q, .95) * 1.12; }
       asph = mix(asph, vec3(.045), (1.-smoothstep(.0,.03+px,abs(vn(vW*.45)-.5)*.6))*.5*nr);
       c = mix(c, asph, rd);
       // 码头压顶石
@@ -59,7 +62,8 @@ export function districtGround(dist, hf, sat, full) {
       float pud = smoothstep(.56,.70,fbm(vW*.16+9.))*(.4+.6*rd);
       gRough = mix(mix(.93,.80,rd), mix(.42,.05,pud), ctWet); c *= mix(1., mix(.62,.40,pud), ctWet);
       diffuseColor.rgb = c;`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gRough;');
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(gRough + gN.z*.35*(1.-ctWet), .04, 1.);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal = normalize(normal + (viewMatrix * vec4(gN.x, 0., -gN.y, 0.)).xyz * .9);');
   };
   mat.customProgramCacheKey = () => 'ct-ground';
   const g = new THREE.Group(), nx = Math.ceil((B.maxX - B.minX) / step), nz = Math.ceil((B.maxZ - B.minZ) / step), CH = 72;

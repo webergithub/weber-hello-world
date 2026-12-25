@@ -11,6 +11,9 @@ Description=CityTwin backend (identity, match stats, leaderboards, 3D Tiles prox
 Documentation=https://github.com/webergithub/weber-hello-world
 After=network-online.target
 Wants=network-online.target
+# 崩溃风暴保护：5 分钟内重启超过 5 次则停下，避免拖垮同机其他站点（须放在 [Unit]）
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -26,9 +29,6 @@ ExecStart=/usr/bin/node --no-warnings /opt/citytwin/src/index.js
 
 Restart=always
 RestartSec=3
-# 崩溃风暴保护：5 分钟内重启超过 5 次则停下，避免拖垮同机其他站点
-StartLimitIntervalSec=300
-StartLimitBurst=5
 
 # 内存硬上限（Always Free 机型已从 24G 腰斩到 12G，须关住爆炸半径）
 MemoryMax=300M

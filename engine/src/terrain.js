@@ -6,7 +6,9 @@ import * as THREE from 'three';
 export const T = {
   ctH: { value: null }, ctR: { value: new THREE.Vector4(0, 0, 1, 0) }, ctN: { value: new THREE.Vector2(1, 1) }, ctB: { value: 0 },
   ctTime: { value: 0 }, ctNight: { value: 0 }, ctWet: { value: 0 }, ctWind: { value: 1 },
+  ctTC: { value: null }, ctTN: { value: null }, ctTM: { value: Array.from({ length: 8 }, () => new THREE.Vector3(.2, .2, .2)) }, ctTK: { value: 0 },   // 实拍材质数组：颜色 / 法线+粗糙
 };
+for (const k of ['ctTC', 'ctTN']) { const t = T[k].value = new THREE.DataArrayTexture(new Uint8Array([128, 128, 200, 255]), 1, 1, 1); t.needsUpdate = true; }
 T.ctH.value = new THREE.DataTexture(new Float32Array(1), 1, 1, THREE.RedFormat, THREE.FloatType); T.ctH.value.needsUpdate = true;
 
 const C = THREE.ShaderChunk;

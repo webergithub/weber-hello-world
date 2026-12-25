@@ -3,7 +3,7 @@
 #
 # 服务器/用户/路径已内置（来自 updateProject.md，非机密）：
 #   HOST = 145.241.235.191   USER = ubuntu
-#   PATH = /home/ubuntu/website/citytwin   →  http://145.241.235.191/citytwin/
+#   PATH = /home/ubuntu/website/citytwin   →  https://opcstudio.cc/citytwin/
 #
 # 你只需在 GitHub 配置【1 个】Secret 即可启用自动部署：
 #   Settings → Secrets and variables → Actions → New repository secret
@@ -59,9 +59,11 @@ jobs:
           $SSH "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_PATH'"
           # 注意：--delete 会删除目标目录中不在本清单内的一切。
           # 因此后端服务、数据库、.env 绝不能放在 $DEPLOY_PATH 下（应放 /opt/citytwin）。
+          # 清单在 deploy/manifest.txt（deploy/check.mjs 会核对页面引用的脚本是否都在其中）
+          node deploy/check.mjs
           rsync -avz --delete \
             -e "$SSH" \
-            index.html game.js cities.js lib data photoreal README.md \
+            $(cat deploy/manifest.txt) \
             "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
 
       - name: Verify deployment
@@ -72,4 +74,4 @@ jobs:
           SSH="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o BatchMode=yes"
           $SSH "$DEPLOY_USER@$DEPLOY_HOST" \
             "ls -lh '$DEPLOY_PATH/index.html' && echo VERIFY_OK"
-          echo "✅ 部署完成 → http://$DEPLOY_HOST/citytwin/"
+          echo "✅ 部署完成 → https://opcstudio.cc/citytwin/"

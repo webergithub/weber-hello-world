@@ -106,7 +106,13 @@ curl -fsSL https://raw.githubusercontent.com/webergithub/weber-hello-world/claud
 
 ## 🛠 技术
 
-- Three.js r147（UMD，内置 `lib/three.min.js`）+ 单文件 `game.js`，无其他依赖
+- 自研城市引擎 `engine/`（Three.js r188 + N8AO，打包为 `lib/ct-engine.js`），离线双击 `index.html` 即可玩
+- 写实资产（`assets/models/`，由 `tools/assets/` 流水线生成，完整署名见 `assets/models/credits.html`）：
+  - 人物 15 位：Microsoft Rocketbox 蒙皮模型 + 动作捕捉（MIT），走 / 跑 / 蹲 / 坐，骑车为实时 IK
+  - 树木：ez-tree 生成悬铃木 / 柏 / 石松 / 橄榄，三级细节 + 远景卡片（MIT）
+  - 车辆与街具：Sketchfab / Objaverse 的 CC BY 4.0 模型与 Poly Haven（CC0），三级细节、可换车漆
+  - 墙面 / 石材 / 陶瓦 / 沥青 / 铺装 / 草地：Poly Haven 实拍 PBR 材质（CC0）
+- 近景建筑几何 `engine/src/detail.js`：窗台窗套、铁艺阳台、空调外机、招牌雨篷、入户门与台阶、檐口、落水管，只在镜头附近生成
 - 音效 WebAudio 实时合成；贴图 Canvas 程序化生成；建筑 InstancedMesh 批渲染
 - 交通模拟：通用车辆系统（多段线寻路 + 加减速曲线 + 停站驻留 + NPC 上下客）
 - `tools/bake-london.js`：公开地图数据 → 游戏坐标系烘焙管线（后续城市复用）

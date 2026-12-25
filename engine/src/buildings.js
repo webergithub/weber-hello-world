@@ -29,11 +29,11 @@ export function addBuilding(B, b, hf, detail) {
   for (let i = 0; i < n; i++) {
     const p = r[i], q = r[(i + 1) % n], dx = q[0] - p[0], dz = q[1] - p[1], L = Math.hypot(dx, dz); if (L < .05) continue;
     const nx = dz / L, nz = -dx / L, u = L < 1.7 ? .001 : Math.max(1, Math.round(L / bay)), H = y1 - y0, base = hi - y0;       // v 从地面最高处起算，坡地下方多出的是基座
-    const W = (L < 1.7 ? ST.PLAIN : st) + sd;
+    const W = (L < 1.7 ? ST.PLAIN : st) + sd + (L < 1.7 ? 0 : Math.min(1, Math.max(.02, (L / u - 1.6) / 4.4)) * .45 / 256);   // 小数末位带上开间宽度，着色器据此算纵深
     B.quad([[p[0], y0, p[1]], [q[0], y0, q[1]], [q[0], y1, q[1]], [p[0], y1, p[1]]], [nx, 0, nz], col, [[0, -base], [u, -base], [u, b.h], [0, b.h]], b.h, W);
     if (detail && st < 2 && L > 6 && b.h > 9 && ((b.seed * 13 + i * 57) & 255) < 92) {   // 伊斯坦布尔标志性的凸窗（cumba）
       const k = .34 + sd * .2, w = L * k, c = .5, dep = .75, a = [p[0] + dx * (c - k / 2), p[1] + dz * (c - k / 2)], e = [p[0] + dx * (c + k / 2), p[1] + dz * (c + k / 2)], by = hi + 3.7, ty = y1 - (b.roof ? .3 : 1.2), o = [nx * dep, nz * dep], ub = Math.max(1, Math.round(w / bay)), v0 = 3.7, v1 = ty - hi;
-      B.quad([[a[0] + o[0], by, a[1] + o[1]], [e[0] + o[0], by, e[1] + o[1]], [e[0] + o[0], ty, e[1] + o[1]], [a[0] + o[0], ty, a[1] + o[1]]], [nx, 0, nz], col, [[0, v0], [ub, v0], [ub, v1], [0, v1]], b.h, W);
+      B.quad([[a[0] + o[0], by, a[1] + o[1]], [e[0] + o[0], by, e[1] + o[1]], [e[0] + o[0], ty, e[1] + o[1]], [a[0] + o[0], ty, a[1] + o[1]]], [nx, 0, nz], col, [[0, v0], [ub, v0], [ub, v1], [0, v1]], b.h, st + sd + Math.min(1, Math.max(.02, (w / ub - 1.6) / 4.4)) * .45 / 256);
       const tx = dx / L, tz = dz / L; B.quad([[e[0], by, e[1]], [e[0] + o[0], by, e[1] + o[1]], [e[0] + o[0], ty, e[1] + o[1]], [e[0], ty, e[1]]], [tx, 0, tz], col, [[0, v0], [.3, v0], [.3, v1], [0, v1]], b.h, ST.PLAIN + sd);
       B.quad([[a[0], by, a[1]], [a[0] + o[0], by, a[1] + o[1]], [a[0] + o[0], ty, a[1] + o[1]], [a[0], ty, a[1]]], [-tx, 0, -tz], col, [[0, v0], [.3, v0], [.3, v1], [0, v1]], b.h, ST.PLAIN + sd);
       B.quad([[a[0], by, a[1]], [e[0], by, e[1]], [e[0] + o[0], by, e[1] + o[1]], [a[0] + o[0], by, a[1] + o[1]]], [0, -1, 0], [120, 104, 88], [[0, 0], [1, 0], [1, 1], [0, 1]], 0, ST.PLAIN);

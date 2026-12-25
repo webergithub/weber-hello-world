@@ -7,15 +7,8 @@
 'use strict';
 
 /* ---------------- 小工具 ---------------- */
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function () {
-    a |= 0; a = (a + 0x6D2B79F5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+const RULES = window.CTRules;            // shared/rules.js：与服务端共用
+const { COST, SPEED, REWARD, RANGE, mulberry32 } = RULES;
 let rng = Math.random;
 const R  = (a, b) => a + rng() * (b - a);
 const RI = (a, b) => Math.floor(R(a, b + 1));
@@ -32,7 +25,10 @@ function shuffle(arr) {
 }
 
 /* ---------------- 国际化 ---------------- */
+// 优先用本游戏的选择，其次跟随 opcstudio 主页的语言，最后看浏览器
+const siteLang = localStorage.getItem('opcstudio_lang');
 const LANG = localStorage.getItem('ct_lang')
+  || (siteLang ? (/^zh/i.test(siteLang) ? 'zh' : 'en') : null)
   || (((navigator.language || 'zh').toLowerCase().indexOf('zh') === 0) ? 'zh' : 'en');
 function setLang(l) { localStorage.setItem('ct_lang', l); location.reload(); }
 
@@ -41,14 +37,17 @@ zh: {
   sub: '城市孪生躲猫猫 · 真实地图数据 3D 城市 · n 人藏，m 人找 · 线索 + 悬赏 + 信用点',
   mode_ai_h: '🤖 快速游戏', mode_ai_p: 'AI 躲藏者藏进城市各处，发布线索和悬赏，你来找！',
   mode_hot_h: '👥 好友同乐', mode_hot_p: '轮流传键盘：躲的人飞行选点、写线索、设悬赏，找的人轮流上场。',
+  mode_net_h: '🌐 联机房间', mode_net_p: '异地好友输入房间码，同时躲、同时找，实时对局。',
+  photo_link: '🌍 照片级真实 3D 城市（Google 3D 地图）→',
   cfg_hiders: '躲藏 n =', cfg_seekers: '寻找 m =', cfg_diff: '难度', cfg_time: '时限',
   diff: ['简单', '普通', '困难'], times: ['5 分钟', '8 分钟', '12 分钟'],
   btn_start: '开 始 游 戏',
   help: '<kbd>W A S D</kbd> 移动 · <kbd>空格</kbd> 跳跃 · <kbd>Shift</kbd> 奔跑 · 拖动鼠标转视角 · <kbd>E</kbd> 抓人/上下车/开门<br><kbd>F</kbd> 驾驶汽车 · <kbd>B</kbd> 单车 · <kbd>M</kbd> 打车 · <kbd>R</kbd> 雷达 · <kbd>V</kbd> 视角 · <kbd>C</kbd> 线索',
   admin_label: '⚙️ 管理员 · 世界倍速', admin_hint: '人物与交通工具的移动速度 = 现实速度 × n（默认 3）',
   admin_val: (n) => `${n}× 现实`,
+  city_map_sub: '1:1 真实城市', quality: '🎨 画质', qualities: ['自动', '流畅', '均衡', '精细'], loading_city: (p) => `⏳ 正在加载城市… ${p}%`, load_fail: '城市地图加载失败，请检查网络后重试', tunnel: (l, s) => `🚇 ${l}<br><small>下一站 ${s}</small>`,
   city_town: '🏙 随机小镇', city_town_sub: '程序生成', city_london_sub: '真实地图数据', city_soon: '敬请期待', city_wip: '开发中，敬请期待!',
-  city_names: { london: '伦敦', istanbul: '伊斯坦布尔', dubai: '迪拜', shanghai: '上海', newyork: '纽约' },
+  city_names: { london: '伦敦', istanbul: '伊斯坦布尔', umraniye: '于姆拉尼耶', dubai: '迪拜', shanghai: '上海', newyork: '纽约' },
   map_title: '🚕 出租车地图', found_tag: ' ✅ 已找到',
   hud_credits: '信用点', hud_time: '剩余时间', hud_found: '已找到', hud_seeker: '当前寻找者',
   panel_title: '🕵️ 躲藏者线索', mm_title: '🗺 小地图', mm_min: '最小化', mm_restore: '还原', mm_close: '关闭', mm_open: '打开小地图',
@@ -98,10 +97,10 @@ zh: {
   p_transit_board: (icon, line, c) => `${icon} 按 <kbd>E</kbd> 乘坐 ${line}（${c}💰）`,
   p_bike: (c) => `🚲 按 <kbd>B</kbd> 租单车（${c}💰）`,
   p_rustle: '👀 好像有窸窸窣窣的声音……就在附近！',
-  err_short: '线索太短啦，至少写 4 个字～', err_digits: '不可以带数字（会暴露坐标/门牌）！',
+  err_short: '线索太短啦，至少写 4 个字～', err_long: '线索太长啦，最多 120 个字～', err_digits: '不可以带数字（会暴露坐标/门牌）！',
   err_banned: (w) => `不可以出现地点词「${w}」！换个说法试试～`,
   bounty_tag: (b) => `悬赏 ${b}💰`,
-  av_btn: '👤 自定义形象', av_title: '👤 自定义你的形象', av_skin: '肤色', av_shirt: '上衣', av_pants: '裤子', av_hair: '发色', av_save: '✅ 保存', av_random: '🎲 随机',
+  av_btn: '👤 自定义形象', av_title: '👤 自定义你的形象', av_person: (n) => `人物 ${n}`, credit_link: '素材署名', av_skin: '肤色', av_shirt: '上衣', av_pants: '裤子', av_hair: '发色', av_save: '✅ 保存', av_random: '🎲 随机',
   p_night: '🌙 天黑了！按 <kbd>L</kbd> 打开手电筒', p_scope: '🔭 按住 <kbd>T</kbd> 使用望远镜',
   w_drone: '无人机', toast_rain: '🌧 这局是雨天——能见度低，听觉线索更重要了', p_drift: '漂移', p_dronefly: (s) => `🛸 无人机侦察中 ${s}s — WASD 飞行 · 拖动鼠标环视`, drone_end: '🛸 无人机返航，回到你的视角',
   p_drive: '🚗 按 <kbd>F</kbd> 驾驶汽车', p_driving: '🚗 W/S 油门刹车 · A/D 转向 · <kbd>F</kbd> 下车', drive_on: '🚗 上车！WASD 驾驶，F 下车', drive_off: '🚗 你下车了', p_door: '🚪 按 <kbd>E</kbd> 开/关门', poi_found: (n) => `📍 你发现了景点：<b>${n}</b>！探索奖励 +5💰`,
@@ -112,7 +111,7 @@ zh: {
   ach: { speed: ['⚡ 闪电猎手', '时间未过半就找齐所有人'], chase: ['🏃 追捕达人', '在逃跑途中截获躲藏者'], explorer: ['🗺 城市探索家', '一局发现 3 处以上景点'], collector: ['🎁 拾荒高手', '拾取 5 件以上街头物资'], airdrop: ['📦 空投猎人', '抢到空投补给箱'], transit: ['🚇 通勤达人', '一局乘坐 3 次以上交通工具'], marathon: ['👟 暴走猎手', '移动超过 1500 米'], thrifty: ['🪙 精打细算', '花费不超过 20💰 就大获全胜'] },
   career: (g, w, c) => `生涯战绩：${g} 局 · 胜 ${w} 局 · 累计抓捕 ${c} 人`,
   names: [['神秘的狐狸', '🦊'], ['机灵的猫咪', '🐱'], ['害羞的刺猬', '🦔'], ['淘气的浣熊', '🦝'], ['悄悄的兔子', '🐰'], ['沉默的松鼠', '🐿️'], ['狡猾的狸猫', '🐈'], ['飘忽的雪貂', '🦡']],
-  area: { plaza: '广场一带', park: '绿地一带', pond: '水边一带', down: '高楼区', market: '热闹的老街', constr: '尘土飞扬处', res: '安静的住宅', london: '伦敦街头', shanghai: '上海街头', istanbul: '伊斯坦布尔街头', newyork: '纽约街头', dubai: '迪拜街头' },
+  area: { plaza: '广场一带', park: '绿地一带', pond: '水边一带', down: '高楼区', market: '热闹的老街', constr: '尘土飞扬处', res: '安静的住宅', london: '伦敦街头', shanghai: '上海街头', istanbul: '伊斯坦布尔街头', umraniye: '于姆拉尼耶街头', newyork: '纽约街头', dubai: '迪拜街头' },
   colors: { 红: '红', 橙: '橙', 黄: '黄', 绿: '绿', 青: '青', 蓝: '蓝', 紫: '紫', 粉: '粉', 白: '白', 灰: '灰', 米白: '米白', 砖红: '砖红', 玻璃蓝: '玻璃蓝', 彩色: '彩色' },
   spots: {
     tower: '一座高塔脚下的背阴处', fountain: '水池边沿的外侧', reed: '一丛细长植物的中间',
@@ -135,24 +134,27 @@ zh: {
     booth: '我躲在一个又高又窄的小空间旁边', bench: '我旁边有一个可以坐下歇脚的东西', reed: '细长的植物在我身边随风摇晃',
     door: '我躲在一扇虚掩的门后面，光线很暗',
     indoor: '我在一个室内空间里，说话有回声，还有暖暖的灯光',
-    bigbell: '每隔一阵子，我能听到浑厚悠扬的钟声', river: '我能听到河水拍岸的声音，还有海鸥的叫声',
+    bigbell: '每隔一阵子，我能听到浑厚悠扬的钟声', river: '我能听到浪花拍岸的声音，还有海鸥的叫声',
     trains: '我能听到列车进站出站的轰鸣和广播声', tourists: '我周围游人如织，快门声此起彼伏',
     bridge: '我头顶上方是巨大的拱形结构，很阴凉', coffee: '空气里飘着咖啡和烘焙点心的香气',
-    lawn: '我脚下是松软的草坪，空气很清新', waterfowl: '近处传来水鸟扑腾水面的声音',
+    lawn: '我脚下是松软的青草，空气很清新', waterfowl: '近处传来水鸟扑腾水面的声音',
   },
 },
 en: {
   sub: 'City-twin hide & seek · real-map 3D cities · n hide, m seek · clues + bounties + credits',
   mode_ai_h: '🤖 Quick Game', mode_ai_p: 'AI hiders hide across the city and post clues & bounties. You go find them!',
   mode_hot_h: '👥 Party Mode', mode_hot_p: 'Pass the keyboard: hiders fly to pick a spot, write a clue and set a bounty; seekers take turns.',
+  mode_net_h: '🌐 Online Room', mode_net_p: 'Friends anywhere join with a room code and hide & seek together in real time.',
+  photo_link: '🌍 Photorealistic 3D cities (Google 3D Maps) →',
   cfg_hiders: 'Hiders n =', cfg_seekers: 'Seekers m =', cfg_diff: 'Difficulty', cfg_time: 'Time',
   diff: ['Easy', 'Normal', 'Hard'], times: ['5 min', '8 min', '12 min'],
   btn_start: 'S T A R T',
   help: '<kbd>W A S D</kbd> move · <kbd>Space</kbd> jump · <kbd>Shift</kbd> run · drag to look · <kbd>E</kbd> catch/board/doors<br><kbd>F</kbd> drive cars · <kbd>B</kbd> bike · <kbd>M</kbd> taxi · <kbd>R</kbd> radar · <kbd>V</kbd> camera · <kbd>C</kbd> clues',
   admin_label: '⚙️ Admin · world speed', admin_hint: 'People & vehicles move at n× real-world speed (default 3)',
   admin_val: (n) => `${n}× real`,
+  city_map_sub: '1:1 real city', quality: '🎨 Graphics', qualities: ['Auto', 'Fast', 'Balanced', 'Fine'], loading_city: (p) => `⏳ Loading city… ${p}%`, load_fail: 'Could not load the city map. Check your connection and try again.', tunnel: (l, s) => `🚇 ${l}<br><small>Next stop ${s}</small>`,
   city_town: '🏙 Random Town', city_town_sub: 'procedural', city_london_sub: 'real map data', city_soon: 'coming soon', city_wip: 'In development!',
-  city_names: { london: 'London', istanbul: 'Istanbul', dubai: 'Dubai', shanghai: 'Shanghai', newyork: 'New York' },
+  city_names: { london: 'London', istanbul: 'Istanbul', umraniye: 'Umraniye', dubai: 'Dubai', shanghai: 'Shanghai', newyork: 'New York' },
   map_title: '🚕 Taxi Map', found_tag: ' ✅ found',
   hud_credits: 'credits', hud_time: 'time left', hud_found: 'found', hud_seeker: 'current seeker',
   panel_title: '🕵️ Hider Clues', mm_title: '🗺 Minimap', mm_min: 'Minimize', mm_restore: 'Restore', mm_close: 'Close', mm_open: 'Open minimap',
@@ -202,10 +204,10 @@ en: {
   p_transit_board: (icon, line, c) => `${icon} Press <kbd>E</kbd> to ride ${line} (${c}💰)`,
   p_bike: (c) => `🚲 Press <kbd>B</kbd> to rent a bike (${c}💰)`,
   p_rustle: '👀 You hear rustling… someone is close!',
-  err_short: 'Too short — write at least 4 characters', err_digits: 'No digits allowed (they could reveal coordinates)!',
+  err_short: 'Too short — write at least 4 characters', err_long: 'Too long — 120 characters at most', err_digits: 'No digits allowed (they could reveal coordinates)!',
   err_banned: (w) => `The location word “${w}” is not allowed! Try another phrasing`,
   bounty_tag: (b) => `Bounty ${b}💰`,
-  av_btn: '👤 Avatar', av_title: '👤 Customize your avatar', av_skin: 'Skin', av_shirt: 'Shirt', av_pants: 'Pants', av_hair: 'Hair', av_save: '✅ Save', av_random: '🎲 Random',
+  av_btn: '👤 Avatar', av_title: '👤 Customize your avatar', av_person: (n) => `Person ${n}`, credit_link: 'Credits', av_skin: 'Skin', av_shirt: 'Shirt', av_pants: 'Pants', av_hair: 'Hair', av_save: '✅ Save', av_random: '🎲 Random',
   p_night: '🌙 Night has fallen! Press <kbd>L</kbd> for your flashlight', p_scope: '🔭 Hold <kbd>T</kbd> to use binoculars',
   w_drone: 'Drone', toast_rain: '🌧 Rainy round — low visibility, listen carefully', p_drift: 'drift', p_dronefly: (s) => `🛸 Drone recon ${s}s — WASD to fly · drag to look`, drone_end: '🛸 Drone returned to you',
   p_drive: '🚗 Press <kbd>F</kbd> to drive', p_driving: '🚗 W/S throttle · A/D steer · <kbd>F</kbd> exit', drive_on: '🚗 In the car! WASD to drive, F to exit', drive_off: '🚗 You got out', p_door: '🚪 Press <kbd>E</kbd> to open/close the door', poi_found: (n) => `📍 Landmark discovered: <b>${n}</b>! +5💰 explorer bonus`,
@@ -216,7 +218,7 @@ en: {
   ach: { speed: ['⚡ Lightning Hunter', 'Found everyone before half time'], chase: ['🏃 Chase Master', 'Caught a hider mid-escape'], explorer: ['🗺 City Explorer', 'Discovered 3+ landmarks in one round'], collector: ['🎁 Scavenger', 'Picked up 5+ street supplies'], airdrop: ['📦 Airdrop Hunter', 'Claimed the supply drop'], transit: ['🚇 Commuter Pro', 'Rode transit 3+ times in one round'], marathon: ['👟 Marathon Hunter', 'Traveled over 1500 m'], thrifty: ['🪙 Penny Pincher', 'Full sweep spending no more than 20💰'] },
   career: (g, w, c) => `Career: ${g} rounds · ${w} wins · ${c} total captures`,
   names: [['Sly Fox', '🦊'], ['Clever Cat', '🐱'], ['Shy Hedgehog', '🦔'], ['Naughty Raccoon', '🦝'], ['Quiet Rabbit', '🐰'], ['Silent Squirrel', '🐿️'], ['Cunning Tanuki', '🐈'], ['Elusive Ferret', '🦡']],
-  area: { plaza: 'near the plaza', park: 'among greenery', pond: 'by the water', down: 'downtown', market: 'the busy old street', constr: 'a dusty corner', res: 'a quiet neighbourhood', london: 'the streets of London', shanghai: 'the streets of Shanghai', istanbul: 'the streets of Istanbul', newyork: 'the streets of New York', dubai: 'the streets of Dubai' },
+  area: { plaza: 'near the plaza', park: 'among greenery', pond: 'by the water', down: 'downtown', market: 'the busy old street', constr: 'a dusty corner', res: 'a quiet neighbourhood', london: 'the streets of London', shanghai: 'the streets of Shanghai', istanbul: 'the streets of Istanbul', umraniye: 'the streets of Umraniye', newyork: 'the streets of New York', dubai: 'the streets of Dubai' },
   colors: { 红: 'red', 橙: 'orange', 黄: 'yellow', 绿: 'green', 青: 'teal', 蓝: 'blue', 紫: 'purple', 粉: 'pink', 白: 'white', 灰: 'grey', 米白: 'cream', 砖红: 'brick-red', 玻璃蓝: 'glass-blue', 彩色: 'colourful' },
   spots: {
     tower: 'the shaded foot of a tall tower', fountain: 'the outer rim of a water basin', reed: 'among a clump of tall reeds',
@@ -363,10 +365,9 @@ const blockMin = (i) => -HALF + ROAD + i * CELL;
 const blockCenter = (i) => blockMin(i) + BLOCK / 2;
 const roadLine = (k) => -HALF + ROAD / 2 + k * CELL; // k: 0..GRID
 
-const COST = { bike: 8, bus: 5, taxiBase: 15, taxiPerM: 0.35, radar: 12, captureBase: 50, train: 6 };
 // 基准速度按「现实 3 倍」手感标定；管理员可改倍速 n（SIM.mul），实际速度 = 基准 / 3 × n
-const SPEED = { walk: 4.6, run: 8.2, bike: 11.5, bus: 12, fly: 42, flyFast: 90 };
-const SIM = { mul: parseInt(localStorage.getItem('hs_simMul') || '3', 10) || 3 };
+const savedSimMul = () => parseInt(localStorage.getItem('hs_simMul') || '3', 10) || 3;
+const SIM = { mul: savedSimMul() };
 const simK = () => SIM.mul / 3;
 
 /* ---------------- 多段线工具 ---------------- */
@@ -413,18 +414,6 @@ const PALETTE = [
 const DOWN_COLORS = ['青', '蓝', '灰', '白', '紫'];
 const WARM_COLORS = ['红', '橙', '黄', '绿', '粉', '白'];
 
-// 好友模式线索违禁词（地点信息）
-const BANNED_WORDS = [
-  '公园', '花园', '草坪', '湖', '河', '池塘', '水池', '喷泉', '广场', '钟楼', '塔',
-  '市场', '商场', '商店', '店铺', '摊位', '工地', '车站', '公交站', '站台', '桥',
-  '街', '马路', '路口', '路边', '巷', '小区', '居民区', '金融区', '商业区', '住宅区',
-  '学校', '医院', '体育场', '停车场', '楼顶', '屋顶', '码头', '隧道', '地图', '坐标',
-  '东边', '西边', '南边', '北边', '东南', '西南', '东北', '西北', '北面', '南面', '东面', '西面',
-  '城东', '城西', '城南', '城北', '中央', '中心', '角上', '边上',
-  'park', 'lake', 'plaza', 'square', 'market', 'station', 'street', 'road', 'bridge',
-  'north', 'south', 'east', 'west', 'tower', 'corner',
-];
-
 const HIDER_NAMES = I18N[LANG].names;
 
 /* 线索模板：key -> 文案（保证不含地点词，走 i18n 词典） */
@@ -437,14 +426,14 @@ const CLUE_TMPL = {};
 const G = {
   phase: 'menu',            // menu | hide | seek | end
   mode: 'ai',               // ai | hot
-  citySel: 'town',          // town | london | ...
+  citySel: 'istanbul',          // town | london | ...
   seed: 0,
   city: null,
   hiders: [],
   seekers: [],
   curSeeker: 0,
   turnTimer: 0,
-  credits: 0,
+  wallet: { credits: 0, earned: 0, spent: 0, freeRadar: false }, // 当前操作者的钱包；联机时由服务端下发
   timeLeft: 0,
   totalTime: 480,
   hintCount: 3,
@@ -455,10 +444,13 @@ const G = {
   pendingSpot: null,
   radarRings: [],           // {x,z,d,until}
   captures: 0,
-  spent: 0,
-  earned: 0,
   msg: null,
 };
+// G.credits / earned / spent / freeRadar 是 G.wallet 的视图，读写都落在同一个钱包上
+['credits', 'earned', 'spent', 'freeRadar'].forEach((k) => {
+  Object.defineProperty(G, k, { get: () => G.wallet[k], set: (v) => { G.wallet[k] = v; } });
+});
+const inNet = () => G.mode === 'net';   // 联机对局：胜负与收支由服务端裁决
 
 /* ---------------- Three.js 基础 ---------------- */
 let renderer, scene, camera, sunLight;
@@ -472,8 +464,8 @@ try {
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 glWrap.appendChild(renderer.domElement);
@@ -508,8 +500,10 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  if (G.city && G.city.map) G.city.map.resize();
 });
 
+const LUX = Math.PI;   // 新版 Three 使用物理光照单位，旧强度 × π 等效
 let flashlight = null, hemiLight = null, nightHinted = false;
 let lampLights = [], lampTimer = 0;
 function makeScene() {
@@ -517,7 +511,7 @@ function makeScene() {
   const sky = 0xa9d7ef;
   scene.background = new THREE.Color(sky);
   scene.fog = new THREE.Fog(sky, 140, 520);
-  const hemi = new THREE.HemisphereLight(0xcfe8ff, 0xb0a284, 0.55);
+  const hemi = new THREE.HemisphereLight(0xcfe8ff, 0xb0a284, 0.55 * LUX);
   scene.add(hemi);
   hemiLight = hemi;
   flashlight = new THREE.SpotLight(0xfff2d0, 0, 70, 0.42, 0.45, 1.2);
@@ -525,7 +519,7 @@ function makeScene() {
   scene.add(flashlight);
   scene.add(flashlight.target);
   nightHinted = false;
-  sunLight = new THREE.DirectionalLight(0xfff2dc, 0.95);
+  sunLight = new THREE.DirectionalLight(0xfff2dc, 0.95 * LUX);
   sunLight.position.set(150, 210, 90);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(2048, 2048);
@@ -583,7 +577,7 @@ function makeNoiseTexture(baseCss, dotAlpha, dotCount) {
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.encoding = THREE.sRGBEncoding;
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -660,7 +654,7 @@ function makeFacadeTexture(style, floors, bays, litRatio) {
   }
   x.fillStyle = 'rgba(30,30,32,0.5)'; x.fillRect(0, 0, W, 5); // 檐口
   const tex = new THREE.CanvasTexture(c);
-  tex.encoding = THREE.sRGBEncoding;
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
 }
@@ -1168,7 +1162,7 @@ function spotHints(spot) {
 }
 function townSpotHints(spot) {
   const a = spot.attrs, out = [];
-  const push = (key, txt) => out.push({ key, txt });
+  const push = (key, txt, arg) => out.push({ key, txt, arg });
   if (a.propKey) push(a.propKey, CLUE_TMPL[a.propKey]());
   if (a.water) push('water', CLUE_TMPL.water());
   if (a.park) push('park', CLUE_TMPL.park());
@@ -1180,7 +1174,7 @@ function townSpotHints(spot) {
   if (a.shade) push('shade', CLUE_TMPL.shade());
   if (a.tall) push('tall', CLUE_TMPL.tall());
   if (a.low) push('low', CLUE_TMPL.low());
-  if (a.bcolor) push('bcolor', CLUE_TMPL.bcolor(tColor(a.bcolor)));
+  if (a.bcolor) push('bcolor', CLUE_TMPL.bcolor(tColor(a.bcolor)), a.bcolor);
   return out;
 }
 
@@ -1201,25 +1195,17 @@ function spotBounty(spot) {
   const hints = spotHints(spot);
   let rare = 0;
   hints.forEach((h) => { if ((counts[h.key] || 9) <= 4) rare += 8; });
-  const centerD = dist2d(spot.x, spot.z, 0, 0);
+  const c = G.city, centerD = dist2d(spot.x, spot.z, c.map ? c.spawn.x : 0, c.map ? c.spawn.z : 0) * (c.map ? 0.25 : 1);
   return clamp(Math.round((18 + rare + centerD * 0.12 + R(0, 12)) / 5) * 5, 15, 80);
 }
 
-/* ---- 线索合法性校验（好友模式） ---- */
+/* ---- 线索合法性校验（规则在 shared/rules.js，联机时服务端会再校验一次） ---- */
+function clueErrorText(err) {
+  return err.code === 'banned' ? t('err_banned', err.word) : t('err_' + err.code);
+}
 function validateClue(text) {
-  const t = text.trim();
-  if (t.length < 4) return t('err_short');
-  if (/[0-9０-９]/.test(t)) return t('err_digits');
-  const lower = t.toLowerCase();
-  for (const w of BANNED_WORDS) {
-    if (lower.includes(w.toLowerCase())) return t('err_banned', w);
-  }
-  if (G.city && G.city.bannedExtra) {
-    for (const w of G.city.bannedExtra) {
-      if (w.length >= 2 && lower.includes(w.toLowerCase())) return t('err_banned', w);
-    }
-  }
-  return null;
+  const err = RULES.checkClue(text, G.city && G.city.bannedExtra);
+  return err ? clueErrorText(err) : null;
 }
 
 /* ============================================================
@@ -1285,6 +1271,88 @@ const LONDON_PAL = [
   ['玻璃蓝', 0x6f9fc4], ['玻璃蓝', 0x7fb0d0], ['灰', 0x8898a8],
   ['彩', 0xd97b6c], ['彩', 0x6fc4c4], ['彩', 0xe6cf6f], ['彩', 0x83bf78],
 ];
+
+/* ---- 可开关的门（不开门看不见门后的人） ---- */
+function addDoor(city, g, dx2, dz2, face) {
+  const grp = new THREE.Group();
+  // 门斗：三面墙 + 顶
+  const wallM = lambert(0x8a7a66);
+  [[-1.1, 0.35, 0.25, 2.8, 1.9], [1.1, 0.35, 0.25, 2.8, 1.9], [0, -0.6, 2.45, 2.8, 0.25]].forEach(([ox, oz, w2, h2, d2]) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w2, h2, d2), wallM);
+    m.position.set(ox, 1.4, oz); m.castShadow = true; grp.add(m);
+  });
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.25, 2.2), lambert(0x5f554a));
+  roof.position.set(0, 2.9, -0.25); roof.castShadow = true; grp.add(roof);
+  // 门板（铰链在左侧）
+  const hinge = new THREE.Group();
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.7, 0.1), lambert(0x6e4a2a));
+  panel.position.set(0.95, 1.35, 0);
+  panel.castShadow = true;
+  hinge.add(panel);
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), lambert(0xd9c05a));
+  knob.position.set(1.68, 1.3, 0.09); hinge.add(knob);
+  hinge.position.set(-0.95, 0, 0.35);
+  grp.add(hinge);
+  grp.position.set(dx2, 0, dz2);
+  grp.rotation.y = face;
+  g.add(grp);
+  city.aabbs.push({ x1: dx2 - 1.4, z1: dz2 - 1.4, x2: dx2 + 1.4, z2: dz2 + 1.4 });
+  city.doors.push({ hinge, x: dx2, z: dz2, open: false, anim: 0 });
+}
+/* ---- 可进入的店面；返回店内局部坐标 → 世界坐标的换算 ---- */
+function addShop(city, g, sx, sz, face, lit) {
+  const grp = new THREE.Group();
+  const wallM = lambert(pick([0x9c8a72, 0x8a5a48, 0xa89f90]));
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(6, 0.2, 5), lambert(0x6e5a44));
+  floor.position.y = 0.1; grp.add(floor);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.3, 5.6), lambert(0x4a4640));
+  roof.position.y = 3.6; roof.castShadow = true; grp.add(roof);
+  // 后墙/侧墙/前墙两段（中间留 1.9m 门洞）
+  const walls = [
+    [6, 3.4, 0.3, 0, -2.35], [0.3, 3.4, 5, -2.85, 0], [0.3, 3.4, 5, 2.85, 0],
+    [2.05, 3.4, 0.3, -1.98, 2.35], [2.05, 3.4, 0.3, 1.98, 2.35],
+  ];
+  walls.forEach(([w2, h2, d2, ox, oz]) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w2, h2, d2), wallM);
+    m.position.set(ox, 1.7 + 0.2, oz); m.castShadow = true; grp.add(m);
+  });
+  // 柜台 + 货架 + 暖光灯
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(3, 1.05, 0.8), lambert(0x8a6a4a));
+  counter.position.set(-0.6, 0.72, -1.2); counter.castShadow = true; grp.add(counter);
+  const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.5, 2.2, 3.4), lambert(0x74584c));
+  shelf.position.set(2.4, 1.3, -0.4); grp.add(shelf);
+  const lampGlow = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd9a0 }));
+  lampGlow.position.set(0, 3.1, 0); grp.add(lampGlow);
+  if (lit) { const lamp = new THREE.PointLight(0xffc98a, 14, 9); lamp.position.set(0, 2.9, 0); grp.add(lamp); }
+  grp.position.set(sx, 0, sz);
+  grp.rotation.y = face;
+  g.add(grp);
+  // 旋转后的墙体 AABB（轴对齐旋转：手动变换）
+  const cosF = Math.round(Math.cos(face)), sinF = Math.round(Math.sin(face));
+  const rot = (ox, oz) => [sx + ox * cosF + oz * sinF, sz - ox * sinF + oz * cosF];
+  walls.forEach(([w2, h2, d2, ox, oz]) => {
+    const [wx, wz] = rot(ox, oz);
+    const hw = (Math.abs(cosF) ? w2 : d2) / 2, hd = (Math.abs(cosF) ? d2 : w2) / 2;
+    city.aabbs.push({ x1: wx - hw, z1: wz - hd, x2: wx + hw, z2: wz + hd });
+  });
+  const [ctX, ctZ] = rot(-0.6, -1.2);
+  city.aabbs.push({ x1: ctX - 1.1, z1: ctZ - 0.5, x2: ctX + 1.1, z2: ctZ + 0.5 });
+  city.shops.push({ x: sx, z: sz });
+  return rot;
+}
+/* ---- 街头物资 ---- */
+function addLoot(city, lx, lz, i) {
+  const kind = ['credits', 'credits', 'energy', 'radar'][i % 4];
+  const colr = kind === 'credits' ? 0xffd166 : kind === 'energy' ? 0x39d98a : 0x61b3ff;
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9),
+    new THREE.MeshLambertMaterial({ color: colr, emissive: colr, emissiveIntensity: 0.55 }));
+  box.position.set(lx, 0.8, lz);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 26, 6, 1, true),
+    new THREE.MeshBasicMaterial({ color: colr, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  beam.position.set(lx, 13, lz);
+  scene.add(box); scene.add(beam);
+  city.loot.push({ kind, x: lx, z: lz, box, beam, taken: false, amt: 8 + ((i * 7) % 13) });
+}
 
 function genRealCity(cityKey) {
   const D = window.CITY_DATA[cityKey];
@@ -1492,31 +1560,8 @@ function genRealCity(cityKey) {
     const p = pathPoint(path, path.total * (0.15 + (i % 4) * 0.2));
     const side = i % 2 ? 1 : -1;
     const dx2 = p.x - p.dz * (st.w / 2 + 3.5) * side, dz2 = p.z + p.dx * (st.w / 2 + 3.5) * side;
-    const grp = new THREE.Group();
-    // 门斗：三面墙 + 顶
-    const wallM = lambert(0x8a7a66);
-    [[-1.1, 0.35, 0.25, 2.8, 1.9], [1.1, 0.35, 0.25, 2.8, 1.9], [0, -0.6, 2.45, 2.8, 0.25]].forEach(([ox, oz, w2, h2, d2]) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w2, h2, d2), wallM);
-      m.position.set(ox, 1.4, oz); m.castShadow = true; grp.add(m);
-    });
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.25, 2.2), lambert(0x5f554a));
-    roof.position.set(0, 2.9, -0.25); roof.castShadow = true; grp.add(roof);
-    // 门板（铰链在左侧）
-    const hinge = new THREE.Group();
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.7, 0.1), lambert(0x6e4a2a));
-    panel.position.set(0.95, 1.35, 0);
-    panel.castShadow = true;
-    hinge.add(panel);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), lambert(0xd9c05a));
-    knob.position.set(1.68, 1.3, 0.09); hinge.add(knob);
-    hinge.position.set(-0.95, 0, 0.35);
-    grp.add(hinge);
-    grp.position.set(dx2, 0, dz2);
     const face = Math.atan2(p.dz * side, -p.dx * side);
-    grp.rotation.y = face;
-    g.add(grp);
-    city.aabbs.push({ x1: dx2 - 1.4, z1: dz2 - 1.4, x2: dx2 + 1.4, z2: dz2 + 1.4 });
-    city.doors.push({ hinge, x: dx2, z: dz2, open: false, anim: 0 });
+    addDoor(city, g, dx2, dz2, face);
     // 门后藏点（凹进门斗内）
     const bx = dx2 + Math.sin(face) * -0.9, bz = dz2 + Math.cos(face) * -0.9;
     if (i % 2 === 0) city.spots.push({ x: bx, z: bz, prop: 'door', label: tSpot('door') });
@@ -1533,47 +1578,10 @@ function genRealCity(cityKey) {
     sx = Math.round(sx); sz = Math.round(sz);
     // 朝向取轴对齐（保证墙体 AABB 精确）
     const face = Math.round(Math.atan2(p.dz * side, -p.dx * side) / (Math.PI / 2)) * (Math.PI / 2);
-    const grp = new THREE.Group();
-    const wallM = lambert(pick([0x9c8a72, 0x8a5a48, 0xa89f90]));
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(6, 0.2, 5), lambert(0x6e5a44));
-    floor.position.y = 0.1; grp.add(floor);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.3, 5.6), lambert(0x4a4640));
-    roof.position.y = 3.6; roof.castShadow = true; grp.add(roof);
-    // 后墙/侧墙/前墙两段（中间留 1.9m 门洞）
-    const walls = [
-      [6, 3.4, 0.3, 0, -2.35], [0.3, 3.4, 5, -2.85, 0], [0.3, 3.4, 5, 2.85, 0],
-      [2.05, 3.4, 0.3, -1.98, 2.35], [2.05, 3.4, 0.3, 1.98, 2.35],
-    ];
-    walls.forEach(([w2, h2, d2, ox, oz]) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w2, h2, d2), wallM);
-      m.position.set(ox, 1.7 + 0.2, oz); m.castShadow = true; grp.add(m);
-    });
-    // 柜台 + 货架 + 暖光灯
-    const counter = new THREE.Mesh(new THREE.BoxGeometry(3, 1.05, 0.8), lambert(0x8a6a4a));
-    counter.position.set(-0.6, 0.72, -1.2); counter.castShadow = true; grp.add(counter);
-    const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.5, 2.2, 3.4), lambert(0x74584c));
-    shelf.position.set(2.4, 1.3, -0.4); grp.add(shelf);
-    const lampGlow = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd9a0 }));
-    lampGlow.position.set(0, 3.1, 0); grp.add(lampGlow);
-    const lamp = new THREE.PointLight(0xffc98a, 0.9, 9);
-    lamp.position.set(0, 2.9, 0); grp.add(lamp);
-    grp.position.set(sx, 0, sz);
-    grp.rotation.y = face;
-    g.add(grp);
-    // 旋转后的墙体 AABB（轴对齐旋转：手动变换）
-    const cosF = Math.round(Math.cos(face)), sinF = Math.round(Math.sin(face));
-    const rot = (ox, oz) => [sx + ox * cosF + oz * sinF, sz - ox * sinF + oz * cosF];
-    walls.forEach(([w2, h2, d2, ox, oz]) => {
-      const [wx, wz] = rot(ox, oz);
-      const hw = (Math.abs(cosF) ? w2 : d2) / 2, hd = (Math.abs(cosF) ? d2 : w2) / 2;
-      city.aabbs.push({ x1: wx - hw, z1: wz - hd, x2: wx + hw, z2: wz + hd });
-    });
-    const [ctX, ctZ] = rot(-0.6, -1.2);
-    city.aabbs.push({ x1: ctX - 1.1, z1: ctZ - 0.5, x2: ctX + 1.1, z2: ctZ + 0.5 });
+    const rot = addShop(city, g, sx, sz, face, true);
     // 室内藏点：柜台后
     const [spX, spZ] = rot(-0.6, -1.95);
     if (i % 2 === 0) city.spots.push({ x: spX, z: spZ, prop: 'indoor', label: tSpot('indoor') });
-    city.shops.push({ x: sx, z: sz });
   }
 
   /* ---- 沿街路灯（约 38m 一盏，左右交替） ---- */
@@ -1607,7 +1615,6 @@ function genRealCity(cityKey) {
 
   /* ---- 街头物资（PUBG 式拾取） + 空投 ---- */
   city.loot = [];
-  const lootKinds = ['credits', 'credits', 'energy', 'radar'];
   for (let i = 0; i < 16; i++) {
     let lx = 0, lz = 0;
     for (let tries = 0; tries < 8; tries++) {
@@ -1621,16 +1628,7 @@ function genRealCity(cityKey) {
         lx > a.x1 - 0.7 && lx < a.x2 + 0.7 && lz > a.z1 - 0.7 && lz < a.z2 + 0.7);
       if (!blocked) break;
     }
-    const kind = lootKinds[i % lootKinds.length];
-    const colr = kind === 'credits' ? 0xffd166 : kind === 'energy' ? 0x39d98a : 0x61b3ff;
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.9),
-      new THREE.MeshLambertMaterial({ color: colr, emissive: colr, emissiveIntensity: 0.55 }));
-    box.position.set(lx, 0.8, lz);
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 26, 6, 1, true),
-      new THREE.MeshBasicMaterial({ color: colr, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-    beam.position.set(lx, 13, lz);
-    scene.add(box); scene.add(beam);
-    city.loot.push({ kind, x: lx, z: lz, box, beam, taken: false, amt: 8 + ((i * 7) % 13) });
+    addLoot(city, lx, lz, i);
   }
   city.airdrop = { state: 'wait', timer: R(50, 80) };
 
@@ -1641,7 +1639,7 @@ function genRealCity(cityKey) {
   londonComputeAttrs(city);
 
   /* ---- 好友模式违禁词（站名 + 地标名，数据驱动） ---- */
-  city.bannedExtra = [...D.stations.map((s) => s.name.toLowerCase()), ...(D.banned || [])];
+  city.bannedExtra = RULES.cityBannedWords(D);
 
   city.spawn = D.spawn || { x: 0, z: 20, yaw: Math.PI };
 
@@ -2336,11 +2334,14 @@ function buildLondonTrees(city, g, treePlace) {
   g.add(trunks); g.add(crowns);
 }
 
+/** 到最近水岸的距离（米） */
+const waterDist = (c, x, z) => (c.waterDist ? c.waterDist(x, z) : distToPolyline(x, z, c.river.pts).d - c.river.halfW);
+
 /* ---- 伦敦藏点属性 ---- */
 function londonComputeAttrs(city) {
   city.spots.forEach((s) => {
     const a = {};
-    a.river = distToPolyline(s.x, s.z, city.river.pts).d < city.river.halfW + 42;
+    a.river = waterDist(city, s.x, s.z) < 42;
     a.bigbell = city.tower && dist2d(s.x, s.z, city.tower.x, city.tower.z) < 130;
     a.trains = city.stations.some((st) => dist2d(s.x, s.z, st.x, st.z) < 26);
     a.park = city.parks.some((pk) => {
@@ -2355,7 +2356,7 @@ function londonComputeAttrs(city) {
     a.market = city.market && dist2d(s.x, s.z, city.market.x, city.market.z) < 30;
     a.coffee = a.market;
     let trafficD = 1e9;
-    city.streets.forEach((st) => { trafficD = Math.min(trafficD, distToPolyline(s.x, s.z, st.pts).d); });
+    (city.trafficStreets || city.streets).forEach((st) => { trafficD = Math.min(trafficD, distToPolyline(s.x, s.z, st.pts).d); });
     a.traffic = trafficD < 14;
     a.quiet = !a.traffic && !a.tourists && !a.market;
     a.shade = city.trees.some((t) => dist2d(s.x, s.z, t.x, t.z) < 3.4);
@@ -2383,7 +2384,7 @@ function londonComputeAttrs(city) {
 
 function londonSpotHints(spot) {
   const a = spot.attrs, out = [];
-  const push = (key, txt) => out.push({ key, txt });
+  const push = (key, txt, arg) => out.push({ key, txt, arg });
   if (a.propKey && CLUE_TMPL[a.propKey]) push(a.propKey, CLUE_TMPL[a.propKey]());
   if (a.bridge) push('bridge', LONDON_CLUE_TMPL.bridge());
   if (a.bigbell) push('bigbell', LONDON_CLUE_TMPL.bigbell());
@@ -2398,7 +2399,7 @@ function londonSpotHints(spot) {
   if (a.shade) push('shade', CLUE_TMPL.shade());
   if (a.tall) push('tall', CLUE_TMPL.tall());
   if (a.low) push('low', CLUE_TMPL.low());
-  if (a.bcolor) push('bcolor', CLUE_TMPL.bcolor(tColor(a.bcolor)));
+  if (a.bcolor) push('bcolor', CLUE_TMPL.bcolor(tColor(a.bcolor)), a.bcolor);
   return out;
 }
 
@@ -2480,7 +2481,7 @@ function vehicleArrive(v, stop, city) {
   v.state = 'dwell';
   v.curStop = stop;
   // 站台候车者上车
-  const near = city.transitStops.filter((ts) => dist2d(ts.x, ts.z, stop.x, stop.z) < 10);
+  const near = city.transitStops.filter((ts) => dist2d(ts.x, ts.z, stop.lx != null ? stop.lx : stop.x, stop.lz != null ? stop.lz : stop.z) < 10);
   let boarding = 0;
   near.forEach((ts) => {
     ts.waiters.forEach((n) => { n.state = 'board'; n.vRef = v; boarding++; });
@@ -2549,18 +2550,20 @@ function updateVehicle(v, dt, city) {
     v.cars.forEach((car, ci) => {
       const cs = v.loop
         ? (v.s - v.dir * ci * 6 + v.path.total) % v.path.total
-        : clamp(v.s - v.dir * ci * 6, 0, v.path.total);
+        : clamp(v.s - v.dir * ci * (v.gap || 6), 0, v.path.total);
       const p = pathPoint(v.path, cs);
-      car.position.set(p.x, 0, p.z);
-      car.rotation.y = Math.atan2(p.dx * v.dir, p.dz * v.dir) + Math.PI / 2;
+      const ln = (v.lane || 0) * v.dir;
+      car.position.set(p.x - p.dz * ln, 0, p.z + p.dx * ln);
+      car.rotation.y = Math.atan2(p.dx * v.dir, p.dz * v.dir) + (v.yawOff != null ? v.yawOff : Math.PI / 2);
     });
     const head = pathPoint(v.path, v.s);
     v.mesh.position.set(0, 0, 0);
     v.headPos = head;
   } else {
     const p = pathPoint(v.path, v.s);
-    v.mesh.position.set(p.x, 0, p.z);
-    v.mesh.rotation.y = Math.atan2(p.dx * v.dir, p.dz * v.dir) + Math.PI / 2;
+    const ln = (v.lane || 0) * v.dir;
+    v.mesh.position.set(p.x - p.dz * ln, v.onWater ? -city.map.base : 0, p.z + p.dx * ln);
+    v.mesh.rotation.y = Math.atan2(p.dx * v.dir, p.dz * v.dir) + (v.yawOff != null ? v.yawOff : Math.PI / 2);
     v.headPos = p;
   }
   // 玩家乘坐
@@ -2571,12 +2574,34 @@ function updateVehicle(v, dt, city) {
   }
 }
 
+const AIRDROP_H = 150;
+function startAirdrop(x, z, y = AIRDROP_H) {
+  const A = G.city.airdrop;
+  A.x = x; A.z = z;
+  const crate = new THREE.Group();
+  const bx = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.2, 1.6), new THREE.MeshLambertMaterial({ color: 0xd97b29 }));
+  bx.position.y = 0.6; bx.castShadow = true; crate.add(bx);
+  const chute = new THREE.Mesh(new THREE.ConeGeometry(3.2, 2.4, 10, 1, true),
+    new THREE.MeshLambertMaterial({ color: 0xef6b6b, side: THREE.DoubleSide }));
+  chute.position.y = 4.6; crate.add(chute);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 60, 6, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xff9f43, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  beam.position.y = 30; crate.add(beam);
+  crate.position.set(x, y, z);
+  scene.add(crate);
+  A.mesh = crate; A.chute = chute;
+  A.state = 'fall';
+  AudioSys.chime(0.2);
+  showToast(t('airdrop_in'), 'gold');
+}
+
 function updateLondon(dt, t) {
   const city = G.city;
   city.vehicles.forEach((v) => updateVehicle(v, dt, city));
   city.cars.forEach((c) => {
     c.s += c.dir * c.speed * simK() * dt;
-    if (c.s > c.path.total) { c.s = c.path.total; c.dir = -1; }
+    if (c.loop) c.s %= c.path.total;
+    else if (c.s > c.path.total) { c.s = c.path.total; c.dir = -1; }
     if (c.s < 0) { c.s = 0; c.dir = 1; }
     const p = pathPoint(c.path, c.s);
     const off = 2.2 * c.dir;
@@ -2628,15 +2653,15 @@ function updateLondon(dt, t) {
     player.yaw = car.h + Math.PI;
     player.mesh.position.set(car.x, 0.6, car.z);
   }
-  // 景点发现
-  if (G.phase === 'seek') {
+  // 景点发现（联机时由服务端判定并广播）
+  if (G.phase === 'seek' && !inNet()) {
     city.landmarks.forEach((lm) => {
       if (city.poiVisited.has(lm.zh)) return;
-      if (dist2d(player.x, player.z, lm.p[0], lm.p[1]) < 32) {
+      if (dist2d(player.x, player.z, lm.p[0], lm.p[1]) < (lm.r || RANGE.poi)) {
         city.poiVisited.add(lm.zh);
-        G.credits += 5; G.earned += 5;
+        earn(REWARD.poi);
         AudioSys.coin();
-        showToast(tr('poi_found', tLandmark(lm.zh)), 'gold');
+        showToast(tr('poi_found', lm.en && LANG === 'en' ? lm.en : tLandmark(lm.zh)), 'gold');
         updateHUD();
       }
     });
@@ -2657,13 +2682,13 @@ function updateLondon(dt, t) {
     if (L.taken) return;
     L.box.rotation.y = t * 1.4;
     L.box.position.y = 0.8 + Math.sin(t * 2.2 + L.x) * 0.15;
-    if (G.phase !== 'seek' || G.paused) return;
-    if (dist2d(player.x, player.z, L.x, L.z) < 2.4) {
+    if (G.phase !== 'seek' || G.paused || inNet()) return;
+    if (dist2d(player.x, player.z, L.x, L.z) < RANGE.loot) {
       L.taken = true;
       if (G.stats) G.stats.loot++;
       L.box.visible = L.beam.visible = false;
       AudioSys.coin();
-      if (L.kind === 'credits') { G.credits += L.amt; G.earned += L.amt; showToast(tr('loot_credits', L.amt), 'gold'); }
+      if (L.kind === 'credits') { earn(L.amt); showToast(tr('loot_credits', L.amt), 'gold'); }
       else if (L.kind === 'energy') { player.stamina = 100; player.boostT = 8; showToast(tr('loot_energy'), 'gold'); }
       else { G.freeRadar = true; showToast(tr('loot_radar'), 'gold'); }
       updateHUD();
@@ -2671,29 +2696,17 @@ function updateLondon(dt, t) {
   });
   // 空投状态机：等待 → 降落 → 落地待拾取
   const A = city.airdrop;
-  if (G.phase === 'seek' && !G.paused && A.state !== 'done') {
+  if ((G.phase === 'seek' || G.phase === 'watch') && !G.paused && A.state !== 'done') {
     if (A.state === 'wait') {
-      A.timer -= dt;
+      if (!inNet()) A.timer -= dt;
       if (A.timer <= 0) {
-        const st = city.streets[Math.floor(rng() * city.streets.length)];
-        const path = buildPath(st.pts);
-        const p = pathPoint(path, (0.2 + rng() * 0.6) * path.total);
-        A.x = p.x; A.z = p.z;
-        const crate = new THREE.Group();
-        const bx = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.2, 1.6), new THREE.MeshLambertMaterial({ color: 0xd97b29 }));
-        bx.position.y = 0.6; bx.castShadow = true; crate.add(bx);
-        const chute = new THREE.Mesh(new THREE.ConeGeometry(3.2, 2.4, 10, 1, true),
-          new THREE.MeshLambertMaterial({ color: 0xef6b6b, side: THREE.DoubleSide }));
-        chute.position.y = 4.6; crate.add(chute);
-        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 60, 6, 1, true),
-          new THREE.MeshBasicMaterial({ color: 0xff9f43, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-        beam.position.y = 30; crate.add(beam);
-        crate.position.set(A.x, 150, A.z);
-        scene.add(crate);
-        A.mesh = crate; A.chute = chute;
-        A.state = 'fall';
-        AudioSys.chime(0.2);
-        showToast(tr('airdrop_in'), 'gold');
+        if (city.drops) startAirdrop(...city.drops[Math.floor(rng() * city.drops.length)]);
+        else {
+          const st = city.streets[Math.floor(rng() * city.streets.length)];
+          const path = buildPath(st.pts);
+          const p = pathPoint(path, (0.2 + rng() * 0.6) * path.total);
+          startAirdrop(p.x, p.z);
+        }
       }
     } else if (A.state === 'fall') {
       A.mesh.position.y -= 9 * simK() * dt;
@@ -2707,13 +2720,13 @@ function updateLondon(dt, t) {
         showToast(tr('airdrop_land'), 'gold');
       }
     } else if (A.state === 'land') {
-      if (dist2d(player.x, player.z, A.x, A.z) < 2.8) {
+      if (!inNet() && dist2d(player.x, player.z, A.x, A.z) < RANGE.airdrop) {
         A.state = 'done';
         A.mesh.visible = false;
         AudioSys.coin();
-        G.credits += 40; G.earned += 40; G.freeRadar = true;
+        earn(REWARD.airdrop); G.freeRadar = true;
         if (G.stats) G.stats.airdrop = true;
-        showToast(tr('airdrop_get', 40), 'gold');
+        showToast(tr('airdrop_get', REWARD.airdrop), 'gold');
         updateHUD();
       }
     }
@@ -2732,8 +2745,8 @@ function updateLondon(dt, t) {
   city.gullTimer -= dt;
   if (city.gullTimer <= 0) {
     city.gullTimer = R(7, 14);
-    const d = distToPolyline(player.x, player.z, city.river.pts).d;
-    if (d < 90) AudioSys.chirp(clamp(0.12 * (1 - d / 110), 0.02, 0.12));
+    const d = waterDist(city, player.x, player.z);
+    if (d < 60) AudioSys.chirp(clamp(0.12 * (1 - d / 110), 0.02, 0.12));
   }
 }
 
@@ -2754,6 +2767,7 @@ function tryDrive() {
   if (G.phase !== 'seek' || G.paused || G.city.kind !== 'real') return;
   const cur = G.city.driveCars.find((c) => c.driving);
   if (cur) {
+    if (inNet()) MP.act('undrive', {});
     cur.driving = false;
     player.riding = null;
     [player.x, player.z] = collide(cur.x + Math.cos(cur.h) * 2.2, cur.z - Math.sin(cur.h) * 2.2);
@@ -2765,15 +2779,20 @@ function tryDrive() {
   if (player.riding !== null) return;
   let best = null, bd = 1e9;
   G.city.driveCars.forEach((c) => {
+    if (c.remote) return;   // 联机：别的玩家正在开
     const d = dist2d(player.x, player.z, c.x, c.z);
-    if (d < 4 && d < bd) { bd = d; best = c; }
+    if (d < RANGE.car && d < bd) { bd = d; best = c; }
   });
-  if (best) {
+  if (!best) return;
+  const go = () => {
     best.driving = true;
+    best.speed = 0;
     player.riding = 'car';
     AudioSys.taxi();
     showToast(t('drive_on'), 'gold');
-  }
+  };
+  if (inNet()) MP.act('drive', { i: G.city.driveCars.indexOf(best) }, go);
+  else go();
 }
 
 function transitNear() {
@@ -2782,32 +2801,37 @@ function transitNear() {
   G.city.vehicles.forEach((v) => {
     if (v.state !== 'dwell' || v.dwell <= 0.3) return;
     const hp = v.headPos || { x: v.mesh.position.x, z: v.mesh.position.z };
-    const d = dist2d(player.x, player.z, hp.x, hp.z);
-    if (d < 8 && d < bd) { bd = d; best = v; }
+    let d = dist2d(player.x, player.z, hp.x, hp.z);
+    const cs = v.curStop;
+    if (cs && cs.lx != null) d = Math.min(d, dist2d(player.x, player.z, cs.lx, cs.lz));   // 码头/站牌在岸边
+    if (d < (RANGE.board || 8) && d < bd) { bd = d; best = v; }
   });
   return best;
 }
 
 function boardTransit(v) {
-  if (!spendCredits(v.cost, v.kind === 'train' ? t('w_train') : v.kind === 'ferry' ? t('w_ferry') : t('w_bus'))) return;
-  player.riding = 'transit';
-  player.tv = v;
-  v.riding = true;
-  if (G.stats) G.stats.rides++;
-  AudioSys.busDing();
-  showToast(t('transit_on', vIcon(v), v.cost, v.line));
+  const what = v.kind === 'train' ? t('w_train') : v.kind === 'ferry' ? t('w_ferry') : t('w_bus');
+  pay('board', v.cost, what, { kind: v.kind }, () => {
+    player.riding = 'transit';
+    player.tv = v;
+    v.riding = true;
+    if (G.stats) G.stats.rides++;
+    AudioSys.busDing();
+    showToast(t('transit_on', vIcon(v), v.cost, v.line));
+  });
 }
 
 function alightTransit() {
   const v = player.tv;
   if (!v) return;
   if (v.state !== 'dwell') { showToast(t('transit_run'), 'red'); return; }
+  if (inNet()) MP.act('alight', {});
   v.riding = false;
   player.riding = null;
   player.tv = null;
   const stop = v.curStop;
   if (stop) {
-    [player.x, player.z] = collide(stop.x + 2, stop.z + 4);
+    [player.x, player.z] = stop.lx != null ? collide(stop.lx, stop.lz) : collide(stop.x + 2, stop.z + 4);
   }
   AudioSys.click();
   showToast(t('transit_off', stop ? stop.name : ''));
@@ -2825,105 +2849,22 @@ function makeHumanPalette() {
   return { skin: pick(SKIN_TONES), shirt: pick(CLOTH_TONES), pants: pick(PANTS_TONES), hair: pick(HAIR_TONES) };
 }
 
-/* 人物：原点在双脚，面朝本地 +Z，身高约 1.75m */
-function makeHuman(pal) {
-  const p = pal || makeHumanPalette();
-  const grp = new THREE.Group();
-  const bob = new THREE.Group();           // 走路上下起伏用
-  grp.add(bob);
-  const M = (geo, color) => {
-    const m = new THREE.Mesh(geo, lambert(color));
-    m.castShadow = true;
-    return m;
-  };
-  // 骨盆 & 躯干
-  const pelvis = M(new THREE.BoxGeometry(0.30, 0.17, 0.19), p.pants);
-  pelvis.position.y = 0.97; bob.add(pelvis);
-  const torso = M(new THREE.BoxGeometry(0.34, 0.46, 0.20), p.shirt);
-  torso.position.y = 1.28; bob.add(torso);
-  const shoulders = M(new THREE.BoxGeometry(0.40, 0.10, 0.19), p.shirt);
-  shoulders.position.y = 1.50; bob.add(shoulders);
-  // 脖子 & 头
-  const neck = M(new THREE.CylinderGeometry(0.05, 0.06, 0.08, 8), p.skin);
-  neck.position.y = 1.58; bob.add(neck);
-  const head = M(new THREE.SphereGeometry(0.115, 12, 10), p.skin);
-  head.scale.y = 1.18;
-  head.position.y = 1.70; bob.add(head);
-  const hair = M(new THREE.SphereGeometry(0.118, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), p.hair);
-  hair.scale.y = 1.2;
-  hair.position.y = 1.715; bob.add(hair);
-  // 四肢：pivot 在关节处，geometry 下移
-  const limb = (r1, r2, len, color) => {
-    const pv = new THREE.Group();
-    const g = new THREE.CylinderGeometry(r1, r2, len, 8);
-    g.translate(0, -len / 2, 0);
-    pv.add(M(g, color));
-    return pv;
-  };
-  const armL = limb(0.048, 0.04, 0.56, p.shirt);
-  const armR = limb(0.048, 0.04, 0.56, p.shirt);
-  armL.position.set(-0.235, 1.50, 0); armR.position.set(0.235, 1.50, 0);
-  bob.add(armL); bob.add(armR);
-  const handG = new THREE.SphereGeometry(0.045, 8, 6);
-  const handL = M(handG, p.skin); handL.position.set(0, -0.58, 0); armL.add(handL);
-  const handR = M(handG, p.skin); handR.position.set(0, -0.58, 0); armR.add(handR);
-  const legL = limb(0.075, 0.05, 0.86, p.pants);
-  const legR = limb(0.075, 0.05, 0.86, p.pants);
-  legL.position.set(-0.095, 0.90, 0); legR.position.set(0.095, 0.90, 0);
-  bob.add(legL); bob.add(legR);
-  const shoeG = new THREE.BoxGeometry(0.10, 0.07, 0.24);
-  shoeG.translate(0, -0.885, 0.05);
-  const shoeL = M(shoeG, 0x22242a); legL.add(shoeL);
-  const shoeR = M(shoeG.clone(), 0x22242a); legR.add(shoeR);
-  // 眼睛
-  const eyeG = new THREE.SphereGeometry(0.016, 6, 6);
-  const e1 = M(eyeG, 0x1a1a1a), e2 = M(eyeG, 0x1a1a1a);
-  e1.position.set(-0.045, 1.72, 0.105); e2.position.set(0.045, 1.72, 0.105);
-  bob.add(e1); bob.add(e2);
-  grp.userData.human = { bob, armL, armR, legL, legR, torso, head, phase: R(0, Math.PI * 2) };
-  return grp;
-}
-
-/* 走路/站立动画（每帧调用，零分配）
- * speed01: 0=站立(呼吸) → 1=奔跑 */
-function animateHuman(h, time, speed01) {
-  if (!h) return;
-  const ph = h.phase;
-  if (speed01 < 0.02) {
-    const b = Math.sin(time * 1.7 + ph);
-    h.bob.position.y = 0;
-    h.torso.rotation.x = 0;
-    h.armL.rotation.x = b * 0.035;
-    h.armR.rotation.x = -b * 0.035;
-    h.legL.rotation.x = 0;
-    h.legR.rotation.x = 0;
-    h.head.rotation.y = Math.sin(time * 0.6 + ph) * 0.12;
-  } else {
-    const f = time * (5 + 5.5 * speed01) + ph;
-    const swing = 0.32 + 0.42 * speed01;
-    const s = Math.sin(f);
-    h.legL.rotation.x = s * swing;
-    h.legR.rotation.x = -s * swing;
-    h.armL.rotation.x = -s * swing * 0.78;
-    h.armR.rotation.x = s * swing * 0.78;
-    h.bob.position.y = Math.abs(Math.cos(f)) * 0.045 * (0.4 + speed01);
-    h.torso.rotation.x = 0.06 + 0.1 * speed01;
-    h.head.rotation.y = 0;
-  }
-}
+const Human = window.CTHuman((a, b) => R(a, b), () => camera);   // 人物模型与步态在 human.js
+const makeHuman = (pal) => Human.make(pal || makeHumanPalette());
+const animateHuman = Human.animate;
 
 /* 兼容旧接口：shirt 用 bodyColor，戴 hatColor 的毛线帽（躲藏者识别度） */
 function makePersonMesh(bodyColor, hatColor) {
   const pal = makeHumanPalette();
   pal.shirt = bodyColor;
   const grp = makeHuman(pal);
-  if (hatColor !== undefined) {
+  if (hatColor !== undefined && !grp.userData.human.real) {
     const beanie = new THREE.Mesh(
-      new THREE.SphereGeometry(0.125, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.5), lambert(hatColor));
-    beanie.scale.y = 0.9;
-    beanie.position.y = 1.73;
+      new THREE.SphereGeometry(0.108, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), lambert(hatColor));
+    beanie.scale.set(0.84, 0.95, 1);
+    beanie.position.set(0, 1.725, -0.008);
     beanie.castShadow = true;
-    grp.userData.human.bob.add(beanie);
+    grp.userData.human.head.add(beanie);
   }
   return grp;
 }
@@ -2940,9 +2881,9 @@ const player = {
 function playerPalette() {
   try {
     const saved = JSON.parse(localStorage.getItem('ct_avatar') || 'null');
-    if (saved && saved.skin) return saved;
+    if (saved && (saved.skin || saved.id)) return { skin: 0xe8b992, shirt: 0x2f6fd6, pants: 0x2b3038, hair: 0x2a2320, id: 'Male_Adult_06', ...saved };
   } catch (e) { /* 忽略损坏存档 */ }
-  return { skin: 0xe8b992, shirt: 0x2f6fd6, pants: 0x2b3038, hair: 0x2a2320 };
+  return { skin: 0xe8b992, shirt: 0x2f6fd6, pants: 0x2b3038, hair: 0x2a2320, id: 'Male_Adult_06' };
 }
 function rebuildPlayerMesh() {
   if (player.mesh) { scene.remove(player.mesh); player.mesh = null; }
@@ -2953,13 +2894,14 @@ function makePlayerMesh() {
   else {
     player.mesh = makeHuman(playerPalette());
     // 单车（骑行时显示）
+    const real = window.CTEngine && CTEngine.assets.models && CTEngine.assets.models.bicycle;
     const bike = new THREE.Group();
-    [[-0.55], [0.55]].forEach(([off]) => {
+    if (real) bike.add(CTEngine.vehicle('bicycle', 0x1c8f7d)); else [[-0.55], [0.55]].forEach(([off]) => {
       const wh = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.06, 6, 14), lambert(0x33363b));
       wh.position.set(0, 0.36, off); wh.rotation.y = Math.PI / 2; bike.add(wh);
     });
     const frame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 1.1), lambert(0x22c1a3));
-    frame.position.y = 0.62; bike.add(frame);
+    frame.position.y = 0.62; if (!real) bike.add(frame);
     player.bikeMesh = bike;
     player.mesh.add(bike);
     bike.visible = false;
@@ -3080,6 +3022,12 @@ function nearbyAabbs(c, x, z) {
 function collide(x, z, r = 0.55) {
   const c = G.city;
   for (const b of nearbyAabbs(c, x, z)) {
+    if (b.poly) {
+      if (x < b.x1 - r || x > b.x2 + r || z < b.z1 - r || z > b.z2 + r) continue;
+      const q = c.polyPush(b.poly, x, z, r);
+      if (q) [x, z] = q;
+      continue;
+    }
     const nx = clamp(x, b.x1, b.x2), nz = clamp(z, b.z1, b.z2);
     const dx = x - nx, dz = z - nz;
     const d2 = dx * dx + dz * dz;
@@ -3089,7 +3037,7 @@ function collide(x, z, r = 0.55) {
       x = nx + (dx / d) * r; z = nz + (dz / d) * r;
     }
   }
-  for (const ci of c.circles) {
+  for (const ci of c.circlesNear ? c.circlesNear(x, z) : c.circles) {
     const dx = x - ci.x, dz = z - ci.z;
     const d = Math.hypot(dx, dz), min = ci.r + r * 0.5;
     if (d < min && d > 1e-4) { x = ci.x + (dx / d) * min; z = ci.z + (dz / d) * min; }
@@ -3108,6 +3056,7 @@ function collide(x, z, r = 0.55) {
       }
     }
   }
+  if (c.keepAshore) [x, z] = c.keepAshore(x, z, r);
   const B = c.bounds;
   x = clamp(x, B.minX + 1.2, B.maxX - 1.2);
   z = clamp(z, B.minZ + 1.2, B.maxZ - 1.2);
@@ -3204,6 +3153,7 @@ function placeAIHiders(n) {
 
 function updateHiders(dt, t) {
   G.hiders.forEach((h) => {
+    if (!h.mesh) return;
     if (h.found) {
       if (h.capAnim > 0) {
         h.capAnim -= dt;
@@ -3218,7 +3168,7 @@ function updateHiders(dt, t) {
       if (h.tracks) h.tracks.forEach((m) => { if (m.material.opacity > 0) m.material.opacity = Math.max(0, m.material.opacity - dt * 0.8); });
       return;
     }
-    if (G.phase !== 'seek') return;
+    if (G.phase !== 'seek' && G.phase !== 'watch') return;
     const d = dist2d(player.x, player.z, h.mesh.position.x, h.mesh.position.z);
     // 惊慌逃窜（仅 AI 躲藏者，一次机会）：被逼近 0.7 秒即夺路而逃
     if (!h.isHuman && !h.escaped && !h.flee && !G.capFocus) {
@@ -3264,11 +3214,11 @@ function updateHiders(dt, t) {
       }
     } else {
       h.mesh.position.y = 0.03;
-      animateHuman(h.mesh.userData.human, t, 0);
+      animateHuman(h.mesh.userData.human, t, 0, h.foundBy == null && !h.found ? 'crouch' : null);
     }
     // 靠近时窸窣声提示
     h.giggleCd -= dt;
-    if (d < 12 && h.giggleCd <= 0 && !h.flee) {
+    if (d < 12 && h.giggleCd <= 0 && !h.flee && !inNet()) {
       AudioSys.giggle(clamp(0.16 * (1 - d / 14), 0.02, 0.16));
       h.giggleCd = R(2.5, 5);
     }
@@ -3349,7 +3299,9 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 });
 renderer.domElement.addEventListener('pointerup', (e) => {
   dragging = false;
-  if (dragMoved < 5 && G.phase === 'hide') pickSpotAt(e.clientX, e.clientY);
+  if (dragMoved >= 5) return;
+  if (inNet() && MP.click(e.clientX, e.clientY)) return;
+  if (G.phase === 'hide') pickSpotAt(e.clientX, e.clientY);
 });
 renderer.domElement.addEventListener('wheel', (e) => {
   player.camDist = clamp(player.camDist + e.deltaY * 0.008, 3.5, 13);
@@ -3359,19 +3311,20 @@ const mouseNDC = new THREE.Vector2();
 const raycaster = new THREE.Raycaster();
 
 function handleKey(code) {
+  if (inNet() && code === 'Escape' && !$('pauseMenu').classList.contains('hidden')) { setPause(false); return; }
   if (G.phase === 'seek' && !G.paused) {
     if (code === 'KeyE') tryInteract();
     else if (code === 'KeyF') tryDrive();
     else if (code === 'KeyH' && player.riding === 'car') { AudioSys.beep(440, 0.25, 'square', 0.2); AudioSys.beep(349, 0.3, 'square', 0.18, 0.06); }
     else if (code === 'KeyL') { flashlight.visible = !flashlight.visible; AudioSys.click(); }
     else if (code === 'KeyG' && player.riding === null && !G.droneT) {
-      if (spendCredits(15, t('w_drone'))) {
+      pay('drone', COST.drone, t('w_drone'), {}, () => {
         G.droneT = 10;
         G.droneSave = { yaw: player.yaw, pitch: player.pitch };
         flyCam.x = player.x; flyCam.y = 26; flyCam.z = player.z + 6;
         player.pitch = -0.7;
         AudioSys.radar();
-      }
+      });
     }
     else if (code === 'KeyR') tryRadar();
     else if (code === 'KeyM') toggleBigMap();
@@ -3386,6 +3339,10 @@ function handleKey(code) {
     setPause(false);
   } else if (G.phase === 'hide' && code === 'Escape') {
     if (!$('clueModal').classList.contains('hidden')) closeClueModal();
+    else if (inNet()) setPause(true);
+  } else if (inNet() && code === 'Escape') {
+    if (!$('clueModal').classList.contains('hidden')) closeClueModal();
+    else setPause(true);
   }
 }
 
@@ -3404,6 +3361,16 @@ document.querySelectorAll('.abtn').forEach((btn) => {
 /* ============================================================
  * 寻找阶段玩法
  * ============================================================ */
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function earn(n) { G.credits += n; G.earned += n; }
+
+/** 统一付费入口：本地直接扣款；联机时发给服务端裁决，通过后才执行 onOk */
+function pay(kind, n, what, args, onOk) {
+  if (inNet()) { MP.act(kind, args, onOk, { n, what }); return; }
+  if (spendCredits(n, what)) onOk({});
+}
+
 function spendCredits(n, what) {
   if (G.credits < n) {
     AudioSys.deny();
@@ -3438,6 +3405,7 @@ function tryInteract() {
   // 公交上下车
   if (player.riding === 'bus') {
     if (bus.dwell > 0) {
+      if (inNet()) MP.act('alight', {});
       player.riding = null;
       bus.riding = false;
       const stop = G.city.busStops[bus.stopIdx];
@@ -3453,39 +3421,41 @@ function tryInteract() {
     const d = dist2d(player.x, player.z, bus.mesh.position.x, bus.mesh.position.z);
     if (d < 6 && bus.dwell > 0) {
       if (player.riding === 'bike') { showToast(t('bike_first'), 'red'); return; }
-      if (!spendCredits(COST.bus, t('w_bus'))) return;
-      player.riding = 'bus';
-      bus.riding = true;
-      AudioSys.busDing();
-      showToast(t('bus_on', COST.bus));
+      pay('bus', COST.bus, t('w_bus'), {}, () => {
+        player.riding = 'bus';
+        bus.riding = true;
+        AudioSys.busDing();
+        showToast(t('bus_on', COST.bus));
+      });
     }
   }
 }
 
 function tryRadar() {
   if (G.phase !== 'seek' || G.paused) return;
+  if (inNet()) {   // 联机：客户端不知道躲藏者在哪，由服务端测距，只回距离
+    MP.act('radar', {}, (r) => { if (r.free) showToast(t('radar_free'), 'gold'); showRadar(r.d); }, { n: COST.radar, what: t('w_radar') });
+    return;
+  }
   if (G.freeRadar) { G.freeRadar = false; showToast(t('radar_free'), 'gold'); }
   else if (!spendCredits(COST.radar, t('w_radar'))) return;
   const h = nearestActiveHider();
+  showRadar(h ? h.d : null);
+}
+function showRadar(dist) {
   AudioSys.radar();
-  if (!h) { showToast(t('radar_none')); return; }
-  const d = Math.round(h.d);
-  const k = G.city.radarScale || 1;
-  let temp;
-  if (d < 20 * k) temp = t('r_hot4');
-  else if (d < 45 * k) temp = t('r_hot3');
-  else if (d < 80 * k) temp = t('r_hot2');
-  else if (d < 130 * k) temp = t('r_hot1');
-  else temp = t('r_hot0');
-  G.radarRings.push({ x: player.x, z: player.z, d: h.d, until: performance.now() + 7000 });
+  if (dist == null) { showToast(t('radar_none')); return; }
+  const temp = t('r_hot' + RULES.radarHeat(Math.round(dist), G.city.radarScale));
+  G.radarRings.push({ x: player.x, z: player.z, d: dist, until: performance.now() + 7000 });
   if (G.radarRings.length > 2) G.radarRings.shift();
-  showToast(t('radar_result', d, temp), 'gold');
+  showToast(t('radar_result', Math.round(dist), temp), 'gold');
 }
 
 function tryBike() {
   if (G.phase !== 'seek' || G.paused) return;
   if (player.riding === 'bus' || player.riding === 'transit') { showToast(t('bike_bus'), 'red'); return; }
   if (player.riding === 'bike') {
+    if (inNet()) MP.act('unbike', {});
     player.riding = null;
     player.bikeMesh.visible = false;
     showToast(t('bike_off'));
@@ -3494,18 +3464,19 @@ function tryBike() {
   }
   const st = G.city.bikeStations.find((s) => dist2d(player.x, player.z, s.x, s.z) < 7);
   if (!st) { showToast(t('bike_none'), 'red'); return; }
-  if (!spendCredits(COST.bike, t('w_bike'))) return;
-  player.riding = 'bike';
-  player.bikeMesh.visible = true;
-  if (G.stats) G.stats.rides++;
-  AudioSys.coin();
-  showToast(t('bike_on', COST.bike));
+  pay('bike', COST.bike, t('w_bike'), {}, () => {
+    player.riding = 'bike';
+    player.bikeMesh.visible = true;
+    if (G.stats) G.stats.rides++;
+    AudioSys.coin();
+    showToast(t('bike_on', COST.bike));
+  });
 }
 
 function nearestActiveHider() {
   let best = null, bd = 1e9;
   G.hiders.forEach((h) => {
-    if (h.found) return;
+    if (h.found || !h.mesh) return;   // 联机：未靠近的躲藏者没有坐标
     const d = dist2d(player.x, player.z, h.mesh.position.x, h.mesh.position.z);
     if (d < bd) { bd = d; best = h; }
   });
@@ -3513,27 +3484,34 @@ function nearestActiveHider() {
 }
 
 function captureHider(h) {
-  h.found = true;
-  h.capAnim = 1.2;
-  h.capAngle = player.yaw + Math.PI;
-  h.capPos = { x: h.mesh.position.x, z: h.mesh.position.z };
+  if (inNet()) { MP.act('capture', {}); return; }   // 服务端裁决，动画由广播触发
   if (G.stats && h.flee) G.stats.chaseCaps++;
-  h.flee = null;
-  G.capFocus = h;
-  h.foundBy = G.seekers[G.curSeeker].name;
+  const s = G.seekers[G.curSeeker];
   const reward = COST.captureBase + h.bounty;
-  G.credits += reward;
-  G.earned += reward;
+  earn(reward);
   G.captures++;
-  G.seekers[G.curSeeker].captures++;
-  G.seekers[G.curSeeker].earned += reward;
-  AudioSys.capture();
-  burstConfetti(h.capPos.x, 1, h.capPos.z);
-  showToast(t('cap_toast', G.seekers[G.curSeeker].name, h.emoji, h.name, COST.captureBase, h.bounty), 'gold');
-  updateHUD();
-  renderCluePanel();
+  s.captures++;
+  s.earned += reward;
+  captureFx(h, s.name, true);
   const left = G.hiders.filter((x) => !x.found).length;
   if (left === 0) setTimeout(() => endGame(true), 1400);
+}
+/** 抓捕表现：动画、彩带、提示；focus=true 时给特写镜头 */
+function captureFx(h, byName, focus) {
+  h.found = true;
+  h.foundBy = byName;
+  if (h.mesh) {
+    h.capAnim = 1.2;
+    h.capAngle = player.yaw + Math.PI;
+    h.capPos = { x: h.mesh.position.x, z: h.mesh.position.z };
+    h.flee = null;
+    if (focus) G.capFocus = h;
+    burstConfetti(h.capPos.x, 1, h.capPos.z);
+  }
+  AudioSys.capture();
+  showToast(t('cap_toast', esc(byName), h.emoji, esc(h.name), COST.captureBase, h.bounty), 'gold');
+  updateHUD();
+  renderCluePanel();
 }
 
 /* ---- 出租车大地图 ---- */
@@ -3567,18 +3545,16 @@ $('bigMap').addEventListener('click', (e) => {
 });
 function taxiCost(x, z) {
   const perM = G.city.taxiPerM || COST.taxiPerM;
-  return COST.taxiBase + Math.round(dist2d(player.x, player.z, x, z) * perM);
+  return RULES.taxiFare(dist2d(player.x, player.z, x, z), perM);
 }
 function callTaxi(x, z) {
-  if (player.riding === 'bus' || player.riding === 'transit') { showToast(t('taxi_busy'), 'red'); return; }
+  if (player.riding === 'bus' || player.riding === 'transit' || player.riding === 'car') { showToast(t('taxi_busy'), 'red'); return; }
   const cost = taxiCost(x, z);
-  if (!spendCredits(cost, t('w_taxi'))) return;
-  if (G.stats) G.stats.rides++;
   // 落点吸附到最近道路
   let tx = x, tz = z;
   if (G.city.kind === 'real') {
     let best = { d: 1e9, px: x, pz: z };
-    G.city.streets.forEach((st) => {
+    (G.city.taxiStreets || G.city.streets).forEach((st) => {
       const r = distToPolyline(x, z, st.pts);
       if (r.d < best.d) best = r;
     });
@@ -3594,16 +3570,19 @@ function callTaxi(x, z) {
   }
   const B = G.city.bounds;
   tx = clamp(tx, B.minX + 3, B.maxX - 3); tz = clamp(tz, B.minZ + 3, B.maxZ - 3);
-  toggleBigMap();
-  AudioSys.taxi();
-  const fade = $('fade');
-  fade.style.opacity = 1;
-  if (player.riding === 'bike') { player.riding = null; player.bikeMesh.visible = false; }
-  setTimeout(() => {
-    [player.x, player.z] = collide(tx, tz);
-    fade.style.opacity = 0;
-    showToast(t('taxi_done', cost));
-  }, 550);
+  pay('taxi', cost, t('w_taxi'), { x: tx, z: tz }, (r) => {
+    if (G.stats) G.stats.rides++;
+    if (bigMapOpen) toggleBigMap();
+    AudioSys.taxi();
+    const fade = $('fade');
+    fade.style.opacity = 1;
+    if (player.riding === 'bike') { player.riding = null; player.bikeMesh.visible = false; }
+    setTimeout(() => {
+      [player.x, player.z] = collide(tx, tz);
+      fade.style.opacity = 0;
+      showToast(t('taxi_done', r.cost != null ? r.cost : cost));
+    }, 550);
+  });
 }
 
 /* ============================================================
@@ -3664,6 +3643,10 @@ function updatePlayer(dt) {
     let nx = player.x + wx * sp * dt;
     let nz = player.z + wz * sp * dt;
     [nx, nz] = collide(nx, nz);
+    if (G.city.map) {   // 夹在两堵墙的夹角里会被互相推来推去：再解一次，仍重叠就停在原地
+      const [ax, az] = collide(nx, nz);
+      if (Math.hypot(ax - nx, az - nz) > 0.12) { nx = player.x; nz = player.z; }
+    }
     player.x = nx; player.z = nz;
     const targetRot = Math.atan2(wx, wz);
     let dr = targetRot - player.mesh.rotation.y;
@@ -3675,8 +3658,41 @@ function updatePlayer(dt) {
   // 拟真步态：走 0.5 / 跑 0.95 / 骑车与静止 0
   let s01 = 0;
   if (player.riding !== 'bike' && moving) s01 = sp > SPEED.walk * simK() * 1.2 ? 0.95 : 0.5;
-  animateHuman(player.mesh.userData.human, G.now || 0, s01);
+  if (player.riding === 'bike') animateHuman(player.mesh.userData.human, G.now || 0, player.mesh.userData.human.real && moving ? 1 : 0, 'ride');
+  else animateHuman(player.mesh.userData.human, G.now || 0, s01);
   updateCamera(dt);
+}
+
+/** 真实地形：以玩家脚下为高度基准，保证镜头不会钻进山坡 */
+function syncTerrain(dt) {
+  const m = G.city && G.city.map;
+  if (!m) return;
+  let b = 0;
+  if (G.phase === 'seek') {
+    const h = m.heightAt(player.x, player.z);
+    b = Math.abs(h - m.base) > 12 ? h : m.base + (h - m.base) * Math.min(1, dt * 14);
+  }
+  m.setBase(b);
+}
+/** 第三人称镜头避障：身后有楼就拉近 */
+let _camD = 7.5;
+function clearDistance(want) {
+  const c = G.city;
+  const dx = Math.sin(player.yaw) * Math.cos(player.pitch), dz = Math.cos(player.yaw) * Math.cos(player.pitch);
+  let d = 1.2;
+  for (; d < want; d += 0.4) {
+    const x = player.x + dx * (d + 0.5), z = player.z + dz * (d + 0.5);
+    if (nearbyAabbs(c, x, z).some((b) => (c.map || (b.x2 - b.x1) * (b.z2 - b.z1) > 30) && x > b.x1 && x < b.x2 && z > b.z1 && z < b.z2 && (!b.poly || c.polyPush(b.poly, x, z, 0.05)))) break;
+  }
+  d = Math.min(d, want);
+  _camD = d < _camD ? d : _camD + (d - _camD) * 0.08;
+  return _camD;
+}
+function clampCamera(gap) {
+  const m = G.city && G.city.map;
+  if (!m) return;
+  const p = camera.position, y = m.heightAt(p.x, p.z) - m.base + gap;
+  if (p.y < y) p.y = y;
 }
 
 function updateCamera() {
@@ -3696,11 +3712,12 @@ function updateCamera() {
   const onVehicle = player.riding === 'bus' || player.riding === 'transit';
   const py = (onVehicle ? 3.6 : 1.6) + (player.y || 0);
   if (G.view3rd) {
-    const cd = player.camDist;
+    const cd = clearDistance(player.camDist);
     const cx = player.x + Math.sin(player.yaw) * cd * Math.cos(player.pitch);
     const cz = player.z + Math.cos(player.yaw) * cd * Math.cos(player.pitch);
-    const cy = py + 1.6 - Math.sin(player.pitch) * cd;
-    camera.position.set(cx, Math.max(0.6, cy), cz);
+    const cy = py + 0.5 + 1.1 * Math.min(1, cd / player.camDist) - Math.sin(player.pitch) * cd;   // 贴墙时镜头同时放低，避免变成俯视头顶
+    camera.position.set(cx, G.city.map ? cy : Math.max(0.6, cy), cz);
+    clampCamera(0.6);
     camera.lookAt(player.x, py + 0.6, player.z);
     player.mesh.visible = !onVehicle;
   } else {
@@ -3729,7 +3746,8 @@ function updateFlyCam(dt) {
   flyCam.x += (mz * -sin + mx * cos) * sp * dt;
   flyCam.z += (mz * -cos - mx * sin) * sp * dt;
   const B = G.city.bounds;
-  flyCam.y = clamp(flyCam.y + my * sp * dt, 4, 420);
+  flyCam.y = clamp(flyCam.y + my * sp * dt, 4 - (G.city.map ? G.city.map.base : 0), 420);
+  if (G.city.map) flyCam.y = Math.max(flyCam.y, G.city.map.heightAt(flyCam.x, flyCam.z) - G.city.map.base + 3);
   flyCam.x = clamp(flyCam.x, B.minX - 60, B.maxX + 60);
   flyCam.z = clamp(flyCam.z, B.minZ - 60, B.maxZ + 60);
   camera.position.set(flyCam.x, flyCam.y, flyCam.z);
@@ -3746,8 +3764,11 @@ function drawMap(ctx, size, big) {
   const c = G.city;
   const B = c.bounds;
   const W = B.maxX - B.minX, H = B.maxZ - B.minZ;
-  const sc = Math.min(size / W, size / H);
-  const ox = (size - W * sc) / 2, oy = (size - H * sc) / 2;
+  // 1:1 真实城市很大：小窗只看玩家周围 600 m，大地图看全城
+  const local = !big && c.baseMap && (G.phase === 'seek' || G.phase === 'watch');
+  const sc = local ? size / 600 : Math.min(size / W, size / H);
+  const fx = G.phase === 'watch' ? flyCam.x : player.x, fz = G.phase === 'watch' ? flyCam.z : player.z;
+  const ox = local ? size / 2 - (fx - B.minX) * sc : (size - W * sc) / 2, oy = local ? size / 2 - (fz - B.minZ) * sc : (size - H * sc) / 2;
   const TX = (x) => (x - B.minX) * sc + ox;
   const TZ = (z) => (z - B.minZ) * sc + oy;
   ctx.canvas.__xf = { sc, ox, oy, minX: B.minX, minZ: B.minZ };
@@ -3757,6 +3778,8 @@ function drawMap(ctx, size, big) {
   if (c.kind === 'real') {
     ctx.fillStyle = '#2a313a';
     ctx.fillRect(TX(B.minX), TZ(B.minZ), W * sc, H * sc);
+    if (c.baseMap) ctx.drawImage(c.baseMap, TX(B.minX), TZ(B.minZ), W * sc, H * sc);
+    else {
     // 公园
     c.parks.forEach((pk) => {
       ctx.fillStyle = '#3f7f52';
@@ -3784,6 +3807,7 @@ function drawMap(ctx, size, big) {
     c.bridgeCorridors.forEach((br) => {
       ctx.beginPath(); ctx.moveTo(TX(br.a[0]), TZ(br.a[1])); ctx.lineTo(TX(br.b[0]), TZ(br.b[1])); ctx.stroke();
     });
+    }
     // 地铁线（官方配色）
     c.railLines.forEach((ln) => {
       ctx.strokeStyle = ln.color;
@@ -3885,6 +3909,13 @@ function drawMap(ctx, size, big) {
       if (h.found) { const cp = h.capPos || h.spot; ctx.fillText('✅', TX(cp.x) - 5, TZ(cp.z) + 4); }
     });
   }
+  // 联机：其他寻找者
+  if (inNet()) MP.mapDots().forEach((p) => {
+    ctx.fillStyle = p.color;
+    ctx.strokeStyle = '#0b1220'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(TX(p.x), TZ(p.z), big ? 6 : 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (big) { ctx.font = '11px sans-serif'; ctx.fillText(p.name, TX(p.x) + 8, TZ(p.z) + 4); }
+  });
   // 玩家箭头
   if (G.phase === 'seek') {
     ctx.save();
@@ -3980,7 +4011,7 @@ function updateHUD() {
   $('timer').textContent = `${m}:${String(s).padStart(2, '0')}`;
   $('found').textContent = `${G.captures}/${G.hiders.length}`;
   $('seekerName').textContent = G.seekers.length ? G.seekers[G.curSeeker].name : '-';
-  $('seekerStat').style.display = G.seekers.length > 1 ? '' : 'none';
+  $('seekerStat').style.display = G.seekers.length > 1 && !inNet() ? '' : 'none';
 }
 
 function renderCluePanel() {
@@ -3989,7 +4020,7 @@ function renderCluePanel() {
   G.hiders.forEach((h) => {
     const card = document.createElement('div');
     card.className = 'clueCard' + (h.found ? ' found' : '');
-    card.innerHTML = `<span class="bounty">${t('bounty_tag', h.bounty)}</span><div class="who">${h.emoji} ${h.name}</div><div class="clue">"${h.clue}"</div>`;
+    card.innerHTML = `<span class="bounty">${t('bounty_tag', h.bounty)}</span><div class="who">${h.emoji} ${esc(h.name)}</div><div class="clue">"${esc(h.clue)}"</div>`;
     list.appendChild(card);
   });
 }
@@ -4192,6 +4223,7 @@ function setPrompt(html) {
 }
 
 function setPause(v) {
+  if (inNet()) { $('pauseMenu').classList.toggle('hidden', !v); return; }   // 联机：世界不会停
   if (G.phase !== 'seek') return;
   G.paused = v;
   $('pauseMenu').classList.toggle('hidden', !v);
@@ -4204,13 +4236,16 @@ $('quitBtn').addEventListener('click', () => { setPause(false); backToMenu(); })
  * ============================================================ */
 /* ---- 城市建筑数据按需加载：首屏不再加载 13MB，选城/开局时注入对应 data 脚本 ---- */
 const _cityDataLoading = {};
-function loadCityData(cityKey) {
-  if (cityKey === 'town' || (window.CITY_BUILDINGS && window.CITY_BUILDINGS[cityKey])) return Promise.resolve();
+let _people = null;
+function loadCityData(cityKey, onProgress) {
+  if (MapCity.has(cityKey)) return MapCity.preload(cityKey, onProgress);
+  if (!_people) _people = MapCity.assets(['people']).catch((e) => console.warn(e));   // 旧城市也用写实人物
+  if (cityKey === 'town' || (window.CITY_BUILDINGS && window.CITY_BUILDINGS[cityKey])) return _people;
   if (_cityDataLoading[cityKey]) return _cityDataLoading[cityKey];
   _cityDataLoading[cityKey] = new Promise((resolve) => {
     const s = document.createElement('script');
     s.src = 'data/buildings-' + cityKey + '.js';
-    s.onload = () => resolve();
+    s.onload = () => _people.then(resolve);
     // 加载失败不阻塞开局：genRealCity 会回退到程序化建筑
     s.onerror = () => { delete _cityDataLoading[cityKey]; resolve(); };
     document.head.appendChild(s);
@@ -4218,56 +4253,95 @@ function loadCityData(cityKey) {
   return _cityDataLoading[cityKey];
 }
 
-function resetWorld() {
-  G.seed = (Math.random() * 2 ** 31) | 0;
+function resetWorld(seed) {
+  G.seed = Number.isInteger(seed) ? seed : (Math.random() * 2 ** 31) | 0;
   rng = mulberry32(G.seed);
   makeScene();
-  camera.far = 900; camera.updateProjectionMatrix();
-  if (G.citySel !== 'town' && window.CITY_DATA && window.CITY_DATA[G.citySel]) {
+  const useMap = MapCity.has(G.citySel) && MapCity.ready(G.citySel);
+  THREE.ColorManagement.enabled = useMap;          // 旧城市按原色彩流程绘制，保持观感不变
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.setPixelRatio(useMap ? MapCity.pixelRatio(MapCity.world.qname) : Math.min(window.devicePixelRatio, 2));
+  Human.reset();
+  Object.keys(MAT).forEach((k) => delete MAT[k]);  // 材质颜色随色彩流程重建
+  player.mesh = null;
+  camera.near = useMap ? 0.25 : 0.1;
+  camera.far = useMap ? 45000 : 900; camera.updateProjectionMatrix();
+  if (useMap) {
+    [sunLight, hemiLight].forEach((l) => { l.intensity = 0; l.castShadow = false; l.visible = false; });
+    flashlight.visible = false;
+    G.city = MapCity.generate(G.citySel, scene);
+  } else if (G.citySel !== 'town' && window.CITY_DATA && window.CITY_DATA[G.citySel]) {
     G.city = genRealCity(G.citySel);
   } else {
     G.city = genCity();
     makeCars(G.city);
   }
   makePlayerMesh();
+  $('mapCredit').textContent = G.city.credit || '';
+  if (MP) MP.worldReset();
   G.hiders = [];
   G.radarRings = [];
+  G.capFocus = null;
+  G.droneT = 0;
   spotMarkers = [];
   confetti.length = 0;
 }
 
 function readConfig() {
-  G.mode = $('modeAI').classList.contains('sel') ? 'ai' : 'hot';
+  G.mode = $('modeHot').classList.contains('sel') ? 'hot' : 'ai';
+  G.difficulty = $('difficulty').value;
   G.nHiders = parseInt($('numHiders').value);
   G.mSeekers = parseInt($('numSeekers').value);
-  const diff = $('difficulty').value;
-  G.hintCount = { easy: 4, normal: 3, hard: 2 }[diff];
-  G.startCredits = { easy: 160, normal: 110, hard: 70 }[diff];
+  G.hintCount = RULES.HINT_COUNT[G.difficulty];
+  G.startCredits = RULES.START_CREDITS[G.difficulty];
   G.totalTime = parseInt($('timeLimit').value);
 }
 
-function startGame() {
+/** @param daily 每日挑战配置（来自 /api/daily）；普通开局不传 */
+function startGame(daily) {
   AudioSys.ensure();
+  if (!daily && MP && $('modeNet').classList.contains('sel')) { MP.open(); return; }
   const btn = $('startBtn');
-  if (!(window.CITY_BUILDINGS && window.CITY_BUILDINGS[G.citySel]) && G.citySel !== 'town') {
-    btn.disabled = true;
-    btn.textContent = '⏳ ' + (LANG === 'zh' ? '加载城市数据…' : 'Loading city data…');
-  }
-  loadCityData(G.citySel).then(() => {
+  if (daily) selectCity(daily.city);
+  btn.disabled = true;
+  loadCityUI(G.citySel).then((ok) => {
     btn.disabled = false;
-    applyStaticLang();   // 恢复按钮文案
-    startGameNow();
+    btn.textContent = t('btn_start');
+    if (ok) startGameNow(daily);
   });
 }
+/** 加载城市并显示进度；失败时留在菜单并说明 */
+function loadCityUI(key) {
+  const bar = $('loadBar'), btn = $('startBtn');
+  const need = MapCity.has(key) ? !MapCity.ready(key) : key !== 'town' && !(window.CITY_BUILDINGS && window.CITY_BUILDINGS[key]);
+  const show = (p) => { bar.firstElementChild.style.width = Math.round(p * 100) + '%'; if (btn.disabled) btn.textContent = t('loading_city', Math.round(p * 100)); };
+  if (need) { bar.classList.remove('hidden'); show(0.05); }
+  return loadCityData(key, show).then(() => true, (e) => { console.warn(e); showToast(t('load_fail'), 'red'); return false; })
+    .then((ok) => { bar.classList.add('hidden'); return ok; });
+}
 
-function startGameNow() {
-  readConfig();
-  resetWorld();
+function resetRound() {
   G.captures = 0; G.spent = 0; G.earned = 0;
   G.freeRadar = false;
   G.stats = { dist: 0, rides: 0, loot: 0, airdrop: false, chaseCaps: 0 };
   G.credits = G.startCredits;
   G.timeLeft = G.totalTime;
+}
+
+function startGameNow(daily) {
+  readConfig();
+  G.daily = daily || null;
+  SIM.mul = savedSimMul();
+  if (daily) {   // 全球同一张图、同一套规则
+    G.mode = 'daily';
+    G.difficulty = daily.difficulty;
+    G.nHiders = daily.nHiders; G.mSeekers = daily.mSeekers; G.totalTime = daily.totalTime;
+    G.hintCount = RULES.HINT_COUNT[daily.difficulty];
+    G.startCredits = RULES.START_CREDITS[daily.difficulty];
+    SIM.mul = 3;
+  }
+  resetWorld(daily ? daily.seed | 0 : undefined);
+  resetRound();
   G.weather = rng() < 0.4 ? 'rain' : 'clear';
   G.thunderT = R(15, 30);
   setupRain(G.weather === 'rain');
@@ -4279,7 +4353,7 @@ function startGameNow() {
   $('menu').classList.add('hidden');
   $('endScreen').classList.add('hidden');
 
-  if (G.mode === 'ai') {
+  if (G.mode !== 'hot') {
     placeAIHiders(G.nHiders);
     beginSeekPhase();
   } else {
@@ -4289,13 +4363,19 @@ function startGameNow() {
 
 /* ---- 好友模式：躲藏阶段 ---- */
 let spotMarkers = [];
+/** 每位躲藏者开场都随机对准一处空闲光柱，保证视野里一定有可选点（用 Math.random，不影响世界随机序列） */
+function aimAtSpot() {
+  const c = G.city, free = c.spots.filter((s) => !s.taken), s = free[Math.floor(Math.random() * free.length)] || { x: 0, z: 0 }, far = c.kind === 'real' ? 130 : 70;
+  player.yaw = Math.random() * Math.PI * 2; player.pitch = -0.7;
+  flyCam.x = s.x + Math.sin(player.yaw) * far; flyCam.z = s.z + Math.cos(player.yaw) * far;
+  flyCam.y = far * 0.86 + (c.map ? c.map.heightAt(s.x, s.z) - c.map.base : 0);
+}
 function beginHidePhase() {
   G.phase = 'hide';
   G.hideIdx = 0;
   $('hud').classList.add('hidden');
   $('hideBanner').classList.remove('hidden');
-  flyCam.x = 0; flyCam.y = G.city.kind === 'real' ? 240 : 110; flyCam.z = G.city.kind === 'real' ? 200 : 90;
-  player.yaw = 0; player.pitch = -0.85;
+  aimAtSpot();
   makeSpotMarkers();
   showTurnOverlay(t('hide_turn', G.hideIdx + 1), t('hide_turn_sub'), () => {
     updateHideBanner();
@@ -4317,7 +4397,7 @@ function makeSpotMarkers() {
     grp.add(disc);
     // 竖直光柱：空中也能一眼看到
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.9, 46, 10, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0x22e1c3, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+      new THREE.MeshBasicMaterial({ color: 0x22e1c3, transparent: true, opacity: 0.38, side: THREE.DoubleSide, depthWrite: false }));
     beam.position.y = 23;
     grp.add(beam);
     grp.position.set(s.x, 0, s.z);
@@ -4334,14 +4414,19 @@ function clearSpotMarkers() {
 
 function pickSpotAt(cx, cy) {
   if (!$('clueModal').classList.contains('hidden')) return;
-  const ndc = new THREE.Vector2((cx / innerWidth) * 2 - 1, -(cy / innerHeight) * 2 + 1);
-  raycaster.setFromCamera(ndc, camera);
-  const hits = raycaster.intersectObjects(spotMarkers, true);
-  if (!hits.length) return;
-  let obj = hits[0].object;
-  while (obj && !obj.userData.spot) obj = obj.parent;
-  if (!obj) return;
-  G.pendingSpot = obj.userData.spot;
+  // 用屏幕距离找最近的光柱：真实地形的起伏在着色器里，射线拾取看不到
+  const mw = G.city.map, v = new THREE.Vector3();
+  let best = null, bd = 46;
+  spotMarkers.forEach((m) => {
+    for (const h of [0.4, 8, 20]) {
+      v.set(m.position.x, h + (mw ? mw.heightAt(m.position.x, m.position.z) - mw.base : 0), m.position.z).project(camera);
+      if (v.z > 1) continue;
+      const d = Math.hypot((v.x + 1) / 2 * innerWidth - cx, (1 - v.y) / 2 * innerHeight - cy);
+      if (d < bd) { bd = d; best = m.userData.spot; }
+    }
+  });
+  if (!best) return;
+  G.pendingSpot = best;
   openClueModal(G.pendingSpot);
 }
 
@@ -4378,6 +4463,7 @@ $('clueOk').addEventListener('click', () => {
   if (err) { $('clueError').textContent = '⚠️ ' + err; AudioSys.deny(); return; }
   const spot = G.pendingSpot;
   const bounty = parseInt($('bountyRange').value);
+  if (inNet()) { MP.place(spot, text, bounty); return; }
   const [nm, emoji] = HIDER_NAMES[G.hideIdx % HIDER_NAMES.length];
   const label = t('hider_n', G.hideIdx + 1);
   G.hiders.push(createHider(spot, `${label}·${nm}`, emoji, text + (LANG === 'zh' ? '。' : '.'), bounty, true, label));
@@ -4388,8 +4474,7 @@ $('clueOk').addEventListener('click', () => {
   if (mk) { scene.remove(mk); spotMarkers.splice(spotMarkers.indexOf(mk), 1); }
   G.hideIdx++;
   if (G.hideIdx < G.nHiders) {
-    flyCam.x = 0; flyCam.y = G.city.kind === 'real' ? 240 : 110; flyCam.z = G.city.kind === 'real' ? 200 : 90;
-    player.yaw = R(0, Math.PI * 2); player.pitch = -0.85;
+    aimAtSpot();
     showTurnOverlay(t('hide_turn', G.hideIdx + 1), t('hide_turn_sub'), updateHideBanner);
   } else {
     clearSpotMarkers();
@@ -4402,7 +4487,7 @@ $('clueOk').addEventListener('click', () => {
 function beginSeekPhase() {
   G.phase = 'seek';
   G.paused = false;
-  G.hiders.forEach((h) => { h.mesh.visible = !h.found; });
+  G.hiders.forEach((h) => { if (h.mesh) h.mesh.visible = !h.found; });
   // 出生点
   if (G.city.spawn) {
     [player.x, player.z] = collide(G.city.spawn.x, G.city.spawn.z);
@@ -4425,12 +4510,12 @@ function beginSeekPhase() {
   updateHUD();
   renderCluePanel();
   if (G.weather === 'rain') showToast(t('toast_rain'));
-  if (G.mode === 'ai') {
-    showToast(t('toast_ai_ready', G.nHiders), 'gold');
+  if (G.mode !== 'hot') {
+    showToast(t('toast_ai_ready', G.hiders.length), 'gold');
   } else {
     showToast(t('toast_hot_ready'), 'gold');
   }
-  if (G.seekers.length > 1) {
+  if (G.seekers.length > 1 && !inNet()) {
     showTurnOverlay(t('turn_first', G.seekers[0].name), t('turn_rotate'), null);
   }
   chimeTimer = 15;
@@ -4467,7 +4552,7 @@ function endGame(allFound) {
     : t('end_lose_sub', G.hiders.filter((h) => !h.found).length);
   let html = `<table class="result"><tr><th>${t('th_hider')}</th><th>${t('th_bounty')}</th><th>${t('th_result')}</th></tr>`;
   G.hiders.forEach((h) => {
-    html += `<tr><td>${h.emoji} ${h.name}</td><td class="gold">${h.bounty}💰</td>` +
+    html += `<tr><td>${h.emoji} ${esc(h.name)}</td><td class="gold">${h.bounty}💰</td>` +
       (h.found ? `<td class="teal">${t('found_by', h.foundBy)}</td>` : `<td class="redt">${t('survived')}</td>`) + `</tr>`;
   });
   html += `</table>`;
@@ -4508,7 +4593,8 @@ function endGame(allFound) {
   // 战绩上报（后端不可用时静默跳过，不影响结算界面）
   if (window.CTNet) {
     CTNet.submitMatch({
-      city: G.citySel, seed: G.seed, mode: G.mode, difficulty: $('difficulty').value,
+      city: G.citySel, seed: G.seed, mode: G.mode, difficulty: G.difficulty, simMul: SIM.mul,
+      dailyDate: G.daily ? G.daily.date : undefined,
       totalTime: G.totalTime, timeLeft: Math.round(G.timeLeft),
       nHiders: G.nHiders, mSeekers: G.mSeekers, won: !!allFound,
       captures: G.captures, credits: G.credits, earned: G.earned, spent: G.spent,
@@ -4519,15 +4605,21 @@ function endGame(allFound) {
       if (!r || !r.stats) return;
       const el = $('careerEnd');
       if (el) el.textContent = t('career', r.stats.games, r.stats.wins, r.stats.caps) + ' ☁';
+      if (window.CTCloud) CTCloud.afterMatch(r, G.daily);
     });
   }
   $('endStats').innerHTML = html;
+  $('againBtn').classList.remove('hidden');
   $('endScreen').classList.remove('hidden');
   if (allFound) AudioSys.capture();
   else AudioSys.chime(0.2);
 }
 
 function backToMenu() {
+  if (inNet()) MP.leave();
+  G.mode = 'ai';
+  G.paused = false;
+  SIM.mul = savedSimMul();
   G.phase = 'menu';
   updateCareerLine();
   $('hud').classList.add('hidden');
@@ -4538,11 +4630,12 @@ function backToMenu() {
   menuOrbit = 0;
 }
 
-$('startBtn').addEventListener('click', startGame);
-$('againBtn').addEventListener('click', startGame);
+$('startBtn').addEventListener('click', () => startGame());
+$('againBtn').addEventListener('click', () => { if (inNet()) MP.again(); else startGame(G.daily); });
 $('backMenuBtn').addEventListener('click', backToMenu);
-$('modeAI').addEventListener('click', () => { $('modeAI').classList.add('sel'); $('modeHot').classList.remove('sel'); });
-$('modeHot').addEventListener('click', () => { $('modeHot').classList.add('sel'); $('modeAI').classList.remove('sel'); });
+['modeAI', 'modeHot', 'modeNet'].forEach((id) => $(id).addEventListener('click', () => {
+  ['modeAI', 'modeHot', 'modeNet'].forEach((k) => $(k).classList.toggle('sel', k === id));
+}));
 
 /* 管理员：世界倍速 */
 {
@@ -4557,19 +4650,17 @@ $('modeHot').addEventListener('click', () => { $('modeHot').classList.add('sel')
   });
 }
 
-/* Google Maps API Key（照片级 3D 底板，待接入） */
-{
-  const gk = $('gKey');
-  if (gk) {
-    gk.value = localStorage.getItem('ct_gkey') || '';
-    gk.addEventListener('change', () => {
-      localStorage.setItem('ct_gkey', gk.value.trim());
-      if (gk.value.trim()) showToast('🔑 API Key 已保存。Google 3D 底板将在下个版本启用！', 'gold');
-    });
-  }
-}
+/* 画质 */
+$('quality').addEventListener('change', (e) => {
+  if (e.target.value === 'auto') localStorage.removeItem('ct_quality'); else localStorage.setItem('ct_quality', e.target.value);
+  setQuality(MapCity.autoQuality());
+});
 
 /* 城市选择 */
+function selectCity(key) {
+  G.citySel = key;
+  document.querySelectorAll('.cityCard').forEach((c) => c.classList.toggle('sel', c.dataset.city === key));
+}
 document.querySelectorAll('.cityCard').forEach((card) => {
   card.addEventListener('click', () => {
     AudioSys.ensure();
@@ -4582,12 +4673,11 @@ document.querySelectorAll('.cityCard').forEach((card) => {
       return;
     }
     if (G.citySel === card.dataset.city) return;
-    G.citySel = card.dataset.city;
-    document.querySelectorAll('.cityCard').forEach((c2) => c2.classList.toggle('sel', c2 === card));
+    selectCity(card.dataset.city);
     AudioSys.click();
     const sel = card.dataset.city;
-    loadCityData(sel).then(() => {
-      if (G.citySel === sel && (G.phase === 'menu' || G.phase === 'end')) { resetWorld(); menuOrbit = 0; }
+    loadCityUI(sel).then((ok) => {
+      if (ok && G.citySel === sel && (G.phase === 'menu' || G.phase === 'end')) { resetWorld(); menuOrbit = 0; }
     });
   });
 });
@@ -4597,6 +4687,18 @@ document.querySelectorAll('.cityCard').forEach((card) => {
  * ============================================================ */
 let lastT = performance.now();
 let menuOrbit = 0;
+function orbitCamera(r, h) {
+  const c = G.city;
+  if (c.map) {   // 真实地图：绕老城与金角湾一带慢飞
+    const x = c.spawn.x + 120, z = c.spawn.z + 320;
+    camera.position.set(x + Math.cos(menuOrbit) * r, h, z + Math.sin(menuOrbit) * r);
+    clampCamera(60);
+    camera.lookAt(x, 40, z);
+    return;
+  }
+  camera.position.set(Math.cos(menuOrbit) * r, h, Math.sin(menuOrbit) * r);
+  camera.lookAt(0, 0, 0);
+}
 let chimeTimer = 20;
 let birdTimer = 8;
 let miniTimer = 0, ambTimer = 0, ambBirdT = 3;
@@ -4614,12 +4716,13 @@ function tick() {
     if (isLondon) updateLondon(dt, t);
     else { updateCars(dt); updateBus(dt); }
   };
-  if (G.phase === 'menu') {
+  if (inNet()) MP.frame(dt, t);
+  syncTerrain(dt);
+  if (G.phase === 'menu' || G.phase === 'wait') {
     // 菜单背景：缓慢环绕城市
     menuOrbit += dt * 0.08;
     const oR = G.city.orbitR || 190, oH = G.city.orbitH || 110;
-    camera.position.set(Math.cos(menuOrbit) * oR, oH, Math.sin(menuOrbit) * oR);
-    camera.lookAt(0, 0, 0);
+    orbitCamera(oR, oH);
     cityAmbient();
   } else if (G.phase === 'hide') {
     updateFlyCam(dt);
@@ -4630,9 +4733,18 @@ function tick() {
       disc.material.opacity = 0.55 + Math.sin(t * 3 + i) * 0.25;
     });
     cityAmbient();
+  } else if (G.phase === 'watch') {
+    // 联机：躲藏者在寻找阶段的自由视角
+    G.timeLeft = Math.max(0, G.timeLeft - dt);
+    if (!typing()) updateFlyCam(dt);
+    spotMarkers.forEach((m, i) => m.userData.disc.scale.setScalar(1 + Math.sin(t * 3 + i) * 0.18));
+    cityAmbient();
+    updateHiders(dt, t);
+    updateConfetti(dt);
+    updateDayNight(dt);
   } else if (G.phase === 'seek' && !G.paused) {
     G.timeLeft -= dt;
-    if (G.timeLeft <= 0) { endGame(false); }
+    if (G.timeLeft <= 0) { if (inNet()) G.timeLeft = 0; else endGame(false); }
     if (G.droneT > 0) {
       G.droneT -= dt;
       updateFlyCam(dt);
@@ -4651,7 +4763,7 @@ function tick() {
     updateConfetti(dt);
 
     // 轮换
-    if (G.seekers.length > 1) {
+    if (G.seekers.length > 1 && !inNet()) {
       G.turnTimer -= dt;
       if (G.turnTimer <= 0) rotateSeeker();
     }
@@ -4659,8 +4771,10 @@ function tick() {
     chimeTimer -= dt;
     if (chimeTimer <= 0) {
       chimeTimer = 90;
-      const d = dist2d(player.x, player.z, G.city.tower.x, G.city.tower.z);
-      AudioSys.chime(clamp(0.3 * (1 - d / 160), 0.02, 0.3));
+      if (G.city.tower) {   // 纽约、迪拜没有报时钟楼
+        const d = dist2d(player.x, player.z, G.city.tower.x, G.city.tower.z);
+        AudioSys.chime(clamp(0.3 * (1 - d / 160), 0.02, 0.3));
+      }
     }
     // 公园鸟叫
     birdTimer -= dt;
@@ -4685,45 +4799,7 @@ function tick() {
     // HUD 时间
     updateHUD();
     if (G.weather === 'rain') updateRain(dt);
-    // 昼夜循环：一局从白天到黑夜
-    {
-      const rainDim = G.weather === 'rain' ? 0.55 : 1;
-      const dayT = clamp(1 - G.timeLeft / G.totalTime, 0, 1);
-      const nf = Math.max(0, (dayT - 0.55) / 0.45); // 后 45% 时间入夜
-      sunLight.intensity = 0.95 * rainDim * (1 - nf * 0.92);
-      hemiLight.intensity = 0.55 * (rainDim + 0.2) * (1 - nf * 0.8);
-      const sky = new THREE.Color(G.weather === 'rain' ? 0x707d8a : 0xa9d7ef).lerp(new THREE.Color(0x0c1630), nf);
-      scene.background = sky;
-      if (scene.fog) scene.fog.color.copy(sky);
-      // 夜间路灯：地面光晕渐显 + 玩家附近 5 盏挂真实点光源
-      if (G.city.lampGlowMat) G.city.lampGlowMat.opacity = nf * 0.2;
-      if (G.city.lamps && lampLights.length) {
-        if (nf > 0.2) {
-          lampTimer -= dt;
-          if (lampTimer <= 0) {
-            lampTimer = 1;
-            G.city.lamps
-              .map((l) => ({ l, d: dist2d(player.x, player.z, l.x, l.z) }))
-              .sort((a, b) => a.d - b.d)
-              .slice(0, lampLights.length)
-              .forEach((s2, i) => lampLights[i].position.set(s2.l.x, 5.2, s2.l.z));
-          }
-          lampLights.forEach((pl) => { pl.intensity = nf; });
-        } else lampLights.forEach((pl) => { pl.intensity = 0; });
-      }
-      flashlight.intensity = flashlight.visible ? 1.3 : 0;
-      if (flashlight.visible) {
-        flashlight.position.set(player.x, 1.7 + (player.y || 0), player.z);
-        flashlight.target.position.set(
-          player.x - Math.sin(player.yaw) * 12,
-          1.1,
-          player.z - Math.cos(player.yaw) * 12);
-      }
-      if (nf > 0.25 && !nightHinted) {
-        nightHinted = true;
-        showToast(tr('p_night'), 'gold');
-      }
-    }
+    updateDayNight(dt);
     // 第一人称手持手电 + 望远镜观测暗角
     {
       const fp = !G.view3rd && player.riding === null && !G.droneT;
@@ -4750,7 +4826,7 @@ function tick() {
       if (!G.paused && c) {
         hum = 0.013;
         let dw = 1e9;
-        if (c.kind === 'real' && c.river) dw = distToPolyline(player.x, player.z, c.river.pts).d - c.river.halfW;
+        if (c.kind === 'real') dw = waterDist(c, player.x, player.z);
         else if (c.pond) dw = Math.hypot(player.x - c.pond.x, player.z - c.pond.z) - (c.pond.rx + c.pond.rz) / 2;
         if (dw < 40) water = 0.05 * clamp(1 - dw / 40, 0, 1);
         const inPark = c.kind === 'real' && c.parks && c.parks.some((pk) => {
@@ -4778,8 +4854,7 @@ function tick() {
     AudioSys.ambient('hum', 0); AudioSys.ambient('water', 0);
     menuOrbit += dt * 0.05;
     const oR = (G.city.orbitR || 190) * 0.8, oH = (G.city.orbitH || 110) * 0.8;
-    camera.position.set(Math.cos(menuOrbit) * oR, oH, Math.sin(menuOrbit) * oR);
-    camera.lookAt(0, 0, 0);
+    orbitCamera(oR, oH);
     updateConfetti(dt);
   }
 
@@ -4792,8 +4867,87 @@ function tick() {
     G.city.clockHands.forEach((h) => { h.rotation.z = -(t % 60) / 60 * Math.PI * 2; });
   }
 
-  renderer.render(scene, camera);
+  {
+    const v = player.tv, on = !!(v && v.under && player.riding === 'transit' && v.state !== 'dwell' && G.phase === 'seek');
+    if (on !== $('tunnel').classList.contains('on')) {
+      if (on) { const st = nextStopFor(v); $('tunnel').firstElementChild.innerHTML = t('tunnel', v.line, st ? st.name : ''); }
+      $('tunnel').classList.toggle('on', on);
+    }
+  }
+  const mw = G.city && G.city.map;
+  if (!mw) { renderer.render(scene, camera); return; }
+  const playing = G.phase === 'seek' || G.phase === 'watch';
+  if (!playing) mw.tickTime(15.6, 0);
+  mw.shadowExt = G.phase === 'seek' && !G.droneT ? 120 : 520;
+  mw.update(dt, G.phase === 'seek' && !G.droneT ? _focus.set(player.x, 0, player.z) : _focus.set(camera.position.x, 0, camera.position.z).lerp(_c3.set(G.city.spawn.x, 0, G.city.spawn.z), 0.5));
+  mw.render();
+  autoTune(dt);
 }
+const _focus = new THREE.Vector3(), _c3 = new THREE.Vector3();
+/* 帧率持续过低时自动降一档画质（用户手动选过就尊重用户） */
+let _slow = 0;
+function autoTune(dt) {
+  if (localStorage.getItem('ct_quality') || document.hidden) return;
+  _slow = dt > 0.045 ? _slow + dt : Math.max(0, _slow - dt * 2);
+  if (_slow < 4) return;
+  _slow = 0;
+  const mw = G.city.map, next = { high: 'medium', medium: 'low' }[mw.qname];
+  if (next) setQuality(next);
+}
+function setQuality(q) {
+  const mw = MapCity.world;
+  if (!mw) return;
+  mw.setQuality(q);
+  if (G.city && G.city.map) renderer.setPixelRatio(MapCity.pixelRatio(q));
+}
+
+/* 昼夜循环：一局从白天到黑夜 */
+function updateDayNight(dt) {
+  const rainDim = G.weather === 'rain' ? 0.55 : 1;
+  const dayT = clamp(1 - G.timeLeft / G.totalTime, 0, 1);
+  let nf = Math.max(0, (dayT - 0.55) / 0.45); // 后 45% 时间入夜
+  const mw = G.city.map;
+  if (mw) {            // 真实地图：太阳按时刻运行，15:00 → 日落 → 20:00
+    mw.tickTime(15 + dayT * 5, G.weather === 'rain' ? 0.75 : 0);
+    nf = mw.night01;
+  } else {
+  sunLight.intensity = LUX * 0.95 * rainDim * (1 - nf * 0.92);
+  hemiLight.intensity = LUX * 0.55 * (rainDim + 0.2) * (1 - nf * 0.8);
+  const sky = new THREE.Color(G.weather === 'rain' ? 0x707d8a : 0xa9d7ef).lerp(new THREE.Color(0x0c1630), nf);
+  scene.background = sky;
+  if (scene.fog) scene.fog.color.copy(sky);
+  }
+  // 夜间路灯：地面光晕渐显 + 玩家附近 5 盏挂真实点光源
+  if (G.city.lampGlowMat) G.city.lampGlowMat.opacity = nf * 0.2;
+  if (G.city.lamps && lampLights.length) {
+    if (nf > 0.2) {
+      lampTimer -= dt;
+      if (lampTimer <= 0) {
+        lampTimer = 1;
+        G.city.lamps
+          .map((l) => ({ l, d: dist2d(player.x, player.z, l.x, l.z) }))
+          .sort((a, b) => a.d - b.d)
+          .slice(0, lampLights.length)
+          .forEach((s2, i) => lampLights[i].position.set(s2.l.x, 5.2, s2.l.z));
+      }
+      lampLights.forEach((pl) => { pl.intensity = nf * 60; });
+    } else lampLights.forEach((pl) => { pl.intensity = 0; });
+  }
+  flashlight.intensity = flashlight.visible ? (G.city.map ? 420 : 90) : 0;
+  if (flashlight.visible) {
+    flashlight.position.set(player.x, 1.7 + (player.y || 0), player.z);
+    flashlight.target.position.set(
+      player.x - Math.sin(player.yaw) * 12,
+      1.1,
+      player.z - Math.cos(player.yaw) * 12);
+  }
+  if (nf > 0.25 && !nightHinted) {
+    nightHinted = true;
+    showToast(tr('p_night'), 'gold');
+  }
+}
+
+const typing = () => /^(TEXTAREA|INPUT|SELECT)$/.test((document.activeElement || {}).tagName || '');
 
 function updateInteractPrompt() {
   if (G.droneT > 0) { setPrompt(t('p_dronefly', Math.ceil(G.droneT))); return; }
@@ -4807,7 +4961,7 @@ function updateInteractPrompt() {
     if (player.riding === 'car') { setPrompt(t('p_driving')); return; }
     const door = nearestDoor();
     if (door && player.riding === null) { setPrompt(t('p_door')); return; }
-    const dcar = G.city.driveCars && G.city.driveCars.find((c) => !c.driving && dist2d(player.x, player.z, c.x, c.z) < 4);
+    const dcar = G.city.driveCars && G.city.driveCars.find((c) => !c.driving && !c.remote && dist2d(player.x, player.z, c.x, c.z) < RANGE.car);
     if (dcar && player.riding === null) { setPrompt(t('p_drive')); return; }
     if (player.riding === 'transit') {
       const v = player.tv;
@@ -4838,7 +4992,7 @@ function updateInteractPrompt() {
     setPrompt(t('p_bike', COST.bike));
     return;
   }
-  if (near && near.d < 14) {
+  if (inNet() ? MP.rustling() : near && near.d < 14) {
     setPrompt(t('p_rustle'));
     return;
   }
@@ -4856,6 +5010,21 @@ function initAvatarUI() {
   const cur = playerPalette();
   const wrap = $('avRows');
   wrap.innerHTML = '';
+  const faces = window.CTEngine && CTEngine.assets.portraits;
+  if (faces) {   // 写实人物：直接挑一位
+    rows.length = 0;
+    const grid = document.createElement('div');
+    grid.className = 'avFaces';
+    Object.keys(faces).sort().forEach((id, i) => {
+      const b = document.createElement('button');
+      b.className = 'avFace' + (cur.id === id ? ' on' : '');
+      b.title = b.ariaLabel = t('av_person', i + 1);
+      b.style.backgroundImage = `url(${faces[id]})`;
+      b.addEventListener('click', () => { cur.id = id; grid.querySelectorAll('.avFace').forEach((x) => x.classList.remove('on')); b.classList.add('on'); });
+      grid.appendChild(b);
+    });
+    wrap.appendChild(grid);
+  }
   rows.forEach(([labelKey, key, tones]) => {
     const row = document.createElement('div');
     row.className = 'avRow';
@@ -4884,6 +5053,7 @@ function initAvatarUI() {
   };
   $('avRandom').onclick = () => {
     Object.assign(cur, makeHumanPalette());
+    if (faces) { const L = Object.keys(faces); cur.id = L[Math.floor(Math.random() * L.length)]; }
     localStorage.setItem('ct_avatar', JSON.stringify(cur));
     initAvatarUI();
   };
@@ -4905,6 +5075,10 @@ function applyStaticLang() {
   q('#modeAI p').textContent = t('mode_ai_p');
   q('#modeHot h3').textContent = t('mode_hot_h');
   q('#modeHot p').textContent = t('mode_hot_p');
+  q('#modeNet h3').textContent = t('mode_net_h');
+  q('#modeNet p').textContent = t('mode_net_p');
+  $('photoLink').textContent = t('photo_link');
+  $('creditLink').textContent = t('credit_link');
   $('lblHiders').textContent = t('cfg_hiders');
   $('lblSeekers').textContent = t('cfg_seekers');
   $('lblDiff').textContent = t('cfg_diff');
@@ -4919,14 +5093,20 @@ function applyStaticLang() {
   $('controlsHelp').innerHTML = t('help');
   $('lblAdmin').textContent = t('admin_label');
   $('adminHint').textContent = t('admin_hint');
+  $('lblQuality').textContent = t('quality');
+  [...$('quality').options].forEach((o, i) => { o.text = t('qualities')[i]; });
+  $('quality').value = localStorage.getItem('ct_quality') || 'auto';
+  $('modeNet').classList.toggle('hidden', !MP);
   // 城市卡
-  const flags = { london: '🇬🇧', istanbul: '🇹🇷', dubai: '🇦🇪', shanghai: '🇨🇳', newyork: '🇺🇸' };
+  const flags = { london: '🇬🇧', istanbul: '🇹🇷', umraniye: '🇹🇷', dubai: '🇦🇪', shanghai: '🇨🇳', newyork: '🇺🇸' };
   document.querySelectorAll('.cityCard').forEach((card) => {
     const c = card.dataset.city;
     if (c === 'town') {
       card.innerHTML = `${t('city_town')}<small>${t('city_town_sub')}</small>`;
+    } else if (MapCity.has(c)) {
+      card.innerHTML = `${flags[c]} ${t('city_names')[c]}<small>${t('city_map_sub')}</small><span class="new">NEW</span>`;
     } else if (window.CITY_DATA && window.CITY_DATA[c]) {
-      card.innerHTML = `${flags[c]} ${t('city_names')[c]}<small>${t('city_london_sub')}</small><span class="new">NEW</span>`;
+      card.innerHTML = `${flags[c]} ${t('city_names')[c]}<small>${t('city_london_sub')}</small>`;
       card.classList.remove('locked');
     } else {
       card.innerHTML = `${flags[c]} ${t('city_names')[c]}<small>${t('city_soon')}</small>`;
@@ -4991,15 +5171,70 @@ function updateCareerLine() {
   }
 }
 
+/* ---- 真实地图城市（mapcity.js） ---- */
+const MapCity = window.CTMapCity({
+  renderer, camera, RULES, COST, LANG, t, tSpot, R, pick, rng: () => rng(), shuffle, clamp, buildPath, pathPoint, distToSeg, dist2d, nearbyAabbs,
+  onPeople: () => { if (G.phase === 'menu' && player.mesh) { const v = player.mesh.visible; rebuildPlayerMesh(); player.mesh.visible = v; } },
+  makeTextSprite, makeHuman, makeHumanPalette, addDoor, addShop, addLoot, computeAttrs: londonComputeAttrs, buildCollisionHash,
+});
+
+/* ---- 联机客户端（mp.js）与云端界面（cloud-ui.js） ---- */
+const MP = window.CTMultiplayer ? window.CTMultiplayer({
+  G, $, t, tClue, tColor, LANG, SIM, RULES, THREE, player, flyCam, AudioSys, HIDER_NAMES, esc, savedSimMul,
+  getScene: () => scene, getCamera: () => camera,
+  loadCityData, resetWorld, resetRound, setupRain, beginSeekPhase, collide, dist2d, nearbyAabbs,
+  makeHuman, animateHuman, makeTextSprite, createHider, captureFx, startAirdrop, AIRDROP_H, simK,
+  makeSpotMarkers, clearSpotMarkers, pickSpotAt, arenaSig, closeClueModal, clueErrorText,
+  showToast, updateHUD, renderCluePanel, backToMenu, setPrompt, selectCity, playerPalette, tLandmark,
+}) : null;
+if (window.CTCloud) window.CTCloud.init({ $, t, LANG, RULES, startGame, esc, updateCareerLine });
+
 /* ---- 启动 ---- */
 applyStaticLang();
-resetWorld();
-updateHUD();
-tick();
+{
+  const params = new URLSearchParams(location.search), want = params.get('city');
+  if (want && document.querySelector(`.cityCard[data-city="${CSS.escape(want)}"]`)) selectCity(want);
+  $('gl').classList.add('boot');
+  const go = () => { resetWorld(); updateHUD(); $('gl').classList.remove('boot'); tick(); };
+  loadCityUI(G.citySel).then((ok) => { if (!ok) selectCity('town'); go(); window.__ctReady = true; });
+}
 
 // 调试钩子（仅用于自动化测试/研究地图）
 const _debugOK = location.protocol === 'file:' || /[?&]debug\b/.test(location.search) || localStorage.getItem('ct_debug') === '1';
-if (_debugOK) window.__hs = { G, player, camera, markers: () => spotMarkers, capture: captureHider, setupRain,
+/** 导出某 seed 的竞技场数据（tools/bake-arena.mjs 用），服务端据此裁决 */
+function exportArena(seed) {
+  resetWorld(seed);
+  const c = G.city; const r1 = (v) => Math.round(v * 10) / 10, xz = (o) => [r1(o.x), r1(o.z)];
+  const counts = c.attrCounts;
+  const drops = c.drops ? c.drops.slice() : [];
+  if (c.streets && !c.drops) for (let i = 0; i < 12; i++) {
+    const path = buildPath(c.streets[i % c.streets.length].pts);
+    const p = pathPoint(path, (0.2 + ((i * 0.37) % 0.6)) * path.total);
+    drops.push(xz(p));
+  }
+  const stops = [];
+  (c.vehicles || []).forEach((v) => v.stops.forEach((s) => {
+    if (!stops.some((q) => Math.hypot(q[0] - s.x, q[1] - s.z) < 1)) stops.push(s.lx != null ? [r1(s.lx), r1(s.lz)] : xz(s));
+  }));
+  return {
+    seed, bounds: c.bounds, sig: arenaSig(),
+    spawn: c.spawn ? [c.spawn.x, c.spawn.z] : [blockCenter(3) + 2, blockCenter(3) + 16],
+    radarScale: c.radarScale || 1, taxiPerM: c.taxiPerM || COST.taxiPerM,
+    spots: c.spots.map((s) => ({ x: r1(s.x), z: r1(s.z), bounty: spotBounty(s),
+      hints: spotHints(s).sort((a, b) => (counts[a.key] || 3) - (counts[b.key] || 3)).map((h) => (h.arg ? [h.key, h.arg] : [h.key])) })),
+    loot: (c.loot || []).map((l) => ({ kind: l.kind, x: r1(l.x), z: r1(l.z), amt: l.amt })),
+    poi: (c.landmarks || []).map((l) => [r1(l.p[0]), r1(l.p[1]), l.r || RANGE.poi]),
+    stops, busStops: (c.busStops || []).map((b) => [r1(b.sx), r1(b.sz)]),
+    bikes: c.bikeStations.map(xz), cars: (c.driveCars || []).map(xz), drops,
+  };
+}
+/** 世界指纹：联机时用来确认每个人生成的是同一座城市 */
+function arenaSig() {
+  const c = G.city, all = c.spots.concat(c.loot || []);
+  return [c.spots.length, (c.loot || []).length,
+    Math.round(all.reduce((a, o) => a + o.x, 0)), Math.round(all.reduce((a, o) => a + o.z, 0))];
+}
+if (_debugOK) window.__hs = { G, player, MP, exportArena, arenaSig, validateClue, loadCityData, keys, camera, markers: () => spotMarkers, capture: captureHider, setupRain,
   rippleInfo: () => ({ n: ripples.length, active: ripples.filter((r) => r.mesh.material.opacity > 0.01).length }),
   ambInfo: () => { const a = AudioSys._amb || {}; const o = {}; for (const k in a) o[k] = +a[k].g.gain.value.toFixed(4); return o; },
   heldInfo: () => ({ torch: heldTorch.visible, scope: !$('scopeMask').classList.contains('hidden') }) };

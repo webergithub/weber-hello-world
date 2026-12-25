@@ -23,7 +23,7 @@
     transition:transform .08s, filter .15s; font-family:inherit; }
   .btn:hover { filter:brightness(1.1); transform:translateY(-1px); }
   .btn.secondary { background:rgba(255,255,255,.14); color:#eef2f7; }
-  .btn.teal { background:#22c1a3; }
+  .btn.teal { background:#22c1a3; color:#06231d; }
   select, input[type=text], textarea { font-family:inherit; font-size:15px; color:#eef2f7;
     background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.2); border-radius:8px; padding:7px 10px; }
   select option { color:#0b1220; }
@@ -38,6 +38,17 @@
   .cityCard { padding:8px 13px; border-radius:10px; cursor:pointer; font-size:14px; font-weight:600;
     border:2px solid rgba(255,255,255,.15); background:rgba(255,255,255,.05); transition:.15s; position:relative; }
   .cityCard.sel { border-color:#22c1a3; background:rgba(34,193,163,.14); }
+  #loadBar { height:5px; max-width:320px; margin:10px auto 0; border-radius:3px; background:rgba(255,255,255,.12); overflow:hidden; }
+  #loadBar i { display:block; height:100%; width:0; background:#22c1a3; transition:width .25s; }
+  #gl { transition:opacity .6s; }
+  #gl.boot { opacity:0; }
+  body { background:linear-gradient(#0d2340,#2b5a86 60%,#8fb3cc) fixed; }
+  #tunnel { position:fixed; inset:0; z-index:3; pointer-events:none; opacity:0; transition:opacity .5s; display:flex; align-items:center; justify-content:center; color:#fff; font-size:22px; font-weight:600; text-align:center;
+    background:repeating-linear-gradient(90deg,#0a0d12 0 90px,#151b24 90px 96px,#0a0d12 96px 180px,rgba(255,214,140,.22) 180px 186px); }
+  #tunnel.on { opacity:1; animation:tunnelrun .5s linear infinite; }
+  @keyframes tunnelrun { to { background-position:-186px 0; } }
+  #tunnel div { background:rgba(5,8,14,.75); padding:14px 26px; border-radius:12px; }
+  #mapCredit { position:fixed; right:6px; bottom:3px; z-index:2; font-size:10px; color:rgba(255,255,255,.72); text-shadow:0 1px 2px #000; pointer-events:none; }
   .cityCard.locked { opacity:.45; cursor:not-allowed; }
   .cityCard small { display:block; font-size:10.5px; color:#9fb0c8; font-weight:400; }
   .cityCard .new { position:absolute; top:-8px; right:-6px; background:#ffd166; color:#0b1220;
@@ -95,6 +106,10 @@
   .avRow { display:flex; align-items:center; gap:12px; margin:10px 0; }
   .avRow label { min-width:44px; text-align:right; }
   .avSwatches { display:flex; gap:7px; flex-wrap:wrap; }
+  .avFaces { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; }
+  .avFace { aspect-ratio:1; border-radius:12px; border:2px solid rgba(255,255,255,.18); background:#2a323c center/cover; cursor:pointer; padding:0; }
+  .avFace:hover { border-color:rgba(255,255,255,.5); }
+  .avFace.on { border-color:#ffd166; box-shadow:0 0 0 2px rgba(255,209,102,.5); }
   .avSw { width:30px; height:30px; border-radius:50%; border:2px solid rgba(255,255,255,.25); cursor:pointer; }
   .avSw.on { border-color:#ffd166; box-shadow:0 0 0 2px rgba(255,209,102,.5); }
   .winBar { display:flex; justify-content:space-between; align-items:center; padding:5px 6px 5px 12px;
@@ -230,12 +245,13 @@
       <div class="sub">城市孪生躲猫猫 · 真实地图数据 3D 城市 · n 人藏，m 人找 · 线索 + 悬赏 + 信用点</div>
       <div id="careerLine" style="margin:-12px 0 14px;color:#7f93ad;font-size:12.5px"></div>
       <div class="cityRow" id="cityRow">
-        <div class="cityCard sel" data-city="town">🏙 随机小镇<small>程序生成</small></div>
-        <div class="cityCard" data-city="london">🇬🇧 伦敦<small>真实地图数据</small><span class="new">NEW</span></div>
-        <div class="cityCard" data-city="istanbul">🇹🇷 伊斯坦布尔<small>真实地图数据</small><span class="new">NEW</span></div>
-        <div class="cityCard" data-city="dubai">🇦🇪 迪拜<small>真实地图数据</small><span class="new">NEW</span></div>
-        <div class="cityCard" data-city="shanghai">🇨🇳 上海<small>真实地图数据</small><span class="new">NEW</span></div>
-        <div class="cityCard" data-city="newyork">🇺🇸 纽约<small>真实地图数据</small><span class="new">NEW</span></div>
+        <div class="cityCard sel" data-city="istanbul"></div>
+        <div class="cityCard" data-city="umraniye"></div>
+        <div class="cityCard" data-city="london"></div>
+        <div class="cityCard" data-city="dubai"></div>
+        <div class="cityCard" data-city="shanghai"></div>
+        <div class="cityCard" data-city="newyork"></div>
+        <div class="cityCard" data-city="town"></div>
       </div>
       <div class="modeBtns">
         <div class="modeCard sel" id="modeAI">
@@ -245,6 +261,10 @@
         <div class="modeCard" id="modeHot">
           <h3>👥 好友同乐</h3>
           <p>轮流传键盘：躲的人飞行选点、写线索、设悬赏，找的人轮流上场。</p>
+        </div>
+        <div class="modeCard" id="modeNet">
+          <h3></h3>
+          <p></p>
         </div>
       </div>
       <div class="cfgRow">
@@ -264,13 +284,15 @@
           <b id="simSpeedVal" style="color:#ffd166; min-width:70px;">3× 现实</b>
         </div>
         <small id="adminHint" style="color:#8fa2bc; width:100%; text-align:center;">人物与交通工具的移动速度 = 现实速度 × n（默认 3）</small>
-        <div class="cfgItem" style="flex:1; width:100%;">
-          <label style="white-space:nowrap;">🔑 Google Maps Key</label>
-          <input type="text" id="gKey" placeholder="粘贴 API Key 以启用照片级 3D 底板（可选）" style="flex:1; font-size:12.5px;">
+        <div class="cfgItem" style="flex:1; width:100%; justify-content:center;">
+          <label id="lblQuality">🎨 画质</label>
+          <select id="quality"><option value="auto">自动</option><option value="low">流畅</option><option value="medium">均衡</option><option value="high">精细</option></select>
         </div>
       </div>
       <div><button class="btn" id="startBtn" style="font-size:19px; padding:12px 44px; margin-top:8px;">开 始 游 戏</button>
       <button class="btn secondary" id="avatarBtn" style="margin-top:8px;">👤 自定义形象</button></div>
+      <div id="loadBar" class="hidden"><i></i></div>
+      <div style="margin-top:8px;font-size:12.5px;"><a id="photoLink" href="photoreal/" style="color:#7fc7ff;"></a> · <a id="creditLink" href="assets/models/credits.html" target="_blank" rel="noopener" style="color:#7fc7ff;"></a></div>
       <div id="controlsHelp">
         <kbd>W A S D</kbd> 移动 · <kbd>Shift</kbd> 奔跑 · 按住鼠标拖动转视角 · <kbd>E</kbd> 抓人 / 上下公交<br>
         <kbd>B</kbd> 在站点借还单车 (8💰) · <kbd>M</kbd> 打车 (15💰+里程) · <kbd>R</kbd> 雷达测距 (12💰) · <kbd>V</kbd> 切换视角 · <kbd>C</kbd> 收起线索
@@ -349,11 +371,16 @@
   </div>
 
   <div id="fade"></div>
+  <div id="tunnel"><div></div></div>
+  <div id="mapCredit"></div>
 
-  <script src="lib/three.min.js"></script>
+  <script src="shared/rules.js"></script>
+  <script src="lib/ct-engine.js"></script>
   <script src="net.js"></script>
   <script src="cities.js"></script>
   <!-- 建筑数据(约13MB)不再随首屏加载，由 game.js 按所选城市懒加载 data/buildings-<city>.js -->
+  <script src="human.js"></script>
+  <script src="mapcity.js"></script>
   <script src="game.js"></script>
 </body>
 </html>
