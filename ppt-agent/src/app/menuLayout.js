@@ -11,11 +11,8 @@ export const MENU_ITEMS = {
   llmwiki: { icon: '⚗', label: 'LLMWiki 炼丹' },
   panorama: { icon: '🗺', label: '全景图', unread: true, badgeTitle: '未读' },
   search: { icon: '🔍', label: '智能搜索' },
-  ask: { icon: '💬', label: 'LLMWiki 问答' },
-  work: { icon: '🛠', label: 'LLMWiki 工作' },
-  generate: { icon: '✨', label: '智能生成', tabs: [['generate', '✨ 智能生成'], ['merge', '🧬 智能合成']] },
-  pptproc: { icon: '🎛', label: 'PPT 处理' },
-  notesreview: { icon: '✍', label: '完善讲解词' },
+  ask: { icon: '💬', label: 'LLMWiki 问答与工作', tabs: [['ask', '💬 LLMWiki 问答'], ['work', '🛠 LLMWiki 工作']], keepTab: true }, // keepTab：点菜单回到上次用的页签
+  pptproc: { icon: '🎛', label: 'PPT 处理', tabs: [['pptproc', '🎛 PPT 处理'], ['notesreview', '✍ 完善讲解词']] },
   basket: { icon: '🧺', label: '导出', tabs: [['basket', '🧺 导出篮'], ['mdexport', '📝 导出 Markdown']] },
   recycle: { icon: '🗑', label: '回收站' },
   logs: { icon: '📜', label: '运行日志', badgeTitle: '进行中的异步任务' },
@@ -26,22 +23,21 @@ export const menuOf = (type) => Object.keys(MENU_ITEMS).find((k) => k === type |
 
 export const MENU_COLORS = [['over', '绿'], ['smart', '紫'], ['maint', '橙'], ['detail', '蓝']];
 
-export const MENU_REV = 2;
+export const MENU_REV = 3;
 export const DEFAULT_MENU = {
   rev: MENU_REV,
   groups: [
     { key: 'organize', title: '整理资料', icon: '②', color: 'over', items: ['alllib', 'groups', 'tags'] },
     { key: 'refine', title: '提炼知识', icon: '③', color: 'smart', items: ['plugins', 'llmwiki', 'panorama'] },
-    { key: 'find', title: '查找问答', icon: '④', color: 'detail', items: ['search', 'ask'] },
-    { key: 'make', title: '生成 PPT', icon: '⑤', color: 'smart', items: ['work', 'generate'] },
-    { key: 'deliver', title: '处理交付', icon: '⑥', color: 'over', items: ['pptproc', 'notesreview', 'basket'] },
+    { key: 'find', title: '查找与生成', icon: '④', color: 'detail', items: ['search', 'ask'] },
+    { key: 'deliver', title: 'PPT处理', icon: '⑤', color: 'over', items: ['pptproc', 'basket'] },
     { key: 'maint', title: '维护', icon: '🧰', color: 'maint', items: ['recycle', 'logs', 'notices'] },
   ],
   hidden: [],
 };
 
 // 合并、拆分过的菜单：旧菜单项 → 现在的菜单项（“全部任务与历史”不再是菜单，入口是“解析任务”右侧的“🗂 全部”）
-const MOVED = { convert: ['pptproc'], fontunify: ['pptproc'], analytics: ['alllib'], merge: ['generate'], mdexport: ['basket'], wikichat: ['ask', 'work'], monitor: [] };
+const MOVED = { convert: ['pptproc'], fontunify: ['pptproc'], analytics: ['alllib'], mdexport: ['basket'], wikichat: ['ask'], work: ['ask'], generate: ['ask'], merge: ['ask'], notesreview: ['pptproc'], monitor: [] };
 const now = (k) => MOVED[k] || (MENU_ITEMS[k] ? [k] : []);
 /** 隐藏：现在的菜单项对应的旧菜单项全部隐藏时才隐藏（only：旧布局里出现过的菜单项） */
 const hiddenNow = (hid, only) => Object.keys(MENU_ITEMS).filter((k) => {
@@ -59,6 +55,7 @@ const LEGACY = { over: ['总览分析', '📊', 'over'], smart: ['智能模块',
  */
 export function normalizeMenu(saved, keepOld = false) {
   if (!saved || !Array.isArray(saved.groups) || !saved.groups.length) return clone(DEFAULT_MENU);
+  if (saved.rev === 2) saved = fromRev2(saved);
   const hid = Array.isArray(saved.hidden) ? saved.hidden : [];
   const hidden = hiddenNow(hid, new Set(saved.groups.flatMap((g) => (g && Array.isArray(g.items) ? g.items : []))));
   if (!saved.rev && !keepOld) return { ...clone(DEFAULT_MENU), hidden };
@@ -79,6 +76,17 @@ export function normalizeMenu(saved, keepOld = false) {
     for (const k of miss) { seen.add(k); const at = d.items.indexOf(k); const after = d.items.slice(0, at).reverse().find((x) => g.items.includes(x)); g.items.splice(after ? g.items.indexOf(after) + 1 : 0, 0, k); }
   }
   return { rev: MENU_REV, groups, hidden };
+}
+
+/** 第 2 代布局（4.0 – 4.2）的“查找问答”与“生成 PPT”合成一组：没改过名称的合并，改过名称的留作自己的分组；整组隐藏的，其中的菜单仍然隐藏 */
+function fromRev2(m) {
+  const find = m.groups.find((g) => g && g.key === 'find'), make = m.groups.find((g) => g && g.key === 'make');
+  const retitle = (g) => (g && g.key === 'find' && g.title === '查找问答' ? { ...g, title: '查找与生成' } : g && g.key === 'deliver' ? { ...g, icon: g.icon === '⑥' ? '⑤' : g.icon, title: g.title === '处理交付' ? 'PPT处理' : g.title } : g);
+  if (!make || make.title !== '生成 PPT') return { ...m, groups: m.groups.map(retitle) };
+  if (!find) return { ...m, groups: m.groups.map((g) => retitle(g === make ? { ...g, key: 'find', title: '查找与生成', icon: '④', color: 'detail' } : g)) };
+  const off = [find, make].filter((g) => g.hidden), hidden = !!find.hidden && !!make.hidden;
+  return { ...m, hidden: hidden ? m.hidden : [...(m.hidden || []), ...off.flatMap((g) => g.items || [])],
+    groups: m.groups.filter((g) => g !== make).map((g) => retitle(g === find ? { ...g, hidden, items: [...(find.items || []), ...(make.items || [])] } : g)) };
 }
 
 /** 去掉空的自定义分组（分组本身不含内容，不算删除，不进回收站） */

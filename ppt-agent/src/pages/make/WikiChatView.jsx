@@ -10,6 +10,9 @@ import { StylePicker, WorkSkillManager } from './WorkSkills';
 import RefreshBar from '../../ui/RefreshBar';
 import FileHistory from './FileHistory';
 import { ToolButtons } from './ToolModules';
+import GenerateView, { histState } from './GenerateView';
+import MergeView from './MergeView';
+import PageTabs from '../../ui/PageTabs';
 import { usePageData } from '../../lib/usePageData';
 import { confirmWeb } from './searchPresets';
 import { LastBar, findLast } from '../../ui/lastrun';
@@ -19,15 +22,16 @@ import { useJson } from '../../lib/store';
 const NO_ROWS = [];
 
 // 会话内记住模式、项目与选中的工作；项目栏折叠记在 localStorage
-const MEMO = { projectId: 1, runId: null, file: '', prompt: '', refs: [], workMode: 'pipeline', method: 'auto', style: null, allProjects: false, tab: {} };
+const MEMO = { projectId: 1, runId: null, file: '', prompt: '', refs: [], workMode: 'pipeline', method: 'auto', style: null, way: 'write', allProjects: false, tab: {} };
 const STATUS = { running: ['运行中', 'run'], done: ['完成', 'ok'], review: ['待确认', 'wait'], stopped: ['已中止', 'warn'], failed: ['失败', 'danger'] };
 const STAGE_NAME = Object.fromEntries(STAGES.concat([['build', '生成']]));
 
 /**
- * LLMWiki 问答、LLMWiki 工作（v3.22；v261224 起是两个菜单）：左侧项目（默认 default）两边共用。mode = 'ask' | 'work'。
+ * LLMWiki 问答与工作（v3.22；一个菜单，页头页签切换）：左侧项目（默认 default）两边共用。mode = 'ask' | 'work'。
+ * 工作的三种做法（v4.3）：撰写新内容、挑选现有页面（原智能生成，GenerateView）、合成文件（原智能合成，MergeView）；记录都在“工作记录”。
  * 问答 = 原 LLMWiki 问答（会话按项目归类）；工作 = DeepSeek Harness Agent 按上传的 PPT / 模板 + Wiki / 资料库（可选联网）生成新 PPT。
  */
-export default function WikiChatView({ mode }) {
+export default function WikiChatView({ mode, gen, setGen }) {
   const app = useApp();
   setBusyTab(mode); // 加载提示只在这个模式显示
   const pj = usePageData('wiki.projects', () => api.wikiProjects(), { light: true });
@@ -45,7 +49,7 @@ export default function WikiChatView({ mode }) {
   return (
     <div className="view">
       <div className="view-head">
-        <div className="vh-title">{mode === 'ask' ? '💬 LLMWiki 问答' : '🛠 LLMWiki 工作'}</div>
+        <PageTabs page={mode} />
         <span className="tag wc-cur" title="当前项目">🗂 {cur.name}</span>
         <ToolButtons mode={mode} open={v.mcp ? { what: 'mcp', at: v.at } : null} />
         <div className="spacer" />
@@ -57,7 +61,7 @@ export default function WikiChatView({ mode }) {
           <ProjectRail projects={projects} pid={pid} setPid={setPid} reload={loadProjects} collapsed={collapsed} setCollapsed={setCollapsed} mode={mode} />
           <div className="wc-main">
             {mode === 'ask' && <AskPanel key="ask" projectId={pid} projects={projects} autoAsk={autoAsk} onChanged={loadProjects} onOpen={(slug) => app.go({ type: 'llmwiki', slug })} />}
-            {mode === 'work' && <WorkPanel key="work" projectId={pid} projects={projects} onChanged={loadProjects} />}
+            {mode === 'work' && <WorkPanel key="work" projectId={pid} projects={projects} onChanged={loadProjects} gen={gen} setGen={setGen} />}
           </div>
         </div>
       </div>
@@ -110,7 +114,12 @@ function ProjectInput({ value, onChange, onOk, onCancel }) {
 }
 
 /** 工作模式：左侧工作记录，右侧新建表单 / 过程（Agent 交互记录 + 计划 + 生成结果）与追问 */
-function WorkPanel({ projectId, projects, onChanged }) {
+const WAYS = [['write', '✍ 撰写新内容'], ['pick', '🧩 挑选现有页面'], ['merge', '🧬 合成文件']];
+/** 工作记录的一行：两种来源（工作 / 挑页生成）统一成 { key, at, title, tag, kind, ... } */
+const rowOfRun = (r) => { const [l, k] = STATUS[r.running ? 'running' : r.status] || [r.status, '']; return { key: `r${r.id}`, id: r.id, at: r.updated, title: r.title, pid: r.project_id, tag: [l, k], stage: r.mode === 'pipeline' && r.stage ? STAGE_NAME[r.stage] || r.stage : '', outs: r.outputCount, running: r.running }; };
+const rowOfGen = (g) => ({ key: `g${g.id}`, id: g.id, gen: true, at: Math.max(g.at || 0, g.made_at || 0), title: g.title || g.desc, pid: g.project_id, tag: g.out_path ? STATUS.done : ['待生成', 'wait'], stage: '🧩 挑页', outs: g.out_path ? 1 : 0 });
+
+function WorkPanel({ projectId, projects, onChanged, gen, setGen }) {
   const app = useApp();
   const [kw, setKw] = useState('');
   const [fold, setFold] = useSideFold('work');
@@ -127,12 +136,25 @@ function WorkPanel({ projectId, projects, onChanged }) {
   const rn = usePageData(`work.runs.${allProj ? 'all' : projectId}.${kw}`, () => api.workRuns({ projectId: MEMO.allProjects ? null : projectId, q: kw }), { light: true, persist: !kw });
   const runs = rn.data || NO_ROWS;
   const loadRuns = () => rn.reload();
+  // 挑选现有页面的记录（原“生成历史”）与工作记录一起列出
+  const gh = usePageData('gen.history', () => api.genHistory(), { light: true });
+  const words = kw.trim().toLowerCase();
+  const gens = (gh.data || NO_ROWS).filter((g) => (allProj || (g.project_id || 1) === projectId) && (!words || `${g.title}\n${g.desc}`.toLowerCase().includes(words)));
+  const [way, setWayS] = useState(MEMO.way);
+  const setWay = (x) => { MEMO.way = x; setWayS(x); };
+  const newGen = () => setGen((s) => ({ mode: s.mode, threshold: s.threshold, theme: s.theme, bySection: s.bySection, n: (s.n || 0) + 1 }));
+  const newWork = () => { setRunId(null); newGen(); };
+  const openGen = async (id) => { try { const h = await api.genHistoryGet(id); if (!h) { gh.reload(); return; } setGen((s) => ({ ...s, ...histState(h, s), n: (s.n || 0) + 1 })); setWay('pick'); setRunId(null); } catch (e) { app.toast(e.message, 'error', { cat: 'LLMWiki 工作' }); } };
+  const genId = !runId && way === 'pick' && gen.data ? gen.histId : null;
   const loadRun = (id) => (id ? api.workRun(id).then((r) => { setRun(r); if (!r) setRunId(null); }) : Promise.resolve(setRun(null)));
   useEffect(() => { setShown(200); }, [projectId, kw, allProj]);
   useEffect(() => { setDelta(''); loadRun(runId); }, [runId]);
   // 全局搜索 / 通知定位到某次工作：已经在工作模式时也要切换过去
   const sentRun = app.view && app.view.type === 'work' ? app.view : {};
   useEffect(() => { if (sentRun.runId) setRunId(sentRun.runId); }, [sentRun.runId, sentRun.at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (MEMO.sent === app.view) return; MEMO.sent = app.view; if (sentRun.genId) openGen(sentRun.genId); else if (sentRun.way) { setRunId(null); setWay(sentRun.way); } }, [app.view]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pidWas = useRef(projectId);
+  useEffect(() => { if (pidWas.current === projectId) return; pidWas.current = projectId; const g = gen.histId && (gh.data || NO_ROWS).find((x) => x.id === gen.histId); if (g && !MEMO.allProjects && (g.project_id || 1) !== projectId) newGen(); }, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (run && !MEMO.allProjects && (run.project_id || 1) !== projectId) setRunId(null); }, [projectId]);
   useEffect(() => {
     api.workState().then(setSt).catch(() => {});
@@ -159,6 +181,8 @@ function WorkPanel({ projectId, projects, onChanged }) {
   }, []);
   const job = st && st.job;
   const remove = async (id) => { if (!confirm('把这条工作记录移到回收站？工作文件夹（上传的文件、生成的 PPT）一并移入，可在回收站还原。')) return; try { await api.workDeleteRuns([id]); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
+  const removeGen = async (id) => { if (!confirm('把这条记录移到回收站？生成的 PPT 文件不受影响。')) return; try { await api.genHistoryDelete([id]); if (gen.histId === id) newGen(); gh.reload(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
+  const moveGen = async (id, p) => { setMoving(null); try { await api.wikiMoveToProject({ gens: [id], projectId: p }); if (gen.histId === id) newGen(); gh.reload(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
   const move = async (id, p) => { setMoving(null); try { await api.wikiMoveToProject({ runs: [id], projectId: p }); if (runId === id) setRunId(null); loadRuns(); onChanged(); } catch (e) { app.toast(e.message, 'error'); } };
   const [last, setLastS] = useState(MEMO.last || null); // 相同内容显示的上次工作：{ runId, o, at, changed }
   const setLast = (x) => { MEMO.last = x; setLastS(x); };
@@ -171,40 +195,44 @@ function WorkPanel({ projectId, projects, onChanged }) {
   };
   const groups = [];
   const projName = (id) => (projects.find((p) => p.id === (id || 1)) || { name: 'default' }).name;
-  for (const r of runs.slice(0, shown)) { const g = dayLabel(r.updated); if (!groups.length || groups[groups.length - 1][0] !== g) groups.push([g, []]); groups[groups.length - 1][1].push(r); }
+  const all = [...runs.map(rowOfRun), ...gens.map(rowOfGen)].sort((a, b) => b.at - a.at);
+  for (const r of all.slice(0, shown)) { const g = dayLabel(r.at); if (!groups.length || groups[groups.length - 1][0] !== g) groups.push([g, []]); groups[groups.length - 1][1].push(r); }
   return (
     <div className={`qa wk${fold ? ' side-off' : ''}`}>
-      {fold ? <FoldedSide newLabel="新的工作" onExpand={() => setFold(false)} onNew={() => setRunId(null)} items={[['🕘', '工作记录', () => {}]]} /> : (
+      {fold ? <FoldedSide newLabel="新的工作" onExpand={() => setFold(false)} onNew={newWork} items={[['🕘', '工作记录', () => {}]]} /> : (
       <aside className="qa-side">
-        <div className="qa-new-row"><button className="btn primary qa-new" onClick={() => setRunId(null)}>＋ 新的工作</button><button className="icon-btn" title="收起" onClick={() => setFold(true)}>«</button></div>
+        <div className="qa-new-row"><button className="btn primary qa-new" onClick={newWork}>＋ 新的工作</button><button className="icon-btn" title="收起" onClick={() => setFold(true)}>«</button></div>
         <input className="input" placeholder="🔎 搜索工作记录" value={kw} onChange={(e) => setKw(e.target.value)} />
-        <div className="wk-hist-bar muted small"><label className="chk"><input type="checkbox" checked={allProj} onChange={(e) => setAllProj(e.target.checked)} /> 全部项目</label><div className="spacer" /><span>共 {runs.length} 条</span></div>
+        <div className="wk-hist-bar muted small"><label className="chk"><input type="checkbox" checked={allProj} onChange={(e) => setAllProj(e.target.checked)} /> 全部项目</label><div className="spacer" /><span>共 {all.length} 条</span></div>
         <div className="qa-list">
-          {!runs.length && <div className="muted small qa-empty">还没有工作记录</div>}
+          {!all.length && <div className="muted small qa-empty">还没有工作记录</div>}
           {groups.map(([g, list]) => (
             <div key={g}>
               <div className="qa-group">{g}</div>
               {list.map((r) => {
-                const [sl, sk] = STATUS[r.running ? 'running' : r.status] || [r.status, ''];
+                const [sl, sk] = r.tag;
                 return (
-                  <div key={r.id} className={`qa-item ${r.id === runId ? 'on' : ''}`} onClick={() => setRunId(r.id)}>
+                  <div key={r.key} data-row={r.key} className={`qa-item ${r.id === (r.gen ? genId : runId) ? 'on' : ''}`} onClick={() => (r.gen ? openGen(r.id) : setRunId(r.id))}>
                     <div className="qa-item-t">{r.title}</div>
-                    <div className="qa-item-m muted small"><span className={`tag tiny ${sk}`}>{sl}</span>{r.mode === 'pipeline' && r.stage ? <span className="tag tiny">{STAGE_NAME[r.stage] || r.stage}</span> : null}{r.outputCount ? ` 📄 ${r.outputCount}` : ''} · {fmtTime(r.updated)}{allProj ? ` · 🗂 ${projName(r.project_id)}` : ''}</div>
+                    <div className="qa-item-m muted small"><span className={`tag tiny ${sk}`}>{sl}</span>{r.stage ? <span className="tag tiny">{r.stage}</span> : null}{r.outs ? ` 📄 ${r.outs}` : ''} · {fmtTime(r.at)}{allProj ? ` · 🗂 ${projName(r.pid)}` : ''}</div>
                     <div className="qa-item-ops">
-                      {projects.length > 1 && <button className="icon-btn" title="移到其他项目" onClick={(e) => { e.stopPropagation(); setMoving(moving === r.id ? null : r.id); }}>🗂</button>}
-                      <button className="icon-btn" title="删除" disabled={r.running} onClick={(e) => { e.stopPropagation(); remove(r.id); }}>🗑</button>
+                      {projects.length > 1 && <button className="icon-btn" title="移到其他项目" onClick={(e) => { e.stopPropagation(); setMoving(moving === r.key ? null : r.key); }}>🗂</button>}
+                      <button className="icon-btn" title="删除" disabled={r.running} onClick={(e) => { e.stopPropagation(); (r.gen ? removeGen : remove)(r.id); }}>🗑</button>
                     </div>
-                    {moving === r.id && <div className="qa-move" onClick={(e) => e.stopPropagation()}>{projects.filter((p) => p.id !== projectId).map((p) => <button key={p.id} className="btn tiny" onClick={() => move(r.id, p.id)}>🗂 {p.name}</button>)}</div>}
+                    {moving === r.key && <div className="qa-move" onClick={(e) => e.stopPropagation()}>{projects.filter((p) => p.id !== projectId).map((p) => <button key={p.id} className="btn tiny" onClick={() => (r.gen ? moveGen : move)(r.id, p.id)}>🗂 {p.name}</button>)}</div>}
                   </div>
                 );
               })}
             </div>
           ))}
-          {runs.length > shown && <button className="btn small ghost wk-hist-more" onClick={() => setShown(shown + 200)}>显示更早的记录（还有 {runs.length - shown} 条）</button>}
+          {all.length > shown && <button className="btn small ghost wk-hist-more" onClick={() => setShown(shown + 200)}>显示更早的记录（还有 {all.length - shown} 条）</button>}
         </div>
       </aside>)}
       <section className="qa-main">
-        {!run ? <NewWork st={st} job={job} onStart={start} /> : <RunView last={last && last.runId === run.id && !(job && job.runId === run.id) ? last : null} onRerun={() => start(last.o, true)} run={run} job={job && job.runId === run.id ? job : null} other={job && job.runId !== run.id ? job : null} prep={((st && st.prep) || []).map((p) => ({ ...p, prep: true })).find((p) => p.runId === run.id || !p.runId) || null} delta={delta} onFollow={(prompt) => start({ runId: run.id, prompt })} onRun={(r) => r && setRun((x) => (x && x.id === r.id ? { ...x, style: r.style } : x))} />}
+        {!run && !runId && <div className="wk-ways"><div className="seg">{WAYS.map(([k, l]) => <button key={k} data-way={k} className={way === k ? 'on' : ''} onClick={() => setWay(k)}>{l}{k === 'merge' && <span className="wip">建设中</span>}</button>)}</div></div>}
+        {!run && !runId && way === 'pick' ? <GenerateView key={gen.n || 0} state={gen} setState={setGen} projectId={projectId} hist={gh} onChanged={onChanged} prompt={MEMO.prompt} onPrompt={(t) => { MEMO.prompt = t; }} />
+          : !run && !runId && way === 'merge' ? <MergeView />
+          : !run ? <NewWork st={st} job={job} onStart={start} /> : <RunView last={last && last.runId === run.id && !(job && job.runId === run.id) ? last : null} onRerun={() => start(last.o, true)} run={run} job={job && job.runId === run.id ? job : null} other={job && job.runId !== run.id ? job : null} prep={((st && st.prep) || []).map((p) => ({ ...p, prep: true })).find((p) => p.runId === run.id || !p.runId) || null} delta={delta} onFollow={(prompt) => start({ runId: run.id, prompt })} onRun={(r) => r && setRun((x) => (x && x.id === r.id ? { ...x, style: r.style } : x))} />}
       </section>
     </div>
   );

@@ -13,7 +13,7 @@ const path = require('path');
 const runner = require('../refine/ppt_agent/scriptRunner');
 const { PptAgentLlm } = require('../refine/ppt_agent/llm');
 
-const TASKS = { pptTranslate: 'PPT 翻译', pptShorten: 'PPT 译文精简', summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（智能生成）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合', workDecompose: '工作模式·拆解上传的 PPT', workFramework: '工作模式·整理 PPT 框架', workInsight: '工作模式·分析提示词与案例', workGap: '工作模式·检查资料缺口', workOutline: '工作模式·规划 PPT 页面', panoKeywords: '全景图·理解主题', panoBuild: '全景图·整理', panoTranslate: '全景图·翻译', panoArch: '全景图·业务与技术架构' };
+const TASKS = { pptTranslate: 'PPT 翻译', pptShorten: 'PPT 译文精简', summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（挑选现有页面）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合', workDecompose: '工作模式·拆解上传的 PPT', workFramework: '工作模式·整理 PPT 框架', workInsight: '工作模式·分析提示词与案例', workGap: '工作模式·检查资料缺口', workOutline: '工作模式·规划 PPT 页面', panoKeywords: '全景图·理解主题', panoBuild: '全景图·整理', panoTranslate: '全景图·翻译', panoArch: '全景图·业务与技术架构' };
 const isFake = () => process.env.PPTA_FAKE_LLM === '1';
 
 // v3.20：引擎选择、按任务调用、require / 测试替身都在通用模块 agent-model 的 TaskGateway 中；这里只补充 PPT智能体 自己的

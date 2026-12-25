@@ -45,11 +45,11 @@ const BUILTIN = [{
   }
 }
 
-// v3.33 HW PPT 风格：智能生成只挑选原有页面（不重画版面），这里用它的结构与写法要求；按这个风格重新绘制版面用“LLMWiki 问答与工作 → 工作”
+// v3.33 HW PPT 风格：挑选现有页面时不重画版面，这里用它的结构与写法要求；按这个风格重新绘制版面用“LLMWiki 工作 → 撰写新内容”
 {
   const p = sk.parseSkillMd(require('./pptstyle').BUILTIN_STYLE_SKILLS[0].text);
   const cut = (n) => (p.body.match(new RegExp(`## ${n}\\. [\\s\\S]*?(?=\\n## |$)`)) || [''])[0].trim();
-  BUILTIN.push({ id: 'builtin-hwppt', builtin: true, name: `${p.metadata.title}（内置）`, description: '标题写结论、每页一句摘要、数据优先用图表、来源写备注；智能生成按它挑选原有页面，不改页面外观', body: `# ${p.metadata.title}\n\n${[1, 2, 3, 4].map(cut).join('\n\n')}\n\n## 用于挑选页面时\n- 每页只选一个结论；优先选有图表、关键数字、分层图、时间轴、对比表的页面，少选整页文字的页面。\n- 整份尽量选同一底色（白底优先）、配色接近的页面；同一内容有白底 / 黑底两个版本时选白底。\n- 找不到合适页面的章节，在 purpose 中写明缺什么内容，slide 留空。\n` });
+  BUILTIN.push({ id: 'builtin-hwppt', builtin: true, name: `${p.metadata.title}（内置）`, description: '标题写结论、每页一句摘要、数据优先用图表、来源写备注；按它挑选原有页面，不改页面外观', body: `# ${p.metadata.title}\n\n${[1, 2, 3, 4].map(cut).join('\n\n')}\n\n## 用于挑选页面时\n- 每页只选一个结论；优先选有图表、关键数字、分层图、时间轴、对比表的页面，少选整页文字的页面。\n- 整份尽量选同一底色（白底优先）、配色接近的页面；同一内容有白底 / 黑底两个版本时选白底。\n- 找不到合适页面的章节，在 purpose 中写明缺什么内容，slide 留空。\n` });
 }
 
 const SKILL_TEMPLATE = `---
@@ -172,13 +172,13 @@ class DeckAgent {
     const need = String(desc || '').trim();
     if (!need) throw new Error('请描述要生成的 PPT');
     const e = this.svc.ai.engine();
-    if (!e.ok) throw new Error(`智能生成需要大模型：${e.reason || '请在“设置 → PPT_Agent”中配置并允许连接内网大模型'}`);
+    if (!e.ok) throw new Error(`规划大纲需要大模型：${e.reason || '请在“设置 → PPT_Agent”中配置并允许连接内网大模型'}`);
     const t0 = Date.now();
     const skill = this.skill(opts.skillId || this.cfg().skill);
     this.job = { started: t0, label: '理解需求', abort: new AbortController() };
     this.feed = [];
     const signal = this.job.abort.signal;
-    const h = this.job.h = track(this.svc, 'deckPlan', { title: oneLine(need, 80), total: 5, onStop: () => this.cancelNow(), onPause: () => this.emit() }); // 结果直接回到“智能生成”页面，不能在任务页重新启动
+    const h = this.job.h = track(this.svc, 'deckPlan', { title: oneLine(need, 80), total: 5, onStop: () => this.cancelNow(), onPause: () => this.emit() }); // 结果直接回到“挑选现有页面”，不能在任务页重新启动
     let step = 0, fail = '';
     const stopped = async () => { h.update(++step, null, this.job.label); return !(await h.gate()) || this.job.cancel; };
     try {
@@ -272,6 +272,7 @@ class DeckAgent {
     const db = this.svc.store.db;
     if (!this.hready) {
       db.exec('CREATE TABLE IF NOT EXISTS gen_history (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, mode TEXT, desc TEXT, title TEXT, skill TEXT, engine TEXT, rows INTEGER, data TEXT, out_path TEXT, report TEXT, slides INTEGER, sections INTEGER, made_at INTEGER, outputs TEXT)');
+      if (!db.prepare('PRAGMA table_info(gen_history)').all().some((c) => c.name === 'project_id')) db.exec('ALTER TABLE gen_history ADD COLUMN project_id INTEGER DEFAULT 1'); // v4.3 与工作记录一样属于某个项目
       this.hready = true;
     }
     return db;
@@ -287,16 +288,16 @@ class DeckAgent {
       if (sets.length) db.prepare(`UPDATE gen_history SET ${sets.join(', ')} WHERE id = ?`).run(...vals, h.id);
       return h.id;
     }
-    const info = db.prepare('INSERT INTO gen_history(at, mode, desc, title, skill, engine, rows, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(Date.now(), h.mode || 'ai', h.desc || '', h.title || '', h.skill || '', h.engine || '', (h.data && h.data.rows || []).length, JSON.stringify(h.data || {}));
+    const info = db.prepare('INSERT INTO gen_history(at, mode, desc, title, skill, engine, rows, data, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(Date.now(), h.mode || 'ai', h.desc || '', h.title || '', h.skill || '', h.engine || '', (h.data && h.data.rows || []).length, JSON.stringify(h.data || {}), this.svc.wiki.projectIdOf(h.project_id));
     const id = Number(info.lastInsertRowid);
     db.prepare('DELETE FROM gen_history WHERE id <= ?').run(id - 300); // 保留最近 300 条
     return id;
   }
   history() {
-    return this.hdb().prepare('SELECT id, at, mode, desc, title, skill, engine, rows, out_path, report, slides, sections, made_at, outputs FROM gen_history ORDER BY id DESC').all()
+    return this.hdb().prepare('SELECT id, at, mode, desc, title, skill, engine, rows, out_path, report, slides, sections, made_at, outputs, project_id FROM gen_history ORDER BY id DESC').all()
       .map((r) => ({ ...r, outputs: J(r.outputs, {}), exists: !!(r.out_path && fs.existsSync(r.out_path)) }));
   }
-  historyGet(id) { const r = this.hdb().prepare('SELECT * FROM gen_history WHERE id = ?').get(id); return r ? { ...r, data: J(r.data, {}), outputs: J(r.outputs, {}) } : null; }
+  historyGet(id) { const r = this.hdb().prepare('SELECT * FROM gen_history WHERE id = ?').get(id); return r ? { ...r, data: J(r.data, {}), outputs: J(r.outputs, {}), exists: !!(r.out_path && fs.existsSync(r.out_path)) } : null; }
   historyDelete(ids = []) {
     const db = this.hdb();
     ids = ids.map(Number).filter(Boolean);

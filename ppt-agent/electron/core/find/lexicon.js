@@ -15,7 +15,8 @@ const on = (key, zhPage, rows) => { for (const [k, zh, en, alias, to] of rows) a
 const setting = (sec, zhSec, rows) => { for (const [k, zh, en, alias, find] of rows) add(`set.${sec}${k ? `.${k}` : ''}`, '⚙️', zh, en, alias, k ? `${S} / ${zhSec}` : S, { view: { type: 'settings', focus: sec }, find: find || zh }); };
 
 // ---------- 菜单 ----------
-const [ORG, REF, FIND, MAKE, OUT, MAINT] = ['② 整理资料', '③ 提炼知识', '④ 查找问答', '⑤ 生成 PPT', '⑥ 处理交付', '维护'];
+const [ORG, REF, FIND, OUT, MAINT] = ['② 整理资料', '③ 提炼知识', '④ 查找与生成', '⑤ PPT处理', '维护'];
+const CHAT = `${FIND} / LLMWiki 问答与工作`;
 // 别名里保留改版前的菜单名称，按旧名称也能找到
 menu('alllib', '🗂', '资料库', 'Library', '所有资料库 文件 资料 文档 all libraries files', ORG);
 menu('analytics', '📈', '总览分析', 'Analytics overview', '统计 报表 仪表盘 dashboard statistics', `${ORG} / 资料库`);
@@ -25,12 +26,12 @@ menu('plugins', '🤖', 'PPT_Agent', 'PPT_Agent', '大模型 总结 插件 summa
 menu('llmwiki', '⚗', 'LLMWiki 炼丹', 'LLMWiki distillation', '知识库 炼化 wiki knowledge base ingest', REF);
 menu('panorama', '🗺', '全景图', 'Panorama', '业务架构 技术架构 地图 architecture map', REF);
 menu('search', '🔍', '智能搜索', 'Smart search', '检索 查找 RAG 问答 find query', FIND);
-menu('ask', '💬', 'LLMWiki 问答', 'Ask the wiki', 'LLMWiki 问答与工作 提问 对话 追问 ask chat', FIND);
-menu('work', '🛠', 'LLMWiki 工作', 'LLMWiki work', 'LLMWiki 问答与工作 工作模式 洞察报告 按模板生成 不上传 PPT 从头生成 agent work report', MAKE);
-menu('generate', '✨', '智能生成', 'Generate PPT', '生成 PPT 大纲 deck outline', MAKE);
-menu('merge', '🧬', '智能合成', 'Smart merge', '合并 combine', `${MAKE} / 智能生成`);
+menu('ask', '💬', 'LLMWiki 问答', 'Ask the wiki', 'LLMWiki 问答与工作 提问 对话 追问 ask chat', CHAT);
+menu('work', '🛠', 'LLMWiki 工作', 'LLMWiki work', 'LLMWiki 问答与工作 工作模式 洞察报告 按模板生成 不上传 PPT 从头生成 agent work report', CHAT);
+add('menu.generate', '🧩', '挑选现有页面', 'Build a deck from existing pages', '智能生成 生成 PPT 大纲 按页匹配 拼 PPT deck outline generate', `${M} / ${CHAT} / LLMWiki 工作`, { view: { type: 'work', way: 'pick' }, find: '🧩 挑选现有页面' });
+add('menu.merge', '🧬', '合成文件', 'Smart merge', '智能合成 合并 combine merge', `${M} / ${CHAT} / LLMWiki 工作`, { view: { type: 'work', way: 'merge' }, find: '🧬 合成文件' });
 menu('pptproc', '🎛', 'PPT 处理', 'PPT processing', '黑白底互转 字体统一 翻译 转换 白底 黑底 convert translate font theme', OUT);
-menu('notesreview', '✍', '完善讲解词', 'Review speaker notes', '备注 写回 notes', OUT);
+menu('notesreview', '✍', '完善讲解词', 'Review speaker notes', '备注 写回 notes', `${OUT} / PPT 处理`);
 menu('basket', '🧺', '导出篮', 'Export basket', '导出 收藏 归类 购物车 cart export', `${OUT} / 导出`);
 menu('mdexport', '📝', '导出 Markdown', 'Export Markdown', 'md 导出', `${OUT} / 导出`);
 menu('monitor', '🕘', '全部任务与历史', 'All tasks and history', '🗂 全部 任务队列 解析历史 queue', '① 解析任务');
@@ -89,12 +90,13 @@ on('pptproc', 'PPT 处理', [
   ['out', '结果加入资料库', 'Add results to the library', ''],
   ['history', '🕘 处理历史', 'Processing history', '处理记录 转换历史', { click: ['处理历史'], find: '处理历史' }],
 ]);
-on('generate', '智能生成', [
-  ['make', '🤖 生成大纲', 'Generate outline', '规划 AI 生成', { click: ['🤖 大模型生成'] }],
-  ['skills', '⚙ 管理 Skill', 'Manage PPT skills', 'PPT 技能 华为 模板 hw ppt', { click: ['🤖 大模型生成'] }],
-  ['hist', '🕘 生成历史', 'Generation history', '', { view: { type: 'generate', hist: true } }],
+const PICK = { view: { type: 'work', way: 'pick' } }, WRITE = { view: { type: 'work', way: 'write' } };
+on('generate', '挑选现有页面', [
+  ['make', '🤖 生成大纲', 'Generate outline', '智能生成 规划 AI 生成', { ...PICK, click: ['🤖 大模型生成'] }],
+  ['skills', '⚙ 管理 Skill', 'Manage PPT skills', 'PPT 技能 华为 模板 hw ppt', { ...PICK, click: ['🤖 大模型生成'] }],
+  ['hist', '🕘 生成历史', 'Generation history', '', { view: { type: 'work', way: 'pick', hist: true } }],
 ]);
-on('merge', '智能合成', [['up', '📁 上传文件…', 'Upload files to merge', '']]);
+on('merge', '合成文件', [['up', '📁 上传文件…', 'Upload files to merge', '智能合成', { view: { type: 'work', way: 'merge' } }]]);
 on('llmwiki', 'LLMWiki 炼丹', [
   ['ingest', '⚗ 炼丹', 'Distill into wiki', '开始炼丹 待炼化 重新炼化', { click: ['⚗ 炼丹'] }],
   ['explore', '🧭 探索', 'Explore', '知识地图 推荐问题', { click: ['🧭 探索'] }],
@@ -113,9 +115,9 @@ on('ask', 'LLMWiki 问答', [
   ['mcp', '🔌 MCP', 'MCP servers', 'MCP 服务 导入 server 外部工具 连接器 tools', { click: ['🔌 MCP'], find: 'MCP 服务' }],
 ]);
 on('work', 'LLMWiki 工作', [
-  ['workfiles', '🕘 历史记录（用过的文件）', 'Files used before', '历史文件 上传过的 PPT 选择过的模板 参考附件 history', { click: ['新的工作', '🕘 历史记录'], find: '从历史记录选择' }],
-  ['step', '🧭 分步生成', 'Step-by-step generation', 'plan.md content.md', { click: ['新的工作'] }],
-  ['once', '⚡ 一次生成', 'One-shot generation', '', { click: ['新的工作'] }],
+  ['workfiles', '🕘 历史记录（用过的文件）', 'Files used before', '历史文件 上传过的 PPT 选择过的模板 参考附件 history', { ...WRITE, click: ['新的工作', '🕘 历史记录'], find: '从历史记录选择' }],
+  ['step', '🧭 分步生成', 'Step-by-step generation', 'plan.md content.md', { ...WRITE, click: ['新的工作'] }],
+  ['once', '⚡ 一次生成', 'One-shot generation', '', { ...WRITE, click: ['新的工作'] }],
   ['skills', '🧩 写作技能', 'Work skills in use', '选用技能 工作技能 skill', { click: ['🧩 技能'], find: '使用的技能' }],
 ]);
 on('panorama', '全景图', [['new', '＋ 新的全景图', 'New panorama', '生成全景图']]);
@@ -229,7 +231,7 @@ for (const [k, zh, en, alias] of [
   ['start', '快速开始', 'Quick start', '入门'], ['menu', '菜单结构', 'Menu structure', ''], ['tasks', '添加目录与解析任务', 'Folders and parsing tasks', ''], ['parse', '解析内容说明', 'What is parsed', ''],
   ['library', '资料库', 'Library', ''], ['viewer', '逐页浏览与快捷键', 'Page viewer and shortcuts', '翻页'], ['notes', '讲解词与多语言', 'Speaker notes and languages', ''], ['related', '相关推荐', 'Related pages', '推荐'],
   ['search', '智能搜索', 'Smart search', ''], ['export', '导出篮与导出新 PPT', 'Basket and PPT export', ''], ['mdexport', '导出 Markdown', 'Export Markdown', ''], ['pptproc', 'PPT 处理', 'PPT processing', ''],
-  ['compare', '对比窗口与相似分组', 'Compare window and similar groups', '并排对比'], ['analytics', '总览分析与回收站', 'Analytics and recycle bin', ''], ['generate', '智能生成', 'Generate PPT', ''], ['tags', '标签与标签管理', 'Tags', ''],
+  ['compare', '对比窗口与相似分组', 'Compare window and similar groups', '并排对比'], ['analytics', '总览分析与回收站', 'Analytics and recycle bin', ''], ['generate', '挑选现有页面', 'Build from existing pages', '智能生成'], ['tags', '标签与标签管理', 'Tags', ''],
   ['llmwiki', 'LLMWiki 炼丹', 'LLMWiki distillation', ''], ['panorama', '全景图', 'Panorama', ''], ['wikichat', 'LLMWiki 问答与工作', 'LLMWiki chat and work', '问答 工作'], ['plugins', 'PPT_Agent · 大模型解析入库', 'PPT_Agent', ''], ['settings', '设置', 'Settings', ''],
 ]) add(`help.${k}`, '📖', `帮助：${zh}`, `Help: ${en}`, alias, '帮助指南', { view: { type: 'help', focus: k } });
 add('help.versions', '📜', '版本记录', 'Release notes', '更新日志 新功能 changelog', '帮助指南', { view: { type: 'help', focus: 'versions' } });

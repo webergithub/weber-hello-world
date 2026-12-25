@@ -24,7 +24,7 @@ const KINDS = {
   pptShots: { label: 'PPT 处理结果截图', icon: '🖼', view: { type: 'pptproc' } },
   panoTranslate: { label: '全景图翻译', icon: '🌐', view: { type: 'panorama' } },
   notesGen: { label: '讲解词生成', icon: '✍', view: { type: 'notesreview' } },
-  deckPlan: { label: '智能生成规划', icon: '✨', view: { type: 'generate' } },
+  deckPlan: { label: '挑选现有页面：规划大纲', icon: '✨', view: { type: 'work', way: 'pick' } },
   work: { label: '工作模式', icon: '💼', view: { type: 'work' } },
   wikiAsk: { label: 'LLMWiki 问答', icon: '💬', view: { type: 'ask' } },
   mcp: { label: '连接 MCP 服务', icon: '🔌', view: { type: 'ask', mcp: true } },

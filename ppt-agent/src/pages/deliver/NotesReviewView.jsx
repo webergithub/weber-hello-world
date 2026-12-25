@@ -3,6 +3,7 @@ import { api, setBusyTab } from '../../lib/api';
 import { fmtTime } from '../../lib/format';
 import { useApp } from '../../app/ctx';
 import DataTable from '../../ui/DataTable';
+import PageTabs from '../../ui/PageTabs';
 import RefreshBar from '../../ui/RefreshBar';
 import { usePageData } from '../../lib/usePageData';
 import { WaitBtn, pending, usePending } from '../../ui/waits';
@@ -82,7 +83,7 @@ export default function NotesReviewView() {
   return (
     <div className="view">
       <div className="view-head">
-        <div className="vh-title">✍ 完善讲解词 <span className="muted small">{rows.length} 处待写回 · {new Set(rows.map((r) => r.path)).size} 个文件</span></div>
+        <PageTabs page="notesreview">{rows.length} 处待写回 · {new Set(rows.map((r) => r.path)).size} 个文件</PageTabs>
         <div className="spacer" />
         <RefreshBar />
         <div className="seg">

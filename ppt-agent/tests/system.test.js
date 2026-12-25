@@ -496,10 +496,19 @@ test('v261224 菜单布局：旧布局换成新的默认分组、隐藏的仍隐
   ], hidden: ['merge', 'wikichat', 'tags', 'mdexport', 'basket'] };
   const n = M.normalizeMenu(old);
   assert.deepStrictEqual(n.groups, M.DEFAULT_MENU.groups);
-  assert.deepStrictEqual(n.hidden.sort(), ['ask', 'basket', 'tags', 'work'], '合并的菜单全部隐藏过才隐藏');
+  assert.deepStrictEqual(n.hidden.sort(), ['basket', 'tags'], '合并的菜单全部隐藏过才隐藏');
   const k = M.normalizeMenu(old, true);
   assert.deepStrictEqual(all(k), keys); assert.strictEqual(k.rev, M.MENU_REV);
-  assert.strictEqual(k.groups[0].title, '我的总览'); assert.deepStrictEqual(k.groups[1].items, ['ask', 'work', 'basket']);
+  assert.strictEqual(k.groups[0].title, '我的总览'); assert.deepStrictEqual(k.groups[1].items, ['ask', 'basket']);
   assert.deepStrictEqual(M.normalizeMenu(k), k, '保存后再读取不变');
-  assert.strictEqual(M.menuOf('merge'), 'generate'); assert.strictEqual(M.menuOf('analytics'), 'alllib'); assert.strictEqual(M.menuOf('task'), 'task');
+  assert.strictEqual(M.menuOf('work'), 'ask'); assert.strictEqual(M.menuOf('notesreview'), 'pptproc'); assert.strictEqual(M.menuOf('analytics'), 'alllib'); assert.strictEqual(M.menuOf('task'), 'task');
+  // 第 2 代布局（4.0 – 4.2）：查找问答 + 生成 PPT 合成一组，其余顺序不变
+  const g = (key, title, icon, items, x = {}) => ({ key, title, icon, color: 'over', hidden: false, items, ...x });
+  const r2 = (x = {}, hidden = [], make = '生成 PPT') => ({ rev: 2, hidden, groups: [g('maint', '维护', '🧰', ['recycle', 'logs', 'notices']), g('make', make, '⑤', ['work', 'generate'], x), g('find', '查找问答', '④', ['search', 'ask']), g('deliver', '处理交付', '⑥', ['pptproc', 'notesreview', 'basket']), g('organize', '整理资料', '②', ['alllib', 'groups', 'tags']), g('refine', '提炼知识', '③', ['plugins', 'llmwiki', 'panorama'])] });
+  const a = M.normalizeMenu(r2()); assert.deepStrictEqual(all(a), keys);
+  assert.deepStrictEqual(a.groups.map((x) => `${x.icon}${x.title}`), ['🧰维护', '④查找与生成', '⑤PPT处理', '②整理资料', '③提炼知识']); assert.deepStrictEqual(a.hidden, []);
+  assert.deepStrictEqual(a.groups[1].items, ['search', 'ask']);
+  assert.deepStrictEqual(M.normalizeMenu(r2({ hidden: true })).hidden, [], '只隐藏了生成，问答仍在用');
+  assert.deepStrictEqual(M.normalizeMenu(r2({ hidden: true }, ['ask'])).hidden, ['ask'], '合并前的都隐藏过');
+  const own = M.normalizeMenu(r2({}, [], '做汇报')); assert.deepStrictEqual(own.groups[1].title, '做汇报'); assert.deepStrictEqual(all(own), keys, '改过名称的分组保留');
 });

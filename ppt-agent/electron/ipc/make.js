@@ -1,5 +1,5 @@
 'use strict';
-// ⑤ 做 PPT：工作模式（分步 / 一次生成、技能、MCP 工具）、智能生成
+// ④ 做 PPT：工作模式（分步 / 一次生成、技能、MCP 工具）、挑选现有页面
 const fs = require('fs');
 const path = require('path');
 const { dialog, shell } = require('electron');
@@ -38,7 +38,7 @@ module.exports = (service) => {
       fs.writeFileSync(r.filePath, mcp.exportJson(Array.isArray(ids) && ids.length ? ids : null), 'utf8');
       return r.filePath;
     },
-    // 智能生成
+    // 挑选现有页面（原智能生成）
     ...forward(service, 'smartCandidates generateDeck unifyDeck genHistorySave'),
     ...forward(deck, 'state plan cancel skills saveSkill copySkill deleteSkill restoreSkill', 'deck'),
     ...forward(deck, { deckSkillTemplate: 'template', deckSetSkill: 'setActive', deckReport: 'writeReport', genHistory: 'history', genHistoryGet: 'historyGet', genHistoryDelete: 'historyDelete' }),

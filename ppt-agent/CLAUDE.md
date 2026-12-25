@@ -24,7 +24,7 @@
 - **大模型连接一律用通用模块 agent-model（v3.20，账户级技能 `agent-model-connection`）**：`electron/core/agent-model/`（`ModelConnection` 连接 / 状态 / `chat` / `test`，`TaskGateway` 按任务调用 / `require` / 测试替身 / 额外引擎，`keys` 加密，`transport.cjs` = DeepSeek Harness 连接框架编译产物，`sanitizePatch / publicConfig`）+ 界面 `src/agent-model/ModelSettings.jsx`（受控的连接设置面板）。`ppt_agent/llm.js` 只是 `ModelConnection` 的薄包装（配置在 `config.pptAgent`），`ai.js` 的 `AiGateway` 继承 `TaskGateway`（加 AI 调用脚本引擎与便捷方法）；新功能要用大模型就注册任务到 `PROMPTS` 再 `service.ai.run / require`，不要另写连接。改 agent-model 时同步更新账户级技能 `~/.claude/skills/agent-model-connection/reference/` 与 `download/skills/agent-model-connection.skill`。
 - 外部大模型只走 PPT_Agent（`config.pptAgent.llm`；v3.16 起讲解词生成 / 翻译 / 资料库问答 RAG / 转换规则都经 `service.ai.require(task, input)`，不可用时抛出指向“设置 → PPT_Agent”的错误；界面按 `config.ai.ok` 判断可用；开关文案为“允许连接内网大模型”），不得在代码中内置任何 API Key。PPT_Agent 的 API Key 由 `ppt_agent/llm.js` 用 Electron `safeStorage` 加密保存为 `apiKeyEnc`，`getConfig()` 只给界面 `hasApiKey`，`setConfig` 拒绝界面传入的 apiKey / apiKeyEnc（只能经 `pptAgentSetConfig`）。
 - 所有解析过程不改动原文件（只读打开，输出写数据目录）；唯一例外是用户手动点击“写入 PPT 备注”（二次确认 + 先备份）。
-- 侧栏结构（v261224，用户要求“根据用户使用故事线进行重构”）：① 解析任务（固定在顶部；点击任务在下方展开“任务详情”菜单，`SCOPED` 视图只显示所选任务；“🗂 全部”= `monitor`）→ ② 整理资料 → ③ 提炼知识 → ④ 查找问答 → ⑤ 生成 PPT → ⑥ 处理交付 → 维护，定义在 `src/app/menuLayout.js`。新功能先判断属于哪一步，能放进已有页面的不加菜单；同一菜单下的几个页面用 `tabs` + `<PageTabs page>`，每个页面保留自己的视图类型。去掉或改名的视图类型在 `App.go` 里转成现在的（旧通知的链接要能打开），旧菜单名写进 `lexicon.js` 的别名，保存过的布局在 `MOVED` 里对应。代码目录、接口、测试、帮助、首页 `Storyline.jsx` 用同样的六步。
+- 侧栏结构（v261224，用户要求“根据用户使用故事线进行重构”）：① 解析任务（固定在顶部；点击任务在下方展开“任务详情”菜单，`SCOPED` 视图只显示所选任务；“🗂 全部”= `monitor`）→ ② 整理资料 → ③ 提炼知识 → ④ 查找与生成 → ⑤ PPT处理 → 维护，定义在 `src/app/menuLayout.js`。新功能先判断属于哪一步，能放进已有页面的不加菜单；同一菜单下的几个页面用 `tabs` + `<PageTabs page>`，每个页面保留自己的视图类型。去掉或改名的视图类型在 `App.go` 里转成现在的（旧通知的链接要能打开），旧菜单名写进 `lexicon.js` 的别名，保存过的布局在 `MOVED` 里对应。代码目录、接口、测试、帮助、首页 `Storyline.jsx` 用同样的顺序（代码目录仍把 find/ 与 make/ 分开，菜单上是同一步）。
 - 凡是显示统计数字的地方（统计卡片、计数、分类 / 扩展名标签）都要能点击下钻：用 `DrillDialog.jsx` 的 `StatCards` / `app.drill({ key, title, rows | load, show })` 打开文件清单，不要只显示数字。
 - 从列表进入详情再返回，要回到原来的界面与条目：`DataTable` 按 `sessionKey`（默认 `id`）在会话内记住筛选、关键字、滚动位置与上次点击的行（`row-last` 高亮）；视图内的页签 / 筛选用模块级缓存保存；`app.openFile` 会记住当前视图与打开的下钻清单，返回时恢复。
 - 涉及文件的列表都提供“📂 在资源管理器中显示”（`api.showItem`）。
@@ -110,7 +110,7 @@
 - 对比窗口最多 4 个文档（`COMPARE_MAX`），文档多选的列表旁同时提供“⧉ 对比查看”。
 - 测试数据在 `test-ppts/`，由 `scripts/make_test_ppts.py` 生成；不要无谓地整体重生成已提交的大文件（会重复提交 25MB 视频）。
 
-- LLMWiki 问答与工作（v3.22）：问答已从 `LlmWikiView` 移到 `WikiChatView.jsx`（v261224 起是 `ask`、`work` 两个路由，旧的 `wikichat` 自动转换；`ask` 自动提问、`runId` 打开工作），`LlmWikiView` 只导出 `Md / AskPanel` 供复用，不要再在炼丹页加问答页签。项目：`wiki_projects`（id 1 = default，不可改名 / 删除），`wiki_queries.project_id` 与 `work_runs.project_id`；删除项目把内容移到 1；新的“会话类”数据也要带 `project_id` 并在 `projects()` 计数、`projectDelete / moveToProject` 中处理。
+- LLMWiki 问答与工作（v3.22）：问答已从 `LlmWikiView` 移到 `WikiChatView.jsx`（`ask`、`work` 两个路由，v4.3 起同一个菜单的两个页签，旧的 `wikichat` 自动转换；`ask` 自动提问、`runId` 打开工作），`LlmWikiView` 只导出 `Md / AskPanel` 供复用，不要再在炼丹页加问答页签。项目：`wiki_projects`（id 1 = default，不可改名 / 删除），`wiki_queries.project_id` 与 `work_runs.project_id`；删除项目把内容移到 1；新的“会话类”数据也要带 `project_id` 并在 `projects()` 计数、`projectDelete / moveToProject` 中处理。
 - 工作模式智能体（v3.22）：DeepSeek Harness 智能体框架移植在 `vendor/dsh-agent/`（`upstream/` 原样参考不改，`src/` 为移植的 `runAgent / defineTool / validateArgs / todoTool / webFetchTool / webSearchTool`），`npm run build:dsh` 同时生成 `agent-model/transport.cjs` 与 `agent-model/agent-loop.cjs`（提交生成物）。模型一步经 `service.ai.agentStep`（`TaskGateway.agentStep` → `connection.chat({ messages, tools })`，返回 `toolCalls`），不要另写工具调用的 HTTP。`electron/core/make/workagent.js`（`service.work`）：工具的 `execute` 一律写成箭头函数（对象方法里的 `this` 指向工具对象）；工具结果 `{ content, isError, meta }`，`meta` 超过 6000 字不入库；新工具要给 JSON Schema（`additionalProperties: false`）；进度经 `work` 事件（preload 白名单已加）。PPT 生成用 `electron/core/make/pptbuild.js`（`analyzeTemplate / buildDeck`）：只复制模板可达部件、不带原有页面与备注，备注只在模板有 notesMaster 时写，输出不能等于模板路径，原文件只读。联网工具只在 `config.wikiWork.allowWeb` 时加入，`fetchImpl` 用 `ai.llm.fetchImpl`（系统代理）。测试替身 `PPTA_FAKE_LLM=1` 走 `fakeStep`。
 - 设置跳转（v3.22）：`SettingsView` 打开时按 `focus` 滚动到条目后，250 / 700 / 1500ms 再对齐（上方条目异步加载会改变高度），用户滚轮 / 点击 / 输入后不再对齐。模块色 `--m-*` 是 RGB 三元组，必须写 `rgb(var(--m-smart))`，不能直接当颜色用。
 - 启动不自动处理（v3.21）：`config.startup.autoProcess` 默认 false——启动时不解析、不补扫错过的定时扫描、PPT_Agent 轮询先暂停（`summary.heldAtStart`）、不自动补算页面关联 / 修复乱码；新增任何“启动后自动做”的后台工作都必须经 `service.autoProcess()` 判断，并在设置中给出手动入口。
@@ -152,6 +152,7 @@
 - 公共部分只留一份（v261224）：时间 / 大小 / 文件名格式用 `src/lib/format.js` 与 `electron/core/base/util.js`；localStorage 用 `src/lib/store.js`；选择文件 / 页面的窗口用 `src/ui/PickDialog.jsx`、`pickers.jsx`；技能管理用 `src/ui/SkillManager.jsx` + `skillstore.js` 的 `skillActions`。写新代码前先在这几处找。
 - 搜索结果排序（v261225，用户要求“相关性最高、多个词优先匹配最多的页面；按最近打开时间”）：规则只在 `src/pages/find/sortResults.js`（加排序方式改 `SORTS`）：全部查询词原样出现 → 匹配词数（含同义词）→ 原样出现的词数 → 相关度，与 `search.js` 的 `coverage().rank` 一致，左侧文件与右侧页面用同一种；`search.js` 截断文件时要保留匹配词最多的和最近打开的。最近打开 = `file_views` 的最近时间（`store.lastOpened`），只在出结果和点排序时读取，浏览时顺序不能变。
 - 搜索结果过滤（v4.2，用户要求“可以多选过滤原文是英文还是中文、黑底还是白底”）：只在 `src/pages/find/filterResults.js`（加条件改 `FILTERS`），在界面上过滤已有结果；`SearchView` 的结果区一律用过滤后的 `view`，不要直接用 `result`。`search.js` 给中文 / 英文 × 白底 / 黑底各留候选（`slideLimit` 的内部调用不需要）；文件主要语言用 `mainLang`，不要用 `files.lang`（夹英文术语的中文文件都是 mixed）。
+- 菜单合并（v4.3，用户要求“查找问答和生成ppt合成一个、问答和工作合成一个、智能生成与 LLMWiki 工作合并到一块、完善讲解词合并到 PPT 处理、处理交付改名 PPT处理”）：不要再把它们拆成独立菜单。工作的做法是 `WikiChatView` 的 `WAYS`（`write` / `pick` / `merge`），从别处打开用 `{ type: 'work', way }`，打开某条挑页记录用 `genId`；`gen_history` 有 `project_id`，凡是按项目统计、移动、删除、还原工作的地方都要同时处理 `work_runs` 与 `gen_history`。改默认布局时 `MENU_REV` 加 1 并写上一代的迁移（见 `fromRev2`）。
 
 ## 结构
 
@@ -162,9 +163,9 @@
 | ① 解析 | `collect/` | `collect/` | `tasks.js` |
 | ② 整理 | `organize/` | `organize/`、`viewer/`（逐页浏览、对比） | `organize.js` |
 | ③ 提炼 | `refine/`（炼丹、全景图、写作经验、PPT_Agent） | `refine/` | `refine.js` |
-| ④ 查找问答 | `find/`（检索、问答、全局搜索词库） | `find/` | `find.js` |
-| ⑤ 生成 | `make/`（工作模式、智能生成、PPT 绘制） | `make/` | `make.js` |
-| ⑥ 交付 | `deliver/`（处理、翻译、讲解词、导出） | `deliver/` | `deliver.js` |
+| ④ 查找 | `find/`（检索、问答、全局搜索词库） | `find/` | `find.js` |
+| ④ 生成 | `make/`（工作模式、挑选现有页面、PPT 绘制） | `make/` | `make.js` |
+| ⑤ PPT处理 | `deliver/`（处理、翻译、讲解词、导出） | `deliver/` | `deliver.js` |
 | 底座 | `base/`（数据库、任务中心、回收站、日志）、`ai/`、`agent-model/`、`service/`（`AgentService` 按步骤分文件） | `system/`、`src/app/`（框架、路由、帮助）、`src/lib/`、`src/ui/` | `system.js` |
 
 - 主进程入口 `electron/main.js` 只管启动顺序，窗口、图标栏、崩溃报告等在 `electron/app/`。

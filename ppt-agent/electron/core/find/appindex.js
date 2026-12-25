@@ -56,11 +56,11 @@ const SOURCES = [
     to: (ref) => row({ type: 'settings', focus: 'glossary', find: '词条' }, 'glossary', ref) },
   { part: 'list', kind: 'skill', icon: '🧩', label: '技能', always: true, sig: () => '',
     *rows(s) {
-      for (const x of s.deck.skills()) yield { ref: `deck:${x.id}`, title: x.name, sub: '智能生成 · PPT Skill', text: x.desc || x.description || '' };
+      for (const x of s.deck.skills()) yield { ref: `deck:${x.id}`, title: x.name, sub: '挑选现有页面 · PPT Skill', text: x.desc || x.description || '' };
       for (const x of s.notesGen.skills.list()) yield { ref: `notes:${x.name}`, title: x.title || (x.metadata && x.metadata.title) || x.name, sub: '讲解技能', text: `${x.name} ${x.description || ''}` };
       for (const x of s.work.workSkills().list()) yield { ref: `work:${x.name}`, title: (x.metadata && x.metadata.title) || x.name, sub: '工作模式技能', text: `${x.name} ${x.description || ''}` };
     },
-    to: (ref) => { const [k, ...n] = ref.split(':'); const id = n.join(':'); return k === 'deck' ? { ...row({ type: 'generate' }, 'deckSkills', id), click: ['🤖 大模型生成', '管理 Skill'] } : k === 'notes' ? { ...row({ type: 'settings', focus: 'notesgen', find: '讲解词生成' }, 'notesSkills', id), click: ['管理讲解技能'] } : { ...row({ type: 'settings', focus: 'wikiwork', find: 'LLMWiki 工作模式' }, 'workSkills', id), click: ['编辑技能'] }; } },
+    to: (ref) => { const [k, ...n] = ref.split(':'); const id = n.join(':'); return k === 'deck' ? { ...row({ type: 'work', way: 'pick' }, 'deckSkills', id), click: ['🤖 大模型生成', '管理 Skill'] } : k === 'notes' ? { ...row({ type: 'settings', focus: 'notesgen', find: '讲解词生成' }, 'notesSkills', id), click: ['管理讲解技能'] } : { ...row({ type: 'settings', focus: 'wikiwork', find: 'LLMWiki 工作模式' }, 'workSkills', id), click: ['编辑技能'] }; } },
   { part: 'list', kind: 'mcp', icon: '🔌', label: 'MCP 服务', always: true, sig: () => '',
     *rows(s) { for (const x of s.mcp.list()) yield { ref: x.id, title: x.name, sub: 'LLMWiki 问答 / 工作 · MCP', text: `${x.target} ${x.tools.map((t) => `${t.name} ${t.title} ${t.description.slice(0, 200)}`).join(' ')}`.slice(0, TEXT_MAX) }; },
     to: (ref, r, s) => one(s, 'mcp_servers', 'SELECT id FROM mcp_servers WHERE id = ?', ref) && { ...row({ type: 'ask' }, 'mcpServers', ref), click: ['🔌 MCP'] } },
@@ -105,8 +105,8 @@ const SOURCES = [
     },
     to: (ref, r, s) => one(s, 'panoramas', 'SELECT id FROM panoramas WHERE id = ?', ref) && { view: { type: 'panorama', id: Number(ref) }, hit: true } },
   { part: 'gen', kind: 'deck', icon: '✨', label: '生成的 PPT', sig: sigOf('gen_history', "MAX(id) || '.' || TOTAL(made_at)"),
-    *rows(s) { for (const g of all(s, 'gen_history', 'SELECT id, title, desc, out_path, at FROM gen_history')) yield { ref: g.id, title: g.title || tidy(g.desc).slice(0, 60), sub: g.out_path || '智能生成 · 生成历史', text: g.desc || '', at: g.at }; },
-    to: (ref, r, s) => one(s, 'gen_history', 'SELECT id FROM gen_history WHERE id = ?', ref) && row({ type: 'generate', hist: true }, 'genHistory', ref) },
+    *rows(s) { for (const g of all(s, 'gen_history', 'SELECT id, title, desc, out_path, at FROM gen_history')) yield { ref: g.id, title: g.title || tidy(g.desc).slice(0, 60), sub: g.out_path || 'LLMWiki 工作 · 挑选现有页面', text: g.desc || '', at: g.at }; },
+    to: (ref, r, s) => { const g = (s.deck.hdb(), one(s, 'gen_history', 'SELECT id, project_id FROM gen_history WHERE id = ?', ref)); return g && { view: { type: 'work', genId: g.id, projectId: g.project_id || 1 }, hit: true }; } },
   { part: 'gen', kind: 'proc', icon: '🎛', label: 'PPT 处理结果', sig: sigOf('convert_history'),
     *rows(s) { for (const h of all(s, 'convert_history', 'SELECT id, out_path, sources, at FROM convert_history')) yield { ref: h.id, title: base(h.out_path), sub: h.out_path, text: words(h.sources), at: h.at }; },
     to: (ref, r, s) => one(s, 'convert_history', 'SELECT id FROM convert_history WHERE id = ?', ref) && { ...row({ type: 'pptproc' }, 'procHistory', ref), click: ['处理历史'] } },

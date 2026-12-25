@@ -892,14 +892,17 @@ class LlmWiki {
   // ---------- 项目（v3.22）：问答会话与工作记录的归类，默认项目 id = 1（default，不可删除） ----------
   projectIdOf(id) { this.init(); const n = Number(id); return n && this.db.prepare('SELECT 1 FROM wiki_projects WHERE id = ?').get(n) ? n : 1; }
   touchProject(id) { try { this.db.prepare('UPDATE wiki_projects SET updated = ? WHERE id = ?').run(Date.now(), id); } catch { /* ignore */ } }
+  /** 生成记录所在的库（保证表与 project_id 列已建好） */
+  gens() { return this.svc.deck.hdb(); }
   projects() {
     this.init();
     const q = new Map(this.db.prepare('SELECT project_id p, COUNT(DISTINCT thread_id) n, MAX(at) last FROM wiki_queries GROUP BY project_id').all().map((r) => [r.p || 1, r]));
     let w = new Map();
     try { w = new Map(this.db.prepare('SELECT project_id p, COUNT(*) n, MAX(updated) last FROM work_runs GROUP BY project_id').all().map((r) => [r.p || 1, r])); } catch { /* 工作记录表尚未创建 */ }
+    const g = new Map(this.gens().prepare('SELECT COALESCE(project_id, 1) p, COUNT(*) n, MAX(at) last FROM gen_history GROUP BY 1').all().map((r) => [r.p, r])); // 挑选现有页面的记录也算工作
     return this.db.prepare('SELECT * FROM wiki_projects ORDER BY id').all().map((r) => {
-      const a = q.get(r.id) || {}, b = w.get(r.id) || {};
-      return { id: r.id, name: r.name, note: r.note || '', created: r.created, updated: Math.max(r.updated || 0, a.last || 0, b.last || 0), threads: a.n || 0, runs: b.n || 0, isDefault: r.id === 1 };
+      const a = q.get(r.id) || {}, b = w.get(r.id) || {}, c = g.get(r.id) || {};
+      return { id: r.id, name: r.name, note: r.note || '', created: r.created, updated: Math.max(r.updated || 0, a.last || 0, b.last || 0, c.last || 0), threads: a.n || 0, runs: (b.n || 0) + (c.n || 0), isDefault: r.id === 1 };
     });
   }
   projectSave({ id, name, note } = {}) {
@@ -929,21 +932,24 @@ class LlmWiki {
     const threads = this.db.prepare('SELECT DISTINCT thread_id t FROM wiki_queries WHERE project_id = ?').all(n).map((x) => x.t);
     let runIds = [];
     try { runIds = this.db.prepare('SELECT id FROM work_runs WHERE project_id = ?').all(n).map((x) => x.id); } catch { /* 工作记录表尚未创建 */ }
-    this.svc.trash.put({ kind: 'wikiProject', title: r.name, detail: `问答会话 ${threads.length} 个、工作记录 ${runIds.length} 条已移到 default（还原时移回）`, rows: [this.svc.trash.snap('wiki_projects', 'id = ?', [n])], data: { id: n, threads, runs: runIds } });
+    const gens = this.gens().prepare('SELECT id FROM gen_history WHERE project_id = ?').all(n).map((x) => x.id);
+    this.svc.trash.put({ kind: 'wikiProject', title: r.name, detail: `问答会话 ${threads.length} 个、工作记录 ${runIds.length + gens.length} 条已移到 default（还原时移回）`, rows: [this.svc.trash.snap('wiki_projects', 'id = ?', [n])], data: { id: n, threads, runs: runIds, gens } });
     const moved = this.db.prepare('UPDATE wiki_queries SET project_id = 1 WHERE project_id = ?').run(n).changes;
     let runs = 0;
     try { runs = this.db.prepare('UPDATE work_runs SET project_id = 1 WHERE project_id = ?').run(n).changes; } catch { /* 工作记录表尚未创建 */ }
+    runs += this.gens().prepare('UPDATE gen_history SET project_id = 1 WHERE project_id = ?').run(n).changes;
     this.db.prepare('DELETE FROM wiki_projects WHERE id = ?').run(n);
     this.log('project', `删除项目 ${r.name}`, `问答 ${moved} 条、工作 ${runs} 条移到 default`);
     return { moved, runs, projects: this.projects() };
   }
   /** 把会话 / 工作记录移到另一个项目 */
-  moveToProject({ threads = [], runs = [], projectId } = {}) {
+  moveToProject({ threads = [], runs = [], gens = [], projectId } = {}) {
     this.init();
     const pid = this.projectIdOf(projectId);
     let n = 0;
     for (const t of threads) n += this.db.prepare('UPDATE wiki_queries SET project_id = ? WHERE thread_id = ?').run(pid, Number(t)).changes ? 1 : 0;
     for (const r of runs) { try { n += this.db.prepare('UPDATE work_runs SET project_id = ? WHERE id = ?').run(pid, Number(r)).changes; } catch { /* ignore */ } }
+    for (const g of gens) n += this.gens().prepare('UPDATE gen_history SET project_id = ? WHERE id = ?').run(pid, Number(g)).changes;
     this.touchProject(pid);
     return { moved: n, projects: this.projects() };
   }

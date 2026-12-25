@@ -5,6 +5,7 @@ import { useApp } from '../../app/ctx';
 import { useIncremental } from '../../lib/useIncremental';
 import { usePageData, usePageRefresh } from '../../lib/usePageData';
 import DataTable from '../../ui/DataTable';
+import PageTabs from '../../ui/PageTabs';
 import RefreshBar from '../../ui/RefreshBar';
 import ProcResult, { Thumb, THUMBS } from './ProcResult';
 import { RunCtl } from '../../ui/copy';
@@ -260,7 +261,7 @@ export default function PptProcView() {
       {cur && cur.slides && s.textNo != null && <TextRoles file={cur} no={s.textNo} onClose={() => put({ textNo: null })} />}
       {cur && viewNo != null && <UploadSlideViewer src={{ file: cur.real || cur.path }} no={viewNo} total={slides.length} title={cur.name} picked={pick.has(viewNo)} onToggle={() => click({}, viewNo)} onNav={(n) => setViewNo(Math.min(slides.length, Math.max(1, n)))} onClose={() => setViewNo(null)} />}
       <div className="view-head">
-        <div className="vh-title">🎛 PPT 处理</div>
+        <PageTabs page="pptproc" />
         <div className="seg">
           <button className={s.view === 'work' ? 'on' : ''} onClick={() => put({ view: 'work' })}>处理</button>
           {s.res && <button className={s.view === 'res' ? 'on' : ''} onClick={() => put({ view: 'res' })}>✨ 新结果{s.res.ids.length > 1 ? `（${s.res.ids.length} 份）` : ''}</button>}

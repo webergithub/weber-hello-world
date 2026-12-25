@@ -95,7 +95,7 @@ class Stats {
     return {
       tasks: n('COUNT(*) n FROM tasks WHERE parent_id IS NULL'), files: n("COUNT(*) n FROM files WHERE status = 'parsed'"),
       wiki: n('COUNT(*) n FROM wiki_sources'), panos: n('COUNT(*) n FROM panoramas'),
-      asks: n('COUNT(DISTINCT thread_id) n FROM wiki_queries'), works: n('COUNT(*) n FROM work_runs'), procs: n('COUNT(*) n FROM convert_history'),
+      asks: n('COUNT(DISTINCT thread_id) n FROM wiki_queries'), works: n('COUNT(*) n FROM work_runs') + n('COUNT(*) n FROM gen_history'), procs: n('COUNT(*) n FROM convert_history'),
     };
   }
 

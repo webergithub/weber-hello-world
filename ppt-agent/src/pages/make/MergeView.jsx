@@ -1,10 +1,8 @@
 import React, { useState } from 'react';
-import PageTabs from '../../ui/PageTabs';
 import { api } from '../../lib/api';
 import { KIND_LABEL, unitOf, fileName } from '../../lib/format';
 import { useApp } from '../../app/ctx';
 import DataTable from '../../ui/DataTable';
-import RefreshBar from '../../ui/RefreshBar';
 import { usePageRefresh } from '../../lib/usePageData';
 import { LibraryPicker } from '../../ui/pickers';
 
@@ -13,7 +11,7 @@ const KIND_OF_EXT = (p) => (/\.pdf$/i.test(p) ? 'pdf' : /\.docx?$|\.docm$/i.test
 let PICKED = [];
 
 /**
- * 智能生成 → 智能合成（建设中）：选择多个本机文件，或从已解析的资料库中选择整个文件，
+ * LLMWiki 工作 → 合成文件（原智能合成，建设中）：选择多个本机文件，或从已解析的资料库中选择整个文件，
  * 分析内容后智能合并，遇到冲突（同一内容的不同版本、黑白底不一致、讲解词不同等）提示用户选择。
  * 当前已实现“选择文件”，分析与合并在建设中。
  */
@@ -40,11 +38,8 @@ export default function MergeView() {
     { key: 'ops', label: '操作', nosort: true, nofilter: true, className: 'nowrap', render: (f) => <><button className="btn tiny" onClick={() => api.showItem(f.path)}>📂 位置</button><button className="btn tiny" onClick={() => setFiles((cur) => cur.filter((x) => x.path !== f.path))}>移除</button></> },
   ];
   return (
-    <div className="view">
-      <div className="view-head">
-        <PageTabs page="merge"><span className="wip">建设中</span></PageTabs>
-        <div className="spacer" />
-        <RefreshBar />
+    <div className="wk-pick">
+      <div className="wk-pick-bar">
         <button className="btn" onClick={upload}>📁 上传文件…</button>
         <button className="btn" onClick={() => setPicker(true)}>🗂 从资料库选择</button>
       </div>

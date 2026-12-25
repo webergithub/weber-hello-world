@@ -139,6 +139,14 @@ test('LLMWiki 问答与工作（v3.22）：工具调用（Messages / OpenAI 两�
     assert.deepStrictEqual(svc.wiki.threads({ projectId: pid }).map((t) => t.id), [q2.thread_id]);
     svc.wiki.moveToProject({ threads: [q1.thread_id], projectId: pid });
     assert.strictEqual(svc.wiki.threads({ projectId: pid }).length, 2);
+    // 挑选现有页面的记录与工作记录一样属于项目
+    const g1 = svc.genHistorySave({ mode: 'match', desc: '行李系统', data: {} }), g2 = svc.genHistorySave({ mode: 'match', desc: '安检', data: {}, project_id: pid });
+    const cnt = () => svc.wiki.projects().map((p) => p.runs);
+    assert.deepStrictEqual(cnt(), [1, 1]);
+    svc.wiki.moveToProject({ gens: [g1], projectId: pid }); assert.deepStrictEqual(cnt(), [0, 2]);
+    svc.wiki.projectDelete(pid); assert.deepStrictEqual(cnt(), [2], '删除项目后移到 default');
+    await svc.trash.restore([svc.trash.list().find((x) => x.kind === 'wikiProject').id]); assert.deepStrictEqual(cnt(), [0, 2], '还原项目时移回');
+    svc.deck.historyDelete([g1, g2]);
     // 没有大模型时工作模式给出原因
     await assert.rejects(svc.workStart({ prompt: 'x', template: tpl }), /需要大模型/);
     svc.pptAgentSetConfig({ llm: { provider: 'custom', protocol: 'openai', baseURL: `http://127.0.0.1:${srvO.address().port}/v1`, model: 'm', apiKey: 'k' }, allowNetwork: true });

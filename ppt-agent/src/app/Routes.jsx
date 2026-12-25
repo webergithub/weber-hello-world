@@ -13,8 +13,6 @@ import LlmWikiView from '../pages/refine/LlmWikiView';
 import PanoramaView from '../pages/refine/PanoramaView';
 import PluginView from '../pages/refine/PluginView';
 import SearchView from '../pages/find/SearchView';
-import GenerateView from '../pages/make/GenerateView';
-import MergeView from '../pages/make/MergeView';
 import WikiChatView from '../pages/make/WikiChatView';
 import BasketView from '../pages/deliver/BasketView';
 import MdExportView from '../pages/deliver/MdExportView';
@@ -43,14 +41,11 @@ const PAGES = {
   plugins: () => <PluginView />,
   llmwiki: () => <LlmWikiView />,
   panorama: () => <PanoramaView />,
-  // ④ 查找问答
+  // ④ 查找与生成
   search: ({ cur, keep }) => <SearchView defaultAll taskId={cur ? cur.id : undefined} taskName={cur ? cur.name : ''} state={keep.search} setState={keep.setSearch} />,
   ask: () => <WikiChatView mode="ask" />,
-  // ⑤ 生成 PPT
-  work: () => <WikiChatView mode="work" />,
-  generate: ({ keep }) => <GenerateView state={keep.gen} setState={keep.setGen} />,
-  merge: () => <MergeView />,
-  // ⑥ 处理交付
+  work: ({ keep }) => <WikiChatView mode="work" gen={keep.gen} setGen={keep.setGen} />,
+  // ⑤ PPT处理
   pptproc: () => <PptProcView />,
   notesreview: () => <NotesReviewView />,
   basket: () => <BasketView />,

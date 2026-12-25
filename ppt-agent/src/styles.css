@@ -751,7 +751,7 @@ table.grid tr.row-sel td { background: rgba(79, 140, 255, .12); }
 .sl-chips { justify-content: center; max-width: 760px; }
 .sl-stats { display: flex; gap: 18px; color: var(--fg2); font-size: 13px; }
 .sl-stats b { color: var(--fg); font-size: 15px; }
-.story { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; width: 100%; max-width: 900px; margin-top: 14px; }
+.story { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; width: 100%; max-width: 900px; margin-top: 14px; }
 .story-step { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 6px; row-gap: 3px; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); color: var(--fg); font: inherit; cursor: pointer; }
 .story-step:hover { border-color: var(--accent); }
 .story-step b { font-size: 13px; font-weight: 600; white-space: nowrap; }
@@ -1735,6 +1735,10 @@ tr.row-click { cursor: pointer; }
 .tag.run { background: #cfe3ff; color: #0b1526; }
 .wk-prog .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: busy-spin .8s linear infinite; display: inline-block; }
 /* 工作模式 */
+.wk-ways { display: flex; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.wk-pick { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.wk-pick-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px 0; }
+.wk-pick .gen-row { grid-template-columns: 180px minmax(0, 1fr); }
 .wk .qa-main { min-width: 0; }
 .wk-new { flex: 1; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 28px 20px; }
 .wk-new-card { width: min(760px, 100%); display: flex; flex-direction: column; gap: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg, 12px); padding: 20px 24px; box-shadow: var(--sh-sm); }
@@ -2326,7 +2330,7 @@ tr[data-flash] > td { background: rgba(79, 140, 255, .16); }
 .last-bar .last-t { white-space: nowrap; }
 .last-bar .spacer { flex: 1; }
 .qa-main > .last-bar, .qa-main > div > .last-bar { margin: 8px 16px 0; }
-.view > .last-bar { margin: 8px 16px 0; }
+.view > .last-bar, .wk-pick > .last-bar { margin: 8px 16px 0; }
 
 /* v3.40 写作经验 */
 .craft-sum { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }

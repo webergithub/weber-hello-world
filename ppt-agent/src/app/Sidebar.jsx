@@ -20,6 +20,8 @@ const SCOPED = TASK_NAV.map((n) => n.key);
 export default function Sidebar({ collapsed, setCollapsed, view, open, toggle, T, config, version, badges, taskMenu, setTaskMenu, onFind, onFeedback, onAddAll, onAddDir, startParse }) {
   const [folded, setFolded] = useJson('ppta.sbFolded', {}); // 折叠的分区
   const [subOpen, setSubOpen] = useState({});
+  const [lastTab, setLastTab] = useJson('ppta.menuTab', {}); // 有页签的菜单上次用的页面
+  useEffect(() => { const k = menuOf(view.type); if (MENU_ITEMS[k] && MENU_ITEMS[k].keepTab && lastTab[k] !== view.type) setLastTab({ ...lastTab, [k]: view.type }); }, [view.type]); // eslint-disable-line react-hooks/exhaustive-deps
   const [addMenu, setAddMenu] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const findKey = useMemo(() => keysLabel(resolveKeymap(config && config.keymap), 'find', 1), [config && config.keymap]);
@@ -35,7 +37,7 @@ export default function Sidebar({ collapsed, setCollapsed, view, open, toggle, T
   const clickNav = (n) => {
     if (n.sub && view.type === n.key) { setSubOpen((m) => ({ ...m, [n.key]: m[n.key] === false })); return; }
     if (n.sub) setSubOpen((m) => ({ ...m, [n.key]: true }));
-    open({ type: n.key, tab: n.sub ? n.sub[0][0] : undefined });
+    open({ type: (n.keepTab && lastTab[n.key]) || n.key, tab: n.sub ? n.sub[0][0] : undefined });
   };
   const item = (n) => {
     const on = menuOf(view.type) === n.key, sub = n.sub && on && subOpen[n.key] !== false, badge = badges[n.key];

@@ -80,7 +80,7 @@ class System {
     });
     T.register('searchHistory', { label: '搜索历史' });
     T.register('deckSkill', { label: 'PPT Skill' });
-    T.register('genHistory', { label: '智能生成记录' });
+    T.register('genHistory', { label: '挑选页面的生成记录', check: () => this.deck.hdb() });
     T.register('notesSkill', { label: '讲解技能' });
     T.register('workSkill', { label: '写作技能 / 视觉风格' });
     T.register('mcpServer', { label: 'MCP 服务', check: () => this.mcp.init(), restore: () => this.mcp.emit() });
@@ -91,6 +91,7 @@ class System {
       restore: (d) => {
         for (const t of d.threads || []) this.store.db.prepare('UPDATE wiki_queries SET project_id = ? WHERE thread_id = ? AND project_id = 1').run(d.id, t);
         for (const r of d.runs || []) { try { this.store.db.prepare('UPDATE work_runs SET project_id = ? WHERE id = ? AND project_id = 1').run(d.id, r); } catch { /* ignore */ } }
+        for (const g of d.gens || []) this.deck.hdb().prepare('UPDATE gen_history SET project_id = ? WHERE id = ? AND project_id = 1').run(d.id, g);
       },
     });
     T.register('workRun', { label: '工作记录' });

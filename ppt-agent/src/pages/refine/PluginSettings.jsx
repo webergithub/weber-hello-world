@@ -4,7 +4,7 @@ import { useApp } from '../../app/ctx';
 
 const FIELDS = ['script', 'args', 'timeout'];
 // 用途开关：改了立即保存（不需要重新检查脚本）
-const USES = [['auto', '解析完成的文档自动生成智能总结'], ['useForSearch', '用于智能搜索（扩展查询关键词）'], ['useForGenerate', '用于智能生成（理解需求、提取关键词）']];
+const USES = [['auto', '解析完成的文档自动生成智能总结'], ['useForSearch', '用于智能搜索（扩展查询关键词）'], ['useForGenerate', '用于挑选现有页面（理解需求、提取关键词）']];
 
 /**
  * 设置 → PPT_Agent → AI 调用脚本（v3.7 智能总结脚本，v3.9 抽象为 AI 调用模块，智能总结 / 智能搜索 / 智能生成共用）。

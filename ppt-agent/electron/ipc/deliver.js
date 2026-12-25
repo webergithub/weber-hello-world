@@ -1,5 +1,5 @@
 'use strict';
-// ⑥ 交付：导出 PPT / Markdown、PPT 处理（底色 / 字体 / 翻译）、讲解词
+// ⑤ 交付：导出 PPT / Markdown、PPT 处理（底色 / 字体 / 翻译）、讲解词
 const { forward } = require('./forward');
 const { pickFile } = require('./dialogs');
 
