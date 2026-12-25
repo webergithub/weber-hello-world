@@ -56,7 +56,7 @@ test('AI 智能生成（v3.18）：PPT Skill 管理与导入；大模型 + Wiki 
     assert.ok(svc.deck.skills().find((x) => x.id === 'builtin-report').active, '删除当前 Skill 后回到内置');
     // 没有大模型时给出去设置的提示
     delete process.env.PPTA_FAKE_LLM;
-    await assert.rejects(svc.deck.plan('航班过站保障汇报', {}), /智能生成需要大模型/);
+    await assert.rejects(svc.deck.plan('航班过站保障汇报', {}), /规划大纲需要大模型/);
     // 测试替身：理解需求 → Wiki → 检索 → 规划 → 校验
     process.env.PPTA_FAKE_LLM = '1';
     await svc.wiki.ingest();

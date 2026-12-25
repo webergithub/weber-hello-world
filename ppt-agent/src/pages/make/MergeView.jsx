@@ -45,7 +45,7 @@ export default function MergeView() {
       </div>
       <div className="tab-body pad flex-col merge-body">
         <div className="gen-steps">{['选择文件', '内容分析', '智能合并（冲突提示选择）', '生成合成文件'].map((t, k) => <span key={t} className={`gs ${step === k + 1 ? 'on' : step > k + 1 ? 'done' : ''}`}><b>{step > k + 1 ? '✓' : k + 1}</b>{t}</span>)}</div>
-        <DataTable id="mergeFiles" columns={cols} rows={files} rowKey={(f) => f.path} selectable selected={sel} onSelect={setSel} empty="还没有选择文件：点击右上角“📁 上传文件…”或“🗂 从资料库选择”"
+        <DataTable id="mergeFiles" columns={cols} rows={files} rowKey={(f) => f.path} selectable selected={sel} onSelect={setSel} empty="还没有选择文件：点击上方“📁 上传文件…”或“🗂 从资料库选择”"
           actions={<><button className="btn small" disabled={!sel.size} onClick={() => { setFiles((cur) => cur.filter((x) => !sel.has(x.path))); setSel(new Set()); }}>移除所选</button><button className="btn small ghost" disabled={!files.length} onClick={() => { setFiles([]); setSel(new Set()); }}>清空</button></>} />
         <div className="merge-foot">
           <span className="badge">已选 {files.length} 个文件</span>
