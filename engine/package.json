@@ -1,0 +1,9 @@
+{
+  "name": "citytwin-engine",
+  "private": true,
+  "version": "2.0.0",
+  "description": "CityTwin 渲染引擎：现代 Three.js + 真实地图资源（构建为 lib/ct-engine.js，file:// 可直接加载）",
+  "scripts": { "build": "esbuild src/index.js --bundle --format=iife --minify --target=es2020 --legal-comments=eof --outfile=../lib/ct-engine.js" },
+  "dependencies": { "n8ao": "2.1.2", "postprocessing": "6.39.6", "three": "0.188.0" },
+  "devDependencies": { "esbuild": "^0.27.0" }
+}
