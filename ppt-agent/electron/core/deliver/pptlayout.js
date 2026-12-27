@@ -334,4 +334,4 @@ async function repairLayout(file, before, outPath, { pages = null, shorten = nul
   } finally { za.close(); zb.close(); }
 }
 
-module.exports = { repairLayout, measure, total, blocksOf, Ctx, check, baseOf, chW };
+module.exports = { repairLayout, measure, total, blocksOf, Ctx, check, baseOf, chW, rectOf, toPage, floorOf, fitScale, applyScale };

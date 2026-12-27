@@ -82,11 +82,11 @@ function colorFrom(node, ctx, phClr) {
 
 // ---------------- 包读取 ----------------
 class Pkg {
-  constructor(zip, file) { this.zip = zip; this.file = file; this.cache = new Map(); this.relCache = new Map(); }
+  constructor(zip, file, overlay) { this.zip = zip; this.file = file; this.overlay = overlay; this.cache = new Map(); this.relCache = new Map(); }
   async xml(part) {
     if (!part) return null;
     if (this.cache.has(part)) return this.cache.get(part);
-    const t = this.zip.has(part) ? await this.zip.text(part) : null;
+    const t = this.overlay && this.overlay.has(part) ? this.overlay.get(part) : this.zip.has(part) ? await this.zip.text(part) : null;
     const x = t ? parseXml(t) : null;
     this.cache.set(part, x);
     return x;
@@ -707,11 +707,11 @@ async function presentationInfo(pkg) {
 
 /**
  * 解析 PPTX。
- * opts: { mediaDir, mediaKey, log, ffmpeg(localFile, {pkg, part}) }
+ * opts: { mediaDir, mediaKey, log, ffmpeg(localFile, {pkg, part}), only: Set 只解析这些页（页码从 1 起）, overlay: Map(部件 → XML) 用改过的内容代替文件里的（预览还没保存的修改） }
  */
 async function parsePptx(file, opts = {}) {
   const zip = await openZip(file);
-  const pkg = new Pkg(zip, file);
+  const pkg = new Pkg(zip, file, opts.overlay);
   try {
     const props = await readProps(pkg);
     const info = await presentationInfo(pkg);
@@ -719,6 +719,7 @@ async function parsePptx(file, opts = {}) {
     const ctxBase = { size: info.size, masters: new Map() };
     const slides = [];
     for (let i = 0; i < info.slides.length; i++) {
+      if (opts.only && !opts.only.has(i + 1)) continue;
       try {
         const s = await parseSlide(pkg, info.slides[i], i + 1, ctxBase, { ...opts, mediaKey });
         s.section = info.sections.get(info.slides[i]) || '';

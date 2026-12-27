@@ -2,11 +2,17 @@
 
 把电脑上的 PPT（以及 Word、PDF 文档） **按页解析 → 归档入库 → 中英文智能检索（RAG）→ 多选页面编排导出新 PPT** 的桌面工具（Windows 便携版 exe，Electron 构建）。
 
-> 下载：[`download/PPT-Agent-v261225-4.3.0-win-x64-portable.exe`](download/PPT-Agent-v261225-4.3.0-win-x64-portable.exe)（免安装，双击运行）。
-> 直接下载链接：<https://github.com/webergithub/weber-hello-world/raw/claude/trusting-dijkstra-6yrvoy/ppt-agent/download/PPT-Agent-v261225-4.3.0-win-x64-portable.exe>
+> 下载：[`download/PPT-Agent-v261227-4.4.0-win-x64-portable.exe`](download/PPT-Agent-v261227-4.4.0-win-x64-portable.exe)（免安装，双击运行）。
+> 直接下载链接：<https://github.com/webergithub/weber-hello-world/raw/claude/trusting-dijkstra-6yrvoy/ppt-agent/download/PPT-Agent-v261227-4.4.0-win-x64-portable.exe>
 > 也可在 GitHub Actions 的 **PPT Agent Windows Build** 工作流里下载在 Windows 上构建的同版本产物。
 
 > 历史版本统称 **v261223**（1.0 – 3.42.0），最后一版：[`download/PPT-Agent-v261223-3.42.0-win-x64-portable.exe`](download/PPT-Agent-v261223-3.42.0-win-x64-portable.exe)。
+
+## v261227（4.4.0）
+
+- “加入资料库”改为后台进行：PPT 处理完成就能看结果，不再停在最后一步；失败或中止后可重新加入。
+- 几个处理可以同时进行，各有各的进度、暂停、中止；一类任务卡住或暂停不影响其他任务。
+- 新增“🪄 AI 校验字体和排版”：所选页面逐页发给大模型，返回新版；原版与新版并排查看，逐页选用后生成 PPT。只发送页面上的文字、字体和位置数据，不发送页面图片。
 
 ## v261225（4.3.0）
 
@@ -139,7 +145,7 @@ Electron 主进程 (electron/main.js)
 
 ## 使用
 
-1. 运行 `PPT-Agent-v261225-4.3.0-win-x64-portable.exe`（未签名，第一次运行时 Windows SmartScreen 提示请选择“更多信息 → 仍要运行”；之后程序会自动解除下载锁定，不再每次提示）。
+1. 运行 `PPT-Agent-v261227-4.4.0-win-x64-portable.exe`（未签名，第一次运行时 Windows SmartScreen 提示请选择“更多信息 → 仍要运行”；之后程序会自动解除下载锁定，不再每次提示）。
 2. 点击左上角 **＋ 添加目录解析**（可多选目录），任务在左侧列表中显示进度。
 3. 解析完成后在任务的三个页签中查看页面 / 文件统计 / 日志；或进入「智能搜索」「资料库浏览」「相似分组」。
 4. 多选页面 → **导出为新 PPT** 或加入 **导出篮**。

@@ -2255,7 +2255,9 @@ tr.row-click { cursor: pointer; }
 .pp-pairline { border-bottom: 1px solid var(--line); padding-bottom: 7px; } .pp-pairline .tag { margin-left: 6px; }
 .pp-issue { padding: 6px 8px; border-radius: var(--radius); background: var(--bg3); } .pp-issue.left { border: 1px solid var(--warn); }
 .pp-terms { width: 100%; resize: vertical; font-size: 12px; }
-.pp-prog { padding: 8px 10px 0; border-top: 1px solid var(--line); } .pp-prog + .pp-run { border-top: 0; }
+.pp-runs { max-height: 40%; overflow-y: auto; flex: none; border-top: 1px solid var(--line); }
+.pp-prog { padding: 8px 10px; } .pp-prog + .pp-prog { border-top: 1px dashed var(--line); }
+.pp-prog-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; } .pp-prog-h > .ellipsis { flex: 1; min-width: 0; }
 .pp-prog-bar { height: 5px; border-radius: 3px; background: var(--bg3); overflow: hidden; margin-bottom: 5px; } .pp-prog-bar i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
 .pp-res-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
 .pp-pairs { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 12px; }
@@ -2264,6 +2266,27 @@ tr.row-click { cursor: pointer; }
 .pp-roles-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px; }
 .pp-roles-slide, .pp-roles-list { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .pp-roles .input.changed { border-color: var(--accent); }
+
+/* v4.4 AI 校验字体和排版：原版 | 新版，点哪一版用哪一版 */
+.fx-bar { position: sticky; top: -12px; z-index: 5; background: var(--bg); padding: 8px 0; margin-bottom: 4px; }
+.fx-list { display: flex; flex-direction: column; gap: 14px; }
+.fx-row { background: var(--bg2); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; }
+.fx-row-h { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; min-width: 0; } .fx-row-h > .ellipsis { min-width: 0; }
+.fx-row-h .nowrap, .fx-row-h > b, .fx-row-h > .status, .fx-row-h > .btn { flex: none; }
+.fx-row-b { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(200px, .6fr); gap: 12px; align-items: start; }
+.fx-pane { display: block; width: 100%; min-width: 0; padding: 6px; font: inherit; color: inherit; text-align: left; background: transparent; border: 2px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.fx-pane.on { border-color: var(--accent); } .fx-pane:disabled { cursor: default; }
+.fx-pane:not(:disabled):hover { box-shadow: var(--sh-md); }
+.fx-cap { display: block; font-size: 12px; margin-bottom: 5px; color: var(--fg2); } .fx-cap i { font-style: normal; } .fx-pane.on .fx-cap { color: var(--fg); font-weight: 600; } .fx-pane.on .fx-cap i { color: var(--accent); }
+.fx-none { aspect-ratio: 16 / 9; padding: 12px; text-align: center; }
+.fx-none .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: busy-spin .8s linear infinite; display: inline-block; }
+.fx-side { max-height: 260px; overflow-y: auto; } .fx-side, .fx-notes { user-select: text; }
+.fx-side ul, .fx-notes ul { margin: 6px 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.fx-side summary, .fx-notes summary { cursor: pointer; color: var(--fg2); } .fx-sum { font-weight: 600; }
+.fx-redo { display: inline-flex; gap: 6px; align-items: center; flex: none; } .fx-redo .input { width: 280px; }
+.fx-big { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-content: center; }
+.fx-notes { flex: none; max-height: 26vh; overflow-y: auto; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; }
+@media (max-width: 1250px) { .fx-row-b { grid-template-columns: 1fr 1fr; } .fx-side { grid-column: 1 / -1; max-height: none; } }
 
 /* v3.37 问答与工作：文字可选中复制；复制按钮移上去才显示；暂停 / 继续 / 中止 */
 .qa-title, .qa-bubble, .qa-a, .wk-feed, .wk-side, .wp-preview, .wp-titles, .wp-warn, .wk-prog-l { user-select: text; }

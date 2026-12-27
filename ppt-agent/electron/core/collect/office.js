@@ -15,7 +15,7 @@ const MAX_OUT = 32 * 1024 * 1024;
  * 运行外部程序：登记到 procs（程序退出时结束），超时结束整个进程树（不只是直接子进程）。
  * onLine：逐行读取标准输出（用于 Office 自动化脚本报告 PID）。返回 { ok, code, stdout, stderr, error, timedOut }。
  */
-function run(cmd, args, { timeout = 180000, env, input, name, onLine } = {}) {
+function run(cmd, args, { timeout = 180000, env, input, name, onLine, signal } = {}) {
   return new Promise((resolve) => {
     let p;
     try {
@@ -33,11 +33,14 @@ function run(cmd, args, { timeout = 180000, env, input, name, onLine } = {}) {
       }
     });
     p.stderr.on('data', (d) => { if (errLen < 1024 * 1024) { err.push(d); errLen += d.length; } });
+    const cut = () => procs.killTree(p.pid); // 任务被关闭：不等它自己结束
+    if (signal) { if (signal.aborted) cut(); else signal.addEventListener('abort', cut, { once: true }); }
     const timer = timeout ? setTimeout(() => { timedOut = true; procs.killTree(p.pid); }, timeout) : null;
     const finish = (code, e) => {
       if (done) return;
       done = true;
       if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', cut);
       if (onLine && buf) { try { onLine(buf.replace(/\r$/, '')); } catch { /* ignore */ } }
       const error = e || (timedOut ? Object.assign(new Error(`运行超时（${Math.round(timeout / 1000)} 秒）`), { code: 'ETIMEDOUT' }) : code !== 0 ? Object.assign(new Error(`退出码 ${code}`), { code }) : null);
       resolve({ ok: !error, code: error ? (error.code ?? code) : 0, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), error, timedOut });
@@ -67,11 +70,11 @@ function which(names, extra = []) {
  * 运行 PowerShell 脚本。脚本输出的 PPTA_PID:<pid>:<启动时间> 是它新启动的 Word / PowerPoint 进程，
  * PPTA_DONE 表示脚本已确认这些进程退出；没有 PPTA_DONE（超时、出错被结束）时按 PID + 启动时间结束它们。
  */
-async function ps(script, env, timeout = 600000, runner = run) {
+async function ps(script, env, timeout = 600000, runner = run, signal = undefined) {
   const mine = [];
   let closed = false;
   const r = await runner('powershell.exe', procs.psArgs(script), {
-    env, timeout, name: 'powershell',
+    env, timeout, signal, name: 'powershell',
     onLine: (l) => {
       const m = l.match(/^PPTA_PID:(\d+):(\d+):?(\w*)$/);
       if (m) { const o = { pid: Number(m[1]), start: m[2], image: m[3] }; mine.push(o); procs.addOffice(o); }
@@ -227,11 +230,11 @@ class Office {
 
   /**
    * 生成每页截图，返回 {engine, images:[相对路径...]} 或 {engine:'pdf', pdf}。
-   * mode: 'auto' | 'powerpoint' | 'libreoffice' | 'off'
+   * mode: 'auto' | 'powerpoint' | 'libreoffice' | 'off'；opts: { timeout, signal }——截图要排队用 Office，时限按页数给，一份卡住不能让后面的一直等
    */
-  thumbnails(src, outDir, relBase, mode = 'auto', width = 1280) { return this.serial(() => this._thumbnails(src, outDir, relBase, mode, width)); }
+  thumbnails(src, outDir, relBase, mode = 'auto', width = 1280, opts = {}) { return this.serial(() => (opts.signal && opts.signal.aborted ? null : this._thumbnails(src, outDir, relBase, mode, width, opts))); }
 
-  async _thumbnails(src, outDir, relBase, mode = 'auto', width = 1280) {
+  async _thumbnails(src, outDir, relBase, mode = 'auto', width = 1280, { timeout = 600000, signal } = {}) {
     if (mode === 'off') return null;
     const d = await this.detect();
     fs.mkdirSync(outDir, { recursive: true });
@@ -242,7 +245,7 @@ class Office {
     if ((mode === 'auto' || mode === 'powerpoint') && d.powerpoint) {
       const r = await ps(comScript({ ...PPT, body: `$doc=$app.Presentations.Open($env:PPTA_SRC, -1, 0, 0)
 $w=[int]$env:PPTA_W; $h=[int]($w*$doc.PageSetup.SlideHeight/$doc.PageSetup.SlideWidth)
-foreach($s in $doc.Slides){ $s.Export((Join-Path $env:PPTA_OUT ("slide-"+$s.SlideIndex+".png")), "PNG", $w, $h) }` }), { PPTA_SRC: src, PPTA_OUT: outDir, PPTA_W: String(width) });
+foreach($s in $doc.Slides){ $s.Export((Join-Path $env:PPTA_OUT ("slide-"+$s.SlideIndex+".png")), "PNG", $w, $h) }` }), { PPTA_SRC: src, PPTA_OUT: outDir, PPTA_W: String(width) }, timeout, run, signal);
       const imgs = list();
       if (r.ok && imgs.length) return { engine: 'powerpoint', images: imgs };
       this.log.warn(`PowerPoint 截图失败: ${src}`, r.stderr.slice(0, 500));
@@ -254,12 +257,12 @@ foreach($s in $doc.Slides){ $s.Export((Join-Path $env:PPTA_OUT ("slide-"+$s.Slid
         const input = path.join(tmp, 'in' + path.extname(src));
         try { fs.linkSync(src, input); } catch { try { fs.symlinkSync(src, input); } catch { fs.copyFileSync(src, input); } }
         // 使用独立的用户配置目录，避免与正在运行的 LibreOffice 冲突
-        const r = await run(d.soffice, [...sofficeArgs(path.join(tmp, 'profile')), '--convert-to', 'pdf', '--outdir', tmp, input], { timeout: 600000, name: 'LibreOffice' });
+        const r = await run(d.soffice, [...sofficeArgs(path.join(tmp, 'profile')), '--convert-to', 'pdf', '--outdir', tmp, input], { timeout, signal, name: 'LibreOffice' });
         const pdf = path.join(tmp, 'in.pdf');
         if (!fs.existsSync(pdf)) { this.log.warn(`LibreOffice 转 PDF 失败: ${src}`, r.stderr.slice(0, 300)); return null; }
         if (d.pdftoppm) {
           const scale = String(Math.round(width / 2));
-          await run(d.pdftoppm, ['-png', '-scale-to', scale, pdf, path.join(outDir, 'slide')], { timeout: 600000, name: 'pdftoppm' });
+          await run(d.pdftoppm, ['-png', '-scale-to', scale, pdf, path.join(outDir, 'slide')], { timeout, signal, name: 'pdftoppm' });
           // pdftoppm 输出 slide-01.png 等，统一命名
           for (const f of fs.readdirSync(outDir)) {
             const m = f.match(/^slide-0*(\d+)\.png$/);

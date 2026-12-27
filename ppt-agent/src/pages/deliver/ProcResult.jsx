@@ -10,11 +10,12 @@ import { CopyBtn } from '../../ui/copy';
 
 // ---------- 页面缩略图：进入可视区才读取 ----------
 export const THUMBS = new Map();
-export function Thumb({ path, no, rev = '', shot = '' }) {
+/** 默认读 PPT 文件的一页；k + load = 自己的缓存键与读取方法（AI 校验的新旧版） */
+export function Thumb({ path, no, rev = '', shot = '', k: own = '', load = null }) {
   const [noShot, setNoShot] = useState(false);
   useEffect(() => setNoShot(false), [shot]);
   const real = shot && !noShot;
-  const k = `${path}|${no}|${rev}`;
+  const k = own || `${path}|${no}|${rev}`;
   const [d, setD] = useState(() => THUMBS.get(k) || null);
   const ref = useRef(null);
   useEffect(() => {
@@ -25,7 +26,7 @@ export function Thumb({ path, no, rev = '', shot = '' }) {
     const io = new IntersectionObserver((es) => {
       if (!es.some((e) => e.isIntersecting)) return;
       io.disconnect();
-      quietly(() => api.procPage(path, no)).then((x) => { THUMBS.set(k, x); if (THUMBS.size > 300) THUMBS.delete(THUMBS.keys().next().value); if (!off) setD(x); }).catch((e) => { if (!off) setD({ error: e.message }); });
+      quietly(load || (() => api.procPage(path, no))).then((x) => { THUMBS.set(k, x); if (THUMBS.size > 300) THUMBS.delete(THUMBS.keys().next().value); if (!off) setD(x); }).catch((e) => { if (!off) setD({ error: e.message }); });
     }, { rootMargin: '300px' });
     if (ref.current) io.observe(ref.current);
     return () => { off = true; io.disconnect(); };
@@ -95,7 +96,7 @@ export default function ProcResult({ id, ids = [], names = {}, onPick, onBack })
   const [both, setBoth] = useState(false);
   const load = () => api.convertHistoryResult(id).then(setR).catch((e) => setErr(e.message));
   useEffect(() => { setR(null); setErr(''); setTab('new'); setPairs([]); setAt(null); load(); api.procPairs(id).then(setPairs).catch(() => {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => on('pptProc', (d) => { if (d.shots === id) quietly(load); }), [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => on('pptProc', (d) => { if (d.shots === id || d.imported === id) quietly(load); }), [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const issues = (r && r.layout && r.layout.issues) || [];
   const all = useMemo(() => {
     if (!r) return [];
@@ -112,7 +113,8 @@ export default function ProcResult({ id, ids = [], names = {}, onPick, onBack })
   const badNo = all.filter((p) => p.bad).map((p) => p.out);
   const open = (out, cmp) => { setAt(all.findIndex((p) => p.out === out)); setBoth(cmp); };
   const T = r.translate, L = r.layout;
-  const stat = [fmtSize(r.size), `${all.length || r.slides} 页`, T && `译为${T.name} ${T.done} 段`, r.converted ? `转换底色 ${r.converted} 页` : '', r.runs ? `统一字体 ${r.runs} 处` : '', r.verify && r.verify.total ? `底色校验 ${r.verify.ok}/${r.verify.total}` : ''].filter(Boolean).join(' · ');
+  const addLib = () => api.procImportNow(id).then(load).catch((e) => app.toast(e.message, 'error', { cat: 'PPT 处理' }));
+  const stat = [fmtSize(r.size), `${all.length || r.slides} 页`, T && `译为${T.name} ${T.done} 段`, r.fix ? `AI 校正 ${r.fix.pages.length} 页` : '', r.converted ? `转换底色 ${r.converted} 页` : '', r.runs ? `统一字体 ${r.runs} 处` : '', r.verify && r.verify.total ? `底色校验 ${r.verify.ok}/${r.verify.total}` : ''].filter(Boolean).join(' · ');
   const marks = (p) => <>{p.on && DIR_LABEL[p.dir] && <span className="tag tiny">{DIR_LABEL[p.dir]}</span>}{p.fixed > 0 && <span className="tag tiny ok" title={issues.filter((x) => x.page === p.out && !x.left).map(issueText).join('\n')}>排版已修正 {p.fixed}</span>}{p.left > 0 && <span className="tag tiny warn" title={issues.filter((x) => x.page === p.out && x.left).map(issueText).join('\n')}>放不下 {p.left}</span>}{p.bad && <span className="tag tiny warn">底色未达到</span>}</>;
   const pageBtn = (x) => <button className="btn tiny" onClick={() => open(x.page, true)}>第 {x.page} 页</button>;
   const textCols = [
@@ -139,6 +141,7 @@ export default function ProcResult({ id, ids = [], names = {}, onPick, onBack })
         {ids.length > 1 ? <select className="input pp-res-pick" value={id} title={r.path} onChange={(e) => onPick(Number(e.target.value))}>{ids.map((x) => <option key={x} value={x}>{names[x] || x}</option>)}</select> : <b className="ellipsis" title={r.path}>{r.name || r.path.split(/[\\/]/).pop()}</b>}
         <span className="muted small">{stat}</span>
         <div className="spacer" />
+        {r.library === 'wait' ? <span className="tag">正在加入资料库…</span> : !r.fileId && <>{r.library === 'failed' && <span className="tag warn" title={r.libraryError}>加入资料库失败</span>}<button className="btn small" onClick={addLib}>🗂 {r.library === 'failed' ? '重新加入资料库' : '加入资料库'}</button></>}
         {r.fileId && <button className="btn small" onClick={() => app.openFile(r.fileId)}>⛶ 逐页浏览</button>}
         <button className="btn small ghost" title="在资源管理器中显示" onClick={() => api.showItem(r.path)}>📂</button><button className="btn small primary" onClick={() => api.openPath(r.path)}>打开 PPT</button>
       </div>

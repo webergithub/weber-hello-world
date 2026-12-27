@@ -20,6 +20,7 @@ const nums = (l) => [...new Set((l || []).map(Number).filter((n) => n > 0))].sor
 class PptProc {
   constructor(svc) {
     this.svc = svc; this.log = svc.log;
+    this.writing = new Set(); // 正在写的输出文件：几个处理同时进行时不会取到同一个文件名
     this.store.db.exec('CREATE TABLE IF NOT EXISTS convert_pairs (id INTEGER PRIMARY KEY, data TEXT)'); // 译文对照（可能很长，不放在历史的 result 里）
   }
   get store() { return this.svc.store; }
@@ -80,14 +81,15 @@ class PptProc {
    * o = { items: [{ path, pages: [页码] | null, dirs: { 页码: toLight|toDark }, themes: [调用方已知的每页底色], roles: { 页码: { key: 归类 } } }], seq: [{ path, no }]（合并时的页面顺序，可省略）,
    *   convert: { direction: auto|toLight|toDark } | null, font: { title, sub, body, diagram, tables, masters } | null,
    *   translate: { to（ppttrans.LANGS 的代码或语言名称）, notes（含讲解词）, terms（每行 原文=译文）, fresh（不用以前的译文）, fix（检查并修正排版，默认是） } | null,
+   *   rid: 界面给的编号，随进度事件返回（可以同时进行几个处理，v4.4）,
    *   out: { mode: 'each'|'merge', keep（each：保留没选的页面）, dir（空 = 原目录）, file（merge）, library } }
    */
-  run(o = {}) {
+  run({ rid = '', ...o } = {}) {
     const items = o.items || [];
     const n = items.length;
     const ops = [o.translate && `翻译为${langOf(o.translate.to).name}`, o.convert && '黑白底互转', o.font && '字体统一'].filter(Boolean).join(' + ');
     const title = `${ops}：${n === 1 ? path.basename(items[0].path) : `${n} 个文件`}`;
-    return this.svc.jobs.run('pptProc', { title, args: o, total: n, note: (r) => (r && r.rows[0] ? r.rows.filter((x) => x.path).map((x) => x.path).slice(0, 3).join('；') : '') }, (h) => this.runNow(o, h)).then((r) => {
+    return this.svc.jobs.run('pptProc', { title, args: o, total: n, note: (r) => (r && r.rows[0] ? r.rows.filter((x) => x.path).map((x) => x.path).slice(0, 3).join('；') : '') }, (h) => { h.rid = rid; return this.runNow(o, h); }).then((r) => {
       if (r && r.ok && !r.failed && this.svc.last) this.svc.last.save('proc', o, { ok: r.ok, failed: 0, rows: r.rows.map((x) => ({ path: x.path, name: x.name, historyId: x.historyId })) });
       return r;
     });
@@ -119,14 +121,17 @@ class PptProc {
       if (Array.isArray(o.seq) && o.seq.length) { const at = new Map(o.seq.map((x, i) => [`${path.resolve(x.path)}|${x.no}`, i])); pages.forEach((p, i) => { p.o = at.has(`${p.src}|${p.no}`) ? at.get(`${p.src}|${p.no}`) : 1e6 + i; }); pages.sort((a, b) => a.o - b.o); }
       if (!pages.length) throw new Error('请先选择 PPT 页面');
       if (items.some((it) => path.resolve(it.path) === path.resolve(out.file))) throw new Error('不能保存到原文件，请换一个文件名');
-      const r = await this.one({ pages, target: out.file, rebuild: true, name: path.basename(out.file), convert, font, translate, library: out.library, h, i: 0, n: 1 });
-      rows.push(r);
+      const file = path.resolve(out.file);
+      if (this.writing.has(file)) throw new Error('另一个处理正在写这个文件，请换一个文件名');
+      this.writing.add(file);
+      try { rows.push(await this.one({ pages, target: file, rebuild: true, name: path.basename(file), convert, font, translate, library: out.library, h, i: 0, n: 1 })); } finally { this.writing.delete(file); }
     } else {
       for (let i = 0; i < items.length; i++) {
         if (!(await h.gate())) break;
         const it = items[i];
         h.update(i, items.length, path.basename(it.path));
-        this.emit({ path: it.path, status: 'running', i, n: items.length, job: h.id });
+        this.emit({ path: it.path, status: 'running', i, n: items.length, job: h.id, rid: h.rid });
+        let target = '';
         try {
           const f = await this.file(it.path);
           const want = Array.isArray(it.pages) ? new Set(nums(it.pages)) : null;
@@ -140,16 +145,16 @@ class PptProc {
           const rebuild = !all || mixed;
           const ext0 = path.extname(this.real(f.path)).toLowerCase();
           const ext = rebuild || (convert && ext0 === '.pptm') ? '.pptx' : ext0;
-          const target = uniquePath(path.join(out.dir || path.dirname(f.path), path.basename(f.name, path.extname(f.name)) + suffix + ext), [f.path]);
+          target = this.claim(path.join(out.dir || path.dirname(f.path), path.basename(f.name, path.extname(f.name)) + suffix + ext), f.path);
           const r = await this.one({ pages, target, rebuild, name: f.name, convert, font, translate, library: out.library, h, i, n: items.length });
           rows.push({ ...r, src: f.path });
-          this.emit({ path: it.path, status: 'done', out: r.path, i, n: items.length });
+          this.emit({ path: it.path, status: 'done', out: r.path, i, n: items.length, rid: h.rid });
         } catch (e) {
           if (e && e.stopped) throw e;
           rows.push({ src: it.path, name: path.basename(it.path), error: e.message });
-          this.emit({ path: it.path, status: 'failed', error: e.message, i, n: items.length });
+          this.emit({ path: it.path, status: 'failed', error: e.message, i, n: items.length, rid: h.rid });
           this.log.warn(`[PPT 处理] ${it.path} 失败：${e.message}`);
-        }
+        } finally { this.writing.delete(target); }
       }
     }
     if (items.length === 1 && rows[0] && rows[0].error) throw new Error(rows[0].error);
@@ -157,6 +162,8 @@ class PptProc {
     return { rows, ok: rows.filter((r) => !r.error).length, failed: rows.filter((r) => r.error).length, ms: Date.now() - t0 };
   }
   emit(d) { this.svc.emit('pptProc', d); }
+  /** 输出文件名：不覆盖已有文件，也避开其他处理正在写的 */
+  claim(p, src) { const t = uniquePath(p, [src, ...this.writing]); this.writing.add(t); return t; }
 
   /** 一页要做什么：on = 被选中；dir = 要转换的方向（已经是目标底色的不转） */
   plan(f, s, it, convert, on) {
@@ -177,7 +184,7 @@ class PptProc {
     const tmpDir = path.join(this.svc.cacheDir, 'pptproc', `${Date.now()}-${Math.round(Math.random() * 1e6)}`);
     fs.mkdirSync(tmpDir, { recursive: true });
     let told = 0;
-    const say = (at, label) => { h.update(Math.round((i + at) * 100) / 100, n, `${name}：${label || ''}`); if (Date.now() - told > 250) { told = Date.now(); this.emit({ path: pages[0].src, status: 'running', i, n, pct: at, label, job: h.id }); } };
+    const say = (at, label) => { h.update(Math.round((i + at) * 100) / 100, n, `${name}：${label || ''}`); if (Date.now() - told > 250) { told = Date.now(); this.emit({ path: pages[0].src, status: 'running', i, n, pct: at, label, job: h.id, rid: h.rid }); } };
     const prog = (from, to) => ({ update: (d, t, label) => say(from + (to - from) * (t ? Math.min(1, d / t) : 0), label) });
     const T = translate ? { re: 0.05, tr: 0.7, font: 0.75, conv: 0.8, fix: 0.92 } : { re: 0.2, tr: 0.2, font: 0.5, conv: 0.8, fix: 0.8 };
     const inner = (job, fn) => jobCtx.run(Object.assign(Object.create(h), { update: job.update }), fn); // 仍可暂停 / 关闭，进度折算到整批
@@ -228,11 +235,7 @@ class PptProc {
       fs.mkdirSync(path.dirname(target), { recursive: true });
       const part = `${target}.part`;
       fs.copyFileSync(final, part); fs.renameSync(part, target);
-      let imported = null, themes = back.slides.map((s) => s.theme);
-      if (library) {
-        say(0.95, '加入资料库');
-        try { imported = await this.svc.importOutput(target, 'PPT 处理结果'); if (imported) themes = this.store.getSlides(imported.slideIds).map((s) => s.theme); } catch (e) { log.warn('处理结果加入资料库失败', e); }
-      }
+      const themes = back.slides.map((s) => s.theme);
       const checks = dirs.map((d, k) => ({ idx: k + 1, want: d === 'toLight' ? 'light' : d === 'toDark' ? 'dark' : null, theme: themes[k] })).map((c) => ({ ...c, ok: !c.want || c.want === c.theme }));
       const verify = { total: checks.filter((c) => c.want).length, ok: checks.filter((c) => c.want && c.ok).length, failed: checks.filter((c) => !c.ok) };
       if (verify.failed.length) log.warn(`[PPT 处理] 第 ${verify.failed.map((c) => c.idx).join('、')} 页未达到目标底色，可能是整页图片或文字在图片中`);
@@ -240,29 +243,63 @@ class PptProc {
       const size = fs.statSync(target).size;
       const res = { kind: 'process', path: target, name: path.basename(target), size, slides: pages.length, processed: pages.filter((p) => p.on).length, converted: dirs.filter(Boolean).length,
         toLight: dirs.filter((d) => d === 'toLight').length, toDark: dirs.filter((d) => d === 'toDark').length, ops: [translate && 'translate', convert && 'convert', font && 'font'].filter(Boolean), runs: fr ? fr.stats.runs : 0, byRole: fr ? fr.stats.byRole : null,
-        stats: cr ? cr.stats : null, font: font || null, translate: tr ? { to: translate.lang.code, name: translate.lang.name, ...tr.stats, left: tr.left } : null, layout: lay, verify, sources, fileId: imported && imported.fileId, slideIds: imported ? imported.slideIds : [], themes };
-      try {
-        const info = this.store.db.prepare('INSERT INTO convert_history(at, ms, out_path, slides, to_light, to_dark, keep, sources, size, verify_ok, verify_total, file_id, result) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-          .run(Date.now(), Date.now() - t0, target, pages.length, res.toLight, res.toDark, dirs.filter((d) => !d).length, JSON.stringify(sources), size, verify.ok, verify.total, res.fileId || null, JSON.stringify(res));
-        res.historyId = Number(info.lastInsertRowid);
-        if (tr) this.store.db.prepare('INSERT OR REPLACE INTO convert_pairs(id, data) VALUES (?, ?)').run(res.historyId, JSON.stringify([...tr.pairs.values()]));
-        await this.shotsLater(res).catch((e) => log.warn(`[PPT 处理] 无法生成截图：${e.message}`));
-      } catch (e) { log.warn('保存处理历史失败', e); }
+        stats: cr ? cr.stats : null, font: font || null, translate: tr ? { to: translate.lang.code, name: translate.lang.name, ...tr.stats, left: tr.left } : null, layout: lay, verify, sources, fileId: null, slideIds: [], themes };
+      await this.record(res, { ms: Date.now() - t0, library, pairs: tr && [...tr.pairs.values()] });
       log.info(`[PPT 处理] ${res.ops.map((x) => (x === 'translate' ? `翻译为${res.translate.name} ${res.translate.done} 段${lay ? `（排版修正 ${lay.fixed} 处${lay.left ? `，剩 ${lay.left} 处放不下` : ''}）` : ''}` : x === 'convert' ? `黑白底互转 ${res.converted} 页` : `字体统一 ${res.runs} 处`)).join('，')}：${name} → ${target}（${pages.length} 页，处理 ${res.processed} 页，${Date.now() - t0}ms）`);
       return res;
     } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
   }
+  /** 记一条处理历史，并在后台排队：加入资料库、生成截图 */
+  async record(res, { ms, library = false, pairs = null }) {
+    if (library) res.library = 'wait';
+    try {
+      const info = this.store.db.prepare('INSERT INTO convert_history(at, ms, out_path, slides, to_light, to_dark, keep, sources, size, verify_ok, verify_total, file_id, result) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(Date.now(), ms, res.path, res.slides, res.toLight, res.toDark, res.sources.filter((x) => x.dir === 'keep').length, JSON.stringify(res.sources), res.size, res.verify.ok, res.verify.total, null, JSON.stringify(res));
+      res.historyId = Number(info.lastInsertRowid);
+      if (pairs) this.store.db.prepare('INSERT OR REPLACE INTO convert_pairs(id, data) VALUES (?, ?)').run(res.historyId, JSON.stringify(pairs));
+      if (library) this.importLater(res);
+      await this.shotsLater(res).catch((e) => this.log.warn(`[PPT 处理] 无法生成截图：${e.message}`));
+    } catch (e) { this.log.warn('保存处理历史失败', e); }
+  }
   /** 译文对照：[{ page（结果中的页码）, key, kind, src, dst, state: ''|short|left, long }] */
   pairs(id) { const r = this.store.db.prepare('SELECT data FROM convert_pairs WHERE id = ?').get(Number(id)); return r ? JSON.parse(r.data) : []; }
 
+  // ---------- 加入资料库（v4.4）：处理完马上可以看结果，入库在后台排队；失败 / 关闭了不影响结果文件，可以重试 ----------
+  importLater(res) { return this.svc.jobs.enqueue('pptImport', { title: res.name, args: { id: res.historyId }, key: String(res.historyId) }); }
+  /** 界面点“加入资料库 / 重试” */
+  importNow(id) { const r = this.result(id); if (!r) throw new Error('处理记录不存在'); this.patch(id, { library: 'wait', libraryError: '' }); this.importLater({ name: r.name, historyId: Number(id) }); return true; }
+  result(id) { const r = this.store.db.prepare('SELECT result FROM convert_history WHERE id = ?').get(Number(id)); return r ? JSON.parse(r.result || '{}') : null; }
+  /** 改结果中的几项（截图、入库各自在后台完成，先读最新的再改，不互相覆盖） */
+  patch(id, p) { const r = this.result(id); if (r) this.store.db.prepare('UPDATE convert_history SET result = ? WHERE id = ?').run(JSON.stringify({ ...r, ...p }), Number(id)); }
+  async runImport({ id }, h) {
+    const r = this.result(id);
+    if (!r) return '记录已删除';
+    try {
+      if (!fs.existsSync(r.path)) throw new Error('结果文件已不存在');
+      await h.check();
+      h.update(0, 1, '解析并入库');
+      const got = await this.svc.importOutput(r.path, 'PPT 处理结果', { isCancelled: () => h.cancelled });
+      this.store.db.prepare('UPDATE convert_history SET file_id = ? WHERE id = ?').run(got.fileId, Number(id));
+      this.patch(id, { ...got, library: 'done', libraryError: '' });
+      h.update(1, 1);
+      const now = this.result(id);
+      if (now && now.thumbs) await this.svc.applyShots(got.fileId, now.thumbs, now.shotBy).catch((e) => this.log.warn(`[PPT 处理] 补资料库截图失败：${e.message}`)); // 截图先做好了
+      return `${got.slideIds.length} 页`;
+    } catch (e) {
+      this.patch(id, { library: h.cancelled ? 'stopped' : 'failed', libraryError: h.cancelled ? '' : e.message });
+      if (this.svc.libraryDirty) this.svc.kickLibraryRefresh();
+      throw e;
+    } finally { this.emit({ imported: Number(id) }); }
+  }
+
   // ---------- 结果的真实截图：装了 PowerPoint / LibreOffice 时，在后台排队生成 ----------
   async shotsLater(res) {
-    if (res.fileId || (this.svc.config.thumbnails || 'auto') === 'off') return; // 加入资料库的已有截图
+    if ((this.svc.config.thumbnails || 'auto') === 'off') return;
     const d = await this.svc.office.detect();
     if (!d.powerpoint && !(d.soffice && d.pdftoppm)) return;
     this.svc.jobs.enqueue('pptShots', { title: res.name, args: { id: res.historyId }, key: String(res.historyId) });
   }
-  async runShots({ id }) {
+  async runShots({ id }, h = {}) {
     const row = this.store.db.prepare('SELECT out_path, result FROM convert_history WHERE id = ?').get(Number(id));
     if (!row || !fs.existsSync(row.out_path)) return '';
     const dir = this.svc.thumbDir, key = `proc-${id}`;
@@ -270,10 +307,13 @@ class PptProc {
       const m = /^proc-(\d+)$/.exec(x); if (!m || this.store.db.prepare('SELECT 1 FROM convert_history WHERE id = ?').get(Number(m[1]))) continue;
       if (Date.now() - fs.statSync(path.join(dir, x)).mtimeMs > 30 * 864e5) fs.rmSync(path.join(dir, x), { recursive: true, force: true });
     }
-    const t = await this.svc.office.thumbnails(row.out_path, path.join(dir, key), key, this.svc.config.thumbnails || 'auto', 1280);
+    const ac = new AbortController(); h.onStop = () => ac.abort();
+    const pages = (JSON.parse(row.result || '{}').slides) || 20;
+    const t = await this.svc.office.thumbnails(row.out_path, path.join(dir, key), key, this.svc.config.thumbnails || 'auto', 1280, { timeout: Math.min(600000, 90000 + pages * 3000), signal: ac.signal });
     if (!t || !t.images) return '没有生成截图';
-    const r = JSON.parse(row.result || '{}'); r.thumbs = t.images; r.shotBy = t.engine;
-    this.store.db.prepare('UPDATE convert_history SET result = ? WHERE id = ?').run(JSON.stringify(r), Number(id));
+    this.patch(id, { thumbs: t.images, shotBy: t.engine });
+    const now = this.result(id);
+    if (now && now.fileId) await this.svc.applyShots(now.fileId, t.images, t.engine).catch((e) => this.log.warn(`[PPT 处理] 补资料库截图失败：${e.message}`)); // 已经入库
     this.emit({ shots: Number(id) });
     return `${t.images.length} 页`;
   }

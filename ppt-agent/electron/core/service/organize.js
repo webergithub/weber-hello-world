@@ -12,12 +12,12 @@ class Organize {
   kickLibraryRefresh(delay = 3000) {
     clearTimeout(this.refreshTimer);
     this.refreshTimer = setTimeout(() => {
-      if (!this.libraryDirty || this.runningSet.size || this.queue.length || this.refreshing) return;
+      if (this.closed || !this.libraryDirty || this.runningSet.size || this.queue.length || this.refreshing || this.jobs.pending('pptImport')) return; // 还有文件在加入：等最后一份一起算
       this.libraryDirty = false;
       this.log.info('[资料库] 空闲时补算标签、相似分组与页面关联');
       this.refreshing = this.afterLibraryChange(this.log, '[资料库]').then(() => this.emit('library', { at: Date.now() }))
         .catch((e) => { this.libraryDirty = true; this.log.warn('后台补算失败', e); })
-        .finally(() => { this.refreshing = null; });
+        .finally(() => { this.refreshing = null; if (this.libraryDirty && !this.closed) this.kickLibraryRefresh(); }); // 计算期间又有变化：再算一次
     }, delay);
   }
 
@@ -28,6 +28,7 @@ class Organize {
     } catch (e) {
       if (!e.stopped) throw e;
       this.libraryRev = (this.libraryRev || 0) + 1; this.groupsCache = null; this.search.invalidate();
+      if (this.libYield) { this.libYield = false; log.info(`${tag} 有新的解析任务，标签、分组与关联等它结束后再一起计算`); return null; }
       log.warn(`${tag} 标签、分组与关联的计算被关闭，结果可能不完整；可在“运行日志 → 异步任务”中重新启动`);
       return null;
     } finally { this.libJob = null; if (taskId && this.postInfo) this.postInfo.delete(taskId); }

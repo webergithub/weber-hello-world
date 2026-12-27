@@ -269,11 +269,11 @@ test('异步任务中心（v3.34）：登记 / 排队、暂停 / 继续、强制
     // 暂停：停在检查点，不再前进；继续后做完，B 接着执行
     assert.ok(await svc.jobs.act(a, 'pause'));
     await wait(() => row(a).status === 'paused', '暂停');
-    const s0 = steps; await new Promise((r) => setTimeout(r, 120));
-    assert.strictEqual(steps, s0, '暂停后不再执行');
+    const s0 = row(a).done; await wait(() => row(b).status === 'done', 'A 暂停时 B 照样执行（v4.4）'); await new Promise((r) => setTimeout(r, 60));
+    assert.strictEqual(row(a).done, s0, '暂停后不再执行');
     assert.ok(row(a).can.resume && !row(a).can.pause);
     assert.ok(await svc.jobs.act(a, 'resume'));
-    await wait(() => row(b).status === 'done', 'A、B 做完');
+    await wait(() => row(a).status === 'done', 'A 做完');
     assert.deepStrictEqual([row(a).status, row(a).done, row(a).total, row(b).note], ['done', 60, 60, '3 步']);
     // 排队中的也能暂停 / 关闭；强制关闭正在执行的
     const c = svc.jobs.enqueue('panoTranslate', { title: 'C', args: { n: 500 }, key: 'c' });

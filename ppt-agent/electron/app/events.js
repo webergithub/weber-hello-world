@@ -5,7 +5,7 @@ const ctx = require('./ctx');
 const boot = require('./bootstrap');
 const tray = require('./tray');
 
-const FORWARD = 'library searchProgress wiki appIndex wikiAsk wikiLint deck pptProc mdExport pano panoLang jobs work mcp notesGen trash trashRestore watch'.split(' ');
+const FORWARD = 'library searchProgress wiki appIndex wikiAsk wikiLint deck pptProc pptFix mdExport pano panoLang jobs work mcp notesGen trash trashRestore watch'.split(' ');
 
 const applyTheme = (t) => { nativeTheme.themeSource = t === 'dark' || t === 'light' ? t : 'system'; };
 

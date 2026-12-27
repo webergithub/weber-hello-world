@@ -289,7 +289,7 @@ class Parse {
     return crypto.createHash('sha1').update(`${name}|${size}|${Math.floor(mtime / 1000)}|${author || ''}`).digest('hex');
   }
 
-  async processFile(taskId, file, engines, log, tag, { force = false, isCancelled = () => false } = {}) {
+  async processFile(taskId, file, engines, log, tag, { force = false, shots = true, isCancelled = () => false } = {}) {
     const checkPause = () => { if (isCancelled()) { const e = new Error('已暂停'); e.paused = true; throw e; } };
     const st = fs.statSync(file);
     // 乱码兼容（v3.9）：显示用的文件名修复常见乱码；指纹与路径仍用原始文件名
@@ -364,7 +364,7 @@ class Parse {
       // 页面截图（PowerPoint / LibreOffice，可选）：先于逐页解析生成，解析动态即可展示真实页面
       // PDF 不生成截图：界面直接用 pdf.js 只读渲染原文件的页面（ppta://src/<文件 id>）
       let preview = kind === 'pdf' ? { engine: 'pdf', src: true } : null;
-      if (kind === 'ppt' && this.config.thumbnails !== 'off') {
+      if (kind === 'ppt' && shots && this.config.thumbnails !== 'off') {
         try {
           checkPause();
           this.emitProgress(taskId, { stage: 'thumb', file });
@@ -493,19 +493,49 @@ class Parse {
     return prev.then(() => { this.bigBusy = true; return release; });
   }
 
-  /** 把本工具生成的文件（转换结果等）解析进资料库，归入同名的固定任务 */
-  async importOutput(file, taskName) {
+  /**
+   * 把本工具生成的文件（转换结果等）解析进资料库，归入同名的固定任务。
+   * v4.4：只做这一份文件的解析与入库（很快）。以前在这里等 Office 截图和全库的标签 / 分组 / 关联重算，资料多时要几分钟，看起来像卡死；
+   * 现在截图由调用方补（applyShots），全库重算在空闲时合并成一次（kickLibraryRefresh）。
+   */
+  async importOutput(file, taskName, { isCancelled } = {}) {
     let task = this.store.listTasksLite().find((t) => t.name === taskName && t.dir === '（本工具生成）');
     const id = task ? task.id : this.store.createTask('（本工具生成）', taskName);
     const log = logger.child('task');
     const engines = await this.office.detect();
-    const r = await this.processFile(id, file, engines, log, `[任务#${id}]`, { force: true });
+    const r = await this.processFile(id, file, engines, log, `[任务#${id}]`, { force: true, shots: false, isCancelled });
     const counts = this.store.db.prepare("SELECT SUM(action = 'parsed') p, SUM(action = 'failed') f FROM task_files WHERE task_id = ?").get(id);
     this.store.updateTask(id, { status: 'done', total: (counts.p || 0) + (counts.f || 0), parsed: counts.p || 0, failed: counts.f || 0, finished_at: Date.now(), message: `本工具生成的文件，共 ${counts.p || 0} 个` });
-    await this.afterLibraryChange(log, '', id);
-    this.emitTask(id);
+    this.search.invalidate();
+    this.libraryRev = (this.libraryRev || 0) + 1; this.groupsCache = null;
+    this.libraryDirty = true; this.kickLibraryRefresh();
+    this.emitTask(id); this.emit('library', { at: Date.now() });
     const f = this.store.fileByPath(file);
-    return r === 'parsed' && f ? { fileId: f.id, slideIds: this.store.slidesOf(f.id).map((x) => x.id) } : null;
+    if (r !== 'parsed' || !f) throw new Error((f && f.error) || '文件无法解析');
+    return { fileId: f.id, slideIds: this.store.slidesOf(f.id).map((x) => x.id) };
+  }
+
+  /** 用已经生成好的截图（thumbs 下的相对路径，按页码顺序）补上资料库文件的页面截图，并按截图校正黑白底 */
+  async applyShots(fileId, images, engine) {
+    const f = this.store.getFile(fileId);
+    const slides = f && f.status === 'parsed' ? this.store.slidesOf(fileId) : [];
+    if (!slides.length || images.length !== slides.length) return false;
+    const key = f.meta && f.meta.mediaKey; if (!key) return false;
+    const dir = path.join(this.thumbDir, key); fs.mkdirSync(dir, { recursive: true });
+    const set = this.store.db.prepare('UPDATE slides SET thumb = ?, theme = ? WHERE id = ?');
+    let dark = 0; const list = [];
+    for (const s of slides) {
+      const to = path.join(dir, `slide-${s.idx}.png`);
+      fs.copyFileSync(path.join(this.thumbDir, images[s.idx - 1]), to);
+      const lum = await borderLuminance(to).catch(() => null);
+      const theme = lum == null ? s.theme : lum < 0.3 ? 'dark' : 'light';
+      if (theme === 'dark') dark++;
+      list.push(`${key}/slide-${s.idx}.png`); set.run(list[list.length - 1], theme, s.id);
+    }
+    const k = dark / slides.length;
+    this.store.updateFile(fileId, { preview: { engine, images: list }, theme: k >= 0.6 ? 'dark' : k <= 0.4 ? 'light' : 'mixed', dark_slides: dark, light_slides: slides.length - dark });
+    this.emit('library', { at: Date.now() });
+    return true;
   }
 
   /** 图片 key → 原文件（旧版 .ppt 为转换后的 .pptx）；正在解析的文件先登记在内存中 */

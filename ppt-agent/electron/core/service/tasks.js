@@ -336,7 +336,8 @@ class Tasks {
           const allSub = [...this.runningSet].every((x) => this.parentOf(x));
           if (!this.parentOf(head) || !allSub || this.runningSet.size >= limit) break;
         } else if (this.refreshing) {
-          // 后台重算还在进行时先等它完成，避免两次全库计算交叉
+          // 后台重算让路（v4.4）：停下它，任务结束后再一起算；不让新任务等几分钟，也避免两次全库计算交叉
+          if (this.libJob && !this.libJob.cancelled) { this.libraryDirty = true; this.libYield = true; this.libJob.hide = true; this.libJob.stop(); }
           await this.refreshing.catch(() => {});
           continue;
         }

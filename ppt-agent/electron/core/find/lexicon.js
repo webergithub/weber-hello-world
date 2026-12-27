@@ -85,6 +85,7 @@ on('pptproc', 'PPT 处理', [
   ['trans', '🌐 翻译', 'Translate PPT', '多语言 英文 日文 translation'],
   ['convert', '🌓 黑白底互转', 'Switch dark / light background', '黑底转白底 白底转黑底 统一白底 统一黑底 convert'],
   ['font', '🔤 字体统一', 'Unify fonts', '标题字体 正文字体 字号 font'],
+  ['fix', '🪄 AI 校验字体和排版', 'AI layout and font check', '自动修正 排版 校正 美化 对齐 新旧对比 AI校正 layout fix'],
   ['upload', '📁 上传 PPT…', 'Upload PPT', '选择文件'],
   ['folder', '🗀 文件夹…', 'Add a folder of PPT files', ''],
   ['out', '结果加入资料库', 'Add results to the library', ''],

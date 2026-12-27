@@ -450,7 +450,10 @@ test('PPT 处理（v3.35）：按页黑白底互转 + 四类字体，保留未�
     // 合并所选页面：两份文件，按给定顺序；图表文字也统一
     const mg = path.join(dir, 'merge.pptx');
     const m = await svc.proc.run({ items: [{ path: f, pages: [1] }, { path: g, pages: [4], dirs: { 4: 'keep' } }], seq: [{ path: g, no: 4 }, { path: f, no: 1 }], convert: { direction: 'toDark' }, font, out: { mode: 'merge', file: mg, library: true } });
-    assert.deepStrictEqual([m.rows[0].slides, m.rows[0].converted, m.rows[0].sources[0].file, m.rows[0].slideIds.length], [2, 1, '洞察.pptx', 2]);
+    assert.deepStrictEqual([m.rows[0].slides, m.rows[0].converted, m.rows[0].sources[0].file, m.rows[0].library], [2, 1, '洞察.pptx', 'wait'], '加入资料库在后台进行，不等它');
+    for (let i = 0; i < 500 && svc.convertHistoryResult(m.rows[0].historyId).library === 'wait'; i++) await new Promise((r) => setTimeout(r, 20));
+    const got = svc.convertHistoryResult(m.rows[0].historyId);
+    assert.deepStrictEqual([got.library, got.slideIds.length, !!got.fileId], ['done', 2, true]);
     assert.ok((await analyzeFonts(mg)).diagram.runs >= 0);
     const { openZip } = require('../electron/core/base/zip');
     const z = await openZip(mg); const cn = z.names().find((n) => /charts\/chart\d+\.xml$/.test(n)); const cx = await z.text(cn); z.close();
@@ -465,5 +468,89 @@ test('PPT 处理（v3.35）：按页黑白底互转 + 四类字体，保留未�
     await assert.rejects(() => svc.proc.run({ items: [{ path: f }], font: {}, out: {} }), /至少填写/);
     assert.ok(before.equals(fs.readFileSync(f)) && beforeG.equals(fs.readFileSync(g)), '原文件不变');
     assert.ok(!fs.existsSync(path.join(svc.cacheDir, 'pptproc')) || !fs.readdirSync(path.join(svc.cacheDir, 'pptproc')).length, '临时文件已清理');
+  } finally { svc.close(); }
+});
+
+const until = async (f, what) => { for (let i = 0; i < 600; i++) { if (f()) return; await new Promise((r) => setTimeout(r, 20)); } throw new Error('等待超时：' + what); };
+const service = (name) => { const { AgentService } = require('../electron/core/service'); const D = path.join(tmp, name); fs.rmSync(D, { recursive: true, force: true }); return new AgentService(D); };
+
+test('加入资料库（v4.4）：卡住或失败不影响处理结果和其他任务，可重试、可中止', async () => {
+  const svc = service('lib-data'); const dir = path.join(tmp, 'lib-src'); fs.mkdirSync(dir, { recursive: true });
+  const f = path.join(dir, 'a.pptx'), g = path.join(dir, 'b.pptx'); for (const x of [f, g]) fs.copyFileSync(P('机场运营', '航班过站保障Turnaround_白底.pptx'), x);
+  const real = svc.importOutput.bind(svc);
+  try {
+    let asked = 0; svc.importOutput = (file, name, o) => new Promise((ok, no) => { asked++; const t = setInterval(() => { if (o.isCancelled()) { clearInterval(t); no(new Error('已中止')); } }, 10); }); // 一直不返回
+    const go = (p) => svc.proc.run({ items: [{ path: p, pages: [1, 2] }], convert: { direction: 'toDark' }, out: { mode: 'each', keep: false, library: true } });
+    const [a, b] = await Promise.all([go(f), go(g)]); // 两个处理同时进行，入库卡住也都能完成
+    const ids = [a, b].map((r) => r.rows[0].historyId); const st = (i) => svc.convertHistoryResult(ids[i]).library;
+    assert.ok(fs.existsSync(a.rows[0].path) && fs.existsSync(b.rows[0].path)); await until(() => asked === 1, '开始入库');
+    assert.deepStrictEqual([st(0), st(1)], ['wait', 'wait']);
+    const jobs = () => svc.jobs.list().rows.filter((x) => x.kind === 'pptImport');
+    svc.importOutput = async () => { throw new Error('磁盘已满'); };
+    await svc.jobs.act(jobs().find((x) => x.status === 'running').id, 'stop'); // 卡住的可以中止，排在后面的接着执行
+    await until(() => st(0) !== 'wait' && st(1) !== 'wait', '中止后继续');
+    assert.deepStrictEqual([st(0), st(1)].sort(), ['failed', 'stopped']);
+    assert.strictEqual(svc.convertHistoryResult(ids[st(0) === 'failed' ? 0 : 1]).libraryError, '磁盘已满');
+    svc.importOutput = real; svc.proc.importNow(ids[0]); svc.proc.importNow(ids[1]);
+    await until(() => st(0) === 'done' && st(1) === 'done', '重试');
+    assert.ok(svc.convertHistoryResult(ids[0]).fileId);
+  } finally { svc.close(); }
+});
+
+test('AI 校验字体和排版（v4.4）：逐页修改、只改版式不改文字、逐页选用、一页失败不影响其他页、重做、生成', async () => {
+  const { parsePptx } = require('../electron/core/collect/pptx');
+  const svc = service('fix-data'); const dir = path.join(tmp, 'fix-src'); fs.mkdirSync(dir, { recursive: true });
+  const f = path.join(dir, '汇报.pptx'), g = path.join(dir, '过站.pptx');
+  fs.copyFileSync(path.join(__dirname, 'fixtures', 'messy-layout.pptx'), f); fs.copyFileSync(P('机场运营', '航班过站保障Turnaround_白底.pptx'), g);
+  const before = fs.readFileSync(f); const text = (l) => l.items.flatMap((i) => [...(i.paras || []), ...(i.rows || []).flat().flatMap((c) => c.paras || [])].flatMap((p) => (p.runs || []).map((r) => r.text))).sort().join('|');
+  const font = { ea: '微软雅黑', latin: 'Arial' }; const asked = [];
+  const ok = (e) => ({ ok: true, text: '```json\n' + JSON.stringify({ summary: '对齐 e2 与 e3', issues: [{ id: 'e3', kind: '对齐', what: '与 e2 上边对齐' }], edits: e }) + '\n```' });
+  let failOn = 3;
+  svc.ai.engine = () => ({ ok: true });
+  svc.ai.require = async (task, i) => {
+    asked.push(i); assert.strictEqual(task, 'pptFix');
+    if (i.total === 1) return ok([{ id: 'e2', box: [40, 110, 280, 50], size: 20, font }, { id: 'e3', box: [340, 110, 280, 50], size: 20, font }, { id: 'e4', box: [640, 110, 280, 50], size: 20, font },
+      { id: 'e5', box: [40, 172, 280, 150], size: 16, font, text: '改掉文字' }, { id: 'e8', box: [40, 345, 880, 32] }, { id: 'e99', box: [0, 0, 1, 1] }]);
+    if (i.no === failOn) throw new Error('接口超时'); if (i.no === 2) return { ok: true, text: '抱歉，我不能' }; if (i.no === 4) return ok([]);
+    return ok([{ id: i.page.items.find((x) => x.paras).id, font }]);
+  };
+  try {
+    const { id } = await svc.fix.start({ items: [{ path: f }, { path: g, pages: [1, 2, 3, 4] }], note: '标题 28 磅' });
+    await until(() => !svc.fix.get(id).job, '校验完成');
+    let r = svc.fix.get(id); const at = (n) => r.pages[n];
+    assert.deepStrictEqual(r.pages.map((p) => [p.file, p.no, p.status, p.choice]), [[0, 1, 'done', 'new'], [1, 1, 'done', 'new'], [1, 2, 'failed', 'old'], [1, 3, 'failed', 'old'], [1, 4, 'same', 'old']]);
+    assert.ok(/JSON/.test(at(2).error) && at(3).error === '接口超时'); assert.ok(asked.every((i) => /28 磅/.test(i.note) && i.deck['标题']));
+    assert.ok(!/\be\d/.test(at(0).summary + at(0).issues[0].what), '不显示内部编号');
+    const o = await svc.fix.page(at(0).id, 'old'), n = await svc.fix.page(at(0).id, 'new');
+    assert.strictEqual(text(n.layout), text(o.layout), '文字内容不变');
+    const box = (l, t) => { const i = l.items.find((x) => JSON.stringify(x).includes(t)); return [i.x * l.w, i.y * l.h, i.w * l.w, i.h * l.h].map((v) => Math.round(v / 12700)); };
+    assert.deepStrictEqual([box(o.layout, '过站保障'), box(n.layout, '过站保障')], [[345, 117, 262, 46], [340, 110, 280, 50]]);
+    // 重做失败的页：其他页的选择保留
+    svc.fix.choose([at(1).id], 'old'); failOn = 0; assert.strictEqual(svc.fix.redo(id, [at(3).id], '字再大一点'), 1);
+    await until(() => !svc.fix.get(id).job, '重做'); r = svc.fix.get(id);
+    assert.deepStrictEqual([at(3).status, at(3).choice, at(1).choice, asked[asked.length - 1].note], ['done', 'new', 'old', '标题 28 磅；字再大一点']);
+    svc.fix.choose([at(2).id], 'new'); assert.strictEqual(svc.fix.get(id).pages[2].choice, 'old', '没有新版的页不能选新版');
+    // 生成：选用新版的页与预览一致，其余原样；原文件不变
+    const m = await svc.fix.make(id, {}); assert.deepStrictEqual(m.rows.map((x) => [x.name, x.slides, x.processed]), [['汇报_AI校正.pptx', 1, 1], ['过站_AI校正.pptx', (await parsePptx(g, { mediaDir: tmp })).slides.length, 1]]);
+    assert.deepStrictEqual(box((await parsePptx(m.rows[0].path, { mediaDir: tmp })).slides[0].layout, '过站保障'), [340, 110, 280, 50]);
+    assert.ok(before.equals(fs.readFileSync(f)), '原文件不变'); assert.deepStrictEqual(svc.convertHistory()[0].ops, ['fix']);
+    // 原文件改过：拒绝；删除进回收站
+    fs.appendFileSync(f, 'x'); assert.throws(() => svc.fix.make(id, {}), /改动过/);
+    svc.fix.remove([id]); assert.strictEqual(svc.fix.list().length, 0);
+    const t = svc.trash.list({}); assert.ok(JSON.stringify(t).includes('AI 校验记录'));
+  } finally { svc.close(); }
+});
+
+test('AI 校验（v4.4）：中止后保留做完的页并可继续；另一次校验同时进行', async () => {
+  const svc = service('fix2-data'); const f = path.join(tmp, 'c1.pptx'), g = path.join(tmp, 'c2.pptx'); for (const x of [f, g]) fs.copyFileSync(P('机场运营', '航班过站保障Turnaround_白底.pptx'), x);
+  let hang = true; svc.ai.engine = () => ({ ok: true });
+  svc.ai.require = (t, i, { signal }) => (hang && i.note === '卡住' && i.no > 1 ? new Promise((ok, no) => signal.addEventListener('abort', () => no(new Error('aborted')))) : Promise.resolve({ ok: true, text: '{"summary":"","issues":[],"edits":[]}' }));
+  try {
+    const a = (await svc.fix.start({ items: [{ path: f }], note: '卡住' })).id, b = (await svc.fix.start({ items: [{ path: g }] })).id;
+    await until(() => svc.fix.get(b).stats.same === svc.fix.get(b).stats.total && !svc.fix.get(b).job, '另一次校验不受影响');
+    await until(() => svc.fix.get(a).pages[0].status === 'same', '第 1 页'); await svc.jobs.act(svc.fix.get(a).job.id, 'stop');
+    await until(() => !svc.fix.get(a).job, '中止'); let s = svc.fix.get(a).stats;
+    assert.deepStrictEqual([s.same, s.stopped], [1, s.total - 1]);
+    hang = false; svc.fix.redo(a); await until(() => !svc.fix.get(a).job, '继续'); s = svc.fix.get(a).stats; assert.strictEqual(s.same, s.total);
   } finally { svc.close(); }
 });

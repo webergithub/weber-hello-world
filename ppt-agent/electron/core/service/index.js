@@ -49,6 +49,7 @@ class AgentService extends EventEmitter {
     this.mcp = new (require('../ai/mcp').McpManager)(this); // MCP 服务：给问答与工作模式的外部工具（v3.41）
     this.pano = new (require('../refine/panorama').Panorama)(this); // 全景图（v3.29）
     this.proc = new (require('../deliver/pptproc').PptProc)(this); // PPT 处理：黑白底互转 + 字体统一（v3.35）
+    this.fix = new (require('../deliver/aifix').AiFix)(this); // AI 校验字体和排版：逐页新旧对比（v4.4）
     this.utags.init();
     this.trash = new (require('../base/trash').Trash)({ db: this.store.db, root: path.join(dataDir, 'recycle-bin'), log: this.log }); // 应用回收站（v3.24）
     this.trash.onChange = () => this.emit('trash', { count: this.trash.count() });
@@ -111,7 +112,9 @@ class AgentService extends EventEmitter {
     J.register('library', { restart: () => this.rebuildAll() });
     J.register('mdExport', { restart: (a) => this.mdExport(a.items, a.opts) });
     J.register('pptProc', { restart: (a) => this.proc.run(a) });
-    J.register('pptShots', { run: (a, h) => this.proc.runShots(a, h) });
+    J.register('pptImport', { run: (a, h) => this.proc.runImport(a, h) });
+    J.register('pptShots', { run: (a, h) => (a.fix ? this.fix.shots(a.fix, h) : this.proc.runShots(a, h)) });
+    J.register('pptFix', { max: 2, run: (a, h) => this.fix.work(a, h) });
     J.register('textFix', { restart: () => this.repairTextEncoding() });
     J.register('snap', { restart: (a) => this.snap(a.name, a.args, 'refresh') });
     // 解析任务（总任务；子任务随总任务）
@@ -160,7 +163,7 @@ class AgentService extends EventEmitter {
     this.on('task', () => this.jobs.touch(false));
   }
 
-  close() { this.closed = true; if (this.mcp) this.mcp.close(); if (this.jobs) this.jobs.close(); clearInterval(this.schedTimer); clearInterval(this.statTimer); if (this.summary) this.summary.close(); this.store.close(); }
+  close() { this.closed = true; clearTimeout(this.refreshTimer); if (this.mcp) this.mcp.close(); if (this.jobs) this.jobs.close(); clearInterval(this.schedTimer); clearInterval(this.statTimer); if (this.summary) this.summary.close(); this.store.close(); }
 }
 
 for (const P of PARTS) {

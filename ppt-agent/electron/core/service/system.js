@@ -97,6 +97,7 @@ class System {
     T.register('workRun', { label: '工作记录' });
     T.register('panorama', { label: '全景图', check: () => this.pano.init() });
     T.register('convertHistory', { label: 'PPT 处理记录' });
+    T.register('pptFix', { label: 'AI 校验字体和排版记录' });
     T.register('glossary', {
       label: '自定义词条',
       check: (d) => { const g = this.glossaryCfg(); const have = new Set(g.custom.map((c) => Number(c.id))); if (d.custom.some((c) => have.has(Number(c.id)))) throw new Error('词条编号已被占用'); },

@@ -13,7 +13,7 @@ const path = require('path');
 const runner = require('../refine/ppt_agent/scriptRunner');
 const { PptAgentLlm } = require('../refine/ppt_agent/llm');
 
-const TASKS = { pptTranslate: 'PPT 翻译', pptShorten: 'PPT 译文精简', summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（挑选现有页面）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合', workDecompose: '工作模式·拆解上传的 PPT', workFramework: '工作模式·整理 PPT 框架', workInsight: '工作模式·分析提示词与案例', workGap: '工作模式·检查资料缺口', workOutline: '工作模式·规划 PPT 页面', panoKeywords: '全景图·理解主题', panoBuild: '全景图·整理', panoTranslate: '全景图·翻译', panoArch: '全景图·业务与技术架构' };
+const TASKS = { pptFix: 'AI 校验字体和排版', pptTranslate: 'PPT 翻译', pptShorten: 'PPT 译文精简', summarize: '文档总结', expandQuery: '查询扩展（智能搜索）', generate: '需求理解（挑选现有页面）', wikiIngest: 'LLMWiki 炼丹', wikiQuery: 'LLMWiki 问答', speakerNotes: '生成讲解词', translate: '翻译讲解词', ragAnswer: '资料库问答', deckKeywords: '智能生成·理解需求', deckPlan: '智能生成·规划大纲', notesDraft: '生成讲解词·初稿与关键词', notesCompose: '生成讲解词·按套路整合', workDecompose: '工作模式·拆解上传的 PPT', workFramework: '工作模式·整理 PPT 框架', workInsight: '工作模式·分析提示词与案例', workGap: '工作模式·检查资料缺口', workOutline: '工作模式·规划 PPT 页面', panoKeywords: '全景图·理解主题', panoBuild: '全景图·整理', panoTranslate: '全景图·翻译', panoArch: '全景图·业务与技术架构' };
 const isFake = () => process.env.PPTA_FAKE_LLM === '1';
 
 // v3.20：引擎选择、按任务调用、require / 测试替身都在通用模块 agent-model 的 TaskGateway 中；这里只补充 PPT智能体 自己的
@@ -39,7 +39,7 @@ class AiGateway extends am.TaskGateway {
     const slow = isFake() && Number(process.env.PPTA_FAKE_DELAY);
     const wait = (signal) => new Promise((r) => { const t = setTimeout(r, slow); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
     if (slow) for (const k of ['run', 'agentStep']) { const f = this[k].bind(this); this[k] = async (a, b, o) => { const sg = (k === 'run' ? o : a || {}) || {}; if (k === 'agentStep' || /^(wikiQuery|work)/.test(a)) await wait(sg.signal); return sg.signal && sg.signal.aborted ? { ok: false, error: '已中止', aborted: true } : f(a, b, o); }; }
-    if (slow) { const req = this.require.bind(this); this.require = async (task, ...a) => { if (task === 'panoTranslate' || /^ppt(Translate|Shorten)$/.test(task)) await new Promise((r) => setTimeout(r, slow)); return req(task, ...a); }; }
+    if (slow) { const req = this.require.bind(this); this.require = async (task, ...a) => { if (task === 'panoTranslate' || /^ppt(Translate|Shorten|Fix)$/.test(task)) await new Promise((r) => setTimeout(r, slow)); return req(task, ...a); }; }
     this.register(Object.fromEntries(Object.entries(PROMPTS).map(([k, v]) => [k, { label: TASKS[k] || k, ...v }])));
   }
 
@@ -178,6 +178,7 @@ const PROMPTS = {
     maxTokens: 7000,
     user: (i) => `# 主题\n${i.topic}\n\n# 输出语言\n${i.lang}\n\n# 业务架构的层（按顺序）\n${(i.biz || []).map((x, k) => `${k + 1}. ${x}`).join('\n')}\n\n# 技术架构的层（按顺序）\n${(i.tech || []).map((x, k) => `${k + 1}. ${x}`).join('\n')}${i.existing ? `\n\n# 已有的架构（只补充新组件）\n${String(i.existing).slice(0, 6000)}` : ''}\n\n# 资料片段\n${String(i.sources || '').slice(0, 40000)}`,
   },
+  pptFix: require('../deliver/aifix').PROMPT, // v4.4 逐页校验字体和排版
   pptTranslate: { system: '你是专业的商务与技术文档翻译。把 JSON 中每一项 PPT 文字翻译成目标语言。要求：意思准确、术语前后一致；像 PPT 上的文字一样简洁，尽量不比原文占更多版面，标题和标签用短语而不是完整句子；数字、单位、日期、编号、产品名、公司名、缩写、网址保持原样（有通用译名的公司 / 机构名用通用译名）；给出的术语对照必须照用；<r1>…</r1> 是格式标记，译文中对应的词要放在同样编号的标记里，<f1/> 原样保留，换行数量不变；不要增删内容，不要解释。每一项都要给出译文。只输出 JSON：{"t":{"编号":"译文"}}', maxTokens: 12000, user: (i) => `目标语言：${i.to}\n文件：${i.topic || ''}${(i.terms || []).length ? `\n\n术语对照（必须照用）：\n${i.terms.map(([a, b]) => `${a} = ${b}`).join('\n')}` : ''}\n\n上下文（编号 → 页码与类型）：${(i.items || []).map((x) => `${x.id}:${x.page || '版式'}/${x.kind}`).join(' ')}\n\n${JSON.stringify(Object.fromEntries((i.items || []).map((x) => [x.id, x.text])))}` },
   pptShorten: { system: '你是 PPT 文案编辑。下面每一项是 PPT 上放不下的文字（text，语言为目标语言）。在不改变意思的前提下改写得更短，长度不超过 max 个字符（含空格，不计格式标记）：去掉冗词、用短语代替句子、使用通用缩写；数字、产品名、公司名必须保留；保留 <r1>…</r1> 格式标记和 <f1/>；不要换成别的语言，不要省略号，不要解释。只输出 JSON：{"t":{"编号":"改写后的文字"}}', maxTokens: 8000, user: (i) => `目标语言：${i.to}\n\n${JSON.stringify((i.items || []).map(({ id, max, text }) => ({ id, max, text })))}` },
   panoTranslate: { system: '你是专业翻译。把 JSON 中每一项的文字翻译成目标语言：全景图上的短语要简洁、专业术语准确，产品名 / 公司名 / 缩写保持原样，不要增删内容，不要解释。只输出 JSON：{"t":{"编号":"译文"}}', maxTokens: 6000, user: (i) => `目标语言：${i.to}\n主题：${i.topic || ''}\n\n${JSON.stringify(Object.fromEntries((i.items || []).map((x) => [x.id, x.text])))}` },
@@ -199,6 +200,7 @@ function fakeNotesDraft(input) {
 
 /** 测试替身：按任务给出固定格式的结果 */
 function fakeRun(task, input) {
+  if (task === 'pptFix') return require('../deliver/aifix').fakeFix(input);
   if (task === 'expandQuery') return JSON.stringify({ zh: [String(input.query || '')], en: [], synonyms: [] });
   if (task === 'generate') return JSON.stringify({ keywords: String(input.description || '').split(/[\s，,、]+/).filter(Boolean), topic: input.description || '' });
   if (task === 'wikiIngest') { const ps = input.pages || []; return JSON.stringify({ summary: `${(input.file && input.file.name) || ''}：共 ${ps.length} 页`, points: ps.slice(0, 5).map((p) => p.title).filter(Boolean), entities: ['测试实体'], craft: { story: ps.length > 2 ? '测试替身：先讲背景，再讲方案' : '', pages: ps.slice(1, 3).map((p) => ({ no: p.idx, role: '', learn: '测试：先给结论再给依据' })) } }); }

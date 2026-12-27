@@ -3,7 +3,8 @@
 // 两类：
 //   1. 各模块自己执行的任务：开始时 track(kind, {...}) 取得句柄 h，循环中 await h.gate()（暂停时停在这里，返回 false = 已被关闭），
 //      h.update(done, total, label) 报告进度，结束时 h.finish(status, { error, note })；run(kind, opts, fn) 是它的包装。
-//   2. 排队执行的任务：register(kind, { run }) 后 enqueue(kind, { title, args, key })，按顺序一个一个执行（如全景图提前翻译）。
+//   2. 排队执行的任务：register(kind, { run, max }) 后 enqueue(kind, { title, args, key })。每种任务各排各的队（v4.4），同一种最多同时执行 max 个（默认 1）；
+//      暂停着的不占名额——某个任务慢、卡住或暂停时，其他任务照常进行。
 // 每个任务存一行（表 bg_jobs）；程序退出时没做完的，下次启动标为“上次未完成”，由用户点“重新启动”（启动时不自动处理）。
 // 解析任务与 PPT_Agent 总结有自己的队列，由 adapter 提供它们的行与操作，界面上同样列出。
 
@@ -21,6 +22,8 @@ const KINDS = {
   craft: { label: '提炼写作经验', icon: '✍', view: { type: 'llmwiki', tab: 'craft' } },
   wikiLint: { label: 'LLMWiki 体检', icon: '⚗', view: { type: 'llmwiki' } },
   panoBuild: { label: '全景图生成', icon: '🗺', view: { type: 'panorama' } },
+  pptImport: { label: 'PPT 处理结果加入资料库', icon: '🗂', view: { type: 'pptproc' } },
+  pptFix: { label: 'AI 校验字体和排版', icon: '🪄', view: { type: 'pptproc', op: 'fix' } },
   pptShots: { label: 'PPT 处理结果截图', icon: '🖼', view: { type: 'pptproc' } },
   panoTranslate: { label: '全景图翻译', icon: '🌐', view: { type: 'panorama' } },
   notesGen: { label: '讲解词生成', icon: '✍', view: { type: 'notesreview' } },
@@ -71,7 +74,7 @@ class Handle {
   /** 同 gate，被关闭时抛出（用于 run 包装的函数） */
   async check() { if (!(await this.gate())) throw new StopError(); }
   release() { const w = this.waiters; this.waiters = []; for (const f of w) f(); }
-  pause() { if (this.ended || this.cancelled || !this.canPause || this.wantPause) return false; this.wantPause = true; this.status = 'pausing'; for (const f of [...this.breaks]) f(); this.jobs.persist(this); this.jobs.touch(true); this.told(true); return true; }
+  pause() { if (this.ended || this.cancelled || !this.canPause || this.wantPause) return false; this.wantPause = true; this.status = 'pausing'; for (const f of [...this.breaks]) f(); this.jobs.persist(this); this.jobs.touch(true); this.told(true); if (this.queued) setImmediate(() => this.jobs.pump()); return true; }
   resume() { if (this.ended || !this.wantPause) return false; this.wantPause = false; if (this.status !== 'stopping') this.status = 'running'; this.release(); this.jobs.persist(this); this.jobs.touch(true); this.told(false); return true; }
   stop() {
     if (this.ended || this.cancelled) return false;
@@ -126,7 +129,6 @@ class Jobs {
     this.live = new Map();   // id → Handle（正在执行）
     this.defs = {};          // kind → { run（排队执行）, restart }
     this.adapters = [];
-    this.busy = null;        // 排队任务中正在执行的 id
     this.tmp = 0;
     this.db.exec(`CREATE TABLE IF NOT EXISTS bg_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ref TEXT, title TEXT, args TEXT, status TEXT, done INTEGER DEFAULT 0, total INTEGER DEFAULT 0,
       label TEXT, error TEXT, note TEXT, created_at INTEGER, started_at INTEGER, finished_at INTEGER)`);
@@ -169,7 +171,7 @@ class Jobs {
     this.live.delete(h.id);
     const ms = Date.now() - h.started;
     try {
-      if (!h.saved && (ms >= QUIET_MS || h.status !== 'done')) { h.id = this.insert(h.kind, { title: h.title, args: h.args, ref: h.ref, total: h.total }, 'running'); this.db.prepare('UPDATE bg_jobs SET started_at = ?, created_at = ? WHERE id = ?').run(h.started, h.started, h.id); h.saved = true; }
+      if (!h.saved && !h.hide && (ms >= QUIET_MS || h.status !== 'done')) { h.id = this.insert(h.kind, { title: h.title, args: h.args, ref: h.ref, total: h.total }, 'running'); this.db.prepare('UPDATE bg_jobs SET started_at = ?, created_at = ? WHERE id = ?').run(h.started, h.started, h.id); h.saved = true; }
       if (h.saved) this.db.prepare('UPDATE bg_jobs SET status = ?, done = ?, total = ?, label = ?, error = ?, note = ?, finished_at = ? WHERE id = ?').run(h.status, h.done | 0, h.total | 0, clip(h.label, 200), clip(h.error, 1000), clip(h.note, 300), Date.now(), h.id);
     } catch { /* 程序退出时数据库可能已关闭 */ }
     this.touch(true);
@@ -188,21 +190,32 @@ class Jobs {
   /** 某个 key 最近一次任务（不管状态） */
   last(kind, key) { return this.db.prepare('SELECT * FROM bg_jobs WHERE kind = ? AND ref = ? ORDER BY id DESC LIMIT 1').get(kind, key) || null; }
   pump() {
-    if (this.busy || this.closed) return;
-    const pick = (this.front && this.db.prepare("SELECT * FROM bg_jobs WHERE id = ? AND status = 'queued'").get(this.front)) || this.db.prepare("SELECT * FROM bg_jobs WHERE status = 'queued' ORDER BY id LIMIT 1").get();
-    this.front = null;
-    if (!pick) return;
-    const def = this.defs[pick.kind];
-    if (!def || !def.run) { this.db.prepare("UPDATE bg_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?").run('这个版本不支持这种任务', Date.now(), pick.id); setImmediate(() => this.pump()); return; }
-    const h = new Handle(this, pick, { args: J(pick.args, null) });
-    this.busy = pick.id;
-    this.live.set(pick.id, h);
-    this.db.prepare("UPDATE bg_jobs SET status = 'running', started_at = ? WHERE id = ?").run(h.started, pick.id);
+    if (this.closed) return;
+    const front = this.front; this.front = null;
+    const rows = this.db.prepare("SELECT * FROM bg_jobs WHERE status = 'queued' ORDER BY id").all();
+    if (front) rows.sort((x, y) => (y.id === front) - (x.id === front));
+    const used = {};
+    for (const h of this.live.values()) if (h.queued && !h.wantPause) used[h.kind] = (used[h.kind] || 0) + 1;
+    for (const r of rows) {
+      const def = this.defs[r.kind];
+      if (!def || !def.run) { this.db.prepare("UPDATE bg_jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?").run('这个版本不支持这种任务', Date.now(), r.id); continue; }
+      if ((used[r.kind] || 0) >= (def.max || 1)) continue;
+      used[r.kind] = (used[r.kind] || 0) + 1;
+      this.start(r, def);
+    }
+  }
+  start(row, def) {
+    const h = new Handle(this, row, { args: J(row.args, null) });
+    h.queued = true;
+    this.live.set(row.id, h);
+    this.db.prepare("UPDATE bg_jobs SET status = 'running', started_at = ? WHERE id = ?").run(h.started, row.id);
     this.touch(true);
     Promise.resolve().then(() => jobCtx.run(h, () => def.run(h.args || {}, h))).then((note) => h.finish(h.cancelled ? 'stopped' : 'done', { note: typeof note === 'string' ? note : '' }))
-      .catch((e) => { h.finish(h.cancelled ? 'stopped' : 'failed', { error: h.cancelled ? '' : String((e && e.message) || e) }); if (!h.cancelled) this.log.warn(`[异步任务] ${KINDS[pick.kind].label}「${pick.title}」失败：${e.message}`); })
-      .finally(() => { this.busy = null; setImmediate(() => this.pump()); });
+      .catch((e) => { h.finish(h.cancelled ? 'stopped' : 'failed', { error: h.cancelled ? '' : String((e && e.message) || e) }); if (!h.cancelled) this.log.warn(`[异步任务] ${KINDS[row.kind].label}「${row.title}」失败：${e.message}`); })
+      .finally(() => setImmediate(() => this.pump()));
   }
+  /** 这种任务还有没有在排队或执行的 */
+  pending(kind) { return !!this.db.prepare("SELECT 1 FROM bg_jobs WHERE kind = ? AND status IN ('queued', 'running') LIMIT 1").get(kind); }
 
   // ---------- 操作 ----------
   async act(id, action) {
