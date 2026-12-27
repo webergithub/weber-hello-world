@@ -37,11 +37,20 @@ const LS = 'ppta.pptproc';
 const readSet = () => { const v = readJson(LS, {}); const order = (v.order || []).filter((k) => DEF.order.includes(k)); return { ...DEF, ...v, order: [...order, ...DEF.order.filter((k) => !order.includes(k))], ops: { ...DEF.ops, ...v.ops }, tr: { ...DEF.tr, ...v.tr }, font: { ...DEF.font, ...v.font }, fix: { ...DEF.fix, ...v.fix }, out: { ...DEF.out, ...v.out, lib: { ...DEF.out.lib, ...((v.out || {}).lib || {}) } } }; };
 
 // ---------- 会话内的状态（离开页面再回来保持；处理在后台继续） ----------
-const S = { files: [], pick: {}, dirs: {}, roles: {}, seq: [], cur: null, view: 'work', hist: null, res: null, fixRun: null, again: new Set(), watch: null, seen: null, set: null, v: 0 };
+const S = { files: [], pick: {}, dirs: {}, roles: {}, seq: [], cur: null, view: 'work', hist: null, res: null, fixRun: null, again: new Set(), watch: null, seen: null, sets: {}, tpl: null, merge: false, v: 0 };
 const subs = new Set();
 const put = (p) => { Object.assign(S, p); S.v++; for (const f of subs) f(); };
-const useS = () => { useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => S.v); if (!S.set) S.set = readSet(); return S; };
-const setSet = (p) => { const n = { ...S.set, ...p }; saveJson(LS, n); put({ set: n }); };
+const useS = () => { useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => S.v); return S; };
+// 每个 PPT 各有一套设置（步骤、顺序、参数、输出），互不影响（v4.6）；S.set = 正在看的这一套。最近改过的作为以后新加入的 PPT 的初始设置。
+// 合并为一个 PPT 时合起来是一个任务，用 MERGE 这一套，各个 PPT 自己的设置保留着。
+const MERGE = '*';
+const copySet = (x) => JSON.parse(JSON.stringify(x));
+const setKey = () => (S.merge ? MERGE : (S.files.find((f) => f.path === S.cur) || S.files[0] || {}).path || '');
+Object.defineProperty(S, 'set', { get() { if (!S.tpl) { S.tpl = readSet(); S.merge = S.tpl.out.mode === 'merge'; } return S.sets[setKey()] || S.tpl; } });
+const setSet = (p) => { const n = { ...S.set, ...p }; n.out = { ...n.out, mode: S.merge ? 'merge' : 'each' }; const k = setKey(); S.tpl = copySet(n); saveJson(LS, n); put(k ? { sets: { ...S.sets, [k]: n } } : {}); };
+const setMerge = (on) => { if (!!S.merge === on) return; const from = copySet(S.set); if (on) S.sets = { ...S.sets, [MERGE]: S.sets[MERGE] || from }; S.merge = on; setSet({ out: { ...S.set.out, mode: on ? 'merge' : 'each' } }); };
+/** 把正在看的设置复制给列表中的其他 PPT */
+const copyToAll = () => put({ sets: { ...S.sets, ...Object.fromEntries(S.files.map((f) => [f.path, copySet(S.set)])) } });
 const patchFile = (path, p) => put({ files: S.files.map((f) => (f.path === path ? { ...f, ...p } : f)) });
 
 const setFix = (p) => setSet({ fix: { ...S.set.fix, ...p } });
@@ -49,7 +58,7 @@ const setOp = (k, on) => setSet({ ops: { ...S.set.ops, [k]: on } });
 
 let chain = Promise.resolve();
 /** 加入文件：list = [{ path, pages? }]；没给 pages = 全选；已在列表中的合并勾选 */
-function addFiles(list) {
+function addFiles(list, ops = null) {
   const fresh = [];
   const files = [...S.files], want = { ...S.want };
   for (const x of list) {
@@ -58,7 +67,9 @@ function addFiles(list) {
       if (has.loading) want[x.path] = [...(want[x.path] || []), ...x.pages]; else put({ pick: { ...S.pick, [x.path]: new Set([...(S.pick[x.path] || []), ...x.pages]) } });
     }
   }
-  put({ files, want, cur: list[0] ? list[0].path : S.cur, view: 'work' });
+  const init = copySet(S.set); const sets = { ...S.sets }; for (const p of fresh) sets[p] = { ...copySet(S.merge ? S.tpl : init), ...(ops ? { ops: { ...ops } } : {}) };
+  if (ops && list.length) for (const x of list) sets[x.path] = { ...sets[x.path], ops: { ...ops } };
+  put({ files, want, sets, cur: list[0] ? list[0].path : S.cur, view: 'work' });
   for (const p of fresh) chain = chain.then(() => loadFile(p));
   return chain;
 }
@@ -72,7 +83,7 @@ async function loadFile(p, keep = false) {
     put({ pick: { ...S.pick, [p]: w ? new Set(w.filter((n) => all.has(n))) : all } });
   } catch (e) { patchFile(p, { loading: false, error: e.message }); }
 }
-const removeFiles = (paths) => { const r = new Set(paths); const files = S.files.filter((f) => !r.has(f.path)); const drop = (m) => Object.fromEntries(Object.entries(m).filter(([k]) => !r.has(k))); put({ files, pick: drop(S.pick), dirs: drop(S.dirs), roles: drop(S.roles), cur: r.has(S.cur) ? (files[0] ? files[0].path : null) : S.cur }); };
+const removeFiles = (paths) => { const r = new Set(paths); const files = S.files.filter((f) => !r.has(f.path)); const drop = (m) => Object.fromEntries(Object.entries(m).filter(([k]) => !r.has(k))); put({ files, sets: drop(S.sets), pick: drop(S.pick), dirs: drop(S.dirs), roles: drop(S.roles), cur: r.has(S.cur) ? (files[0] ? files[0].path : null) : S.cur }); };
 
 /** 一页会变成什么底色（与主进程规则一致）：null = 不变 */
 const dirOf = (s, own, direction) => { if (own === 'keep') return null; const d = own || direction; if (d === 'toLight') return s.theme === 'dark' ? 'toLight' : null; if (d === 'toDark') return s.theme === 'dark' ? null : 'toDark'; return s.theme === 'dark' ? 'toLight' : 'toDark'; };
@@ -203,8 +214,9 @@ export default function PptProcView() {
     if (!v || S.seen === v || !(v.path || v.paths || v.slideIds || v.op)) return;
     S.seen = v;
     if (v.op === 'tasks' || (v.op === 'fix' && !(v.path || v.paths || v.slideIds))) put({ view: 'tasks' }); // 任务中心 / 通知点过来：看任务清单
-    else if (v.op) setSet({ ops: { translate: false, convert: false, font: false, fix: false, [v.op]: true } });
-    if (v.path || v.paths) addFiles((v.paths || [v.path]).map((path) => ({ path })));
+    const ops = v.op && v.op !== 'tasks' ? { translate: false, convert: false, font: false, fix: false, [v.op]: true } : null;
+    if (ops && (S.merge || !(v.path || v.paths))) setSet({ ops });
+    if (v.path || v.paths) addFiles((v.paths || [v.path]).map((path) => ({ path })), ops);
     if (v.slideIds) addIds(v.slideIds).catch((e) => app.toast(e.message, 'error'));
   }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -222,22 +234,36 @@ export default function PptProcView() {
   };
   const setDir = (no, d) => { const m = { ...(S.dirs[cur.path] || {}) }; if (d) m[no] = d; else delete m[no]; put({ dirs: { ...S.dirs, [cur.path]: m } }); };
   const ownDir = (no) => (cur && (s.dirs[cur.path] || {})[no]) || '';
-  const willTurn = useMemo(() => { let n = 0; for (const f of ready) for (const x of f.slides) if (s.pick[f.path].has(x.no) && dirOf(x, (s.dirs[f.path] || {})[x.no], set.direction)) n++; return n; }, [s.v]); // eslint-disable-line react-hooks/exhaustive-deps
+  const turnOf = (f, x) => (f.slides || []).filter((p) => (s.pick[f.path] || new Set()).has(p.no) && dirOf(p, (s.dirs[f.path] || {})[p.no], x.direction)).length;
+  const willTurn = useMemo(() => (s.merge ? ready : cur ? [cur] : []).reduce((n, f) => n + turnOf(f, set), 0), [s.v]); // eslint-disable-line react-hooks/exhaustive-deps
   const move = (i, d) => { const n = [...s.files]; const j = i + d; if (j < 0 || j >= n.length) return; [n[i], n[j]] = [n[j], n[i]]; put({ files: n }); };
   const setFont = (k, p) => setSet({ font: { ...S.set.font, [k]: { ...S.set.font[k], ...p } } });
   const setOut = (p) => setSet({ out: { ...S.set.out, ...p } });
-  const out = set.out;
-  const fontOk = ROLES.some(([k]) => set.font[k].latin || set.font[k].ea || Number(set.font[k].size) > 0);
-  const tr = set.tr, trTo = tr.to === 'other' ? tr.other.trim() : tr.to;
+  const out = { ...set.out, mode: s.merge ? 'merge' : 'each' };
+  const setOf = (f) => (s.merge ? set : s.sets[f.path] || set);
+  const toOf = (t) => (t.to === 'other' ? t.other.trim() : t.to);
+  const tr = set.tr, trTo = toOf(tr);
   const ai = app.config && app.config.ai; const aiOk = !!(ai && ai.ok);
   const setTr = (p) => setSet({ tr: { ...S.set.tr, ...p } });
   // 文件没读完时不能开始：读完才知道有哪些页（v3.39）
   const adding = usePending('pptproc.add');
   const reading = s.files.filter((f) => f.loading).length;
   const wait = firstWait([adding, reading > 0 && { text: '正在读取 PPT', done: s.files.length - reading, total: s.files.length }]);
-  const steps = set.order.filter((k) => set.ops[k]);
-  const okOf = { translate: aiOk && !!trTo, convert: willTurn > 0 || steps.length > 1, font: fontOk, fix: aiOk && (set.fix.font || set.fix.layout) };
-  const can = !wait && total > 0 && steps.length > 0 && steps.every((k) => okOf[k]) && (out.mode === 'merge' || out.where === 'same' || !!out.dir);
+  const stepsOf = (x) => x.order.filter((k) => x.ops[k]);
+  const steps = stepsOf(set);
+  /** 这一套设置还缺什么；'' = 可以开始 */
+  const lack = (x, turn) => {
+    const l = stepsOf(x); if (!l.length) return '没有选处理步骤';
+    if ((x.ops.translate || x.ops.fix) && !aiOk) return '没有可用的大模型';
+    if (x.ops.translate && !toOf(x.tr)) return '没有填目标语言';
+    if (x.ops.font && !ROLES.some(([k]) => x.font[k].latin || x.font[k].ea || Number(x.font[k].size) > 0)) return '没有填字体或字号';
+    if (x.ops.fix && !x.fix.font && !x.fix.layout) return 'AI 校验没有选内容';
+    if (l.length === 1 && x.ops.convert && !turn) return '所选页面已经是这个底色';
+    return !s.merge && x.out.where === 'dir' && !x.out.dir ? '没有选输出目录' : '';
+  };
+  const whyNot = (f) => (f.error ? '无法读取' : !f.slides ? '正在读取' : !(s.pick[f.path] || new Set()).size ? '没有选页面' : lack(setOf(f), turnOf(f, setOf(f))));
+  const good = s.merge ? [] : s.files.filter((f) => !whyNot(f));
+  const mergeWhy = s.merge ? (ready.length ? lack(set, willTurn) : '没有选页面') : '';
 
   const upload = async (folder) => {
     const ps = folder ? await api.selectDir('选择包含 PPT 的文件夹（会包含子文件夹）') : await api.selectFiles('选择 PPT（可多选）');
@@ -247,25 +273,34 @@ export default function PptProcView() {
   };
   const openResult = (t) => put({ view: 'res', res: { id: t.history } });
   const openFix = (t) => put({ view: 'fix', fixRun: t.fix });
-  const run = async () => {
-    const items = ready.map((f) => ({ path: f.path, pages: s.pick[f.path].size === f.slides.length ? null : [...s.pick[f.path]].sort((a, b) => a - b), dirs: s.dirs[f.path], roles: s.roles[f.path] }));
-    const picked = new Set(ready.flatMap((f) => [...s.pick[f.path]].map((n) => `${f.path}|${n}`)));
-    const seq = s.seq.filter((x) => picked.has(`${x.path}|${x.no}`));
-    let file = '';
-    if (out.mode === 'merge') {
+  /** 一个任务的内容：list = 这个任务的文件（合并时多个），x = 用哪一套设置 */
+  const taskOf = (list, x, file = '') => {
+    const items = list.map((f) => ({ path: f.path, pages: s.pick[f.path].size === f.slides.length ? null : [...s.pick[f.path]].sort((a, b) => a - b), dirs: s.dirs[f.path], roles: s.roles[f.path] }));
+    const picked = new Set(list.flatMap((f) => [...s.pick[f.path]].map((n) => `${f.path}|${n}`))); const seq = s.seq.filter((q) => picked.has(`${q.path}|${q.no}`)); const mode = s.merge ? 'merge' : 'each';
+    return { items, seq: s.merge && seq.length === picked.size ? seq : [], steps: stepsOf(x),
+      translate: x.ops.translate ? { to: toOf(x.tr), notes: x.tr.notes, terms: x.tr.terms, fresh: !x.tr.reuse, fix: x.tr.fix } : null, convert: x.ops.convert ? { direction: x.direction } : null, font: x.ops.font ? x.font : null,
+      fix: x.ops.fix ? { font: x.fix.font, layout: x.fix.layout, note: x.fix.note, wait: x.fix.wait } : null,
+      out: { mode, keep: x.out.keep, dir: mode === 'each' && x.out.where === 'dir' ? x.out.dir : '', library: !!x.out.lib[mode], file } };
+  };
+  /** 开始：list 中每个 PPT 按自己的设置各成一个任务；一个没能开始不影响其他 */
+  const run = async (list) => {
+    const jobs = [];
+    if (s.merge) {
       const base = ready[0].name.replace(/\.[^.]+$/, '');
       const sfx = { translate: () => `_${langName(tr)}`, convert: () => ({ auto: '_黑白互转', toLight: '_白底', toDark: '_黑底' })[set.direction], font: () => '_字体统一', fix: () => '_AI校正' };
-      file = await api.saveFile(`${base}${ready.length > 1 ? `等${ready.length}个文件` : ''}${steps.map((k) => sfx[k]()).join('')}.pptx`, 'pptx', 'convert');
+      const file = await api.saveFile(`${base}${ready.length > 1 ? `等${ready.length}个文件` : ''}${steps.map((k) => sfx[k]()).join('')}.pptx`, 'pptx', 'convert');
       if (!file) return;
-    }
-    try {
-      const l = await api.ptaskSubmit({ items, seq: out.mode === 'merge' && seq.length === picked.size ? seq : [], steps,
-        translate: set.ops.translate ? { to: trTo, notes: tr.notes, terms: tr.terms, fresh: !tr.reuse, fix: tr.fix } : null, convert: set.ops.convert ? { direction: set.direction } : null, font: set.ops.font ? set.font : null,
-        fix: set.ops.fix ? { font: set.fix.font, layout: set.fix.layout, note: set.fix.note, wait: set.fix.wait } : null,
-        out: { mode: out.mode, keep: out.keep, dir: out.mode === 'each' && out.where === 'dir' ? out.dir : '', library: !!out.lib[out.mode], file } });
-      put({ view: 'tasks', again: new Set([...S.again, ...l.filter((x) => x.again).map((x) => x.id)]), watch: l.length === 1 && !l[0].again ? l[0].id : null });
-      const old = l.filter((x) => x.again).length; if (old) app.toast(`${old === l.length ? '' : `${old} 个 `}文件与设置都没有变，显示已有的任务；要再做一遍，点“↻ 重新执行”`, 'info', { cat: 'PPT 处理' });
-    } catch (e) { app.toast(e.message, 'error', { cat: 'PPT 处理' }); }
+      jobs.push([ready[0].name, taskOf(ready, set, file)]);
+    } else for (const f of list) jobs.push([f.name, taskOf([f], setOf(f))]);
+    const l = [], bad = [];
+    for (const [name, o] of jobs) { try { l.push(...await api.ptaskSubmit(o)); } catch (e) { bad.push(`${name}：${e.message}`); } }
+    if (bad.length) app.toast(`没有开始：${bad.join('；')}`, 'error', { cat: 'PPT 处理' });
+    if (!l.length) return;
+    const old = l.filter((x) => x.again).length, stay = !s.merge && list.length < s.files.length; // 只开始了一部分：留在这里，接着设置其他 PPT
+    put({ again: new Set([...S.again, ...l.filter((x) => x.again).map((x) => x.id)]), ...(stay ? {} : { view: 'tasks', watch: l.length === 1 && !old ? l[0].id : null }) });
+    const link = { label: '查看任务', link: { type: 'view', view: { type: 'pptproc', op: 'tasks' } } };
+    if (old) app.toast(`${old === l.length ? '' : `${old} 个 PPT 的`}文件与设置都没有变，显示已有的任务；要再做一遍，点“↻ 重新执行”`, 'info', { cat: 'PPT 处理', ...(stay ? link : {}) });
+    else if (stay) app.toast(`已开始：${jobs.map(([n]) => n).join('、')}`, 'info', { cat: 'PPT 处理', ...link });
   };
 
   const sources = (big) => (
@@ -361,6 +396,7 @@ export default function PptProcView() {
                 return (
                   <div key={f.path} className={`pp-file ${cur && cur.path === f.path ? 'on' : ''}`} title={f.path} onClick={() => put({ cur: f.path })}>
                     <div className="pp-file-n ellipsis">{f.name}</div>
+                    {!s.merge && f.slides && <div className="pp-file-steps">{stepsOf(setOf(f)).map((k, q) => <React.Fragment key={k}>{q > 0 && <i>→</i>}<span>{STEP_LABEL[k]}</span></React.Fragment>)}{whyNot(f) && <span className="warn">{whyNot(f)}</span>}</div>}
                     <div className="pp-file-m">
                       {f.error ? <span className="danger-fg small" title={f.error}>{f.error}</span> : f.loading ? <span className="muted small">读取中…</span> : <label className="chk small" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={n === f.slides.length} ref={(el) => { if (el) el.indeterminate = n > 0 && n < f.slides.length; }} onChange={() => put({ pick: { ...S.pick, [f.path]: n === f.slides.length ? new Set() : new Set(f.slides.map((x) => x.no)) } })} /> {n} / {f.slides.length} 页</label>}
                       {st && <span className="status s-running">处理中</span>}
@@ -404,11 +440,12 @@ export default function PptProcView() {
             </div>
           </div>
           <div className="pp-side">
-            <div className="pp-side-body">
+            <div className="pp-side-head"><b className="ellipsis" title={s.merge ? '' : cur.path}>{s.merge ? `合并为一个 PPT（${s.files.length} 个文件）` : cur.name}</b><span className="spacer" />{!s.merge && s.files.length > 1 && <button className="btn tiny" title="用这个 PPT 的设置覆盖列表中其他 PPT 的设置" onClick={() => { if (confirm(`把《${cur.name}》的设置复制给其他 ${s.files.length - 1} 个 PPT？它们原来的设置会被覆盖。`)) copyToAll(); }}>复制给其他 PPT</button>}</div>
+            <div className="pp-side-body" key={s.merge ? MERGE : cur.path}>
               {set.order.map((k, i) => <StepBox key={k} k={k} i={i} on={!!set.ops[k]} no={steps.length > 1 ? steps.indexOf(k) + 1 : 0} {...stepBox[k]} />)}
               <section className="on">
                 <div className="pp-op">💾 输出</div>
-                <div className="seg"><button className={out.mode === 'each' ? 'on' : ''} onClick={() => setOut({ mode: 'each' })}>每个文件各一份</button><button className={out.mode === 'merge' ? 'on' : ''} onClick={() => setOut({ mode: 'merge' })}>合并为一个 PPT</button></div>
+                <div className="seg"><button className={out.mode === 'each' ? 'on' : ''} onClick={() => setMerge(false)}>每个文件各一份</button><button className={out.mode === 'merge' ? 'on' : ''} onClick={() => setMerge(true)}>合并为一个 PPT</button></div>
                 {out.mode === 'each' && <>
                   <div className="row small"><span className="muted">没选的页面</span><div className="seg"><button className={out.keep ? 'on' : ''} onClick={() => setOut({ keep: true })}>保留原样</button><button className={!out.keep ? 'on' : ''} onClick={() => setOut({ keep: false })}>去掉</button></div></div>
                   <div className="row small"><span className="muted">保存到</span><div className="seg"><button className={out.where === 'same' ? 'on' : ''} onClick={() => setOut({ where: 'same' })}>原目录</button><button className={out.where === 'dir' ? 'on' : ''} onClick={async () => { const r = out.dir ? [out.dir] : await api.selectDir('选择输出目录', true); if (r && r[0]) setOut({ where: 'dir', dir: r[0] }); }}>指定目录</button></div></div>
@@ -419,7 +456,9 @@ export default function PptProcView() {
             </div>
             {wait && <div className="pp-wait"><WaitTip w={wait} /></div>}
             <div className="pp-run">
-              <button className="btn primary" disabled={!can} onClick={run}>{out.mode === 'each' && ready.length > 1 ? `▶ 开始处理（${ready.length} 个任务，${total} 页）` : `▶ 开始处理（${total} 页）`}</button>
+              {s.merge ? <button className="btn primary" disabled={!!wait || !!mergeWhy} title={mergeWhy} onClick={() => run()}>▶ 开始处理（合并为 1 个任务，{total} 页）</button>
+                : <><button className={`btn ${s.files.length > 1 ? '' : 'primary'}`} data-run="one" disabled={!!whyNot(cur)} title={whyNot(cur)} onClick={() => run([cur])}>▶ 开始{s.files.length > 1 ? '这个 PPT' : `处理（${pick.size} 页）`}</button>
+                  {s.files.length > 1 && <button className="btn primary" data-run="all" disabled={!!wait || !good.length} onClick={() => run(good)}>▶ 全部开始（{good.length} 个任务）</button>}</>}
             </div>
           </div>
         </div>

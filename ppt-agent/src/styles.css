@@ -2264,6 +2264,8 @@ tr.row-click { cursor: pointer; }
 .pp-roles .input.changed { border-color: var(--accent); }
 
 /* v4.5 步骤：⠿ 拖动排序，序号 = 执行顺序；任务清单 */
+.pp-side-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); min-width: 0; } .pp-side-head > b { min-width: 0; } .pp-side-head > .btn { flex: none; }
+.pp-file-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; font-size: 11px; color: var(--fg2); } .pp-file-steps i { font-style: normal; opacity: .6; } .pp-file-steps .warn { color: var(--warn-fg, var(--danger)); margin-left: 4px; }
 .pp-step-h { display: flex; align-items: center; gap: 6px; } .pp-step-h > .pp-op { flex: 1; min-width: 0; }
 .pp-grip { cursor: grab; color: var(--fg2); padding: 2px; user-select: none; } .pp-grip:active { cursor: grabbing; }
 .pp-step-no { flex: none; width: 18px; height: 18px; line-height: 18px; border-radius: 50%; text-align: center; font-size: 11px; background: var(--accent); color: #fff; }

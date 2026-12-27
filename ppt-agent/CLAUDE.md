@@ -5,7 +5,7 @@
 每次根据用户指令迭代功能后：
 
 1. 刷新需求文档 `docs/需求文档.md`：版本号、变更记录、需求清单（新需求加编号与状态），并用 `pandoc docs/需求文档.md -o docs/需求文档.docx` 生成 Word 版。
-2. 版本号有两套，都写在 `package.json`（`electron/core/base/version.js` 读取，不要在别处写死）：`release` = 发布名 `vYYMMDD`（发布当天的日期，同一天再次发布时不变），`version` = 语义化版本，每次递增；两处 `artifactName` 里的发布名一起改。界面显示用 `ver.label`（“v261227 · v4.5.1”，两套都要显示）。需求文档变更记录写“| v4.0.0 / v261224 |”。1.0 – 3.42.0 统称 v261223。单元测试会检查这几处一致。
+2. 版本号有两套，都写在 `package.json`（`electron/core/base/version.js` 读取，不要在别处写死）：`release` = 发布名 `vYYMMDD`（发布当天的日期，同一天再次发布时不变），`version` = 语义化版本，每次递增；两处 `artifactName` 里的发布名一起改。界面显示用 `ver.label`（“v261227 · v4.6.0”，两套都要显示）。需求文档变更记录写“| v4.0.0 / v261224 |”。1.0 – 3.42.0 统称 v261223。单元测试会检查这几处一致。
 3. 运行 `npm test`，并用 Playwright 驱动界面验证改动（`xvfb-run`）。
 4. 打包 Windows exe：`npx vite build && npx electron-builder --win portable --x64 --publish never`，把产物复制到 `download/`（保留当前版本和历史最后一版 `PPT-Agent-v261223-3.42.0-…exe`，其余旧 exe 删除）。同步更新 README 中的下载文件名。
 5. 提交并推送到 GitHub，然后在对话中发送 exe 与需求文档给用户下载；同时给出 GitHub 直接下载链接（`https://github.com/webergithub/weber-hello-world/raw/claude/trusting-dijkstra-6yrvoy/ppt-agent/download/<exe 文件名>`，仓库为公开仓库，不需要登录），README 中的直接下载链接同步更新。对话中的大文件（约 92MB）可能下载失败，需要时可另外发送分段文件（`split` 成约 33MB 的 .bin + `合并.cmd` 用 `copy /b` 合并）。
@@ -153,6 +153,7 @@
 - 任务互不影响（v261227，用户要求“某个任务没有执行完不要影响其他任务”）：`jobs.js` 每类任务一个队列，`register(kind, { max })` 设同时执行数（默认 1），暂停的不占位置；新功能不要在一个任务里 `await` 另一类任务的结果。界面不要用一个全局 `busy` 锁住整页，进度按任务显示。
 - 结果加入资料库（v261227）：`pptproc.record()` 记历史后 `importLater`（任务 `pptImport`），`importOutput` 只解析与入库；**不要在用户等待的流程里 `await` Office 截图或 `refreshLibrary`**（全库重算在万份资料上要一分钟以上），置 `libraryDirty` 后 `kickLibraryRefresh()`，截图用 `shotsLater / applyShots` 补。状态在结果的 `library: wait | done | failed | stopped`。
 - PPT 处理任务（v261227 / 4.5.0，用户要求“不同的 ppt 作为不同的任务”“多选、拖动排序、串行执行”）：`deliver/proctasks.js`（`service.ptasks`，表 `proc_tasks`，任务类型 `pptProc`，最多同时 3 个）每个文件一行，状态以 `bg_jobs` 为准；`pptproc.one()` 按 `steps` 循环，每步只读上一步的文件，**新增处理步骤 = 加进 `STEPS`、`normalize`、`one` 的分支、后缀和界面的 `stepBox`**，不要假定固定顺序。做到 AI 校验时 `chain` 存前几步的结果，文件留在 `dataDir/pptfix/<编号>`，选用（choose）/ 继续（retry）/ 改选后重新生成都从这里接着做。`proc.run` 只给内部调用（统一底色），不能带 `fix`。
+- PPT 处理的设置按 PPT 各存一份（4.6.0，用户要求“互相之间比如有的选择了翻译，有的没选，互不影响”）：`PptProcView.jsx` 的 `S.sets[路径]`，`S.set` 是正在看的那一份（只读，修改一律走 `setSet`），合并模式用 `S.sets['*']`；每个 PPT 单独提交一次 `ptaskSubmit`。新增设置项放进 `DEF`，并在 `lack()` 里检查、`taskOf()` 里提交，不要做成所有文件共用。
 - AI 校验字体和排版（v261227）：`deliver/aifix.js`（`service.fix`，表 `fix_runs / fix_pages`，任务 `pptFix`，提示词与测试替身也在这里）+ `deliver/pageedit.js`（一页 → 排版清单 → 按编号修改；程序保证不改文字 / 图片 / 颜色，改后重新量，新增重叠撤回）；预览用 `parsePptx` 的 `only / overlay`，与生成时写入的是同一份 XML。模型接口不支持图片，只发文字与位置数据；接口支持图片后再考虑附截图。对照时两版要么都用真实截图，要么都用内置预览。界面 `FixView.jsx`。
 - 搜索结果排序（v261225，用户要求“相关性最高、多个词优先匹配最多的页面；按最近打开时间”）：规则只在 `src/pages/find/sortResults.js`（加排序方式改 `SORTS`）：全部查询词原样出现 → 匹配词数（含同义词）→ 原样出现的词数 → 相关度，与 `search.js` 的 `coverage().rank` 一致，左侧文件与右侧页面用同一种；`search.js` 截断文件时要保留匹配词最多的和最近打开的。最近打开 = `file_views` 的最近时间（`store.lastOpened`），只在出结果和点排序时读取，浏览时顺序不能变。
 - 搜索结果过滤（v4.2，用户要求“可以多选过滤原文是英文还是中文、黑底还是白底”）：只在 `src/pages/find/filterResults.js`（加条件改 `FILTERS`），在界面上过滤已有结果；`SearchView` 的结果区一律用过滤后的 `view`，不要直接用 `result`。`search.js` 给中文 / 英文 × 白底 / 黑底各留候选（`slideLimit` 的内部调用不需要）；文件主要语言用 `mainLang`，不要用 `files.lang`（夹英文术语的中文文件都是 mixed）。

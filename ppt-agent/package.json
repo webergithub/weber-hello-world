@@ -1,7 +1,7 @@
 {
   "name": "ppt-agent",
   "productName": "PPT智能体",
-  "version": "4.5.1",
+  "version": "4.6.0",
   "release": "v261227",
   "description": "PPT 智能解析、归档、搜索与编排工具（Electron）",
   "author": "weber",
