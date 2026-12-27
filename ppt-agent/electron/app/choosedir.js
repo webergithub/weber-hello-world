@@ -23,7 +23,7 @@ function chooseDataDir(current) {
     };
     const api = {
       info: () => ({
-        version: require('../core/base/version').release, current: { ...boot.dirInfo(current), current: true },
+        version: require('../core/base/version').label, current: { ...boot.dirInfo(current), current: true },
         history: (boot.read().dataDirHistory || []).filter((d) => !boot.same(d, current)).map(boot.dirInfo),
         defaultDir: boot.defaultDir(), lastEstimate: boot.lastEstimate(),
       }),

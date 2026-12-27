@@ -5,7 +5,7 @@
 每次根据用户指令迭代功能后：
 
 1. 刷新需求文档 `docs/需求文档.md`：版本号、变更记录、需求清单（新需求加编号与状态），并用 `pandoc docs/需求文档.md -o docs/需求文档.docx` 生成 Word 版。
-2. 版本号有两套，都写在 `package.json`（`electron/core/base/version.js` 读取，不要在别处写死）：`release` = 发布名 `vYYMMDD`（发布当天的日期，同一天再次发布时不变），`version` = 语义化版本，每次递增；两处 `artifactName` 里的发布名一起改。需求文档变更记录写“| v4.0.0 / v261224 |”。1.0 – 3.42.0 统称 v261223。单元测试会检查这几处一致。
+2. 版本号有两套，都写在 `package.json`（`electron/core/base/version.js` 读取，不要在别处写死）：`release` = 发布名 `vYYMMDD`（发布当天的日期，同一天再次发布时不变），`version` = 语义化版本，每次递增；两处 `artifactName` 里的发布名一起改。界面显示用 `ver.label`（“v261227 · v4.5.1”，两套都要显示）。需求文档变更记录写“| v4.0.0 / v261224 |”。1.0 – 3.42.0 统称 v261223。单元测试会检查这几处一致。
 3. 运行 `npm test`，并用 Playwright 驱动界面验证改动（`xvfb-run`）。
 4. 打包 Windows exe：`npx vite build && npx electron-builder --win portable --x64 --publish never`，把产物复制到 `download/`（保留当前版本和历史最后一版 `PPT-Agent-v261223-3.42.0-…exe`，其余旧 exe 删除）。同步更新 README 中的下载文件名。
 5. 提交并推送到 GitHub，然后在对话中发送 exe 与需求文档给用户下载；同时给出 GitHub 直接下载链接（`https://github.com/webergithub/weber-hello-world/raw/claude/trusting-dijkstra-6yrvoy/ppt-agent/download/<exe 文件名>`，仓库为公开仓库，不需要登录），README 中的直接下载链接同步更新。对话中的大文件（约 92MB）可能下载失败，需要时可另外发送分段文件（`split` 成约 33MB 的 .bin + `合并.cmd` 用 `copy /b` 合并）。

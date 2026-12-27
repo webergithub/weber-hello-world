@@ -475,7 +475,7 @@ test('v261224 两套版本号：发布名与语义化版本在各处一致', () 
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const v = require('../electron/core/base/version');
   assert.match(pkg.release, /^v\d{6}$/); assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
-  assert.strictEqual(v.label, `${pkg.release} · ${pkg.version}`);
+  assert.strictEqual(v.label, `${pkg.release} · v${pkg.version}`);
   for (const a of [pkg.build.artifactName, pkg.build.portable.artifactName]) assert.ok(a.startsWith(`PPT-Agent-${pkg.release}-\${version}-`), a);
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
   assert.strictEqual(lock.version, pkg.version); assert.strictEqual(lock.packages[''].version, pkg.version);

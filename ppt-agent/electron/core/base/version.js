@@ -5,7 +5,7 @@ const pkg = require('../../../package.json');
 
 const version = pkg.version;
 const release = pkg.release;
-/** 界面、日志、报告里显示的写法：v261224 · 4.0.0 */
-const label = `${release} · ${version}`;
+/** 界面、日志、报告里显示的写法：v261227 · v4.5.1 */
+const label = `${release} · v${version}`;
 
 module.exports = { version, release, label };
