@@ -85,8 +85,8 @@ function PageViewer({ r, pages, at, both, setBoth, pairs, issues, onNav, onClose
   );
 }
 
-/** 一次处理的结果：处理后的新页面（默认）/ 前后对照 / 译文 / 排版检查；ids = 同一批生成的几份输出 */
-export default function ProcResult({ id, ids = [], names = {}, onPick, onBack }) {
+/** 一次处理的结果：处理后的新页面（默认）/ 前后对照 / 译文 / 排版检查 */
+export default function ProcResult({ id, onBack }) {
   const app = useApp();
   const [r, setR] = useState(null);
   const [err, setErr] = useState('');
@@ -138,7 +138,7 @@ export default function ProcResult({ id, ids = [], names = {}, onPick, onBack })
       {at != null && at >= 0 && all[at] && <PageViewer r={r} pages={all} at={at} both={both} setBoth={setBoth} pairs={pairs} issues={issues} onNav={setAt} onClose={() => setAt(null)} />}
       <div className="pp-res-head">
         <button className="btn small" onClick={onBack}>← 返回</button>
-        {ids.length > 1 ? <select className="input pp-res-pick" value={id} title={r.path} onChange={(e) => onPick(Number(e.target.value))}>{ids.map((x) => <option key={x} value={x}>{names[x] || x}</option>)}</select> : <b className="ellipsis" title={r.path}>{r.name || r.path.split(/[\\/]/).pop()}</b>}
+        <b className="ellipsis" title={r.path}>{r.name || r.path.split(/[\\/]/).pop()}</b>
         <span className="muted small">{stat}</span>
         <div className="spacer" />
         {r.library === 'wait' ? <span className="tag">正在加入资料库…</span> : !r.fileId && <>{r.library === 'failed' && <span className="tag warn" title={r.libraryError}>加入资料库失败</span>}<button className="btn small" onClick={addLib}>🗂 {r.library === 'failed' ? '重新加入资料库' : '加入资料库'}</button></>}

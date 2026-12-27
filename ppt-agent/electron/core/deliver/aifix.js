@@ -1,6 +1,6 @@
 'use strict';
 // AI 校验字体和排版（v4.4，用户要求）：所选页面逐页发给大模型，按它的意见改字体、字号、位置、对齐，生成新版；
-// 新旧两版逐页对比，由用户决定每页用哪一版，再生成 PPT。原文件只读。
+// 是 PPT 处理任务中的一步（proctasks.js）；新旧两版逐页对比，由用户决定每页用哪一版。原文件只读。
 //   一次校验 = fix_runs 一行，每页 = fix_pages 一行（新版存改过的页面 XML，生成 PPT 时原样写入，与预览一致）。
 //   每页互不影响：一页失败 / 超时只标记这一页，可单独重做；关闭程序后没做完的页可以继续。
 const fs = require('fs');
@@ -30,28 +30,31 @@ class AiFix {
   row(id) { const r = this.db.prepare('SELECT * FROM fix_runs WHERE id = ?').get(Number(id)); if (!r) throw new Error('校验记录不存在'); return { ...r, opts: J(r.opts, {}), files: J(r.files, []), outs: J(r.outs, []) }; }
   pageRow(id) { const p = this.db.prepare('SELECT * FROM fix_pages WHERE id = ?').get(Number(id)); if (!p) throw new Error('页面不存在'); return p; }
 
-  /** o = { items: [{ path, pages: [页码] | null }], font, layout（要校验的方面，默认都要）, note（补充要求） } → { id } */
-  async start(o = {}) {
-    const items = (o.items || []).filter((x) => x && x.path);
-    if (!items.length) throw new Error('请先选择 PPT 页面');
-    const scope = { font: o.font !== false, layout: o.layout !== false };
-    if (!scope.font && !scope.layout) throw new Error('请至少选择“字体”或“排版”');
-    const e = this.svc.ai.engine(); if (!e.ok) throw new Error(`AI 校验字体和排版需要大模型：${e.reason}`);
-    const files = [], pages = [];
-    for (const it of items) {
-      const f = await this.svc.proc.file(it.path); const want = Array.isArray(it.pages) ? new Set(it.pages.map(Number)) : null;
-      const l = f.slides.filter((s) => !want || want.has(s.no)); if (!l.length) continue;
-      files.push({ path: f.path, real: f.real, name: f.name, size: f.size, mtime: f.mtime, total: f.slides.length });
-      for (const s of l) pages.push([files.length - 1, s.no, s.title, s.theme]);
-    }
-    if (!pages.length) throw new Error('请先选择 PPT 页面');
-    const title = files.length === 1 ? files[0].name : `${files[0].name} 等 ${files.length} 个文件`;
-    const id = Number(this.db.prepare('INSERT INTO fix_runs(at, title, opts, files) VALUES (?, ?, ?, ?)').run(Date.now(), title, JSON.stringify({ ...scope, note: clip(tidy(o.note), 1000), items: items.map((x) => ({ path: x.path, pages: x.pages || null })) }), JSON.stringify(files)).lastInsertRowid);
-    const add = this.db.prepare("INSERT INTO fix_pages(run_id, file, no, title, theme, status, choice) VALUES (?, ?, ?, ?, ?, 'queued', 'old')");
-    this.svc.store.tx(() => { for (const p of pages) add.run(id, ...p); });
-    this.enqueue(id);
-    return { id };
+  /** PPT 处理做到 AI 校验这一步：file = 这一步拿到的文件；keep = 前面的步骤改过，留一份（原文件没改过就直接用原文件）→ 校验编号 */
+  async create({ file, keep, name, path: src, pages, opts }) {
+    const st = fs.statSync(file); const x = await parsePptx(file, { mediaKey: 'probe', log: this.log }); const want = new Set(pages);
+    const f = { path: src, real: file, keep, name, size: st.size, mtime: Math.round(st.mtimeMs), total: x.slides.length };
+    const id = Number(this.db.prepare('INSERT INTO fix_runs(at, title, opts, files) VALUES (?, ?, ?, ?)').run(Date.now(), name, JSON.stringify({ font: opts.font, layout: opts.layout, note: clip(tidy(opts.note), 1000) }), '[]').lastInsertRowid);
+    if (keep) { f.real = path.join(this.svc.dataDir, 'pptfix', `${id}${path.extname(file)}`); fs.mkdirSync(path.dirname(f.real), { recursive: true }); fs.copyFileSync(file, f.real); f.mtime = Math.round(fs.statSync(f.real).mtimeMs); }
+    this.db.prepare('UPDATE fix_runs SET files = ? WHERE id = ?').run(JSON.stringify([f]), id);
+    const add = this.db.prepare("INSERT INTO fix_pages(run_id, file, no, title, theme, status, choice) VALUES (?, 0, ?, ?, ?, 'queued', 'old')");
+    this.svc.store.tx(() => { for (const s of x.slides) if (want.has(s.index)) add.run(id, s.index, s.title || '', s.theme); });
+    return id;
   }
+  /** 这次校验用的文件（没有改动过） */
+  source(id) { const f = this.row(id).files[0]; this.fresh(f); return f.real; }
+  /** 留的那份文件（跟任务一起进回收站） */
+  snapFile(id) { const f = this.row(id).files[0]; return f && f.keep ? f.real : null; }
+  /** 选用新版的页写进去 → { run, pages: [{ page, summary, changes }], failed }；没有选用的不写 out */
+  async apply(id, out) {
+    const r = this.row(id), f = r.files[0]; this.fresh(f);
+    const l = this.db.prepare("SELECT * FROM fix_pages WHERE run_id = ? AND status = 'done' AND choice = 'new' ORDER BY no").all(r.id);
+    if (l.length) await this.save(f, l, out);
+    return { run: r.id, pages: l.map((p) => ({ page: p.no, summary: p.summary, changes: J(p.changes, []) })), failed: this.stats(r.id).failed };
+  }
+  brief(id) { return { ...this.stats(id), busy: this.busy(id) }; }
+  busy(id) { const r = this.db.prepare('SELECT job FROM fix_runs WHERE id = ?').get(Number(id)); return !!(r && r.job && (this.svc.jobs.live.has(r.job) || this.db.prepare("SELECT 1 FROM bg_jobs WHERE id = ? AND status IN ('queued', 'paused')").get(r.job))); }
+  /** 重做几页时单独排队（任务本身已经停在这一步或做完了） */
   enqueue(id) {
     const r = this.row(id); const n = this.db.prepare("SELECT COUNT(*) n FROM fix_pages WHERE run_id = ? AND status = 'queued'").get(r.id).n;
     const job = this.svc.jobs.enqueue('pptFix', { title: `${r.title}（${n} 页）`, args: { id: r.id }, key: String(r.id) });
@@ -60,9 +63,11 @@ class AiFix {
   }
 
   // ---------- 执行（任务中心排队） ----------
-  async work({ id }, h) {
+  /** retry = 连失败的页一起重做 */
+  async work({ id, retry = false }, h) {
     let r; try { r = this.row(id); } catch { return '记录已删除'; }
-    this.db.prepare("UPDATE fix_pages SET status = 'queued' WHERE run_id = ? AND status IN ('stopped', 'running')").run(r.id);
+    this.db.prepare("UPDATE fix_pages SET status = 'queued' WHERE run_id = ? AND (status IN ('stopped', 'running') OR (? AND status = 'failed'))").run(r.id, retry ? 1 : 0);
+    this.db.prepare('UPDATE fix_runs SET job = ? WHERE id = ?').run(h.id, r.id);
     const abort = new AbortController(); h.onStop = () => abort.abort();
     const count = () => this.db.prepare("SELECT COUNT(*) n, SUM(status NOT IN ('queued', 'running')) d FROM fix_pages WHERE run_id = ?").get(r.id);
     const tell = (p) => { const c = count(); h.update(c.d || 0, c.n, p ? `第 ${p.no} 页` : ''); this.emit({ run: r.id, page: p && p.id }); };
@@ -88,10 +93,10 @@ class AiFix {
     } finally {
       for (const p of open.values()) p.then((f) => f.zip.close(), () => {});
       this.db.prepare("UPDATE fix_pages SET status = 'stopped' WHERE run_id = ? AND status IN ('queued', 'running')").run(r.id);
+      this.db.prepare('UPDATE fix_runs SET job = NULL WHERE id = ? AND job = ?').run(r.id, h.id);
       this.emit({ run: r.id });
     }
     const st = this.stats(r.id);
-    if (!st.failed) this.svc.last.save('fix', r.opts, { id: r.id });
     await this.shotsLater(r.id).catch((e) => this.log.warn(`[AI 校验排版] 无法生成截图：${e.message}`));
     if (st.failed === st.total) throw new Error(this.db.prepare("SELECT error FROM fix_pages WHERE run_id = ? AND status = 'failed' LIMIT 1").get(r.id).error);
     return `${st.total} 页：改了 ${st.changed} 页，不用改 ${st.same} 页${st.failed ? `，失败 ${st.failed} 页` : ''}`;
@@ -104,7 +109,7 @@ class AiFix {
       return { zip, deck, parts, base: await this.deckStyle(f, r, i) };
     } catch (e) { zip.close(); throw e; }
   }
-  fresh(f) { let st = null; try { st = fs.statSync(f.path); } catch { throw new Error(`原文件不存在：${f.path}`); } if (st.size !== f.size || Math.round(st.mtimeMs) !== f.mtime) throw new Error(`《${f.name}》在校验之后改动过，请重新校验`); }
+  fresh(f) { let st = null; const p = f.keep ? f.real : f.path; try { st = fs.statSync(p); } catch { throw new Error(`文件不存在：${p}`); } if (st.size !== f.size || Math.round(st.mtimeMs) !== f.mtime) throw new Error(`《${f.name}》在校验之后改动过，请重新校验`); }
   /** 整份 PPT 最常用的字体与字号：每页单独发给大模型，用它保证各页改完仍然一致 */
   async deckStyle(f) {
     const a = await analyzeFonts(f.real); const out = {};
@@ -156,11 +161,11 @@ class AiFix {
 
   // ---------- 查看与选择 ----------
   stats(id) { const n = this.db.prepare("SELECT COUNT(*) total, SUM(status = 'done') changed, SUM(status = 'same') same, SUM(status = 'failed') failed, SUM(status = 'stopped') stopped, SUM(status IN ('queued', 'running')) todo, SUM(status = 'done' AND choice = 'new') picked FROM fix_pages WHERE run_id = ?").get(Number(id)); for (const k of Object.keys(n)) n[k] = n[k] || 0; return n; }
-  list() { return this.db.prepare('SELECT id FROM fix_runs ORDER BY id DESC LIMIT 200').all().map(({ id }) => { const r = this.row(id); return { id, at: r.at, title: r.title, note: r.opts.note || '', files: r.files.map((f) => f.name), outs: r.outs.length, ...this.stats(id) }; }); }
   get(id) {
     const r = this.row(id); const h = r.job && this.svc.jobs.live.get(r.job);
     const q = r.job && !h ? this.db.prepare("SELECT status FROM bg_jobs WHERE id = ? AND status IN ('queued', 'paused')").get(r.job) : null;
-    return { id: r.id, at: r.at, title: r.title, opts: r.opts, files: r.files.map((f) => ({ path: f.path, name: f.name, total: f.total })), outs: r.outs, job: h || q ? { id: r.job, status: h ? h.status : q.status } : null, stats: this.stats(id),
+    const t = this.db.prepare('SELECT id, steps, step, chain, status FROM proc_tasks WHERE fix = ?').get(r.id); const steps = t ? J(t.steps, []) : [];
+    return { id: r.id, at: r.at, title: r.title, opts: r.opts, task: t && t.chain ? { id: t.id, status: this.svc.ptasks.row(t.id).status, rest: steps.slice(steps.indexOf('fix') + 1) } : null, files: r.files.map((f) => ({ path: f.path, name: f.name, total: f.total })), outs: r.outs, job: h || q ? { id: r.job, status: h ? h.status : q.status } : null, stats: this.stats(id),
       pages: this.db.prepare('SELECT id, file, no, title, theme, status, choice, summary, issues, changes, found, remain, note, error, shot_old, shot_new, at FROM fix_pages WHERE run_id = ? ORDER BY id').all(r.id).map((p) => ({ ...p, issues: J(p.issues, []), changes: J(p.changes, []) })) };
   }
   /** 一页的预览版式：which = old | new（还没保存成文件，用改过的 XML 代替原页面解析） */
@@ -181,13 +186,14 @@ class AiFix {
   /** 重做几页（可以补充要求）；没做完的页继续 */
   redo(runId, ids = null, note = '') {
     const r = this.row(runId); for (const f of r.files) this.fresh(f);
+    if (this.db.prepare('SELECT id FROM proc_tasks WHERE fix = ?').all(r.id).some((t) => ['queued', 'running', 'pausing', 'paused', 'stopping'].includes(this.svc.ptasks.row(t.id).status))) throw new Error('任务正在进行，请等它停下来再重做');
     const l = ids && ids.length ? ids.map((x) => this.pageRow(x)).filter((p) => p.run_id === r.id && p.status !== 'running') : this.db.prepare("SELECT * FROM fix_pages WHERE run_id = ? AND status IN ('stopped', 'failed')").all(r.id);
     if (!l.length) throw new Error('没有需要重做的页面');
     for (const p of l) this.set(p.id, { status: 'queued', error: null, ...(ids && ids.length ? { note: clip(tidy(note), 500) } : {}) });
     this.enqueue(r.id); return l.length;
   }
 
-  // ---------- 生成 PPT ----------
+  // ---------- 生成 PPT（4.4.0 单独做的校验；任务里的由 proctasks.choose 接着做） ----------
   /** 每个有选用新版的文件各生成一份：选了新版的页用新版，其余页原样保留；o = { dir（空 = 原目录）, library } */
   make(id, o = {}) {
     const r = this.row(id);
@@ -196,7 +202,7 @@ class AiFix {
     if (!use.length) throw new Error('没有选用新版的页面，不需要生成');
     for (const { f } of use) this.fresh(f);
     const P = this.svc.proc;
-    return this.svc.jobs.run('pptProc', { title: `AI 校正字体和排版：${r.title}`, total: use.length, note: (x) => x.rows.map((y) => y.path).slice(0, 3).join('；') }, async (h) => {
+    return this.svc.jobs.run('pptFix', { title: `AI 校正字体和排版：${r.title}`, total: use.length, note: (x) => x.rows.map((y) => y.path).slice(0, 3).join('；') }, async (h) => {
       const rows = [];
       for (const [i, { f, l }] of use.entries()) {
         await h.check(); h.update(i, use.length, f.name);
@@ -252,16 +258,6 @@ class AiFix {
       }
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
     return n ? `${n} 页` : '没有生成截图';
-  }
-
-  /** 删除记录 → 应用回收站（生成的 PPT 不受影响） */
-  remove(ids = []) {
-    const l = ids.map((x) => this.row(x)); const live = l.filter((r) => r.job && this.svc.jobs.live.has(r.job)); if (live.length) throw new Error('正在校验的记录请先中止');
-    if (!l.length) return true;
-    const mark = l.map(() => '?').join(','), a = l.map((r) => r.id);
-    this.svc.trash.put({ kind: 'pptFix', title: l.length === 1 ? `AI 校验记录：${l[0].title}` : `${l.length} 条 AI 校验记录`, rows: [this.svc.trash.snap('fix_runs', `id IN (${mark})`, a), this.svc.trash.snap('fix_pages', `run_id IN (${mark})`, a)] });
-    this.db.prepare(`DELETE FROM fix_pages WHERE run_id IN (${mark})`).run(...a); this.db.prepare(`DELETE FROM fix_runs WHERE id IN (${mark})`).run(...a);
-    return true;
   }
 }
 

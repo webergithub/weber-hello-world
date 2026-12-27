@@ -497,7 +497,10 @@ test('加入资料库（v4.4）：卡住或失败不影响处理结果和其他�
   } finally { svc.close(); }
 });
 
-test('AI 校验字体和排版（v4.4）：逐页修改、只改版式不改文字、逐页选用、一页失败不影响其他页、重做、生成', async () => {
+const live = (s) => ['queued', 'running', 'pausing', 'paused', 'stopping'].includes(s);
+const settle = (svc, id) => until(() => !live(svc.ptasks.row(id).status), `任务 ${id}`);
+
+test('AI 校验字体和排版（v4.4 / v4.5 任务）：逐页修改、只改版式不改文字、逐页选用、一页失败不影响其他页、重做、生成', async () => {
   const { parsePptx } = require('../electron/core/collect/pptx');
   const svc = service('fix-data'); const dir = path.join(tmp, 'fix-src'); fs.mkdirSync(dir, { recursive: true });
   const f = path.join(dir, '汇报.pptx'), g = path.join(dir, '过站.pptx');
@@ -515,42 +518,70 @@ test('AI 校验字体和排版（v4.4）：逐页修改、只改版式不改文�
     return ok([{ id: i.page.items.find((x) => x.paras).id, font }]);
   };
   try {
-    const { id } = await svc.fix.start({ items: [{ path: f }, { path: g, pages: [1, 2, 3, 4] }], note: '标题 28 磅' });
-    await until(() => !svc.fix.get(id).job, '校验完成');
-    let r = svc.fix.get(id); const at = (n) => r.pages[n];
-    assert.deepStrictEqual(r.pages.map((p) => [p.file, p.no, p.status, p.choice]), [[0, 1, 'done', 'new'], [1, 1, 'done', 'new'], [1, 2, 'failed', 'old'], [1, 3, 'failed', 'old'], [1, 4, 'same', 'old']]);
-    assert.ok(/JSON/.test(at(2).error) && at(3).error === '接口超时'); assert.ok(asked.every((i) => /28 磅/.test(i.note) && i.deck['标题']));
-    assert.ok(!/\be\d/.test(at(0).summary + at(0).issues[0].what), '不显示内部编号');
-    const o = await svc.fix.page(at(0).id, 'old'), n = await svc.fix.page(at(0).id, 'new');
+    const [a, b] = svc.ptasks.submit({ items: [{ path: f }, { path: g, pages: [1, 2, 3, 4] }], fix: { note: '标题 28 磅' } }); await settle(svc, a.id); await settle(svc, b.id);
+    const run = (t) => svc.fix.get(svc.ptasks.row(t.id).fix); const st = (t) => svc.ptasks.row(t.id).status;
+    assert.deepStrictEqual([st(a), st(b)], ['choose', 'choose'], '只做校验时等用户选用');
+    assert.deepStrictEqual([...run(a).pages, ...run(b).pages].map((p) => [p.no, p.status, p.choice]), [[1, 'done', 'new'], [1, 'done', 'new'], [2, 'failed', 'old'], [3, 'failed', 'old'], [4, 'same', 'old']]);
+    const at = (n) => run(b).pages[n]; assert.ok(/JSON/.test(at(1).error) && at(2).error === '接口超时'); assert.ok(asked.every((i) => /28 磅/.test(i.note) && i.deck['标题']));
+    const p0 = run(a).pages[0]; assert.ok(!/\be\d/.test(p0.summary + p0.issues[0].what), '不显示内部编号');
+    const o = await svc.fix.page(p0.id, 'old'), n = await svc.fix.page(p0.id, 'new');
     assert.strictEqual(text(n.layout), text(o.layout), '文字内容不变');
     const box = (l, t) => { const i = l.items.find((x) => JSON.stringify(x).includes(t)); return [i.x * l.w, i.y * l.h, i.w * l.w, i.h * l.h].map((v) => Math.round(v / 12700)); };
     assert.deepStrictEqual([box(o.layout, '过站保障'), box(n.layout, '过站保障')], [[345, 117, 262, 46], [340, 110, 280, 50]]);
     // 重做失败的页：其他页的选择保留
-    svc.fix.choose([at(1).id], 'old'); failOn = 0; assert.strictEqual(svc.fix.redo(id, [at(3).id], '字再大一点'), 1);
-    await until(() => !svc.fix.get(id).job, '重做'); r = svc.fix.get(id);
-    assert.deepStrictEqual([at(3).status, at(3).choice, at(1).choice, asked[asked.length - 1].note], ['done', 'new', 'old', '标题 28 磅；字再大一点']);
-    svc.fix.choose([at(2).id], 'new'); assert.strictEqual(svc.fix.get(id).pages[2].choice, 'old', '没有新版的页不能选新版');
-    // 生成：选用新版的页与预览一致，其余原样；原文件不变
-    const m = await svc.fix.make(id, {}); assert.deepStrictEqual(m.rows.map((x) => [x.name, x.slides, x.processed]), [['汇报_AI校正.pptx', 1, 1], ['过站_AI校正.pptx', (await parsePptx(g, { mediaDir: tmp })).slides.length, 1]]);
-    assert.deepStrictEqual(box((await parsePptx(m.rows[0].path, { mediaDir: tmp })).slides[0].layout, '过站保障'), [340, 110, 280, 50]);
+    const rb = run(b).id; svc.fix.choose([at(0).id], 'old'); failOn = 0; assert.strictEqual(svc.fix.redo(rb, [at(2).id], '字再大一点'), 1);
+    assert.throws(() => svc.ptasks.choose(b.id), /正在校验/); await until(() => !svc.fix.busy(rb), '重做');
+    assert.deepStrictEqual([at(2).status, at(2).choice, at(0).choice, asked[asked.length - 1].note], ['done', 'new', 'old', '标题 28 磅；字再大一点']);
+    svc.fix.choose([at(1).id], 'new'); assert.strictEqual(at(1).choice, 'old', '没有新版的页不能选新版');
+    // 选好后生成：选用新版的页与预览一致，其余原样；原文件不变
+    svc.ptasks.choose(a.id); svc.ptasks.choose(b.id); await settle(svc, a.id); await settle(svc, b.id);
+    const out = (t) => svc.convertHistoryResult(svc.ptasks.row(t.id).history);
+    assert.deepStrictEqual([a, b].map((t) => [out(t).name, out(t).fix.pages.map((p) => p.page)]), [['汇报_AI校正.pptx', [1]], ['过站_AI校正.pptx', [3]]]);
+    assert.deepStrictEqual(box((await parsePptx(out(a).path, { mediaDir: tmp })).slides[0].layout, '过站保障'), [340, 110, 280, 50]);
     assert.ok(before.equals(fs.readFileSync(f)), '原文件不变'); assert.deepStrictEqual(svc.convertHistory()[0].ops, ['fix']);
-    // 原文件改过：拒绝；删除进回收站
-    fs.appendFileSync(f, 'x'); assert.throws(() => svc.fix.make(id, {}), /改动过/);
-    svc.fix.remove([id]); assert.strictEqual(svc.fix.list().length, 0);
-    const t = svc.trash.list({}); assert.ok(JSON.stringify(t).includes('AI 校验记录'));
+    // 原文件改过：说明原因
+    fs.appendFileSync(f, 'x'); svc.ptasks.choose(a.id); await settle(svc, a.id); assert.ok(st(a) === 'failed' && /改动过/.test(svc.ptasks.row(a.id).error));
   } finally { svc.close(); }
 });
 
-test('AI 校验（v4.4）：中止后保留做完的页并可继续；另一次校验同时进行', async () => {
-  const svc = service('fix2-data'); const f = path.join(tmp, 'c1.pptx'), g = path.join(tmp, 'c2.pptx'); for (const x of [f, g]) fs.copyFileSync(P('机场运营', '航班过站保障Turnaround_白底.pptx'), x);
-  let hang = true; svc.ai.engine = () => ({ ok: true });
-  svc.ai.require = (t, i, { signal }) => (hang && i.note === '卡住' && i.no > 1 ? new Promise((ok, no) => signal.addEventListener('abort', () => no(new Error('aborted')))) : Promise.resolve({ ok: true, text: '{"summary":"","issues":[],"edits":[]}' }));
+test('PPT 处理任务（v4.5）：每个 PPT 一个任务、互不影响；几步按拖好的顺序串行；AI 校验后自动继续或等选用；中止后继续', async () => {
+  const { analyzeFonts } = require('../electron/core/deliver/fontunify'); const { parsePptx } = require('../electron/core/collect/pptx');
+  const svc = service('task-data'); const dir = path.join(tmp, 'task-src'); fs.mkdirSync(dir, { recursive: true });
+  const src = P('机场运营', '航班过站保障Turnaround_白底.pptx'); const F = ['一', '二', '三', '四'].map((n) => { const p = path.join(dir, `${n}.pptx`); fs.copyFileSync(src, p); return p; }); fs.writeFileSync(path.join(dir, '坏.pptx'), 'x');
+  const log = []; let hang = false; svc.ai.engine = () => ({ ok: true });
+  svc.ai.require = (task, i, { signal }) => {
+    log.push({ task, i }); if (hang && i.no > 1) return new Promise((ok, no) => signal.addEventListener('abort', () => no(new Error('aborted'))));
+    const t = i.page.items.find((x) => x.paras); return Promise.resolve({ ok: true, text: JSON.stringify({ summary: '', issues: [], edits: t ? [{ id: t.id, font: { ea: '楷体', latin: 'Georgia' } }] : [] }) });
+  };
+  const f0 = { title: { ea: '黑体', latin: 'Arial' }, sub: { ea: '黑体' }, body: { ea: '宋体' }, diagram: { ea: '宋体' } };
+  const T = (id) => svc.ptasks.row(id); const res = (id) => svc.convertHistoryResult(T(id).history); const eas = async (p) => { const a = await analyzeFonts(p); return Object.keys({ ...a.title.fonts, ...a.sub.fonts, ...a.body.fonts, ...a.diagram.fonts }).join(); };
   try {
-    const a = (await svc.fix.start({ items: [{ path: f }], note: '卡住' })).id, b = (await svc.fix.start({ items: [{ path: g }] })).id;
-    await until(() => svc.fix.get(b).stats.same === svc.fix.get(b).stats.total && !svc.fix.get(b).job, '另一次校验不受影响');
-    await until(() => svc.fix.get(a).pages[0].status === 'same', '第 1 页'); await svc.jobs.act(svc.fix.get(a).job.id, 'stop');
-    await until(() => !svc.fix.get(a).job, '中止'); let s = svc.fix.get(a).stats;
-    assert.deepStrictEqual([s.same, s.stopped], [1, s.total - 1]);
-    hang = false; svc.fix.redo(a); await until(() => !svc.fix.get(a).job, '继续'); s = svc.fix.get(a).stats; assert.strictEqual(s.same, s.total);
+    // 坏文件只影响自己
+    const l = svc.ptasks.submit({ items: [{ path: F[0] }, { path: path.join(dir, '坏.pptx') }, { path: F[1] }], steps: ['fix', 'font'], font: f0, fix: {} }); assert.strictEqual(l.length, 3);
+    for (const x of l) await settle(svc, x.id); assert.deepStrictEqual(l.map((x) => T(x.id).status), ['done', 'failed', 'done']);
+    // 顺序：先校验再统一字体 → 楷体被换掉；反过来 → 校验看到统一后的字体，楷体留下
+    assert.ok(path.basename(T(l[0].id).out) === '一_AI校正_字体统一.pptx' && !/楷体/.test(await eas(T(l[0].id).out))); assert.ok(!JSON.stringify(log[0].i.page).includes('黑体'));
+    log.length = 0; const [r] = svc.ptasks.submit({ items: [{ path: F[0] }], steps: ['font', 'convert', 'fix'], font: f0, convert: { direction: 'toDark' }, fix: {} }); await settle(svc, r.id);
+    assert.deepStrictEqual([T(r.id).status, res(r.id).ops, path.basename(T(r.id).out)], ['done', ['font', 'convert', 'fix'], '一_字体统一_黑底_AI校正.pptx']);
+    assert.ok(/黑体/.test(JSON.stringify(log[0].i.page)) && /楷体/.test(await eas(T(r.id).out))); assert.ok((await parsePptx(T(r.id).out, {})).slides.every((s) => s.theme === 'dark'));
+    // 相同内容不重复做；换顺序是新的任务
+    const same = { items: [{ path: F[0] }], steps: ['font', 'convert', 'fix'], font: f0, convert: { direction: 'toDark' }, fix: {} };
+    assert.deepStrictEqual(svc.ptasks.submit(same), [{ id: r.id, again: true }]);
+    // 做完以后改选原版，从校验那一步重新生成：前面的步骤保留
+    svc.fix.choose(svc.fix.get(T(r.id).fix).pages.map((p) => p.id), 'old'); const first = T(r.id).out; svc.ptasks.choose(r.id); await settle(svc, r.id);
+    assert.ok(T(r.id).out !== first && fs.existsSync(first) && !/楷体/.test(await eas(T(r.id).out)) && /黑体/.test(await eas(T(r.id).out)));
+    // 等我选用：停在校验，选好后做后面的步骤
+    const [w] = svc.ptasks.submit({ items: [{ path: F[2] }], steps: ['fix', 'convert'], convert: { direction: 'toDark' }, fix: { wait: true } }); await settle(svc, w.id);
+    assert.deepStrictEqual([T(w.id).status, T(w.id).step, T(w.id).out], ['choose', 0, null]); assert.deepStrictEqual(svc.fix.get(T(w.id).fix).task.rest, ['convert']);
+    svc.ptasks.choose(w.id); await settle(svc, w.id); assert.ok(T(w.id).status === 'done' && (await parsePptx(T(w.id).out, {})).slides.every((s) => s.theme === 'dark'));
+    // 一个卡在大模型上，另一个照常做完；中止后继续：做好的页不重做
+    hang = true; const [h] = svc.ptasks.submit({ items: [{ path: F[3] }], steps: ['font', 'fix'], font: f0, fix: {} }); await until(() => T(h.id).fix && svc.fix.get(T(h.id).fix).pages[0].status === 'done', '第 1 页');
+    const [c] = svc.ptasks.submit({ items: [{ path: F[1] }], convert: { direction: 'toDark' } }); await settle(svc, c.id); assert.deepStrictEqual([T(c.id).status, T(h.id).status], ['done', 'running']);
+    await svc.jobs.act(T(h.id).job, 'stop'); await settle(svc, h.id); assert.strictEqual(T(h.id).status, 'stopped');
+    hang = false; log.length = 0; svc.ptasks.resume(h.id); await settle(svc, h.id); assert.ok(T(h.id).status === 'done' && log.every((x) => x.i.no !== 1) && /_字体统一_AI校正/.test(T(h.id).out));
+    // 删除进回收站（连同校验记录与留下的文件），还原后还能接着用
+    const keep = svc.fix.snapFile(T(h.id).fix); assert.ok(fs.existsSync(keep)); await until(() => !svc.jobs.liveRows().length, '空闲'); svc.ptasks.remove([h.id]); assert.ok(!fs.existsSync(keep)); assert.throws(() => T(h.id), /不存在/);
+    assert.deepStrictEqual((await svc.trash.restore([svc.trash.list()[0].id])).errors, []); svc.ptasks.choose(h.id); await settle(svc, h.id); assert.strictEqual(T(h.id).status, 'done');
+    assert.ok(fs.readFileSync(src).equals(fs.readFileSync(F[0])), '原文件不变'); assert.ok(svc.ptasks.list().length === 7);
   } finally { svc.close(); }
 });

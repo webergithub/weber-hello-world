@@ -86,6 +86,7 @@ on('pptproc', 'PPT 处理', [
   ['convert', '🌓 黑白底互转', 'Switch dark / light background', '黑底转白底 白底转黑底 统一白底 统一黑底 convert'],
   ['font', '🔤 字体统一', 'Unify fonts', '标题字体 正文字体 字号 font'],
   ['fix', '🪄 AI 校验字体和排版', 'AI layout and font check', '自动修正 排版 校正 美化 对齐 新旧对比 AI校正 layout fix'],
+  ['tasks', '📋 PPT 处理任务', 'PPT processing tasks', '多个 PPT 批量 进度 步骤 顺序 拖动 串行', { click: ['📋 任务'], find: '📋 任务' }],
   ['upload', '📁 上传 PPT…', 'Upload PPT', '选择文件'],
   ['folder', '🗀 文件夹…', 'Add a folder of PPT files', ''],
   ['out', '结果加入资料库', 'Add results to the library', ''],

@@ -23,7 +23,7 @@ const KINDS = {
   wikiLint: { label: 'LLMWiki 体检', icon: '⚗', view: { type: 'llmwiki' } },
   panoBuild: { label: '全景图生成', icon: '🗺', view: { type: 'panorama' } },
   pptImport: { label: 'PPT 处理结果加入资料库', icon: '🗂', view: { type: 'pptproc' } },
-  pptFix: { label: 'AI 校验字体和排版', icon: '🪄', view: { type: 'pptproc', op: 'fix' } },
+  pptFix: { label: 'AI 校验字体和排版', icon: '🪄', view: { type: 'pptproc', op: 'tasks' } },
   pptShots: { label: 'PPT 处理结果截图', icon: '🖼', view: { type: 'pptproc' } },
   panoTranslate: { label: '全景图翻译', icon: '🌐', view: { type: 'panorama' } },
   notesGen: { label: '讲解词生成', icon: '✍', view: { type: 'notesreview' } },
@@ -33,7 +33,7 @@ const KINDS = {
   mcp: { label: '连接 MCP 服务', icon: '🔌', view: { type: 'ask', mcp: true } },
   library: { label: '标签、分组与关联计算', icon: '🧮', view: { type: 'groups' } },
   mdExport: { label: '导出 Markdown', icon: '📝', view: { type: 'mdexport' } },
-  pptProc: { label: 'PPT 处理', icon: '🎛', view: { type: 'pptproc' } },
+  pptProc: { label: 'PPT 处理', icon: '🎛', view: { type: 'pptproc', op: 'tasks' } },
   convert: { label: '黑白底互转', icon: '🌓', view: { type: 'pptproc' } }, // 以前版本的记录（现在都是 PPT 处理）
   fontUnify: { label: '字体统一', icon: '🔤', view: { type: 'pptproc' } }, // 同上
   textFix: { label: '修复乱码文字', icon: '🔧', view: { type: 'settings' } },

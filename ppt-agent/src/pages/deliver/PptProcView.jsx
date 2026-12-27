@@ -9,12 +9,11 @@ import PageTabs from '../../ui/PageTabs';
 import RefreshBar from '../../ui/RefreshBar';
 import FixView from './FixView';
 import ProcResult, { Thumb, THUMBS } from './ProcResult';
-import { RunCtl } from '../../ui/copy';
+import TasksView, { STEP_LABEL, isLive, useTasks } from './TasksView';
 import { BasketPicker, LibraryPicker } from '../../ui/pickers';
 import { UploadSlideViewer } from '../make/WorkPipeline';
 import { RulesDialog, RulesSummary } from './ConvertRules';
 import { WaitTip, firstWait, pending, usePending } from '../../ui/waits';
-import { LastBar, findLast } from '../../ui/lastrun';
 import { readJson, saveJson } from '../../lib/store';
 
 export const canProcess = (f) => !!f && (f.kind || 'ppt') === 'ppt';
@@ -33,23 +32,20 @@ const PRESETS = [
   { key: 'hei', label: '黑体 + 宋体', title: F('Arial', '黑体', 28), sub: F('Arial', '黑体', 18), body: F('Times New Roman', '宋体', 14), diagram: F('Arial', '黑体', '') },
   { key: 'deng', label: '等线', title: F('Calibri', '等线', 28), sub: F('Calibri', '等线', 18), body: F('Calibri', '等线', 14), diagram: F('Calibri', '等线', '') },
 ];
-const DEF = { ops: { translate: false, convert: true, font: false, fix: false }, fix: { font: true, layout: true, note: '', where: 'same', dir: '', lib: false }, direction: 'auto', tr: { to: 'en', other: '', notes: false, terms: '', reuse: true, fix: true }, font: { title: PRESETS[0].title, sub: PRESETS[0].sub, body: PRESETS[0].body, diagram: PRESETS[0].diagram, tables: true, masters: true }, out: { mode: 'each', keep: true, where: 'same', dir: '', lib: { each: false, merge: true } } };
+const DEF = { ops: { translate: false, convert: true, font: false, fix: false }, order: ['translate', 'convert', 'font', 'fix'], fix: { font: true, layout: true, note: '', wait: false }, direction: 'auto', tr: { to: 'en', other: '', notes: false, terms: '', reuse: true, fix: true }, font: { title: PRESETS[0].title, sub: PRESETS[0].sub, body: PRESETS[0].body, diagram: PRESETS[0].diagram, tables: true, masters: true }, out: { mode: 'each', keep: true, where: 'same', dir: '', lib: { each: false, merge: true } } };
 const LS = 'ppta.pptproc';
-const readSet = () => { const v = readJson(LS, {}); return { ...DEF, ...v, ops: { ...DEF.ops, ...v.ops }, tr: { ...DEF.tr, ...v.tr }, font: { ...DEF.font, ...v.font }, fix: { ...DEF.fix, ...v.fix }, out: { ...DEF.out, ...v.out, lib: { ...DEF.out.lib, ...((v.out || {}).lib || {}) } } }; };
+const readSet = () => { const v = readJson(LS, {}); const order = (v.order || []).filter((k) => DEF.order.includes(k)); return { ...DEF, ...v, order: [...order, ...DEF.order.filter((k) => !order.includes(k))], ops: { ...DEF.ops, ...v.ops }, tr: { ...DEF.tr, ...v.tr }, font: { ...DEF.font, ...v.font }, fix: { ...DEF.fix, ...v.fix }, out: { ...DEF.out, ...v.out, lib: { ...DEF.out.lib, ...((v.out || {}).lib || {}) } } }; };
 
 // ---------- 会话内的状态（离开页面再回来保持；处理在后台继续） ----------
-const S = { files: [], pick: {}, dirs: {}, roles: {}, seq: [], cur: null, view: 'work', hist: null, res: null, runs: [], fixRun: null, fixLast: null, state: {}, seen: null, set: null, v: 0 };
+const S = { files: [], pick: {}, dirs: {}, roles: {}, seq: [], cur: null, view: 'work', hist: null, res: null, fixRun: null, again: new Set(), watch: null, seen: null, set: null, v: 0 };
 const subs = new Set();
 const put = (p) => { Object.assign(S, p); S.v++; for (const f of subs) f(); };
 const useS = () => { useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => S.v); if (!S.set) S.set = readSet(); return S; };
 const setSet = (p) => { const n = { ...S.set, ...p }; saveJson(LS, n); put({ set: n }); };
 const patchFile = (path, p) => put({ files: S.files.map((f) => (f.path === path ? { ...f, ...p } : f)) });
 
-// 几个处理可以同时进行，各有各的进度（v4.4）
-const patchRun = (rid, p) => put({ runs: S.runs.map((r) => (r.rid === rid ? { ...r, ...p } : r)) });
 const setFix = (p) => setSet({ fix: { ...S.set.fix, ...p } });
-/** AI 校验单独执行：选中时取消其他处理，选其他处理时取消它 */
-const setOp = (k, on) => setSet({ ops: k === 'fix' ? (on ? { translate: false, convert: false, font: false, fix: true } : { ...S.set.ops, fix: false }) : { ...S.set.ops, [k]: on, ...(on ? { fix: false } : {}) } });
+const setOp = (k, on) => setSet({ ops: { ...S.set.ops, [k]: on } });
 
 let chain = Promise.resolve();
 /** 加入文件：list = [{ path, pages? }]；没给 pages = 全选；已在列表中的合并勾选 */
@@ -76,7 +72,7 @@ async function loadFile(p, keep = false) {
     put({ pick: { ...S.pick, [p]: w ? new Set(w.filter((n) => all.has(n))) : all } });
   } catch (e) { patchFile(p, { loading: false, error: e.message }); }
 }
-const removeFiles = (paths) => { const r = new Set(paths); const files = S.files.filter((f) => !r.has(f.path)); const drop = (m) => Object.fromEntries(Object.entries(m).filter(([k]) => !r.has(k))); put({ files, pick: drop(S.pick), dirs: drop(S.dirs), roles: drop(S.roles), state: drop(S.state), cur: r.has(S.cur) ? (files[0] ? files[0].path : null) : S.cur }); };
+const removeFiles = (paths) => { const r = new Set(paths); const files = S.files.filter((f) => !r.has(f.path)); const drop = (m) => Object.fromEntries(Object.entries(m).filter(([k]) => !r.has(k))); put({ files, pick: drop(S.pick), dirs: drop(S.dirs), roles: drop(S.roles), cur: r.has(S.cur) ? (files[0] ? files[0].path : null) : S.cur }); };
 
 /** 一页会变成什么底色（与主进程规则一致）：null = 不变 */
 const dirOf = (s, own, direction) => { if (own === 'keep') return null; const d = own || direction; if (d === 'toLight') return s.theme === 'dark' ? 'toLight' : null; if (d === 'toDark') return s.theme === 'dark' ? null : 'toDark'; return s.theme === 'dark' ? 'toLight' : 'toDark'; };
@@ -134,6 +130,23 @@ function FontUsage({ file, pages, onFill }) {
   );
 }
 
+/** 一步处理：⠿ 上下拖动（或点 ↑ ↓）调整执行顺序；no = 第几步 */
+const moveStep = (k, to) => { const o = S.set.order.filter((x) => x !== k); o.splice(to, 0, k); setSet({ order: o }); };
+function StepBox({ k, i, on: enabled, no, head, body }) {
+  const [grab, setGrab] = useState(false); const [mark, setMark] = useState('');
+  const half = (e) => { const r = e.currentTarget.getBoundingClientRect(); return e.clientY < r.top + r.height / 2 ? 'up' : 'down'; };
+  const ours = (e) => e.dataTransfer.types.includes('text/ppta-step');
+  const drop = (e) => { if (!ours(e)) return; e.preventDefault(); setMark(''); const from = e.dataTransfer.getData('text/ppta-step'); if (!from || from === k) return; const rest = S.set.order.filter((x) => x !== from); moveStep(from, rest.indexOf(k) + (half(e) === 'down' ? 1 : 0)); };
+  return (
+    <section className={`${enabled ? 'on' : ''} ${mark ? `drop-${mark}` : ''}`} data-op={k} draggable={grab} onDragStart={(e) => { e.dataTransfer.setData('text/ppta-step', k); e.dataTransfer.effectAllowed = 'move'; }} onDragEnd={() => { setGrab(false); setMark(''); }}
+      onDragOver={(e) => { if (!ours(e)) return; e.preventDefault(); setMark(half(e)); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setMark(''); }} onDrop={drop}>
+      <div className="pp-step-h"><span className="pp-grip" title="上下拖动调整顺序" onMouseDown={() => setGrab(true)} onMouseUp={() => setGrab(false)}>⠿</span>{no > 0 && <b className="pp-step-no" title={`第 ${no} 步`}>{no}</b>}{head}
+        <button className="icon-btn tiny" title="上移" disabled={i === 0} onClick={() => moveStep(k, i - 1)}>↑</button><button className="icon-btn tiny" title="下移" disabled={i === S.set.order.length - 1} onClick={() => moveStep(k, i + 1)}>↓</button></div>
+      {body}
+    </section>
+  );
+}
+
 function History({ hist }) {
   const app = useApp();
   const [sel, setSel] = useState(() => new Set());
@@ -179,15 +192,18 @@ export default function PptProcView() {
   const hist = usePageData('convert.history', () => api.convertHistory(), { light: true, deps: [app.taskTick] });
   const rd = usePageData('convert.rules', () => api.getConvertRules(), { light: true });
   usePageRefresh(async () => { THUMBS.clear(); for (const f of S.files) await loadFile(f.path, true); });
-  useEffect(() => on('pptProc', (d) => { if (d.path) put({ state: { ...S.state, [d.path]: d }, runs: S.runs.map((r) => (r.rid === d.rid ? { ...r, i: d.i + (d.status === 'running' ? 0 : 1), n: d.n, pct: d.status === 'running' ? d.pct || 0 : 0, label: d.label || '', job: d.job || r.job } : r)) }); if (d.imported) quietly(hist.reload); }), []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => on('jobs', (d) => { for (const r of S.runs) { const j = r.job && (d.live || []).find((x) => x.id === r.job); if (j && j.status !== r.status) patchRun(r.rid, { status: j.status }); } }), []);
+  const tasks = useTasks();
+  const live = tasks.filter(isLive).length;
+  useEffect(() => on('pptProc', (d) => { if (d.task || d.imported) quietly(hist.reload); }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // 只开始了一个任务，并且一直停在任务清单：做完直接打开结果，要选用时打开对照
+  useEffect(() => { const t = s.watch && tasks.find((x) => x.id === s.watch); if (!t || isLive(t)) return; put({ watch: null }); if (s.view === 'tasks') { if (t.status === 'done') openResult(t); else if (t.status === 'choose') openFix(t); } }, [tasks]); // eslint-disable-line react-hooks/exhaustive-deps
   const addIds = async (ids) => { const r = await pending('pptproc.add', '正在整理所选页面', () => api.procResolve(ids)); if (r.skipped) app.toast(`${r.skipped} 页不是 PPT 页面，已跳过`, 'info', { cat: 'PPT 处理' }); put({ seq: [...S.seq.filter((x) => !r.seq.some((y) => y.path === x.path && y.no === x.no)), ...r.seq] }); addFiles(r.files); };
   const v = app.view;
   useEffect(() => {
     if (!v || S.seen === v || !(v.path || v.paths || v.slideIds || v.op)) return;
     S.seen = v;
-    if (v.op) setSet({ ops: { translate: v.op === 'translate', convert: v.op === 'convert', font: v.op === 'font', fix: v.op === 'fix' } });
-    if (v.op === 'fix' && !(v.path || v.paths || v.slideIds)) put({ view: 'fix' }); // 任务中心 / 通知点过来：看校验结果
+    if (v.op === 'tasks' || (v.op === 'fix' && !(v.path || v.paths || v.slideIds))) put({ view: 'tasks' }); // 任务中心 / 通知点过来：看任务清单
+    else if (v.op) setSet({ ops: { translate: false, convert: false, font: false, fix: false, [v.op]: true } });
     if (v.path || v.paths) addFiles((v.paths || [v.path]).map((path) => ({ path })));
     if (v.slideIds) addIds(v.slideIds).catch((e) => app.toast(e.message, 'error'));
   }, [v]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -219,7 +235,9 @@ export default function PptProcView() {
   const adding = usePending('pptproc.add');
   const reading = s.files.filter((f) => f.loading).length;
   const wait = firstWait([adding, reading > 0 && { text: '正在读取 PPT', done: s.files.length - reading, total: s.files.length }]);
-  const can = !wait && total > 0 && (set.ops.fix ? aiOk && (set.fix.font || set.fix.layout) : (!set.ops.translate || (aiOk && !!trTo)) && (set.ops.translate || (set.ops.convert && willTurn > 0) || (set.ops.font && fontOk)) && (out.mode === 'merge' || out.where === 'same' || out.dir));
+  const steps = set.order.filter((k) => set.ops[k]);
+  const okOf = { translate: aiOk && !!trTo, convert: willTurn > 0 || steps.length > 1, font: fontOk, fix: aiOk && (set.fix.font || set.fix.layout) };
+  const can = !wait && total > 0 && steps.length > 0 && steps.every((k) => okOf[k]) && (out.mode === 'merge' || out.where === 'same' || !!out.dir);
 
   const upload = async (folder) => {
     const ps = folder ? await api.selectDir('选择包含 PPT 的文件夹（会包含子文件夹）') : await api.selectFiles('选择 PPT（可多选）');
@@ -227,44 +245,29 @@ export default function PptProcView() {
     const l = await pending('pptproc.add', '正在查找 PPT 文件', () => api.listPptx(ps));
     if (!l.length) app.toast('所选位置中没有 PPT 文件', 'error', { cat: 'PPT 处理' }); else addFiles(l.map((f) => ({ path: f.path })));
   };
-  const showDone = (rows, l = null) => { const res = rows.filter((x) => x.path && x.historyId); if (res.length) put({ ...(l || (S.view === 'work' && !S.runs.length) ? { view: 'res' } : {}), last: l, res: { id: res[0].historyId, ids: res.map((x) => x.historyId), names: Object.fromEntries(res.map((x) => [x.historyId, x.name])) } }); };
-  const runFix = async (force = false) => {
-    const o = { items: ready.map((f) => ({ path: f.path, pages: s.pick[f.path].size === f.slides.length ? null : [...s.pick[f.path]].sort((a, b) => a - b) })), font: set.fix.font, layout: set.fix.layout, note: set.fix.note };
-    try {
-      if (force !== true) { const l = await findLast('fix', o); if (l) { put({ view: 'fix', fixRun: l.data.id, fixLast: { at: l.at, changed: l.changed } }); return; } }
-      const { id } = await pending('pptproc.fix', '正在准备页面', () => api.fixStart(o));
-      put({ view: 'fix', fixRun: id, fixLast: null });
-    } catch (e) { app.toast(e.message, 'error', { cat: 'AI 校验排版' }); }
-  };
-  const run = async (force = false) => {
-    if (set.ops.fix) { runFix(force); return; }
-    const items = ready.map((f) => ({ path: f.path, pages: s.pick[f.path].size === f.slides.length ? null : [...s.pick[f.path]], dirs: s.dirs[f.path], roles: s.roles[f.path] }));
+  const openResult = (t) => put({ view: 'res', res: { id: t.history } });
+  const openFix = (t) => put({ view: 'fix', fixRun: t.fix });
+  const run = async () => {
+    const items = ready.map((f) => ({ path: f.path, pages: s.pick[f.path].size === f.slides.length ? null : [...s.pick[f.path]].sort((a, b) => a - b), dirs: s.dirs[f.path], roles: s.roles[f.path] }));
     const picked = new Set(ready.flatMap((f) => [...s.pick[f.path]].map((n) => `${f.path}|${n}`)));
     const seq = s.seq.filter((x) => picked.has(`${x.path}|${x.no}`));
-    const o = { items, seq: seq.length === picked.size ? seq : [], translate: set.ops.translate ? { to: trTo, notes: tr.notes, terms: tr.terms, fresh: !tr.reuse, fix: tr.fix } : null, convert: set.ops.convert ? { direction: set.direction } : null, font: set.ops.font ? set.font : null,
-        out: { mode: out.mode, keep: out.keep, dir: out.mode === 'each' && out.where === 'dir' ? out.dir : '', library: !!out.lib[out.mode] } };
-    if (force !== true) { const l = await findLast('proc', o); if (l) { showDone(l.data.rows, { at: l.at, changed: l.changed }); return; } }
     let file = '';
     if (out.mode === 'merge') {
       const base = ready[0].name.replace(/\.[^.]+$/, '');
-      file = await api.saveFile(`${base}${ready.length > 1 ? `等${ready.length}个文件` : ''}${set.ops.translate ? `_${langName(tr)}` : ''}${set.ops.convert ? { auto: '_黑白互转', toLight: '_白底', toDark: '_黑底' }[set.direction] : ''}${set.ops.font ? '_字体统一' : ''}.pptx`, 'pptx', 'convert');
+      const sfx = { translate: () => `_${langName(tr)}`, convert: () => ({ auto: '_黑白互转', toLight: '_白底', toDark: '_黑底' })[set.direction], font: () => '_字体统一', fix: () => '_AI校正' };
+      file = await api.saveFile(`${base}${ready.length > 1 ? `等${ready.length}个文件` : ''}${steps.map((k) => sfx[k]()).join('')}.pptx`, 'pptx', 'convert');
       if (!file) return;
     }
-    const key = JSON.stringify(o); if (S.runs.some((r) => r.key === key)) { app.toast('相同的处理正在进行', 'info', { cat: 'PPT 处理' }); return; }
-    const rid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const state = { ...S.state }; for (const x of items) delete state[x.path];
-    put({ state, runs: [...S.runs, { rid, key, title: items.length === 1 ? ready[0].name : `${ready[0].name} 等 ${items.length} 个文件`, i: 0, n: out.mode === 'merge' ? 1 : items.length, pct: 0, label: '', job: null, status: '' }] });
-    const drop = () => { const r = S.runs.find((x) => x.rid === rid); put({ runs: S.runs.filter((x) => x.rid !== rid) }); return r; };
     try {
-      const r = await quietly(() => api.procRun({ ...o, rid, out: { ...o.out, file } }));
-      const done = r.rows.filter((x) => x.path);
-      drop(); hist.reload();
-      showDone(done);
-      app.toast(`PPT 处理完成：${done.length === 1 ? done[0].name : `${r.ok} 份`}${r.failed ? `，失败 ${r.failed} 份` : ''}`, r.failed ? 'error' : 'info', { cat: 'PPT 处理', ...(done[0] ? { label: '在资源管理器中显示', link: { type: 'reveal', path: done[0].path } } : {}) });
-    } catch (e) { const r = drop(); if (r && r.status === 'stopping') app.toast('已中止 PPT 处理', 'info', { cat: 'PPT 处理' }); else app.toast(e.message, 'error', { cat: 'PPT 处理' }); }
+      const l = await api.ptaskSubmit({ items, seq: out.mode === 'merge' && seq.length === picked.size ? seq : [], steps,
+        translate: set.ops.translate ? { to: trTo, notes: tr.notes, terms: tr.terms, fresh: !tr.reuse, fix: tr.fix } : null, convert: set.ops.convert ? { direction: set.direction } : null, font: set.ops.font ? set.font : null,
+        fix: set.ops.fix ? { font: set.fix.font, layout: set.fix.layout, note: set.fix.note, wait: set.fix.wait } : null,
+        out: { mode: out.mode, keep: out.keep, dir: out.mode === 'each' && out.where === 'dir' ? out.dir : '', library: !!out.lib[out.mode], file } });
+      put({ view: 'tasks', again: new Set([...S.again, ...l.filter((x) => x.again).map((x) => x.id)]), watch: l.length === 1 && !l[0].again ? l[0].id : null });
+      const old = l.filter((x) => x.again).length; if (old) app.toast(`${old === l.length ? '' : `${old} 个 `}文件与设置都没有变，显示已有的任务；要再做一遍，点“↻ 重新执行”`, 'info', { cat: 'PPT 处理' });
+    } catch (e) { app.toast(e.message, 'error', { cat: 'PPT 处理' }); }
   };
 
-  const jobAct = (r, a) => { const status = { pause: 'paused', resume: 'running', stop: 'stopping' }[a]; if (a === 'stop') patchRun(r.rid, { status }); api.jobsAct([r.job], a).then(() => patchRun(r.rid, { status })).catch((e) => app.toast(e.message, 'error', { cat: 'PPT 处理' })); };
   const sources = (big) => (
     <>
       <button className={`btn ${big ? 'primary' : 'small'}`} onClick={() => upload(false)}>📁 上传 PPT…</button>
@@ -273,7 +276,58 @@ export default function PptProcView() {
       <button className={`btn ${big ? '' : 'small'}`} disabled={!app.basket.items.length} onClick={() => setDlg('basket')}>🧺 导出篮（{app.basket.items.length}）…</button>
     </>
   );
-  const STAT = { running: ['处理中', 'running'], done: ['完成', 'done'], failed: ['失败', 'failed'] };
+  // 各步的设置；显示顺序 = 执行顺序，可拖动
+  const stepBox = {
+    translate: {
+      head: <label className="pp-op"><input type="checkbox" checked={!!set.ops.translate} onChange={(e) => setOp('translate', e.target.checked)} /> 🌐 翻译<span className="spacer" />{set.ops.translate && trTo && <span className="muted small">→ {langName(tr)}</span>}</label>,
+      body: set.ops.translate && <>
+          <div className="row small"><span className="muted">目标语言</span><select className="input" value={tr.to} onChange={(e) => setTr({ to: e.target.value })}>{LANGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}<option value="other">其他…</option></select>{tr.to === 'other' && <input className="input" value={tr.other} maxLength={30} placeholder="语言名称" onChange={(e) => setTr({ other: e.target.value })} />}</div>
+          <label className="chk small"><input type="checkbox" checked={tr.fix} onChange={(e) => setTr({ fix: e.target.checked })} /> 检查排版并修正（精简表达、缩小字号）</label>
+          <label className="chk small"><input type="checkbox" checked={tr.notes} onChange={(e) => setTr({ notes: e.target.checked })} /> 同时翻译讲解词</label>
+          <label className="chk small"><input type="checkbox" checked={tr.reuse} onChange={(e) => setTr({ reuse: e.target.checked })} /> 沿用以前译过的句子</label>
+          <details className="pp-usage" open={!!tr.terms || undefined}><summary>术语对照</summary><textarea className="input pp-terms" rows={4} value={tr.terms} placeholder={'近机位 = contact stand\n过站 = turnaround'} onChange={(e) => setTr({ terms: e.target.value })} /></details>
+          {!aiOk && <div className="row small"><span className="danger-fg">没有可用的大模型</span><button className="btn tiny" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>⚙ 去设置</button></div>}
+        </>,
+    },
+    convert: {
+      head: <label className="pp-op"><input type="checkbox" checked={set.ops.convert} onChange={(e) => setOp('convert', e.target.checked)} /> 🌓 黑白底互转<span className="spacer" />{set.ops.convert && <span className="muted small">{willTurn} 页</span>}</label>,
+      body: set.ops.convert && <>
+          <div className="seg">{DIRS.map(([k, l]) => <button key={k} className={set.direction === k ? 'on' : ''} onClick={() => setSet({ direction: k })}>{l}</button>)}</div>
+          <details className="pp-usage"><summary>转换规则</summary>{rd.data && <RulesSummary rules={rd.data} />}<button className="btn tiny" onClick={() => setDlg('rules')}>⚙ 修改规则</button></details>
+        </>,
+    },
+    font: {
+      head: <label className="pp-op"><input type="checkbox" checked={set.ops.font} onChange={(e) => setOp('font', e.target.checked)} /> 🔤 字体统一</label>,
+      body: set.ops.font && <>
+          <div className="seg">{PRESETS.map((p) => <button key={p.key} className={ROLES.every(([k]) => ['latin', 'ea'].every((a) => set.font[k][a] === p[k][a]) && String(set.font[k].size) === String(p[k].size)) ? 'on' : ''} onClick={() => setSet({ font: { ...set.font, ...Object.fromEntries(ROLES.map(([k]) => [k, { ...p[k] }])) } })}>{p.label}</button>)}</div>
+          <div className="pp-fonts">
+            <span /><span className="muted small">中文</span><span className="muted small">西文</span><span className="muted small">字号</span>
+            {ROLES.map(([k, l]) => (
+              <React.Fragment key={k}>
+                <label className={k === 'title' ? 'main' : ''}>{k === 'title' ? '标题' : l}</label>
+                <input className="input" data-font={`${k}-ea`} list="pp-ea" value={set.font[k].ea} placeholder="不改" onChange={(e) => setFont(k, { ea: e.target.value })} />
+                <input className="input" data-font={`${k}-latin`} list="pp-latin" value={set.font[k].latin} placeholder="不改" onChange={(e) => setFont(k, { latin: e.target.value })} />
+                <input className="input" data-font={`${k}-size`} type="number" min="0" max="400" step="0.5" value={set.font[k].size} placeholder="不改" onChange={(e) => setFont(k, { size: e.target.value })} />
+                {k === 'title' && <div className="pp-fonts-sep">正文</div>}
+              </React.Fragment>
+            ))}
+          </div>
+          <label className="chk small"><input type="checkbox" checked={set.font.tables} onChange={(e) => setSet({ font: { ...set.font, tables: e.target.checked } })} /> 表格文字按“内容”统一</label>
+          <label className="chk small"><input type="checkbox" checked={set.font.masters} onChange={(e) => setSet({ font: { ...set.font, masters: e.target.checked } })} /> 整份处理时同时修改母版与主题字体</label>
+          {cur && cur.slides && pick.size > 0 && <FontUsage file={cur} pages={[...pick].sort((a, b) => a - b)} onFill={(o) => setSet({ font: { ...S.set.font, ...Object.fromEntries(ROLES.filter(([k]) => o[k]).map(([k]) => [k, { ...S.set.font[k], ...o[k] }])) } })} />}
+          <datalist id="pp-latin">{LATIN.map((x) => <option key={x} value={x} />)}</datalist><datalist id="pp-ea">{EA.map((x) => <option key={x} value={x} />)}</datalist>
+        </>,
+    },
+    fix: {
+      head: <label className="pp-op"><input type="checkbox" checked={!!set.ops.fix} onChange={(e) => setOp('fix', e.target.checked)} /> 🪄 AI 校验字体和排版</label>,
+      body: set.ops.fix && <>
+          <div className="row small"><span className="muted">校验</span><label className="chk"><input type="checkbox" checked={set.fix.font} onChange={(e) => setFix({ font: e.target.checked })} /> 字体与字号</label><label className="chk"><input type="checkbox" checked={set.fix.layout} onChange={(e) => setFix({ layout: e.target.checked })} /> 排版</label></div>
+          <textarea className="input pp-terms" rows={4} maxLength={1000} value={set.fix.note} placeholder={'补充要求（可不填），如：\n标题统一 28 磅，正文用微软雅黑'} onChange={(e) => setFix({ note: e.target.value })} />
+          {steps.length > 1 && <div className="row small"><span className="muted">校验后</span><div className="seg"><button className={!set.fix.wait ? 'on' : ''} onClick={() => setFix({ wait: false })}>用新版继续</button><button className={set.fix.wait ? 'on' : ''} onClick={() => setFix({ wait: true })}>等我选用</button></div></div>}
+          {!aiOk && <div className="row small"><span className="danger-fg">没有可用的大模型</span><button className="btn tiny" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>⚙ 去设置</button></div>}
+        </>,
+    },
+  };
   return (
     <div className="view">
       {dlg === 'rules' && <RulesDialog onClose={(r) => { setDlg(''); if (r) rd.setData(r); }} />}
@@ -285,17 +339,16 @@ export default function PptProcView() {
         <PageTabs page="pptproc" />
         <div className="seg">
           <button className={s.view === 'work' ? 'on' : ''} onClick={() => put({ view: 'work' })}>处理</button>
-          {s.res && <button className={s.view === 'res' ? 'on' : ''} onClick={() => put({ view: 'res' })}>✨ 新结果{s.res.ids.length > 1 ? `（${s.res.ids.length} 份）` : ''}</button>}
-          <button className={s.view === 'fix' ? 'on' : ''} onClick={() => put({ view: 'fix' })}>🪄 AI 校验</button>
+          <button className={['tasks', 'res', 'fix'].includes(s.view) ? 'on' : ''} onClick={() => put({ view: 'tasks' })}>📋 任务（{live ? `${live} 个进行中` : tasks.length}）</button>
           <button className={s.view === 'hist' ? 'on' : ''} onClick={() => put({ view: 'hist', hist: null })}>🕘 处理历史（{(hist.data || []).length}）</button>
         </div>
         <div className="spacer" />
         <RefreshBar />
       </div>
       {s.view === 'hist' && (s.hist ? <ProcResult key={s.hist} id={s.hist} onBack={() => put({ hist: null })} /> : <History hist={hist} />)}
-      {s.view === 'res' && s.res && s.last && <LastBar r={s.last} waits={wait} disabled={!can} onRerun={() => run(true)} />}
-      {s.view === 'res' && s.res && <ProcResult id={s.res.id} ids={s.res.ids} names={s.res.names} onPick={(id) => put({ res: { ...S.res, id } })} onBack={() => put({ view: 'work' })} />}
-      {s.view === 'fix' && <FixView run={s.fixRun} last={s.fixLast} set={set.fix} setFix={setFix} onOpen={(id) => put({ fixRun: id, fixLast: null })} onMade={(rows) => { hist.reload(); put({ view: 'res', last: null, res: { id: rows[0].historyId, ids: rows.map((x) => x.historyId), names: Object.fromEntries(rows.map((x) => [x.historyId, x.name])) } }); }} onRerun={() => runFix(true)} />}
+      {s.view === 'tasks' && <TasksView tasks={tasks} again={s.again} onResult={openResult} onFix={openFix} />}
+      {s.view === 'res' && s.res && <ProcResult key={s.res.id} id={s.res.id} onBack={() => put({ view: 'tasks' })} />}
+      {s.view === 'fix' && s.fixRun && <FixView key={s.fixRun} id={s.fixRun} onBack={() => put({ view: 'tasks' })} onMade={(rows) => { hist.reload(); put({ view: 'res', res: { id: rows[0].historyId } }); }} onGo={() => { const t = tasks.find((x) => x.fix === s.fixRun); put({ view: 'tasks', watch: t ? t.id : null }); }} />}
       {s.view === 'work' && !s.files.length && <div className="pp-empty"><div className="pp-empty-ic">🎛</div><div className="row">{sources(true)}</div></div>}
       {s.view === 'work' && s.files.length > 0 && (
         <div className="pp-main">
@@ -304,13 +357,13 @@ export default function PptProcView() {
             <div className="pp-files-head"><b>文件 {s.files.length}</b><span className="muted small">已选 {total} 页</span><div className="spacer" /><button className="btn tiny ghost" onClick={() => removeFiles(s.files.map((f) => f.path))}>清空</button></div>
             <div className="pp-file-list">
               {s.files.map((f, i) => {
-                const n = (s.pick[f.path] || new Set()).size, st = s.state[f.path];
+                const n = (s.pick[f.path] || new Set()).size, st = tasks.find((t) => isLive(t) && t.files.includes(f.path));
                 return (
                   <div key={f.path} className={`pp-file ${cur && cur.path === f.path ? 'on' : ''}`} title={f.path} onClick={() => put({ cur: f.path })}>
                     <div className="pp-file-n ellipsis">{f.name}</div>
                     <div className="pp-file-m">
                       {f.error ? <span className="danger-fg small" title={f.error}>{f.error}</span> : f.loading ? <span className="muted small">读取中…</span> : <label className="chk small" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={n === f.slides.length} ref={(el) => { if (el) el.indeterminate = n > 0 && n < f.slides.length; }} onChange={() => put({ pick: { ...S.pick, [f.path]: n === f.slides.length ? new Set() : new Set(f.slides.map((x) => x.no)) } })} /> {n} / {f.slides.length} 页</label>}
-                      {st && <span className={`status s-${STAT[st.status][1]}`} title={st.error || ''}>{STAT[st.status][0]}</span>}
+                      {st && <span className="status s-running">处理中</span>}
                       <span className="spacer" />
                       {out.mode === 'merge' && s.files.length > 1 && <><button className="icon-btn tiny" title="上移" disabled={i === 0} onClick={(e) => { e.stopPropagation(); move(i, -1); }}>↑</button><button className="icon-btn tiny" title="下移" disabled={i === s.files.length - 1} onClick={(e) => { e.stopPropagation(); move(i, 1); }}>↓</button></>}
                       <button className="icon-btn tiny" title="在资源管理器中显示" onClick={(e) => { e.stopPropagation(); api.showItem(f.path); }}>📂</button>
@@ -352,55 +405,8 @@ export default function PptProcView() {
           </div>
           <div className="pp-side">
             <div className="pp-side-body">
-              <section className={set.ops.translate ? 'on' : ''} data-op="translate">
-                <label className="pp-op"><input type="checkbox" checked={!!set.ops.translate} onChange={(e) => setOp('translate', e.target.checked)} /> 🌐 翻译<span className="spacer" />{set.ops.translate && trTo && <span className="muted small">→ {langName(tr)}</span>}</label>
-                {set.ops.translate && <>
-                  <div className="row small"><span className="muted">目标语言</span><select className="input" value={tr.to} onChange={(e) => setTr({ to: e.target.value })}>{LANGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}<option value="other">其他…</option></select>{tr.to === 'other' && <input className="input" value={tr.other} maxLength={30} placeholder="语言名称" onChange={(e) => setTr({ other: e.target.value })} />}</div>
-                  <label className="chk small"><input type="checkbox" checked={tr.fix} onChange={(e) => setTr({ fix: e.target.checked })} /> 检查排版并修正（精简表达、缩小字号）</label>
-                  <label className="chk small"><input type="checkbox" checked={tr.notes} onChange={(e) => setTr({ notes: e.target.checked })} /> 同时翻译讲解词</label>
-                  <label className="chk small"><input type="checkbox" checked={tr.reuse} onChange={(e) => setTr({ reuse: e.target.checked })} /> 沿用以前译过的句子</label>
-                  <details className="pp-usage" open={!!tr.terms || undefined}><summary>术语对照</summary><textarea className="input pp-terms" rows={4} value={tr.terms} placeholder={'近机位 = contact stand\n过站 = turnaround'} onChange={(e) => setTr({ terms: e.target.value })} /></details>
-                  {!aiOk && <div className="row small"><span className="danger-fg">没有可用的大模型</span><button className="btn tiny" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>⚙ 去设置</button></div>}
-                </>}
-              </section>
-              <section className={set.ops.convert ? 'on' : ''}>
-                <label className="pp-op"><input type="checkbox" checked={set.ops.convert} onChange={(e) => setOp('convert', e.target.checked)} /> 🌓 黑白底互转<span className="spacer" />{set.ops.convert && <span className="muted small">{willTurn} 页</span>}</label>
-                {set.ops.convert && <>
-                  <div className="seg">{DIRS.map(([k, l]) => <button key={k} className={set.direction === k ? 'on' : ''} onClick={() => setSet({ direction: k })}>{l}</button>)}</div>
-                  <details className="pp-usage"><summary>转换规则</summary>{rd.data && <RulesSummary rules={rd.data} />}<button className="btn tiny" onClick={() => setDlg('rules')}>⚙ 修改规则</button></details>
-                </>}
-              </section>
-              <section className={set.ops.font ? 'on' : ''}>
-                <label className="pp-op"><input type="checkbox" checked={set.ops.font} onChange={(e) => setOp('font', e.target.checked)} /> 🔤 字体统一</label>
-                {set.ops.font && <>
-                  <div className="seg">{PRESETS.map((p) => <button key={p.key} className={ROLES.every(([k]) => ['latin', 'ea'].every((a) => set.font[k][a] === p[k][a]) && String(set.font[k].size) === String(p[k].size)) ? 'on' : ''} onClick={() => setSet({ font: { ...set.font, ...Object.fromEntries(ROLES.map(([k]) => [k, { ...p[k] }])) } })}>{p.label}</button>)}</div>
-                  <div className="pp-fonts">
-                    <span /><span className="muted small">中文</span><span className="muted small">西文</span><span className="muted small">字号</span>
-                    {ROLES.map(([k, l]) => (
-                      <React.Fragment key={k}>
-                        <label className={k === 'title' ? 'main' : ''}>{k === 'title' ? '标题' : l}</label>
-                        <input className="input" data-font={`${k}-ea`} list="pp-ea" value={set.font[k].ea} placeholder="不改" onChange={(e) => setFont(k, { ea: e.target.value })} />
-                        <input className="input" data-font={`${k}-latin`} list="pp-latin" value={set.font[k].latin} placeholder="不改" onChange={(e) => setFont(k, { latin: e.target.value })} />
-                        <input className="input" data-font={`${k}-size`} type="number" min="0" max="400" step="0.5" value={set.font[k].size} placeholder="不改" onChange={(e) => setFont(k, { size: e.target.value })} />
-                        {k === 'title' && <div className="pp-fonts-sep">正文</div>}
-                      </React.Fragment>
-                    ))}
-                  </div>
-                  <label className="chk small"><input type="checkbox" checked={set.font.tables} onChange={(e) => setSet({ font: { ...set.font, tables: e.target.checked } })} /> 表格文字按“内容”统一</label>
-                  <label className="chk small"><input type="checkbox" checked={set.font.masters} onChange={(e) => setSet({ font: { ...set.font, masters: e.target.checked } })} /> 整份处理时同时修改母版与主题字体</label>
-                  {cur.slides && pick.size > 0 && <FontUsage file={cur} pages={[...pick].sort((a, b) => a - b)} onFill={(o) => setSet({ font: { ...S.set.font, ...Object.fromEntries(ROLES.filter(([k]) => o[k]).map(([k]) => [k, { ...S.set.font[k], ...o[k] }])) } })} />}
-                  <datalist id="pp-latin">{LATIN.map((x) => <option key={x} value={x} />)}</datalist><datalist id="pp-ea">{EA.map((x) => <option key={x} value={x} />)}</datalist>
-                </>}
-              </section>
-              <section className={set.ops.fix ? 'on' : ''} data-op="fix">
-                <label className="pp-op"><input type="checkbox" checked={!!set.ops.fix} onChange={(e) => setOp('fix', e.target.checked)} /> 🪄 AI 校验字体和排版</label>
-                {set.ops.fix && <>
-                  <div className="row small"><span className="muted">校验</span><label className="chk"><input type="checkbox" checked={set.fix.font} onChange={(e) => setFix({ font: e.target.checked })} /> 字体与字号</label><label className="chk"><input type="checkbox" checked={set.fix.layout} onChange={(e) => setFix({ layout: e.target.checked })} /> 排版</label></div>
-                  <textarea className="input pp-terms" rows={4} maxLength={1000} value={set.fix.note} placeholder={'补充要求（可不填），如：\n标题统一 28 磅，正文用微软雅黑'} onChange={(e) => setFix({ note: e.target.value })} />
-                  {!aiOk && <div className="row small"><span className="danger-fg">没有可用的大模型</span><button className="btn tiny" onClick={() => app.go({ type: 'settings', focus: 'agent' })}>⚙ 去设置</button></div>}
-                </>}
-              </section>
-              {!set.ops.fix && <section className="on">
+              {set.order.map((k, i) => <StepBox key={k} k={k} i={i} on={!!set.ops[k]} no={steps.length > 1 ? steps.indexOf(k) + 1 : 0} {...stepBox[k]} />)}
+              <section className="on">
                 <div className="pp-op">💾 输出</div>
                 <div className="seg"><button className={out.mode === 'each' ? 'on' : ''} onClick={() => setOut({ mode: 'each' })}>每个文件各一份</button><button className={out.mode === 'merge' ? 'on' : ''} onClick={() => setOut({ mode: 'merge' })}>合并为一个 PPT</button></div>
                 {out.mode === 'each' && <>
@@ -409,16 +415,11 @@ export default function PptProcView() {
                   {out.where === 'dir' && <div className="row small"><code className="ellipsis pp-dir" title={out.dir}>{out.dir}</code><button className="btn tiny" onClick={async () => { const r = await api.selectDir('选择输出目录', true); if (r && r[0]) setOut({ dir: r[0] }); }}>更改…</button></div>}
                 </>}
                 <label className="chk small"><input type="checkbox" checked={!!out.lib[out.mode]} onChange={(e) => setOut({ lib: { ...out.lib, [out.mode]: e.target.checked } })} /> 结果加入资料库</label>
-              </section>}
+              </section>
             </div>
-            {s.runs.length > 0 && <div className="pp-runs">{s.runs.map((r) => (
-              <div key={r.rid} className="pp-prog" data-run={r.rid}>
-                <div className="pp-prog-h small"><span className="ellipsis" title={r.title}>{r.title}</span><span className="muted nowrap">{r.i} / {r.n}</span>{r.job && <RunCtl job={{ paused: ['paused', 'pausing'].includes(r.status), cancelling: r.status === 'stopping' }} onPause={() => jobAct(r, 'pause')} onResume={() => jobAct(r, 'resume')} onStop={() => jobAct(r, 'stop')} />}</div>
-                <div className="pp-prog-bar"><i style={{ width: `${Math.round(((r.i + (r.pct || 0)) / Math.max(1, r.n)) * 100)}%` }} /></div><div className="small muted ellipsis" title={r.label}>{r.status === 'paused' ? '已暂停 · ' : ''}{r.label || '准备中…'}</div>
-              </div>))}</div>}
             {wait && <div className="pp-wait"><WaitTip w={wait} /></div>}
             <div className="pp-run">
-              <button className="btn primary" disabled={!can} onClick={run}>{set.ops.fix ? `🪄 开始校验（${total} 页）` : `▶ 开始处理（${total} 页）`}</button>
+              <button className="btn primary" disabled={!can} onClick={run}>{out.mode === 'each' && ready.length > 1 ? `▶ 开始处理（${ready.length} 个任务，${total} 页）` : `▶ 开始处理（${total} 页）`}</button>
             </div>
           </div>
         </div>

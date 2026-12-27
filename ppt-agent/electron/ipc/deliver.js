@@ -6,8 +6,9 @@ const { pickFile } = require('./dialogs');
 module.exports = (service) => ({
   ...forward(service, 'exportSlides mdExportFiles mdExportResolve mdExport'),
   // PPT 处理
-  ...forward(service.proc, 'file page resolve fonts texts run pairs importNow', 'proc'),
-  ...forward(service.fix, 'start list get page choose redo make remove', 'fix'), // AI 校验字体和排版
+  ...forward(service.proc, 'file page resolve fonts texts pairs importNow', 'proc'),
+  ...forward(service.ptasks, 'submit list redo resume choose remove', 'ptask'), // PPT 处理的任务
+  ...forward(service.fix, 'get page choose redo make', 'fix'), // AI 校验字体和排版
   ...forward(service, 'listPptx convertHistory convertHistoryResult convertHistoryDelete getConvertRules setConvertRules resetConvertRules'),
   // 讲解词：生成（讲解技能）、翻译、写回 PPT 备注
   ...forward(service, 'generateNotes notesGenFile notesSkillDir translateNotes writeBackNotes writeBackNotesBatch notesChanges notesWritebackHistory'),

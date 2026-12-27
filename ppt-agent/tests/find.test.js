@@ -118,11 +118,12 @@ test('v3.39 全局搜索：词库覆盖所有菜单与设置；三部分索引�
     // 源文件变化、选项变化 = 不同内容；结果文件不在了 = 重新执行
     const f = path.join(dir, 'a.pptx'), out = path.join(dir, 'b.pptx'); fs.writeFileSync(f, 'x'); fs.writeFileSync(out, 'y');
     const o = { items: [{ path: f, pages: null }], convert: { direction: 'auto' }, out: { mode: 'each', file: '' } };
-    L.save('proc', o, { ok: 1, failed: 0, rows: [{ path: out, name: 'b.pptx', historyId: 1 }] });
-    assert.strictEqual(L.find('proc', { out: { file: 'z.pptx', mode: 'each' }, convert: { direction: 'auto' }, items: [{ pages: null, path: f }] }).data.rows[0].path, out, '键的顺序与输出文件名不影响');
+    const task = Number(svc.store.db.prepare("INSERT INTO proc_tasks(at, title, opts, steps, status, out) VALUES (1, 'a', '{}', '[\"convert\"]', 'done', ?)").run(out).lastInsertRowid);
+    L.save('proc', o, { task });
+    assert.strictEqual(L.find('proc', { out: { file: 'z.pptx', mode: 'each' }, convert: { direction: 'auto' }, items: [{ pages: null, path: f }] }).data.task, task, '键的顺序与输出文件名不影响');
     assert.strictEqual(L.find('proc', { ...o, convert: { direction: 'toDark' } }), null);
     fs.writeFileSync(f, 'xx'); assert.strictEqual(L.find('proc', o), null, '原文件改过');
-    L.save('proc', o, { ok: 1, rows: [{ path: out }] }); fs.rmSync(out); assert.strictEqual(L.find('proc', o), null, '结果已删除');
+    L.save('proc', o, { task }); fs.rmSync(out); assert.strictEqual(L.find('proc', o), null, '结果已删除');
     assert.strictEqual(L.find('nothing', {}), null);
     // 搜索：资料库没变才用上次的
     fs.writeFileSync(path.join(svc.searchDir(), '7.json'), '{}');

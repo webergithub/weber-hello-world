@@ -1,5 +1,5 @@
 'use strict';
-// PPT 处理（v3.35）：黑白底互转 + 字体统一 + 翻译（v3.38）合在一处。来源可以是本机文件 / 资料库 / 导出篮；按页勾选；两项处理可一次完成。
+// PPT 处理（v3.35）：黑白底互转 + 字体统一 + 翻译（v3.38）合在一处。来源可以是本机文件 / 资料库 / 导出篮；按页勾选；几项处理按顺序串行（v4.5）。
 // 原文件只读，结果一律另存（同名加序号）。每份输出记一条处理历史（沿用 convert_history 表，result.ops 标明做了哪些处理）。
 const fs = require('fs');
 const path = require('path');
@@ -11,6 +11,7 @@ const { Translator, translatePptx, langOf } = require('./ppttrans');
 const { repairLayout } = require('./pptlayout');
 const { uniquePath } = require('../base/util');
 
+const STEPS = ['translate', 'convert', 'font', 'fix']; // 没有指定顺序时按这个顺序
 const PPT_RE = /\.(pptx|pptm|potx|ppsx)$/i;
 const same = (a, b) => Math.abs((a || 0) - b) < 2000;
 const cleanFont = (x = {}) => ({ latin: String(x.latin || '').trim(), ea: String(x.ea || '').trim(), size: Number(x.size) > 0 ? Math.min(400, Number(x.size)) : 0 });
@@ -79,25 +80,21 @@ class PptProc {
 
   /**
    * o = { items: [{ path, pages: [页码] | null, dirs: { 页码: toLight|toDark }, themes: [调用方已知的每页底色], roles: { 页码: { key: 归类 } } }], seq: [{ path, no }]（合并时的页面顺序，可省略）,
+   *   steps: 执行顺序（STEPS 的排列，省略时按 STEPS 的顺序；只做有设置的几步）,
    *   convert: { direction: auto|toLight|toDark } | null, font: { title, sub, body, diagram, tables, masters } | null,
    *   translate: { to（ppttrans.LANGS 的代码或语言名称）, notes（含讲解词）, terms（每行 原文=译文）, fresh（不用以前的译文）, fix（检查并修正排版，默认是） } | null,
-   *   rid: 界面给的编号，随进度事件返回（可以同时进行几个处理，v4.4）,
+   *   fix: { font, layout, note, wait（校验后等用户选用） } | null（AI 校验，只在任务中可用，见 proctasks.js）,
    *   out: { mode: 'each'|'merge', keep（each：保留没选的页面）, dir（空 = 原目录）, file（merge）, library } }
    */
-  run({ rid = '', ...o } = {}) {
-    const items = o.items || [];
-    const n = items.length;
-    const ops = [o.translate && `翻译为${langOf(o.translate.to).name}`, o.convert && '黑白底互转', o.font && '字体统一'].filter(Boolean).join(' + ');
-    const title = `${ops}：${n === 1 ? path.basename(items[0].path) : `${n} 个文件`}`;
-    return this.svc.jobs.run('pptProc', { title, args: o, total: n, note: (r) => (r && r.rows[0] ? r.rows.filter((x) => x.path).map((x) => x.path).slice(0, 3).join('；') : '') }, (h) => { h.rid = rid; return this.runNow(o, h); }).then((r) => {
-      if (r && r.ok && !r.failed && this.svc.last) this.svc.last.save('proc', o, { ok: r.ok, failed: 0, rows: r.rows.map((x) => ({ path: x.path, name: x.name, historyId: x.historyId })) });
-      return r;
-    });
+  run(o = {}) {
+    const items = o.items || [], n = items.length;
+    return this.svc.jobs.run('pptProc', { title: `${this.opsText(o, this.stepsOf(o))}：${n === 1 ? path.basename(items[0].path) : `${n} 个文件`}`, args: o, total: n, note: (r) => (r && r.rows[0] ? r.rows.filter((x) => x.path).map((x) => x.path).slice(0, 3).join('；') : '') }, (h) => this.runNow(o, h));
   }
-  async runNow(o, h) {
-    const t0 = Date.now();
-    const items = (o.items || []).filter((x) => x && x.path);
-    if (!items.length) throw new Error('请先选择 PPT 页面');
+  stepsOf(o) { const l = [...new Set([...(Array.isArray(o.steps) ? o.steps : []), ...STEPS])]; return l.filter((k) => STEPS.includes(k) && o[k]); }
+  opsText(o, steps) { return steps.map((k) => ({ translate: () => `翻译为${langOf(o.translate.to).name}`, convert: () => '黑白底互转', font: () => '字体统一', fix: () => 'AI 校验' })[k]).map((f) => f()).join(' → '); }
+  /** 检查并整理设置 */
+  normalize(o) {
+    const steps = this.stepsOf(o); if (!steps.length) throw new Error('请选择要做的处理');
     const convert = o.convert ? { direction: ['toLight', 'toDark'].includes(o.convert.direction) ? o.convert.direction : 'auto' } : null;
     let font = null;
     if (o.font) {
@@ -105,13 +102,27 @@ class PptProc {
       for (const r of ROLES) font[r] = cleanFont(o.font[r]);
       if (!ROLES.some((r) => hasFont(font[r]))) throw new Error('请至少填写一种字体或字号');
     }
-    const translate = o.translate ? { ...o.translate, lang: langOf(o.translate.to), tr: new Translator(this.svc, o.translate) } : null;
-    if (!convert && !font && !translate) throw new Error('请选择要做的处理');
+    const translate = o.translate ? { ...o.translate, lang: langOf(o.translate.to) } : null;
+    const fix = o.fix ? { font: o.fix.font !== false, layout: o.fix.layout !== false, note: String(o.fix.note || ''), wait: !!o.fix.wait || steps.length === 1 } : null; // 只做校验时一定由用户选用
+    if (fix && !fix.font && !fix.layout) throw new Error('AI 校验请至少选择“字体”或“排版”');
+    return { steps, convert, font, translate, fix };
+  }
+  async runNow(o, h, task = null) {
+    const t0 = Date.now();
+    const items = (o.items || []).filter((x) => x && x.path);
+    if (!items.length) throw new Error('请先选择 PPT 页面');
+    const S = this.normalize(o); const { convert } = S;
+    if (S.fix && !task) throw new Error('AI 校验请在 PPT 处理的任务中使用');
+    if (S.translate) S.translate.tr = new Translator(this.svc, o.translate);
     const out = { mode: 'each', keep: true, dir: '', ...(o.out || {}) };
     if (out.dir && !fs.existsSync(out.dir)) fs.mkdirSync(out.dir, { recursive: true });
     if (out.mode === 'merge' && !out.file) throw new Error('请选择保存位置');
+    const go = async (x) => { try { return await this.one({ ...x, S, library: out.library, h, task }); } finally { this.writing.delete(x.target); } };
     const rows = [];
-    if (out.mode === 'merge') {
+    if (task && task.cont && task.chain) { // 从 AI 校验那一步接着做
+      const c = task.chain;
+      rows.push(await go({ pages: c.pages, want: c.want, target: this.claim(c.want, ''), name: c.name, chain: c, i: 0, n: 1 }));
+    } else if (out.mode === 'merge') {
       const pages = [];
       for (const it of items) {
         const f = await this.file(it.path);
@@ -124,42 +135,38 @@ class PptProc {
       const file = path.resolve(out.file);
       if (this.writing.has(file)) throw new Error('另一个处理正在写这个文件，请换一个文件名');
       this.writing.add(file);
-      try { rows.push(await this.one({ pages, target: file, rebuild: true, name: path.basename(file), convert, font, translate, library: out.library, h, i: 0, n: 1 })); } finally { this.writing.delete(file); }
+      rows.push(await go({ pages, want: file, target: file, rebuild: true, name: path.basename(file), i: 0, n: 1 }));
     } else {
       for (let i = 0; i < items.length; i++) {
         if (!(await h.gate())) break;
         const it = items[i];
         h.update(i, items.length, path.basename(it.path));
-        this.emit({ path: it.path, status: 'running', i, n: items.length, job: h.id, rid: h.rid });
-        let target = '';
         try {
           const f = await this.file(it.path);
           const want = Array.isArray(it.pages) ? new Set(nums(it.pages)) : null;
           const pages = f.slides.map((s) => this.plan(f, s, it, convert, !want || want.has(s.no))).filter((p) => out.keep || p.on);
           if (!pages.some((p) => p.on)) throw new Error('没有选择页面');
           const dirs = pages.filter((p) => p.dir).map((p) => p.dir);
-          const suffix = (translate ? `_${translate.lang.name}` : '') + (convert ? (convert.direction === 'toLight' ? '_白底' : convert.direction === 'toDark' ? '_黑底' : dirs.length && dirs.every((d) => d === dirs[0]) ? (dirs[0] === 'toLight' ? '_白底' : '_黑底') : '_黑白互转') : '') + (font ? '_字体统一' : '');
+          const sfx = { translate: () => `_${S.translate.lang.name}`, font: () => '_字体统一', fix: () => '_AI校正',
+            convert: () => (convert.direction === 'toLight' ? '_白底' : convert.direction === 'toDark' ? '_黑底' : dirs.length && dirs.every((d) => d === dirs[0]) ? (dirs[0] === 'toLight' ? '_白底' : '_黑底') : '_黑白互转') };
           // 整份、方向一致时在原文件结构上直接改；否则重新组合页面，让没选的页面和不同方向的页面各用自己的母版
           const all = pages.length === f.slides.length;
           const mixed = !!convert && (new Set(dirs).size > 1 || pages.some((p) => !p.on));
           const rebuild = !all || mixed;
           const ext0 = path.extname(this.real(f.path)).toLowerCase();
           const ext = rebuild || (convert && ext0 === '.pptm') ? '.pptx' : ext0;
-          target = this.claim(path.join(out.dir || path.dirname(f.path), path.basename(f.name, path.extname(f.name)) + suffix + ext), f.path);
-          const r = await this.one({ pages, target, rebuild, name: f.name, convert, font, translate, library: out.library, h, i, n: items.length });
-          rows.push({ ...r, src: f.path });
-          this.emit({ path: it.path, status: 'done', out: r.path, i, n: items.length, rid: h.rid });
+          const file = path.join(out.dir || path.dirname(f.path), path.basename(f.name, path.extname(f.name)) + S.steps.map((k) => sfx[k]()).join('') + ext);
+          rows.push({ ...(await go({ pages, want: file, target: this.claim(file, f.path), rebuild, name: f.name, i, n: items.length })), src: f.path });
         } catch (e) {
           if (e && e.stopped) throw e;
+          if (items.length === 1) throw e;
           rows.push({ src: it.path, name: path.basename(it.path), error: e.message });
-          this.emit({ path: it.path, status: 'failed', error: e.message, i, n: items.length, rid: h.rid });
           this.log.warn(`[PPT 处理] ${it.path} 失败：${e.message}`);
-        } finally { this.writing.delete(target); }
+        }
       }
     }
-    if (items.length === 1 && rows[0] && rows[0].error) throw new Error(rows[0].error);
     h.update(items.length, items.length);
-    return { rows, ok: rows.filter((r) => !r.error).length, failed: rows.filter((r) => r.error).length, ms: Date.now() - t0 };
+    return { rows, waiting: rows.some((r) => r.waiting), ok: rows.filter((r) => !r.error).length, failed: rows.filter((r) => r.error).length, ms: Date.now() - t0 };
   }
   emit(d) { this.svc.emit('pptProc', d); }
   /** 输出文件名：不覆盖已有文件，也避开其他处理正在写的 */
@@ -177,75 +184,92 @@ class PptProc {
     return { src: f.path, file: f.name, no: s.no, theme, section: s.section, on, dir, roles: it.roles && it.roles[s.no] };
   }
 
-  /** 生成一份输出 */
-  async one({ pages, target, rebuild, name, convert, font, translate, library, h, i, n }) {
-    const t0 = Date.now();
-    const log = this.log;
+  /**
+   * 生成一份输出：按 S.steps 的顺序一步一步做，前一步的结果是后一步的输入。
+   * chain = 从 AI 校验那一步接着做：{ k（第几步）, pages, want, name, st（前几步的结果）, chosen }，文件是当时留下的那份。
+   * 要等用户选用时返回 { waiting }，不生成输出。
+   */
+  async one({ pages, want, target, rebuild, name, S, library, h, i, n, task, chain = null }) {
+    const t0 = Date.now(), log = this.log; const { steps, convert, font, translate, fix } = S;
     const tmpDir = path.join(this.svc.cacheDir, 'pptproc', `${Date.now()}-${Math.round(Math.random() * 1e6)}`);
     fs.mkdirSync(tmpDir, { recursive: true });
-    let told = 0;
-    const say = (at, label) => { h.update(Math.round((i + at) * 100) / 100, n, `${name}：${label || ''}`); if (Date.now() - told > 250) { told = Date.now(); this.emit({ path: pages[0].src, status: 'running', i, n, pct: at, label, job: h.id, rid: h.rid }); } };
+    const say = (at, label) => h.update(Math.round((i + at) * 100) / 100, n, label || '');
     const prog = (from, to) => ({ update: (d, t, label) => say(from + (to - from) * (t ? Math.min(1, d / t) : 0), label) });
-    const T = translate ? { re: 0.05, tr: 0.7, font: 0.75, conv: 0.8, fix: 0.92 } : { re: 0.2, tr: 0.2, font: 0.5, conv: 0.8, fix: 0.8 };
     const inner = (job, fn) => jobCtx.run(Object.assign(Object.create(h), { update: job.update }), fn); // 仍可暂停 / 关闭，进度折算到整批
-    const dirs = pages.map((p) => p.dir);
+    // 每步占多少进度：调用大模型的步骤慢得多
+    const W = { translate: 6, fix: 6, font: 1, convert: 1 }, sum = steps.reduce((x, k) => x + W[k], 0); let acc = 0.05;
+    const span = steps.map((k) => { const from = acc; acc += (0.85 * W[k]) / sum; return [from, acc]; });
+    const dirs = pages.map((p) => p.dir), picked = pages.map((p, k) => (p.on ? k + 1 : 0)).filter(Boolean);
     const files = [...new Set(pages.map((p) => p.src))];
+    const st = chain ? chain.st : { tr: null, pairs: null, fr: null, cr: null, lay: null };
+    // 翻译后的排版检查：后面紧接着还要统一字体的，等字体换好再量；中间有 AI 校验时先检查，AI 校验自己会再量
+    const iT = steps.indexOf('translate'), iF = steps.indexOf('font'), iX = steps.indexOf('fix');
+    const repairAt = iT < 0 || translate.fix === false ? -1 : iF > iT && !(iX > iT && iX < iF) ? iF : iT;
     try {
-      let cur = this.real(pages[0].src);
+      let cur = chain ? this.svc.fix.source(task.chain.fix) : this.real(pages[0].src), seq = 0;
+      const next = (ext = path.extname(cur)) => path.join(tmpDir, `s${++seq}${ext}`);
       if (rebuild) {
-        const next = path.join(tmpDir, 'merge.pptx');
-        const sec = files.length === 1 && pages.some((p) => p.section);
-        await inner(prog(0, T.re), () => exportPptx(pages.map((p) => ({ path: this.real(p.src), idx: p.no, ns: p.dir || (p.on ? 'on' : 'keep'), ...(sec ? { section: p.section } : {}) })), next, { log }));
-        cur = next;
+        const to = next('.pptx'), sec = files.length === 1 && pages.some((p) => p.section);
+        await inner(prog(0, 0.05), () => exportPptx(pages.map((p) => ({ path: this.real(p.src), idx: p.no, ns: p.dir || (p.on ? 'on' : 'keep'), ...(sec ? { section: p.section } : {}) })), to, { log }));
+        cur = to;
+      }
+      let before = null; const lines = new Map(); // 翻译前的文件（排版检查时作对照）；`页|原译文` → 对照行（精简后更新）
+      for (let k = chain ? chain.k : 0; k < steps.length; k++) {
+        await h.check(); if (task) task.at(k);
+        const [from, to] = span[k], mid = k === repairAt ? from + (to - from) * 0.8 : to, p = prog(from, mid);
+        if (steps[k] === 'translate') {
+          const f = next(); before = cur;
+          say(from, '翻译：读取文字');
+          const tr = await translatePptx(cur, f, translate.tr, { pages: picked, notes: !!translate.notes, h, topic: name.replace(/\.[^.]+$/, ''), onProgress: (d, t) => p.update(d, t, `翻译 ${d} / ${t} 段`) });
+          st.pairs = [...tr.pairs.values()]; st.tr = { ...tr.stats, left: tr.left };
+          for (const r of st.pairs) { const q = `${r.page}|${r.dst}`; if (!lines.has(q)) lines.set(q, []); lines.get(q).push(r); }
+          cur = f;
+        } else if (steps[k] === 'font') {
+          const f = next(), roles = {}; pages.forEach((x, q) => { if (x.roles) roles[q + 1] = x.roles; });
+          say(from, '统一字体');
+          st.fr = (await inner(p, () => unifyFonts(cur, f, { ...font, pages: picked, roles }))).stats; cur = f;
+        } else if (steps[k] === 'convert') {
+          say(from, '黑白底互转');
+          if (dirs.some(Boolean)) { const f = next(path.extname(target)); st.cr = (await inner(p, () => convertTheme(cur, f, dirs, { log, rules: this.svc.getConvertRules() }))).stats; cur = f; }
+        } else {
+          const F = this.svc.fix, c = chain && chain.k === k ? chain : { k, pages, want, name, st, chosen: false };
+          if (!c.fix) { c.fix = await F.create({ file: cur, keep: cur !== this.real(pages[0].src), name, path: pages[0].src, pages: picked, opts: fix }); task.save(c, c.fix); }
+          if (task.cont === 'choose' && c === chain) { c.chosen = true; task.save(c, c.fix); } else {
+            await F.work({ id: c.fix, retry: c === chain }, new Proxy(h, { get: (t, q) => (q === 'update' ? (d, t2, label) => p.update(d, t2, `AI 校验 ${d} / ${t2} 页${label ? `：${label}` : ''}`) : typeof t[q] === 'function' ? t[q].bind(t) : t[q]), set: (t, q, v) => { t[q] = v; return true; } }));
+            h.onStop = null;
+          }
+          if (fix.wait && !c.chosen) return { waiting: c.fix };
+          const f = next(), got = await F.apply(c.fix, f); st.fix = got; if (got.pages.length) cur = f;
+        }
+        if (k === repairAt) {
+          const f = next(), q = prog(mid, to);
+          st.lay = await repairLayout(cur, before, f, {
+            pages: picked, check: () => h.check(), onProgress: (what, d, t) => q.update(what === '精简表达' ? 0.4 + 0.5 * (t ? d / t : 0) : 0.4 * (t ? d / t : 0), 1, `${what} ${d} / ${t}`),
+            shorten: (items, pr) => translate.tr.shorten(items, h, pr),
+            onText: (page, old, now) => { const x = `${page}|${old}`, l = lines.get(x); if (!l) return; for (const r of l) { if (!r.long) r.long = r.dst; r.dst = now; r.state = 'short'; } lines.delete(x); lines.set(`${page}|${now}`, [...(lines.get(`${page}|${now}`) || []), ...l]); },
+          });
+          cur = f;
+        }
       }
       await h.check();
-      const final = path.join(tmpDir, `out${path.extname(target)}`);
-      let fr = null, cr = null, tr = null, lay = null;
-      const picked = pages.map((p, k) => (p.on ? k + 1 : 0)).filter(Boolean);
-      const before = cur; // 翻译前的文件：排版检查时作对照
-      const rows = new Map(); // `页|原译文` → 对照行（精简后更新）
-      if (translate) {
-        const next = path.join(tmpDir, `trans${path.extname(cur)}`); const p = prog(T.re, T.tr);
-        say(T.re, '读取文字');
-        tr = await translatePptx(cur, next, translate.tr, { pages: picked, notes: !!translate.notes, h, topic: name.replace(/\.[^.]+$/, ''), onProgress: (d, t) => p.update(d, t, `翻译 ${d} / ${t} 段`) });
-        for (const r of tr.pairs.values()) { const k = `${r.page}|${r.dst}`; if (!rows.has(k)) rows.set(k, []); rows.get(k).push(r); }
-        cur = next;
-      }
-      if (font) {
-        const next = path.join(tmpDir, `font${path.extname(cur)}`);
-        const roles = {}; pages.forEach((p, k) => { if (p.roles) roles[k + 1] = p.roles; });
-        fr = await inner(prog(T.tr, T.font), () => unifyFonts(cur, next, { ...font, pages: picked, roles }));
-        cur = next;
-      }
-      if (convert && dirs.some(Boolean)) { const next = path.join(tmpDir, `conv${path.extname(target)}`); cr = await inner(prog(T.font, T.conv), () => convertTheme(cur, next, dirs, { log, rules: this.svc.getConvertRules() })); cur = next; }
-      if (translate && translate.fix !== false) {
-        const p = prog(T.conv, T.fix);
-        lay = await repairLayout(cur, before, final, {
-          pages: picked, check: () => h.check(), onProgress: (what, d, t) => p.update(what === '精简表达' ? 0.4 + 0.5 * (t ? d / t : 0) : 0.4 * (t ? d / t : 0), 1, `${what} ${d} / ${t}`),
-          shorten: (items, pr) => translate.tr.shorten(items, h, pr),
-          onText: (page, old, now) => { const k = `${page}|${old}`, l = rows.get(k); if (!l) return; for (const r of l) { if (!r.long) r.long = r.dst; r.dst = now; r.state = 'short'; } rows.delete(k); rows.set(`${page}|${now}`, [...(rows.get(`${page}|${now}`) || []), ...l]); },
-        });
-        cur = final;
-      }
-      if (cur !== final) fs.copyFileSync(cur, final); // 选中的页面都已是目标底色
-      await h.check();
-      say(translate ? 0.93 : 0.85, '校验');
-      const back = await require('../collect/pptx').parsePptx(final, { mediaDir: path.join(tmpDir, 'm'), mediaKey: 'probe', log });
+      say(0.92, '校验');
+      const back = await require('../collect/pptx').parsePptx(cur, { mediaDir: path.join(tmpDir, 'm'), mediaKey: 'probe', log });
       if (back.slides.length !== pages.length) throw new Error(`生成的文件页数不对（${back.slides.length} / ${pages.length}）`);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       const part = `${target}.part`;
-      fs.copyFileSync(final, part); fs.renameSync(part, target);
+      fs.copyFileSync(cur, part); fs.renameSync(part, target);
       const themes = back.slides.map((s) => s.theme);
       const checks = dirs.map((d, k) => ({ idx: k + 1, want: d === 'toLight' ? 'light' : d === 'toDark' ? 'dark' : null, theme: themes[k] })).map((c) => ({ ...c, ok: !c.want || c.want === c.theme }));
       const verify = { total: checks.filter((c) => c.want).length, ok: checks.filter((c) => c.want && c.ok).length, failed: checks.filter((c) => !c.ok) };
       if (verify.failed.length) log.warn(`[PPT 处理] 第 ${verify.failed.map((c) => c.idx).join('、')} 页未达到目标底色，可能是整页图片或文字在图片中`);
       const sources = pages.map((p) => ({ file: p.file, path: p.src, idx: p.no, theme: p.theme, dir: p.dir || 'keep', on: p.on }));
-      const size = fs.statSync(target).size;
-      const res = { kind: 'process', path: target, name: path.basename(target), size, slides: pages.length, processed: pages.filter((p) => p.on).length, converted: dirs.filter(Boolean).length,
-        toLight: dirs.filter((d) => d === 'toLight').length, toDark: dirs.filter((d) => d === 'toDark').length, ops: [translate && 'translate', convert && 'convert', font && 'font'].filter(Boolean), runs: fr ? fr.stats.runs : 0, byRole: fr ? fr.stats.byRole : null,
-        stats: cr ? cr.stats : null, font: font || null, translate: tr ? { to: translate.lang.code, name: translate.lang.name, ...tr.stats, left: tr.left } : null, layout: lay, verify, sources, fileId: null, slideIds: [], themes };
-      await this.record(res, { ms: Date.now() - t0, library, pairs: tr && [...tr.pairs.values()] });
-      log.info(`[PPT 处理] ${res.ops.map((x) => (x === 'translate' ? `翻译为${res.translate.name} ${res.translate.done} 段${lay ? `（排版修正 ${lay.fixed} 处${lay.left ? `，剩 ${lay.left} 处放不下` : ''}）` : ''}` : x === 'convert' ? `黑白底互转 ${res.converted} 页` : `字体统一 ${res.runs} 处`)).join('，')}：${name} → ${target}（${pages.length} 页，处理 ${res.processed} 页，${Date.now() - t0}ms）`);
+      const { fr, cr, tr, lay } = st;
+      const res = { kind: 'process', path: target, name: path.basename(target), size: fs.statSync(target).size, slides: pages.length, processed: picked.length, converted: dirs.filter(Boolean).length,
+        toLight: dirs.filter((d) => d === 'toLight').length, toDark: dirs.filter((d) => d === 'toDark').length, ops: steps, runs: fr ? fr.runs : 0, byRole: fr ? fr.byRole : null,
+        stats: cr, font: font || null, translate: tr ? { to: translate.lang.code, name: translate.lang.name, ...tr } : null, layout: lay, ...(st.fix ? { fix: st.fix } : {}), verify, sources, fileId: null, slideIds: [], themes };
+      await this.record(res, { ms: Date.now() - t0, library, pairs: st.pairs });
+      const said = { translate: () => `翻译为${res.translate.name} ${tr.done} 段${lay ? `（排版修正 ${lay.fixed} 处${lay.left ? `，剩 ${lay.left} 处放不下` : ''}）` : ''}`, convert: () => `黑白底互转 ${res.converted} 页`, font: () => `字体统一 ${res.runs} 处`, fix: () => `AI 校正 ${st.fix.pages.length} 页` };
+      log.info(`[PPT 处理] ${steps.map((k) => said[k]()).join(' → ')}：${name} → ${target}（${pages.length} 页，处理 ${res.processed} 页，${Date.now() - t0}ms）`);
       return res;
     } finally { fs.rmSync(tmpDir, { recursive: true, force: true }); }
   }

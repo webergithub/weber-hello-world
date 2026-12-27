@@ -50,6 +50,7 @@ class AgentService extends EventEmitter {
     this.pano = new (require('../refine/panorama').Panorama)(this); // 全景图（v3.29）
     this.proc = new (require('../deliver/pptproc').PptProc)(this); // PPT 处理：黑白底互转 + 字体统一（v3.35）
     this.fix = new (require('../deliver/aifix').AiFix)(this); // AI 校验字体和排版：逐页新旧对比（v4.4）
+    this.ptasks = new (require('../deliver/proctasks').ProcTasks)(this); // PPT 处理的任务：每个 PPT 一个，几步按顺序串行（v4.5）
     this.utags.init();
     this.trash = new (require('../base/trash').Trash)({ db: this.store.db, root: path.join(dataDir, 'recycle-bin'), log: this.log }); // 应用回收站（v3.24）
     this.trash.onChange = () => this.emit('trash', { count: this.trash.count() });
@@ -111,7 +112,7 @@ class AgentService extends EventEmitter {
     J.register('mcp', { restart: (a) => { this.mcp.test(a.id).catch(() => {}); } });
     J.register('library', { restart: () => this.rebuildAll() });
     J.register('mdExport', { restart: (a) => this.mdExport(a.items, a.opts) });
-    J.register('pptProc', { restart: (a) => this.proc.run(a) });
+    J.register('pptProc', { max: 3, run: (a, h) => (a.task ? this.ptasks.work(a, h) : this.proc.runNow(a, h)) }); // 几个 PPT 同时处理，每个 PPT 内部一步一步来
     J.register('pptImport', { run: (a, h) => this.proc.runImport(a, h) });
     J.register('pptShots', { run: (a, h) => (a.fix ? this.fix.shots(a.fix, h) : this.proc.runShots(a, h)) });
     J.register('pptFix', { max: 2, run: (a, h) => this.fix.work(a, h) });

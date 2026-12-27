@@ -3,12 +3,10 @@ import { api, on, quietly } from '../../lib/api';
 import { fmtTime } from '../../lib/format';
 import { useApp } from '../../app/ctx';
 import { useIncremental } from '../../lib/useIncremental';
-import { usePageData } from '../../lib/usePageData';
 import { comboOf, isTyping, keysLabel, useKeymap } from '../../lib/keymap';
-import DataTable from '../../ui/DataTable';
 import { RunCtl } from '../../ui/copy';
-import { LastBar } from '../../ui/lastrun';
 import { Thumb } from './ProcResult';
+import { STEP_LABEL } from './TasksView';
 
 // AI 校验字体和排版（v4.4）：每页一行，左原版、右新版，点哪一版就用哪一版；大图窗口可翻页对照。
 const CAT = { cat: 'AI 校验排版' };
@@ -73,14 +71,15 @@ const Pair = ({ p, onChoose }) => (
   </>
 );
 
-function FixRun({ id, last, set, setFix, onBack, onMade, onRerun }) {
+/** 一次校验：每页原版 | 新版。onMade(rows) = 直接生成了文件；onGo() = 交给任务接着做后面的步骤 */
+export default function FixView({ id, onBack, onMade, onGo }) {
   const app = useApp();
   const [r, setR] = useState(null); const [err, setErr] = useState('');
   const [flt, setFlt] = useState('all'); const [at, setAt] = useState(null); const [making, setMaking] = useState(false);
   const wait = useRef(null);
   const load = () => quietly(() => api.fixGet(id)).then(setR).catch((e) => setErr(e.message));
   useEffect(() => { setR(null); setErr(''); load(); const soon = () => { if (!wait.current) wait.current = setTimeout(() => { wait.current = null; load(); }, 200); };
-    const offs = [on('pptFix', (d) => { if (d.run === id) soon(); }), on('jobs', soon)]; return () => { offs.forEach((f) => f()); clearTimeout(wait.current); wait.current = null; }; }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+    const offs = [on('pptFix', (d) => { if (d.run === id) soon(); }), on('pptProc', soon), on('jobs', soon)]; return () => { offs.forEach((f) => f()); clearTimeout(wait.current); wait.current = null; }; }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const pages = useMemo(() => (r ? r.pages.filter(FILTERS.find(([k]) => k === flt)[2]) : []), [r, flt]);
   const { items, sentinel } = useIncremental(pages, { step: 12, resetKey: `${id}|${flt}` });
   if (err) return <div className="pad"><button className="btn small" onClick={onBack}>← 返回</button> <span className="danger-fg">{err}</span></div>;
@@ -93,13 +92,15 @@ function FixRun({ id, last, set, setFix, onBack, onMade, onRerun }) {
   const picked = r.pages.filter((p) => p.choice === 'new' && p.status === 'done').length; const done = s.total - s.todo;
   const make = async () => {
     setMaking(true);
-    try { const x = await quietly(() => api.fixMake(id, { dir: set.where === 'dir' ? set.dir : '', library: !!set.lib })); app.toast(`已生成 ${x.rows.length === 1 ? x.rows[0].name : `${x.rows.length} 份 PPT`}`, 'info', { ...CAT, label: '在资源管理器中显示', link: { type: 'reveal', path: x.rows[0].path } }); onMade(x.rows); } catch (e) { fail(e); } finally { setMaking(false); }
+    if (r.task) { try { await api.ptaskChoose(r.task.id); onGo(); } catch (e) { fail(e); } finally { setMaking(false); } return; }
+    try { const x = await quietly(() => api.fixMake(id, {})); app.toast(`已生成 ${x.rows.length === 1 ? x.rows[0].name : `${x.rows.length} 份 PPT`}`, 'info', { ...CAT, label: '在资源管理器中显示', link: { type: 'reveal', path: x.rows[0].path } }); onMade(x.rows); } catch (e) { fail(e); } finally { setMaking(false); }
   };
-  const pickDir = async () => { const d = await api.selectDir('选择输出目录', true); if (d && d[0]) setFix({ where: 'dir', dir: d[0] }); };
+  const rest = r.task ? r.task.rest.map((k) => STEP_LABEL[k]) : [];
+  const taskLive = r.task && ['queued', 'running', 'pausing', 'paused', 'stopping'].includes(r.task.status);
+  const makeText = r.task && r.task.status === 'choose' && rest.length ? `▶ 用所选版本继续：${rest.join(' → ')}（${picked} 页用新版）` : r.task && r.task.status === 'done' ? `💾 按现在的选择重新生成（${picked} 页用新版）` : `💾 生成 PPT（${picked} 页用新版）`;
   return (
     <div className="pp-result fx-run">
       {at != null && r.pages.find((p) => p.id === at) && <Compare pages={r.pages} at={r.pages.findIndex((p) => p.id === at)} name={name} onNav={(i) => setAt(r.pages[i].id)} onChoose={choose} onRedo={redo} onClose={() => setAt(null)} />}
-      {last && <LastBar r={last} disabled={!!job} onRerun={onRerun} />}
       <div className="pp-res-head">
         <button className="btn small" onClick={onBack}>← 返回</button><b className="ellipsis" title={r.files.map((f) => f.path).join('\n')}>{r.title}</b>
         <span className="muted small">{fmtTime(r.at)}{r.opts.note ? ` · ${r.opts.note}` : ''}</span><div className="spacer" />
@@ -112,9 +113,7 @@ function FixRun({ id, last, set, setFix, onBack, onMade, onRerun }) {
         <button className="btn small" disabled={!s.changed} onClick={() => choose(r.pages.filter((p) => p.status === 'done').map((p) => p.id), 'new')}>全部用新版</button>
         <button className="btn small" disabled={!picked} onClick={() => choose(r.pages.map((p) => p.id), 'old')}>全部用原版</button>
         <div className="spacer" />
-        <div className="seg"><button className={set.where !== 'dir' ? 'on' : ''} onClick={() => setFix({ where: 'same' })}>原目录</button><button className={set.where === 'dir' ? 'on' : ''} title={set.dir} onClick={pickDir}>指定目录…</button></div>
-        <label className="chk small"><input type="checkbox" checked={!!set.lib} onChange={(e) => setFix({ lib: e.target.checked })} /> 结果加入资料库</label>
-        <button className="btn primary" disabled={!picked || making} onClick={make}>{making ? '正在生成…' : `💾 生成 PPT（${picked} 页用新版）`}</button>
+        <button className="btn primary" disabled={(!picked && !(rest.length && r.task.status === 'choose')) || making || !!job || taskLive} onClick={make}>{making ? '正在生成…' : taskLive && !job ? '后面的步骤正在进行…' : makeText}</button>
       </div>
       <div className="fx-list" data-noopen>
         {items.map((p) => (
@@ -127,28 +126,4 @@ function FixRun({ id, last, set, setFix, onBack, onMade, onRerun }) {
       </div>
     </div>
   );
-}
-
-/** 校验记录列表 / 一次校验的结果；run = null 时显示列表 */
-export default function FixView({ run, last, set, setFix, onOpen, onMade, onRerun }) {
-  const app = useApp();
-  const list = usePageData('ppt.fix', () => api.fixList(), { light: true });
-  const [sel, setSel] = useState(() => new Set());
-  useEffect(() => on('pptFix', () => quietly(list.reload)), []); // eslint-disable-line react-hooks/exhaustive-deps
-  if (run) return <FixRun key={run} id={run} last={last} set={set} setFix={setFix} onBack={() => { onOpen(null); list.reload(); }} onMade={onMade} onRerun={onRerun} />;
-  const cols = [
-    { key: 'at', label: '时间', type: 'date', className: 'small nowrap', render: (x) => fmtTime(x.at) },
-    { key: 'title', label: '文件', filterList: (x) => x.files, render: (x) => <span className="link" title={x.files.join('\n')} onClick={() => onOpen(x.id)}>{x.title}</span> },
-    { key: 'total', label: '页数', type: 'number' },
-    { key: 'changed', label: '有新版', type: 'number' },
-    { key: 'picked', label: '选用新版', type: 'number' },
-    { key: 'same', label: '不用改', type: 'number' },
-    { key: 'failed', label: '失败', type: 'number', render: (x) => x.failed || '' },
-    { key: 'state', label: '状态', sort: (x) => x.todo, filterValue: (x) => (x.todo ? '校验中' : x.stopped ? '未完成' : '完成'), render: (x) => (x.todo ? <span className="status s-running">校验中 {x.total - x.todo} / {x.total}</span> : x.stopped ? <span className="status">未完成</span> : <span className="status s-done">完成</span>) },
-    { key: 'outs', label: '生成次数', type: 'number', render: (x) => x.outs || '' },
-    { key: 'note', label: '补充要求' },
-    { key: 'actions', label: '操作', nosort: true, nofilter: true, render: (x) => <button className="btn tiny primary" onClick={() => onOpen(x.id)}>查看</button> },
-  ];
-  const del = async () => { if (!confirm(`删除 ${sel.size} 条校验记录？（移到回收站，可还原；生成的文件不受影响）`)) return; try { await api.fixRemove([...sel]); setSel(new Set()); list.reload(); } catch (e) { app.toast(e.message, 'error', CAT); } };
-  return <div className="tab-body pad flex-col"><DataTable id="pptFix" columns={cols} rows={list.data || []} rowKey={(x) => x.id} defaultSort={{ k: 'at', d: -1 }} empty="还没有校验记录" selectable selected={sel} onSelect={setSel} actions={<button className="btn small" disabled={!sel.size} onClick={del}>删除记录</button>} /></div>;
 }
