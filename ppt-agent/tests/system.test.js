@@ -8,6 +8,11 @@ function procAlive(pid) {
   try { return !/^\d+ \(.*\) Z/.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return true; }
 }
 
+// 外部进程的测试用自带的 Node 当命令，Windows / Linux 都能跑；NEST = 再启动一个孙进程、输出它的 PID、两个都不结束
+const NODE = (code) => [process.execPath, ['-e', code]];
+const NEST = "const c = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }); console.log(c.pid); setInterval(() => {}, 1000);";
+const gone = async (pid) => { for (let i = 0; i < 100; i++) { if (!procAlive(pid)) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
+
 test('Windows：只去掉程序自身 exe 的下载标记（Zone.Identifier），其他平台不处理', () => {
   const { clearDownloadMark } = require('../electron/core/base/winmark');
   const calls = [];
@@ -112,37 +117,34 @@ test('反馈：未配置发件邮箱时保存在本机', async () => {
 test('外部进程（v3.10.1）：超时结束整个进程树；程序退出结束全部登记的进程', async () => {
   const procs = require('../electron/core/base/procs');
   const { run } = require('../electron/core/collect/office');
-  const alive = procAlive;
-  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   procs._reset();
   // 子进程再启动一个孙进程：超时后两个都要结束
-  const r = await run('/bin/sh', ['-c', 'sleep 30 & echo $!; wait'], { timeout: 400, name: 'test' });
+  const r = await run(...NODE(NEST), { timeout: 3000, name: 'test' });
   assert.strictEqual(r.ok, false);
   assert.strictEqual(r.timedOut, true);
   const grand = Number(r.stdout.trim());
   assert.ok(grand > 0);
-  await wait(200);
-  assert.strictEqual(alive(grand), false, '孙进程应已结束');
+  assert.ok(await gone(grand), '孙进程应已结束');
   assert.strictEqual(procs.state().children.length, 0);
   // 正常结束：返回输出、移出登记
-  const ok = await run('/bin/sh', ['-c', 'echo hi; echo err 1>&2'], { timeout: 5000 });
+  const ok = await run(...NODE("console.log('hi'); console.error('err')"), { timeout: 20000 });
   assert.strictEqual(ok.ok, true);
   assert.strictEqual(ok.stdout.trim(), 'hi');
   assert.match(ok.stderr, /err/);
-  const bad = await run('/bin/sh', ['-c', 'exit 3']);
+  const bad = await run(...NODE('process.exit(3)'));
   assert.strictEqual(bad.ok, false);
   assert.strictEqual(bad.code, 3);
   const none = await run('/nonexistent/ppta-cmd', []);
   assert.strictEqual(none.ok, false);
   // 程序退出：运行中的进程（含孙进程）全部结束
-  const p = run('/bin/sh', ['-c', 'sleep 30 & echo $!; wait'], { timeout: 0, onLine: (l) => { p.grand = Number(l); } });
-  await wait(300);
+  let grand2 = 0; const p = run(...NODE(NEST), { timeout: 0, onLine: (l) => { grand2 = Number(l); } });
+  for (let i = 0; i < 200 && !grand2; i++) await new Promise((res) => setTimeout(res, 50));
+  assert.ok(grand2 > 0);
   assert.strictEqual(procs.state().children.length, 1);
   const k = procs.killAll('测试退出');
   assert.strictEqual(k.children, 1);
   await p;
-  await wait(200);
-  assert.strictEqual(alive(p.grand), false);
+  assert.ok(await gone(grand2));
   procs._reset();
 });
 
@@ -190,16 +192,14 @@ test('Word / PowerPoint 自动化（v3.10.1）：只关闭自己启动的实例�
 
 test('AI 调用脚本（v3.10.1）：超时结束脚本及其启动的子进程', async () => {
   const runner = require('../electron/core/refine/ppt_agent/scriptRunner');
-  const sh = path.join(tmp, 'slow-ai.sh');
-  fs.writeFileSync(sh, '#!/bin/sh\nsleep 30 &\necho $! > "$1"\nwait\n');
-  fs.chmodSync(sh, 0o755);
+  const sh = path.join(tmp, 'slow-ai.cjs');
+  fs.writeFileSync(sh, NEST.replace('console.log(c.pid)', "require('fs').writeFileSync(process.argv[2], String(c.pid))"));
   const pidFile = path.join(tmp, 'slow-ai.pid');
-  const r = await runner.run({ script: sh, args: '"{output}"' }, { output: pidFile }, { timeoutMs: 500 });
+  const r = await runner.run({ script: sh, args: '"{output}"' }, { output: pidFile }, { timeoutMs: 3000 });
   assert.strictEqual(r.ok, false);
   assert.match(r.error, /超时/);
-  await new Promise((res) => setTimeout(res, 300));
   const grand = Number(fs.readFileSync(pidFile, 'utf8'));
-  assert.strictEqual(procAlive(grand), false);
+  assert.ok(grand > 0 && await gone(grand));
 });
 
 test('agent-model（v3.20）：通用大模型连接模块可脱离应用单独使用（配置 / 加密 Key / 联网开关 / 测试 / 任务网关 / 测试替身）', async () => {

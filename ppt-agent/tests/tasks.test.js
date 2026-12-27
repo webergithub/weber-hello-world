@@ -85,13 +85,14 @@ test('大任务拆分为子任务：按文件夹不超过上限；子任务单�
   const { splitFiles } = require('../electron/core/collect/splitter');
   // 拆分规则：小文件夹合并、大文件夹向下拆、同一目录文件过多分段、不同盘符分开
   const fl = [];
-  const add = (d, n) => { for (let i = 0; i < n; i++) fl.push(path.join(d, `f${i}.pptx`)); };
+  const abs = (d) => path.resolve(d); // Windows 上是 D:\\r\\A
+  const add = (d, n) => { for (let i = 0; i < n; i++) fl.push(path.join(abs(d), `f${i}.pptx`)); };
   add('/r/A', 3); add('/r/B', 1); add('/r/C', 7); add('/s', 2);
   const g = splitFiles(fl, ['/r', '/s'], 4);
   assert.ok(g.every((x) => x.files.length <= 4));
   assert.deepStrictEqual(g.flatMap((x) => x.files), fl, '顺序与扫描一致、不重不漏');
-  assert.ok(g.some((x) => x.files.length === 4 && x.files.every((f) => f.startsWith('/r/A') || f.startsWith('/r/B'))), '相邻小文件夹合并');
-  assert.ok(g.filter((x) => x.dir === '/r/C').length === 2, '文件过多的目录分段');
+  assert.ok(g.some((x) => x.files.length === 4 && x.files.every((f) => f.startsWith(abs('/r/A')) || f.startsWith(abs('/r/B')))), '相邻小文件夹合并');
+  assert.ok(g.filter((x) => x.dir === abs('/r/C')).length === 2, '文件过多的目录分段');
   assert.ok(g.some((x) => x.label === 's' && x.files.length === 2), '不同根目录分开');
 
   const lib = path.join(tmp, 'libsplit');
