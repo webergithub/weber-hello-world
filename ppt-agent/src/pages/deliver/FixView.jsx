@@ -6,7 +6,7 @@ import { useIncremental } from '../../lib/useIncremental';
 import { comboOf, isTyping, keysLabel, useKeymap } from '../../lib/keymap';
 import { RunCtl } from '../../ui/copy';
 import { Thumb } from './ProcResult';
-import { STEP_LABEL } from './TasksView';
+import { STEP_LABEL } from './taskState';
 
 // AI 校验字体和排版（v4.4）：每页一行，左原版、右新版，点哪一版就用哪一版；大图窗口可翻页对照。
 const CAT = { cat: 'AI 校验排版' };
@@ -79,7 +79,7 @@ export default function FixView({ id, onBack, onMade, onGo }) {
   const wait = useRef(null);
   const load = () => quietly(() => api.fixGet(id)).then(setR).catch((e) => setErr(e.message));
   useEffect(() => { setR(null); setErr(''); load(); const soon = () => { if (!wait.current) wait.current = setTimeout(() => { wait.current = null; load(); }, 200); };
-    const offs = [on('pptFix', (d) => { if (d.run === id) soon(); }), on('pptProc', soon), on('jobs', soon)]; return () => { offs.forEach((f) => f()); clearTimeout(wait.current); wait.current = null; }; }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+    const offs = [on('pptFix', (d) => { if (d.run === id) soon(); }), on('pptProc', (d) => { if (!d.tick) soon(); }), on('jobs', soon)]; return () => { offs.forEach((f) => f()); clearTimeout(wait.current); wait.current = null; }; }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const pages = useMemo(() => (r ? r.pages.filter(FILTERS.find(([k]) => k === flt)[2]) : []), [r, flt]);
   const { items, sentinel } = useIncremental(pages, { step: 12, resetKey: `${id}|${flt}` });
   if (err) return <div className="pad"><button className="btn small" onClick={onBack}>← 返回</button> <span className="danger-fg">{err}</span></div>;

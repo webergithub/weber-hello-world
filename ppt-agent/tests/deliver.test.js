@@ -546,7 +546,7 @@ test('AI 校验字体和排版（v4.4 / v4.5 任务）：逐页修改、只改�
 
 test('PPT 处理任务（v4.5）：每个 PPT 一个任务、互不影响；几步按拖好的顺序串行；AI 校验后自动继续或等选用；中止后继续', async () => {
   const { analyzeFonts } = require('../electron/core/deliver/fontunify'); const { parsePptx } = require('../electron/core/collect/pptx');
-  const svc = service('task-data'); const dir = path.join(tmp, 'task-src'); fs.mkdirSync(dir, { recursive: true });
+  const svc = service('task-data'); svc.setConfig({ thumbnails: 'off' }); const dir = path.join(tmp, 'task-src'); fs.mkdirSync(dir, { recursive: true });
   const src = P('机场运营', '航班过站保障Turnaround_白底.pptx'); const F = ['一', '二', '三', '四'].map((n) => { const p = path.join(dir, `${n}.pptx`); fs.copyFileSync(src, p); return p; }); fs.writeFileSync(path.join(dir, '坏.pptx'), 'x');
   const log = []; let hang = false; svc.ai.engine = () => ({ ok: true });
   svc.ai.require = (task, i, { signal }) => {
@@ -584,4 +584,35 @@ test('PPT 处理任务（v4.5）：每个 PPT 一个任务、互不影响；几�
     assert.deepStrictEqual((await svc.trash.restore([svc.trash.list()[0].id])).errors, []); svc.ptasks.choose(h.id); await settle(svc, h.id); assert.strictEqual(T(h.id).status, 'done');
     assert.ok(fs.readFileSync(src).equals(fs.readFileSync(F[0])), '原文件不变'); assert.ok(svc.ptasks.list().length === 7);
   } finally { svc.close(); }
+});
+
+test('翻译稿（v4.7）：先翻译并另存翻译稿，其他步骤在翻译稿上做，再输出最终稿；重新做时覆盖自己写的那份，改过的不动', async () => {
+  const { analyzeFonts } = require('../electron/core/deliver/fontunify'); const { parsePptx } = require('../electron/core/collect/pptx');
+  const svc = service('draft-data'); svc.setConfig({ thumbnails: 'off' }); const dir = path.join(tmp, 'draft-src'); fs.mkdirSync(dir, { recursive: true }); const f = path.join(dir, '方案.pptx'); fs.copyFileSync(P('机场运营', '航班过站保障Turnaround_白底.pptx'), f);
+  const fake = process.env.PPTA_FAKE_LLM; process.env.PPTA_FAKE_LLM = '1';
+  const T = (id) => svc.ptasks.row(id), V = (id) => svc.ptasks.view(T(id)), han = /[\u3400-\u9fff]/; const text = async (p) => (await parsePptx(p, {})).slides.map((s) => s.text).join('\n'); const fonts = async (p) => JSON.stringify(await analyzeFonts(p));
+  const o = { items: [{ path: f }], steps: ['font', 'convert', 'translate'], translate: { to: 'en' }, convert: { direction: 'toDark' }, font: { title: { latin: 'Georgia' }, sub: { latin: 'Georgia' }, body: { latin: 'Georgia' }, diagram: { latin: 'Georgia' } } };
+  try {
+    const [a] = svc.ptasks.submit(o); await settle(svc, a.id); const r = T(a.id);
+    assert.deepStrictEqual([r.status, r.steps, path.basename(r.draft.path), path.basename(r.out)], ['done', ['translate', 'font', 'convert'], '方案_英文_翻译稿.pptx', '方案_英文_字体统一_黑底.pptx']);
+    const d = r.draft.path; assert.ok(!han.test(await text(d)) && !/Georgia/.test(await fonts(d)) && (await parsePptx(d, {})).slides.every((s) => s.theme === 'light'), '翻译稿只做了翻译');
+    assert.ok(!han.test(await text(r.out)) && /Georgia/.test(await fonts(r.out)) && (await parsePptx(r.out, {})).slides.every((s) => s.theme === 'dark'));
+    assert.strictEqual(svc.convertHistoryResult(r.history).draft.path, d); assert.strictEqual(svc.ptasks.view(r).draft, d);
+    // 每一步的记录：状态、用时、设置、结果、输出文件
+    const g = V(a.id).log; assert.deepStrictEqual(g.map((x) => [x.k, x.status]), ['prep', 'translate', 'font', 'convert', 'save'].map((k) => [k, 'done']));
+    assert.ok(g.every((x) => x.start && x.end >= x.start && x.facts.length) && /英文/.test(g[1].set) && /Georgia/.test(g[2].set) && g[3].set === '统一黑底'); assert.deepStrictEqual([g[1].out.path, g[4].out.path], [d, r.out]);
+    assert.ok(g[1].lines.some(([, s]) => /翻译 \d+ \/ \d+ 段/.test(s)) && g[1].facts.some((s) => /检查排版/.test(s)), JSON.stringify(g[1]));
+    // 翻译稿不在了：再次开始时重新做；没变时用上次的
+    assert.strictEqual(svc.ptasks.submit(o)[0].again, true); fs.rmSync(d); assert.strictEqual(svc.ptasks.view(T(a.id)).draft, '');
+    const [b] = svc.ptasks.submit(o); assert.strictEqual(b.again, false); await settle(svc, b.id); assert.strictEqual(T(b.id).draft.path, d);
+    // 后面的步骤失败：翻译稿留着；继续时覆盖自己写的；用户改过的不动
+    const real = svc.getConvertRules.bind(svc); svc.getConvertRules = () => { throw new Error('规则坏了'); };
+    const [c] = svc.ptasks.submit(o, { force: true }); await settle(svc, c.id); const d1 = T(c.id).draft.path; assert.ok(T(c.id).status === 'failed' && d1 !== d && fs.existsSync(d1)); assert.deepStrictEqual(V(c.id).log.map((x) => [x.status, x.error]).slice(1), [['done', ''], ['done', ''], ['failed', '规则坏了'], ['wait', '']]);
+    svc.ptasks.resume(c.id); await settle(svc, c.id); assert.strictEqual(T(c.id).draft.path, d1);
+    fs.appendFileSync(d1, 'x'); const mine = fs.readFileSync(d1); svc.getConvertRules = real; svc.ptasks.resume(c.id); await settle(svc, c.id);
+    assert.ok(T(c.id).status === 'done' && T(c.id).draft.path !== d1 && fs.readFileSync(d1).equals(mine));
+    // 只翻译：结果就是翻译稿，不另存；合并为一个 PPT 也有翻译稿
+    const [e] = svc.ptasks.submit({ items: o.items, translate: o.translate }); await settle(svc, e.id); assert.ok(T(e.id).status === 'done' && !T(e.id).draft);
+    const [m] = svc.ptasks.submit({ ...o, out: { mode: 'merge', file: path.join(dir, '合并.pptx') } }); await settle(svc, m.id); assert.deepStrictEqual([T(m.id).status, path.basename(T(m.id).draft.path)], ['done', '合并_翻译稿.pptx']);
+  } finally { if (fake === undefined) delete process.env.PPTA_FAKE_LLM; else process.env.PPTA_FAKE_LLM = fake; svc.close(); }
 });

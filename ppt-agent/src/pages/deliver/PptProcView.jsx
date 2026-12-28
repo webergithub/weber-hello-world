@@ -9,7 +9,9 @@ import PageTabs from '../../ui/PageTabs';
 import RefreshBar from '../../ui/RefreshBar';
 import FixView from './FixView';
 import ProcResult, { Thumb, THUMBS } from './ProcResult';
-import TasksView, { STEP_LABEL, isLive, useTasks } from './TasksView';
+import TasksView, { useTasks } from './TasksView';
+import { STEP_LABEL, isLive, pctOf } from './taskState';
+import TaskDetail from './TaskDetail';
 import { BasketPicker, LibraryPicker } from '../../ui/pickers';
 import { UploadSlideViewer } from '../make/WorkPipeline';
 import { RulesDialog, RulesSummary } from './ConvertRules';
@@ -34,10 +36,11 @@ const PRESETS = [
 ];
 const DEF = { ops: { translate: false, convert: true, font: false, fix: false }, order: ['translate', 'convert', 'font', 'fix'], fix: { font: true, layout: true, note: '', wait: false }, direction: 'auto', tr: { to: 'en', other: '', notes: false, terms: '', reuse: true, fix: true }, font: { title: PRESETS[0].title, sub: PRESETS[0].sub, body: PRESETS[0].body, diagram: PRESETS[0].diagram, tables: true, masters: true }, out: { mode: 'each', keep: true, where: 'same', dir: '', lib: { each: false, merge: true } } };
 const LS = 'ppta.pptproc';
-const readSet = () => { const v = readJson(LS, {}); const order = (v.order || []).filter((k) => DEF.order.includes(k)); return { ...DEF, ...v, order: [...order, ...DEF.order.filter((k) => !order.includes(k))], ops: { ...DEF.ops, ...v.ops }, tr: { ...DEF.tr, ...v.tr }, font: { ...DEF.font, ...v.font }, fix: { ...DEF.fix, ...v.fix }, out: { ...DEF.out, ...v.out, lib: { ...DEF.out.lib, ...((v.out || {}).lib || {}) } } }; };
+const first = (l) => ['translate', ...l.filter((k) => k !== 'translate')]; // 翻译固定在最前，其他步骤都在翻译稿上做（v4.7）
+const readSet = () => { const v = readJson(LS, {}); const order = (v.order || []).filter((k) => DEF.order.includes(k)); return { ...DEF, ...v, order: first([...order, ...DEF.order.filter((k) => !order.includes(k))]), ops: { ...DEF.ops, ...v.ops }, tr: { ...DEF.tr, ...v.tr }, font: { ...DEF.font, ...v.font }, fix: { ...DEF.fix, ...v.fix }, out: { ...DEF.out, ...v.out, lib: { ...DEF.out.lib, ...((v.out || {}).lib || {}) } } }; };
 
 // ---------- 会话内的状态（离开页面再回来保持；处理在后台继续） ----------
-const S = { files: [], pick: {}, dirs: {}, roles: {}, seq: [], cur: null, view: 'work', hist: null, res: null, fixRun: null, again: new Set(), watch: null, seen: null, sets: {}, tpl: null, merge: false, v: 0 };
+const S = { files: [], pick: {}, dirs: {}, roles: {}, seq: [], cur: null, view: 'work', hist: null, res: null, fixRun: null, again: new Set(), task: null, starting: false, seen: null, sets: {}, tpl: null, merge: false, v: 0 };
 const subs = new Set();
 const put = (p) => { Object.assign(S, p); S.v++; for (const f of subs) f(); };
 const useS = () => { useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => S.v); return S; };
@@ -141,8 +144,8 @@ function FontUsage({ file, pages, onFill }) {
   );
 }
 
-/** 一步处理：⠿ 上下拖动（或点 ↑ ↓）调整执行顺序；no = 第几步 */
-const moveStep = (k, to) => { const o = S.set.order.filter((x) => x !== k); o.splice(to, 0, k); setSet({ order: o }); };
+/** 一步处理：⠿ 上下拖动（或点 ↑ ↓）调整执行顺序（翻译固定在最前）；no = 第几步 */
+const moveStep = (k, to) => { const o = S.set.order.filter((x) => x !== k); o.splice(to, 0, k); setSet({ order: first(o) }); };
 function StepBox({ k, i, on: enabled, no, head, body }) {
   const [grab, setGrab] = useState(false); const [mark, setMark] = useState('');
   const half = (e) => { const r = e.currentTarget.getBoundingClientRect(); return e.clientY < r.top + r.height / 2 ? 'up' : 'down'; };
@@ -151,8 +154,8 @@ function StepBox({ k, i, on: enabled, no, head, body }) {
   return (
     <section className={`${enabled ? 'on' : ''} ${mark ? `drop-${mark}` : ''}`} data-op={k} draggable={grab} onDragStart={(e) => { e.dataTransfer.setData('text/ppta-step', k); e.dataTransfer.effectAllowed = 'move'; }} onDragEnd={() => { setGrab(false); setMark(''); }}
       onDragOver={(e) => { if (!ours(e)) return; e.preventDefault(); setMark(half(e)); }} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setMark(''); }} onDrop={drop}>
-      <div className="pp-step-h"><span className="pp-grip" title="上下拖动调整顺序" onMouseDown={() => setGrab(true)} onMouseUp={() => setGrab(false)}>⠿</span>{no > 0 && <b className="pp-step-no" title={`第 ${no} 步`}>{no}</b>}{head}
-        <button className="icon-btn tiny" title="上移" disabled={i === 0} onClick={() => moveStep(k, i - 1)}>↑</button><button className="icon-btn tiny" title="下移" disabled={i === S.set.order.length - 1} onClick={() => moveStep(k, i + 1)}>↓</button></div>
+      <div className="pp-step-h">{k !== 'translate' && <span className="pp-grip" title="上下拖动调整顺序" onMouseDown={() => setGrab(true)} onMouseUp={() => setGrab(false)}>⠿</span>}{no > 0 && <b className="pp-step-no" title={`第 ${no} 步`}>{no}</b>}{head}
+        {k !== 'translate' && <><button className="icon-btn tiny" title="上移" disabled={i <= 1} onClick={() => moveStep(k, i - 1)}>↑</button><button className="icon-btn tiny" title="下移" disabled={i === S.set.order.length - 1} onClick={() => moveStep(k, i + 1)}>↓</button></>}</div>
       {body}
     </section>
   );
@@ -205,9 +208,8 @@ export default function PptProcView() {
   usePageRefresh(async () => { THUMBS.clear(); for (const f of S.files) await loadFile(f.path, true); });
   const tasks = useTasks();
   const live = tasks.filter(isLive).length;
-  useEffect(() => on('pptProc', (d) => { if (d.task || d.imported) quietly(hist.reload); }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => on('pptProc', (d) => { if (!d.tick && (d.task || d.imported)) quietly(hist.reload); }), []); // eslint-disable-line react-hooks/exhaustive-deps
   // 只开始了一个任务，并且一直停在任务清单：做完直接打开结果，要选用时打开对照
-  useEffect(() => { const t = s.watch && tasks.find((x) => x.id === s.watch); if (!t || isLive(t)) return; put({ watch: null }); if (s.view === 'tasks') { if (t.status === 'done') openResult(t); else if (t.status === 'choose') openFix(t); } }, [tasks]); // eslint-disable-line react-hooks/exhaustive-deps
   const addIds = async (ids) => { const r = await pending('pptproc.add', '正在整理所选页面', () => api.procResolve(ids)); if (r.skipped) app.toast(`${r.skipped} 页不是 PPT 页面，已跳过`, 'info', { cat: 'PPT 处理' }); put({ seq: [...S.seq.filter((x) => !r.seq.some((y) => y.path === x.path && y.no === x.no)), ...r.seq] }); addFiles(r.files); };
   const v = app.view;
   useEffect(() => {
@@ -262,7 +264,8 @@ export default function PptProcView() {
     return !s.merge && x.out.where === 'dir' && !x.out.dir ? '没有选输出目录' : '';
   };
   const whyNot = (f) => (f.error ? '无法读取' : !f.slides ? '正在读取' : !(s.pick[f.path] || new Set()).size ? '没有选页面' : lack(setOf(f), turnOf(f, setOf(f))));
-  const good = s.merge ? [] : s.files.filter((f) => !whyNot(f));
+  /** 正在看的这个 PPT（合并时：这一组 PPT）正在进行的任务：按钮显示“处理中”，点击看详情 */
+  const doing = tasks.find((t) => isLive(t) && t.merge === !!s.merge && (s.merge ? t.files.length === ready.length && ready.every((f) => t.files.includes(f.path)) : !!cur && t.files.includes(cur.path)));
   const mergeWhy = s.merge ? (ready.length ? lack(set, willTurn) : '没有选页面') : '';
 
   const upload = async (folder) => {
@@ -282,25 +285,22 @@ export default function PptProcView() {
       fix: x.ops.fix ? { font: x.fix.font, layout: x.fix.layout, note: x.fix.note, wait: x.fix.wait } : null,
       out: { mode, keep: x.out.keep, dir: mode === 'each' && x.out.where === 'dir' ? x.out.dir : '', library: !!x.out.lib[mode], file } };
   };
-  /** 开始：list 中每个 PPT 按自己的设置各成一个任务；一个没能开始不影响其他 */
-  const run = async (list) => {
-    const jobs = [];
+  /** 开始：正在看的这个 PPT 按自己的设置成一个任务（合并时合起来是一个任务） */
+  const run = async () => {
+    let job;
     if (s.merge) {
       const base = ready[0].name.replace(/\.[^.]+$/, '');
       const sfx = { translate: () => `_${langName(tr)}`, convert: () => ({ auto: '_黑白互转', toLight: '_白底', toDark: '_黑底' })[set.direction], font: () => '_字体统一', fix: () => '_AI校正' };
       const file = await api.saveFile(`${base}${ready.length > 1 ? `等${ready.length}个文件` : ''}${steps.map((k) => sfx[k]()).join('')}.pptx`, 'pptx', 'convert');
       if (!file) return;
-      jobs.push([ready[0].name, taskOf(ready, set, file)]);
-    } else for (const f of list) jobs.push([f.name, taskOf([f], setOf(f))]);
-    const l = [], bad = [];
-    for (const [name, o] of jobs) { try { l.push(...await api.ptaskSubmit(o)); } catch (e) { bad.push(`${name}：${e.message}`); } }
-    if (bad.length) app.toast(`没有开始：${bad.join('；')}`, 'error', { cat: 'PPT 处理' });
-    if (!l.length) return;
-    const old = l.filter((x) => x.again).length, stay = !s.merge && list.length < s.files.length; // 只开始了一部分：留在这里，接着设置其他 PPT
-    put({ again: new Set([...S.again, ...l.filter((x) => x.again).map((x) => x.id)]), ...(stay ? {} : { view: 'tasks', watch: l.length === 1 && !old ? l[0].id : null }) });
-    const link = { label: '查看任务', link: { type: 'view', view: { type: 'pptproc', op: 'tasks' } } };
-    if (old) app.toast(`${old === l.length ? '' : `${old} 个 PPT 的`}文件与设置都没有变，显示已有的任务；要再做一遍，点“↻ 重新执行”`, 'info', { cat: 'PPT 处理', ...(stay ? link : {}) });
-    else if (stay) app.toast(`已开始：${jobs.map(([n]) => n).join('、')}`, 'info', { cat: 'PPT 处理', ...link });
+      job = taskOf(ready, set, file);
+    } else job = taskOf([cur], set);
+    put({ starting: true });
+    try {
+      const [x] = await api.ptaskSubmit(job);
+      put({ again: x.again ? new Set([...S.again, x.id]) : S.again, view: 'task', task: x.id });
+      if (x.again) app.toast('文件与设置都没有变，显示已有的任务；要再做一遍，点“↻ 重新执行”', 'info', { cat: 'PPT 处理' });
+    } catch (e) { app.toast(e.message, 'error', { cat: 'PPT 处理' }); } finally { put({ starting: false }); }
   };
 
   const sources = (big) => (
@@ -374,7 +374,7 @@ export default function PptProcView() {
         <PageTabs page="pptproc" />
         <div className="seg">
           <button className={s.view === 'work' ? 'on' : ''} onClick={() => put({ view: 'work' })}>处理</button>
-          <button className={['tasks', 'res', 'fix'].includes(s.view) ? 'on' : ''} onClick={() => put({ view: 'tasks' })}>📋 任务（{live ? `${live} 个进行中` : tasks.length}）</button>
+          <button className={['tasks', 'task', 'res', 'fix'].includes(s.view) ? 'on' : ''} onClick={() => put({ view: 'tasks' })}>📋 任务（{live ? `${live} 个进行中` : tasks.length}）</button>
           <button className={s.view === 'hist' ? 'on' : ''} onClick={() => put({ view: 'hist', hist: null })}>🕘 处理历史（{(hist.data || []).length}）</button>
         </div>
         <div className="spacer" />
@@ -382,8 +382,9 @@ export default function PptProcView() {
       </div>
       {s.view === 'hist' && (s.hist ? <ProcResult key={s.hist} id={s.hist} onBack={() => put({ hist: null })} /> : <History hist={hist} />)}
       {s.view === 'tasks' && <TasksView tasks={tasks} again={s.again} onResult={openResult} onFix={openFix} />}
+      {s.view === 'task' && <TaskDetail key={s.task} t={tasks.find((t) => t.id === s.task)} onBack={() => put({ view: 'work' })} onList={() => put({ view: 'tasks' })} onResult={openResult} onFix={openFix} />}
       {s.view === 'res' && s.res && <ProcResult key={s.res.id} id={s.res.id} onBack={() => put({ view: 'tasks' })} />}
-      {s.view === 'fix' && s.fixRun && <FixView key={s.fixRun} id={s.fixRun} onBack={() => put({ view: 'tasks' })} onMade={(rows) => { hist.reload(); put({ view: 'res', res: { id: rows[0].historyId } }); }} onGo={() => { const t = tasks.find((x) => x.fix === s.fixRun); put({ view: 'tasks', watch: t ? t.id : null }); }} />}
+      {s.view === 'fix' && s.fixRun && <FixView key={s.fixRun} id={s.fixRun} onBack={() => put({ view: 'tasks' })} onMade={(rows) => { hist.reload(); put({ view: 'res', res: { id: rows[0].historyId } }); }} onGo={() => { const t = tasks.find((x) => x.fix === s.fixRun); put(t ? { view: 'task', task: t.id } : { view: 'tasks' }); }} />}
       {s.view === 'work' && !s.files.length && <div className="pp-empty"><div className="pp-empty-ic">🎛</div><div className="row">{sources(true)}</div></div>}
       {s.view === 'work' && s.files.length > 0 && (
         <div className="pp-main">
@@ -456,9 +457,10 @@ export default function PptProcView() {
             </div>
             {wait && <div className="pp-wait"><WaitTip w={wait} /></div>}
             <div className="pp-run">
-              {s.merge ? <button className="btn primary" disabled={!!wait || !!mergeWhy} title={mergeWhy} onClick={() => run()}>▶ 开始处理（合并为 1 个任务，{total} 页）</button>
-                : <><button className={`btn ${s.files.length > 1 ? '' : 'primary'}`} data-run="one" disabled={!!whyNot(cur)} title={whyNot(cur)} onClick={() => run([cur])}>▶ 开始{s.files.length > 1 ? '这个 PPT' : `处理（${pick.size} 页）`}</button>
-                  {s.files.length > 1 && <button className="btn primary" data-run="all" disabled={!!wait || !good.length} onClick={() => run(good)}>▶ 全部开始（{good.length} 个任务）</button>}</>}
+              {s.starting ? <button className="btn primary" disabled>处理中…</button>
+                : doing ? <button className="btn primary pp-doing" onClick={() => put({ view: 'task', task: doing.id })}>{doing.status === 'queued' ? '处理中（排队）' : `处理中 ${pctOf(doing)}%`} ›</button>
+                  : s.merge ? <button className="btn primary" disabled={!!wait || !!mergeWhy} title={mergeWhy} onClick={run}>▶ 开始处理（合并为 1 个任务，{total} 页）</button>
+                    : <button className="btn primary" disabled={!!whyNot(cur)} title={whyNot(cur)} onClick={run}>▶ 开始处理（{pick.size} 页）</button>}
             </div>
           </div>
         </div>

@@ -143,7 +143,7 @@ export default function ProcResult({ id, onBack }) {
         <div className="spacer" />
         {r.library === 'wait' ? <span className="tag">正在加入资料库…</span> : !r.fileId && <>{r.library === 'failed' && <span className="tag warn" title={r.libraryError}>加入资料库失败</span>}<button className="btn small" onClick={addLib}>🗂 {r.library === 'failed' ? '重新加入资料库' : '加入资料库'}</button></>}
         {r.fileId && <button className="btn small" onClick={() => app.openFile(r.fileId)}>⛶ 逐页浏览</button>}
-        <button className="btn small ghost" title="在资源管理器中显示" onClick={() => api.showItem(r.path)}>📂</button><button className="btn small primary" onClick={() => api.openPath(r.path)}>打开 PPT</button>
+        <button className="btn small ghost" title="在资源管理器中显示" onClick={() => api.showItem(r.path)}>📂</button>{r.draft && <button className="btn small" title={r.draft.path} onClick={() => api.openPath(r.draft.path)}>打开翻译稿</button>}<button className="btn small primary" onClick={() => api.openPath(r.path)}>{r.draft ? '打开最终稿' : '打开 PPT'}</button>
       </div>
       <div className="pp-res-tabs">
         <div className="seg">

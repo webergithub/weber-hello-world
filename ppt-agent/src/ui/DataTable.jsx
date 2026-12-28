@@ -155,7 +155,7 @@ const PAGE = 300;
 // 排序比较用 Intl.Collator（比逐次调用 localeCompare 快很多）
 const COLLATOR = new Intl.Collator('zh-CN', { numeric: true });
 
-export default function DataTable({ id, sessionKey, columns, rows, rowKey = (r, i) => r.id ?? i, rowClass, onRowClick, empty = '暂无数据', defaultSort = null, toolbar = null, maxHeight, selectable = false, selected, onSelect, selectableRow = () => true, actions = null, keepHidden = false }) {
+export default function DataTable({ id, sessionKey, columns, rows, rowKey = (r, i) => r.id ?? i, rowClass, onRowClick, empty = '暂无数据', defaultSort = null, toolbar = null, maxHeight, selectable = false, selected, onSelect, selectableRow = () => true, actions = null, keepHidden = false, expand = null }) {
   const sk = sessionKey || id;
   const sess = useMemo(() => SESSION.get(sk) || {}, [sk]);
   const wrapRef = useRef(null);
@@ -377,11 +377,11 @@ export default function DataTable({ id, sessionKey, columns, rows, rowKey = (r, 
           </thead>
           <tbody>
             {page.map((r, i) => (
-              <tr key={rowKey(r, i)} data-rk={String(rowKey(r, i))} className={`${rowClass ? rowClass(r) : ''} ${selectable && sel.has(rowKey(r, i)) ? 'row-sel' : ''} ${lastRow !== null && String(rowKey(r, i)) === String(lastRow) ? 'row-last' : ''}`}
+              <React.Fragment key={rowKey(r, i)}><tr data-rk={String(rowKey(r, i))} className={`${rowClass ? rowClass(r) : ''} ${selectable && sel.has(rowKey(r, i)) ? 'row-sel' : ''} ${lastRow !== null && String(rowKey(r, i)) === String(lastRow) ? 'row-last' : ''}`}
                 onMouseDown={() => { const k = rowKey(r, i); setLastRow(k); SESSION.set(sk, { ...(SESSION.get(sk) || {}), last: k }); }} onClick={onRowClick ? () => onRowClick(r) : undefined}>
                 {selectable && <td className="sel-col">{selectableRow(r) ? <input type="checkbox" checked={sel.has(rowKey(r, i))} onClick={(e) => { e.stopPropagation(); pick(rowKey(r, i), e); }} readOnly /> : null}</td>}
                 {visible.map((c) => <td key={c.key} className={c.className || ''}>{c.render ? c.render(r) : r[c.key]}</td>)}
-              </tr>
+              </tr>{expand && expand(r) && <tr className="row-more"><td colSpan={visible.length + (selectable ? 1 : 0)}>{expand(r)}</td></tr>}</React.Fragment>
             ))}
           </tbody>
         </table>

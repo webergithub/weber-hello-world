@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { J } = require('../base/util');
+const { ProcLog, logOf, settingOf } = require('./proclog');
 
 const LIVE = ['queued', 'running', 'pausing', 'paused', 'stopping'];
 
@@ -13,12 +14,15 @@ class ProcTasks {
   constructor(svc) {
     this.svc = svc;
     this.db.exec(`CREATE TABLE IF NOT EXISTS proc_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, title TEXT, opts TEXT, steps TEXT, status TEXT, step INTEGER DEFAULT 0, chain TEXT, fix INTEGER, history INTEGER, out TEXT, note TEXT, error TEXT, job INTEGER, ended INTEGER)`);
+    // v4.7：draft = 翻译稿 { path, name, size, mtime }；log = 每一步的进展与详情（proclog.js）
+    const has = this.db.prepare('PRAGMA table_info(proc_tasks)').all().map((c) => c.name); for (const c of ['draft', 'log']) if (!has.includes(c)) this.db.exec(`ALTER TABLE proc_tasks ADD COLUMN ${c} TEXT`);
+    this.logs = new Map(); // 正在做的任务：最新的进展（库里只存每步开始、结束时的）
     // 4.4.0 单独做的 AI 校验（没有任务）：补一条任务，仍可查看、选用
     for (const r of this.db.prepare('SELECT f.id, f.at, f.title FROM fix_runs f WHERE NOT EXISTS (SELECT 1 FROM proc_tasks t WHERE t.fix = f.id)').all()) this.db.prepare("INSERT INTO proc_tasks(at, title, opts, steps, status, fix) VALUES (?, ?, '{}', '[\"fix\"]', 'choose', ?)").run(r.at, r.title, r.id);
   }
   get db() { return this.svc.store.db; }
   emit(id) { this.svc.emit('pptProc', { task: Number(id) }); }
-  row(id) { const r = this.db.prepare('SELECT * FROM proc_tasks WHERE id = ?').get(Number(id)); if (!r) throw new Error('任务不存在'); return { ...r, opts: J(r.opts, {}), steps: J(r.steps, []), chain: J(r.chain, null), status: this.status(r) }; }
+  row(id) { const r = this.db.prepare('SELECT * FROM proc_tasks WHERE id = ?').get(Number(id)); if (!r) throw new Error('任务不存在'); return { ...r, opts: J(r.opts, {}), steps: J(r.steps, []), chain: J(r.chain, null), draft: J(r.draft, null), log: this.logs.get(r.id) || J(r.log, null), status: this.status(r) }; }
   set(id, o) { const k = Object.keys(o); this.db.prepare(`UPDATE proc_tasks SET ${k.map((x) => `${x} = ?`).join(', ')} WHERE id = ?`).run(...k.map((x) => (o[x] === undefined ? null : o[x])), Number(id)); this.emit(id); }
   /** 排队 / 执行中的以任务中心为准：从任务中心暂停、关闭，或程序退出，这里都一致 */
   status(r) {
@@ -31,6 +35,7 @@ class ProcTasks {
   /** o 同 PptProc.run，另有 steps（执行顺序）。每个文件一个任务；合并为一个 PPT 时合起来是一个任务。相同内容的任务已经有了就不重复做（force 除外）→ [{ id, again }] */
   submit(o = {}, { force = false } = {}) {
     const items = (o.items || []).filter((x) => x && x.path); if (!items.length) throw new Error('请先选择 PPT 页面');
+    if (o.translate) o = { ...o, steps: ['translate', ...this.svc.proc.stepsOf(o).filter((k) => k !== 'translate')] }; // 先翻译，其他步骤都在翻译稿上做（v4.7）
     const one = this.svc.proc.normalize(o); // 先检查设置，有问题马上提示，不生成任务
     if ((one.translate || one.fix) && !this.svc.ai.engine().ok) throw new Error(`${one.translate ? '翻译' : 'AI 校验字体和排版'}需要大模型：${this.svc.ai.engine().reason || ''}`);
     const base = { steps: one.steps, translate: o.translate || null, convert: o.convert || null, font: o.font || null, fix: o.fix || null, out: o.out || {} };
@@ -50,20 +55,21 @@ class ProcTasks {
     this.set(r.id, { job, status: 'queued', error: null, ended: null });
   }
   /** 上次的结果还能不能直接用（LastRun） */
-  usable(id) { let r; try { r = this.row(id); } catch { return false; } return LIVE.includes(r.status) || r.status === 'choose' || (r.status === 'done' && !!r.out && fs.existsSync(r.out)); }
+  usable(id) { let r; try { r = this.row(id); } catch { return false; } return LIVE.includes(r.status) || r.status === 'choose' || (r.status === 'done' && !!r.out && fs.existsSync(r.out) && (!r.steps.includes('translate') || r.steps.length === 1 || (!!r.draft && fs.existsSync(r.draft.path)))); }
 
   /** 任务中心执行：cont = '' 从头；retry 从 AI 校验那一步接着做；choose 用户选好了，做后面的步骤 */
   async work({ task, cont = '' }, h) {
     let r; try { r = this.row(task); } catch { return '任务已删除'; }
     this.set(r.id, { status: 'running', job: h.id, error: null, ...(cont ? {} : { step: 0, chain: null }) });
     const chain = cont ? r.chain : null;
+    const log = new ProcLog({ steps: r.steps, old: r.log, from: chain ? chain.k : null, save: (l) => { this.logs.set(r.id, l); this.set(r.id, { log: JSON.stringify(l) }); }, tick: (l) => { this.logs.set(r.id, l); this.svc.emit('pptProc', { tick: r.id, log: this.steps(r, l) }); } });
     try {
-      const got = await this.svc.proc.runNow({ ...r.opts, steps: r.steps }, h, { id: r.id, cont, chain, at: (step) => this.set(r.id, { step }), save: (c, fix) => this.set(r.id, { chain: JSON.stringify(c), fix }) });
+      const got = await this.svc.proc.runNow({ ...r.opts, steps: r.steps }, h, { id: r.id, cont, log, chain, draft: r.draft, saveDraft: (d) => this.set(r.id, { draft: JSON.stringify(d) }), at: (step) => this.set(r.id, { step }), save: (c, fix) => this.set(r.id, { chain: JSON.stringify(c), fix }) });
       if (got.waiting) { this.set(r.id, { status: 'choose', ended: Date.now() }); this.told('choose', r); return '等待选用新版'; }
       const x = got.rows[0];
       this.set(r.id, { status: 'done', step: r.steps.length, out: x.path, history: x.historyId, ended: Date.now(), note: x.fix && x.fix.failed ? `AI 校验有 ${x.fix.failed} 页没有完成，用了原来的页面` : '' });
       this.told('done', r, x.path); return x.path;
-    } catch (e) { const stop = h.cancelled || (e && e.stopped); this.set(r.id, { status: stop ? 'stopped' : 'failed', error: stop ? '' : String((e && e.message) || e), ended: Date.now() }); this.told(stop ? 'stopped' : 'failed', r); throw e; }
+    } catch (e) { const stop = h.cancelled || (e && e.stopped); log.halt(stop ? 'stopped' : 'failed', stop ? '' : String((e && e.message) || e)); this.set(r.id, { status: stop ? 'stopped' : 'failed', error: stop ? '' : String((e && e.message) || e), ended: Date.now() }); this.told(stop ? 'stopped' : 'failed', r); throw e; } finally { this.logs.delete(r.id); }
   }
 
   /** 这一批都做完了才提醒一次 */
@@ -76,10 +82,12 @@ class ProcTasks {
   }
 
   // ---------- 界面 ----------
+  /** 每一步，带上这一步用的设置；程序中途退出的，正在做的那一步显示已中止 */
+  steps(r, log) { const dead = !LIVE.includes(r.status); return logOf({ ...r, log }).map((x) => ({ ...x, set: settingOf(x.k, r.opts), ...(dead && x.status === 'running' ? { status: 'stopped' } : {}) })); }
   view(r) {
     const h = r.job && this.svc.jobs.live.get(r.job); const fix = r.fix ? this.svc.fix.brief(r.fix) : null;
-    return { id: r.id, at: r.at, title: r.title, files: (r.opts.items || []).map((x) => x.path), pages: (r.opts.items || []).reduce((n, x) => n + (Array.isArray(x.pages) ? x.pages.length : 0), 0) || null, merge: (r.opts.out || {}).mode === 'merge', steps: r.steps, step: r.step, status: r.status, job: LIVE.includes(r.status) ? r.job : null,
-      done: h ? h.done : 0, total: h ? h.total : 0, label: h ? h.label : '', fix: r.fix, fixStat: fix, chain: !!r.chain, history: r.history, out: r.out, exists: !!r.out && fs.existsSync(r.out), note: r.note || '', error: r.error || '', ended: r.ended };
+    return { id: r.id, at: r.at, title: r.title, files: (r.opts.items || []).map((x) => x.path), pages: (r.opts.items || []).reduce((n, x) => n + (Array.isArray(x.pages) ? x.pages.length : 0), 0) || null, merge: (r.opts.out || {}).mode === 'merge', steps: r.steps, step: r.step, log: this.steps(r, r.log), status: r.status, job: LIVE.includes(r.status) ? r.job : null,
+      done: h ? h.done : 0, total: h ? h.total : 0, label: h ? h.label : '', fix: r.fix, fixStat: fix, chain: !!r.chain, history: r.history, out: r.out, exists: !!r.out && fs.existsSync(r.out), draft: r.draft && fs.existsSync(r.draft.path) ? r.draft.path : '', note: r.note || '', error: r.error || '', ended: r.ended };
   }
   list() { return this.db.prepare('SELECT id FROM proc_tasks ORDER BY id DESC LIMIT 500').all().map((x) => this.view(this.row(x.id))); }
   /** 重新执行：同样的文件和设置再做一遍，另成一个任务 */
