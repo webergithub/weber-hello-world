@@ -51,6 +51,7 @@ class AgentService extends EventEmitter {
     this.proc = new (require('../deliver/pptproc').PptProc)(this); // PPT 处理：黑白底互转 + 字体统一（v3.35）
     this.fix = new (require('../deliver/aifix').AiFix)(this); // AI 校验字体和排版：逐页新旧对比（v4.4）
     this.ptasks = new (require('../deliver/proctasks').ProcTasks)(this); // PPT 处理的任务：每个 PPT 一个，几步按顺序串行（v4.5）
+    this.procFiles = new (require('../deliver/procfiles').ProcFiles)(this); // PPT 处理中用过的文件（v4.8）
     this.utags.init();
     this.trash = new (require('../base/trash').Trash)({ db: this.store.db, root: path.join(dataDir, 'recycle-bin'), log: this.log }); // 应用回收站（v3.24）
     this.trash.onChange = () => this.emit('trash', { count: this.trash.count() });

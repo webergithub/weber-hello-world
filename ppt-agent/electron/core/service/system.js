@@ -98,6 +98,7 @@ class System {
     T.register('panorama', { label: '全景图', check: () => this.pano.init() });
     T.register('convertHistory', { label: 'PPT 处理记录' });
     T.register('pptTask', { label: 'PPT 处理任务' });
+    T.register('procFiles', { label: '上传过的文件' });
     T.register('pptFix', { label: 'AI 校验字体和排版记录' });
     T.register('glossary', {
       label: '自定义词条',

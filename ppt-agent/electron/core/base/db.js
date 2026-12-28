@@ -100,6 +100,7 @@ class Store {
     if (!f.has('atime_pre')) this.db.exec('ALTER TABLE files ADD COLUMN atime_pre INTEGER');
     if (!f.has('ctime')) this.db.exec('ALTER TABLE files ADD COLUMN ctime INTEGER');
     const t = cols('tasks');
+    if (!this.db.prepare('PRAGMA table_info(convert_history)').all().some((c) => c.name === 'archived')) this.db.exec('ALTER TABLE convert_history ADD COLUMN archived INTEGER'); // 归档时间（v4.8）
     if (!t.has('roots')) this.db.exec('ALTER TABLE tasks ADD COLUMN roots TEXT');
     if (!t.has('deleted')) this.db.exec('ALTER TABLE tasks ADD COLUMN deleted INTEGER DEFAULT 0');
     if (!t.has('run_started')) this.db.exec('ALTER TABLE tasks ADD COLUMN run_started INTEGER');

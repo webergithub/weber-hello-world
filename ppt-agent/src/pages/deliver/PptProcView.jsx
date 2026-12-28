@@ -9,7 +9,8 @@ import PageTabs from '../../ui/PageTabs';
 import RefreshBar from '../../ui/RefreshBar';
 import FixView from './FixView';
 import ProcResult, { Thumb, THUMBS } from './ProcResult';
-import TasksView, { useTasks } from './TasksView';
+import TasksView, { ArcTabs, useTasks } from './TasksView';
+import UsedFiles, { useUsedFiles } from './UsedFiles';
 import { STEP_LABEL, isLive, pctOf } from './taskState';
 import TaskDetail from './TaskDetail';
 import { BasketPicker, LibraryPicker } from '../../ui/pickers';
@@ -40,7 +41,7 @@ const first = (l) => ['translate', ...l.filter((k) => k !== 'translate')]; // �
 const readSet = () => { const v = readJson(LS, {}); const order = (v.order || []).filter((k) => DEF.order.includes(k)); return { ...DEF, ...v, order: first([...order, ...DEF.order.filter((k) => !order.includes(k))]), ops: { ...DEF.ops, ...v.ops }, tr: { ...DEF.tr, ...v.tr }, font: { ...DEF.font, ...v.font }, fix: { ...DEF.fix, ...v.fix }, out: { ...DEF.out, ...v.out, lib: { ...DEF.out.lib, ...((v.out || {}).lib || {}) } } }; };
 
 // ---------- 会话内的状态（离开页面再回来保持；处理在后台继续） ----------
-const S = { files: [], pick: {}, dirs: {}, roles: {}, seq: [], cur: null, view: 'work', hist: null, res: null, fixRun: null, again: new Set(), task: null, starting: false, seen: null, sets: {}, tpl: null, merge: false, v: 0 };
+const S = { files: [], pick: {}, dirs: {}, roles: {}, seq: [], cur: null, view: 'work', hist: null, histArc: false, res: null, fixRun: null, again: new Set(), task: null, starting: false, seen: null, sets: {}, tpl: null, merge: false, v: 0 };
 const subs = new Set();
 const put = (p) => { Object.assign(S, p); S.v++; for (const f of subs) f(); };
 const useS = () => { useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => S.v); return S; };
@@ -80,6 +81,7 @@ async function loadFile(p, keep = false) {
   if (!S.files.some((f) => f.path === p)) return;
   try {
     const d = await quietly(() => api.procFile(p));
+    if (!keep) quietly(() => api.procFilesUse({ path: p, size: d.size, slides: d.slides.length })).catch(() => {}); // 记到“上传过的文件”
     const all = new Set(d.slides.map((s) => s.no));
     const w = keep ? [...(S.pick[p] || [])] : S.want && S.want[p];
     patchFile(p, { ...d, loading: false, error: null });
@@ -161,10 +163,13 @@ function StepBox({ k, i, on: enabled, no, head, body }) {
   );
 }
 
-function History({ hist }) {
+function History({ hist: now }) {
   const app = useApp();
   const [sel, setSel] = useState(() => new Set());
+  const s = useS(), arc = !!s.histArc;
+  const old = usePageData('convert.archived', () => api.convertHistory(true), { light: true, enabled: arc }); const hist = arc ? old : now;
   const rows = hist.data || [];
+  const archive = async (ids) => { try { await api.ptaskArchive({ history: ids }, !arc); setSel(new Set()); now.reload(); if (arc) old.reload(); } catch (e) { app.toast(e.message, 'error', { cat: 'PPT 处理' }); } };
   const opsOf = (h) => (h.ops || ['convert']).map((o) => (o === 'translate' && h.lang ? `翻译为${h.lang}` : OP_LABEL[o] || o));
   const cols = [
     { key: 'at', label: '时间', type: 'date', sort: (h) => h.at, filterValue: (h) => h.at, className: 'small nowrap', render: (h) => fmtTime(h.at) },
@@ -182,12 +187,13 @@ function History({ hist }) {
     { key: 'actions', label: '操作', nosort: true, nofilter: true, className: 'nowrap', render: (h) => <>
       <button className="btn tiny primary" onClick={() => put({ hist: h.id })}>查看</button>
       {h.inLibrary && <button className="btn tiny" onClick={() => app.openFile(h.file_id)}>⛶</button>}
-      <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(h.out_path)}>📂</button><button className="btn tiny" disabled={!h.exists} onClick={() => api.openPath(h.out_path)}>打开</button></> },
+      <button className="btn tiny ghost" title="在资源管理器中显示" onClick={() => api.showItem(h.out_path)}>📂</button><button className="btn tiny" disabled={!h.exists} onClick={() => api.openPath(h.out_path)}>打开</button><button className="btn tiny" onClick={() => archive([h.id])}>{arc ? '取消归档' : '📦 归档'}</button></> },
   ];
   return (
     <div className="tab-body pad flex-col">
-      <DataTable id="procHistory" columns={cols} rows={rows} rowKey={(h) => h.id} defaultSort={{ k: 'at', d: -1 }} empty="还没有处理记录" selectable selected={sel} onSelect={setSel}
-        actions={<button className="btn small" disabled={!sel.size} onClick={async () => { if (!confirm(`删除 ${sel.size} 条处理记录？（移到回收站，可还原；生成的文件不受影响）`)) return; await api.convertHistoryDelete([...sel]); if (S.res && S.res.ids.some((x) => sel.has(x))) { const ids = S.res.ids.filter((x) => !sel.has(x)); put({ res: ids.length ? { ...S.res, ids, id: ids[0] } : null }); } setSel(new Set()); hist.reload(); }}>删除记录</button>} />
+      <DataTable id="procHistory" sessionKey={arc ? 'procHistoryArc' : 'procHistory'} toolbar={<ArcTabs on={arc} onChange={(x) => { setSel(new Set()); put({ histArc: x }); }} />} columns={cols} rows={rows} rowKey={(h) => h.id} defaultSort={{ k: 'at', d: -1 }} empty={arc ? '还没有归档的记录' : '没有未归档的处理记录'} selectable selected={sel} onSelect={setSel}
+        actions={<><button className="btn small" disabled={!sel.size} onClick={() => archive([...sel])}>{arc ? '取消归档所选' : '📦 归档所选'}</button>{!arc && <button className="btn small" disabled={!rows.length} onClick={() => archive(rows.map((h) => h.id))}>归档全部（{rows.length}）</button>}
+          <button className="btn small" disabled={!sel.size} onClick={async () => { if (!confirm(`删除 ${sel.size} 条处理记录？（移到回收站，可还原；生成的文件不受影响）`)) return; await api.convertHistoryDelete([...sel]); if (S.res && sel.has(S.res.id)) put({ res: null }); setSel(new Set()); hist.reload(); }}>删除记录</button></>} />
     </div>
   );
 }
@@ -206,7 +212,9 @@ export default function PptProcView() {
   const hist = usePageData('convert.history', () => api.convertHistory(), { light: true, deps: [app.taskTick] });
   const rd = usePageData('convert.rules', () => api.getConvertRules(), { light: true });
   usePageRefresh(async () => { THUMBS.clear(); for (const f of S.files) await loadFile(f.path, true); });
-  const tasks = useTasks();
+  const tasks = useTasks(), used = useUsedFiles();
+  const reuse = (paths) => addFiles(paths.map((path) => ({ path }))).then(() => used.reload());
+  const usedList = <UsedFiles data={used} loaded={new Set(s.files.map((f) => f.path))} onUse={reuse} />;
   const live = tasks.filter(isLive).length;
   useEffect(() => on('pptProc', (d) => { if (!d.tick && (d.task || d.imported)) quietly(hist.reload); }), []); // eslint-disable-line react-hooks/exhaustive-deps
   // 只开始了一个任务，并且一直停在任务清单：做完直接打开结果，要选用时打开对照
@@ -308,6 +316,7 @@ export default function PptProcView() {
       <button className={`btn ${big ? 'primary' : 'small'}`} onClick={() => upload(false)}>📁 上传 PPT…</button>
       <button className={`btn ${big ? '' : 'small'}`} onClick={() => upload(true)}>🗀 文件夹…</button>
       <button className={`btn ${big ? '' : 'small'}`} onClick={() => setDlg('lib')}>🗂 资料库…</button>
+      {!big && <button className="btn small" onClick={() => { used.reload(); put({ view: 'files' }); }}>🕘 上传过的…</button>}
       <button className={`btn ${big ? '' : 'small'}`} disabled={!app.basket.items.length} onClick={() => setDlg('basket')}>🧺 导出篮（{app.basket.items.length}）…</button>
     </>
   );
@@ -375,7 +384,8 @@ export default function PptProcView() {
         <div className="seg">
           <button className={s.view === 'work' ? 'on' : ''} onClick={() => put({ view: 'work' })}>处理</button>
           <button className={['tasks', 'task', 'res', 'fix'].includes(s.view) ? 'on' : ''} onClick={() => put({ view: 'tasks' })}>📋 任务（{live ? `${live} 个进行中` : tasks.length}）</button>
-          <button className={s.view === 'hist' ? 'on' : ''} onClick={() => put({ view: 'hist', hist: null })}>🕘 处理历史（{(hist.data || []).length}）</button>
+          <button className={s.view === 'hist' ? 'on' : ''} onClick={() => put({ view: 'hist', hist: null, histArc: false })}>🕘 处理历史（{(hist.data || []).length}）</button>
+          <button className={s.view === 'files' ? 'on' : ''} onClick={() => { used.reload(); put({ view: 'files' }); }}>📁 上传过的文件（{(used.data || []).length}）</button>
         </div>
         <div className="spacer" />
         <RefreshBar />
@@ -385,7 +395,9 @@ export default function PptProcView() {
       {s.view === 'task' && <TaskDetail key={s.task} t={tasks.find((t) => t.id === s.task)} onBack={() => put({ view: 'work' })} onList={() => put({ view: 'tasks' })} onResult={openResult} onFix={openFix} />}
       {s.view === 'res' && s.res && <ProcResult key={s.res.id} id={s.res.id} onBack={() => put({ view: 'tasks' })} />}
       {s.view === 'fix' && s.fixRun && <FixView key={s.fixRun} id={s.fixRun} onBack={() => put({ view: 'tasks' })} onMade={(rows) => { hist.reload(); put({ view: 'res', res: { id: rows[0].historyId } }); }} onGo={() => { const t = tasks.find((x) => x.fix === s.fixRun); put(t ? { view: 'task', task: t.id } : { view: 'tasks' }); }} />}
-      {s.view === 'work' && !s.files.length && <div className="pp-empty"><div className="pp-empty-ic">🎛</div><div className="row">{sources(true)}</div></div>}
+      {s.view === 'files' && <div className="tab-body pad flex-col">{usedList}</div>}
+      {s.view === 'work' && !s.files.length && <div className={`pp-empty ${(used.data || []).length ? 'has' : ''}`}><div className="pp-empty-ic">🎛</div><div className="row">{sources(true)}</div>
+        {(used.data || []).length > 0 && <div className="pp-used"><b>上传过的文件</b>{usedList}</div>}</div>}
       {s.view === 'work' && s.files.length > 0 && (
         <div className="pp-main">
           <div className="pp-files">

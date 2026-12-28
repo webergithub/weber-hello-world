@@ -88,6 +88,8 @@ on('pptproc', 'PPT 处理', [
   ['fix', '🪄 AI 校验字体和排版', 'AI layout and font check', '自动修正 排版 校正 美化 对齐 新旧对比 AI校正 layout fix'],
   ['tasks', '📋 PPT 处理任务', 'PPT processing tasks', '多个 PPT 批量 进度 步骤 顺序 拖动 串行', { click: ['📋 任务'], find: '📋 任务' }],
   ['detail', '📋 处理详情与进度', 'Task steps and progress', '每一步 进展 详情 展开 处理中 翻译稿 中间稿 最终稿', { click: ['📋 任务'], find: '📋 任务' }],
+  ['used', '📁 上传过的文件', 'Previously used PPT files', '历史文件 复用 再次使用 最近 以前上传', { click: ['上传过的文件'] }],
+  ['archive', '📦 归档处理历史', 'Archive finished tasks', '已归档 取消归档 整理 历史', { click: ['处理历史'], find: '已归档' }],
   ['copyset', '复制给其他 PPT', 'Copy settings to other PPT files', '每个 PPT 单独设置 独立 不同步骤 各自'],
   ['upload', '📁 上传 PPT…', 'Upload PPT', '选择文件'],
   ['folder', '🗀 文件夹…', 'Add a folder of PPT files', ''],

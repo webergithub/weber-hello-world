@@ -108,8 +108,9 @@ class Deliver {
     return [...out.values()];
   }
 
-  convertHistory() {
-    return this.store.db.prepare(`SELECT id, at, ms, out_path, slides, to_light, to_dark, keep, sources, size, verify_ok, verify_total, file_id, json_extract(result, '$.ops') AS ops, json_extract(result, '$.runs') AS runs, json_extract(result, '$.processed') AS processed, json_extract(result, '$.translate.name') AS lang, json_extract(result, '$.layout.fixed') AS fixed, json_extract(result, '$.layout.left') AS overflow FROM convert_history ORDER BY id DESC LIMIT 500`).all()
+  /** archived = 只列已归档的；否则只列没归档的 */
+  convertHistory(archived = false) {
+    return this.store.db.prepare(`SELECT id, at, ms, out_path, slides, to_light, to_dark, keep, sources, size, verify_ok, verify_total, file_id, json_extract(result, '$.ops') AS ops, json_extract(result, '$.runs') AS runs, json_extract(result, '$.processed') AS processed, json_extract(result, '$.translate.name') AS lang, json_extract(result, '$.layout.fixed') AS fixed, json_extract(result, '$.layout.left') AS overflow FROM convert_history WHERE archived IS ${archived ? 'NOT NULL' : 'NULL'} ORDER BY id DESC LIMIT ${archived ? 5000 : 500}`).all()
       .map((h) => { const src = (() => { try { return JSON.parse(h.sources || '[]'); } catch { return []; } })(); return { ...h, ops: h.ops ? JSON.parse(h.ops) : ['convert'], sources: undefined, srcFiles: [...new Set(src.map((x) => x.file))], exists: fs.existsSync(h.out_path), inLibrary: !!(h.file_id && this.store.getFile(h.file_id)) }; });
   }
 

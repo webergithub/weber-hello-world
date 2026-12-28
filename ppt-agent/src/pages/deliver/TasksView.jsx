@@ -12,11 +12,11 @@ const CAT = { cat: 'PPT 处理' };
 const OPEN = { set: new Set() }; // 展开的任务（切换页面后仍展开）
 
 /** 任务清单：任务状态变化时重新读取，执行中的进度跟着任务中心走 */
-export function useTasks() {
+export function useTasks(archived = false) {
   const [tasks, setTasks] = useState([]);
   useEffect(() => {
     let timer = null, off = false;
-    const load = () => quietly(() => api.ptaskList()).then((l) => { if (!off) setTasks(l); }).catch(() => {});
+    const load = () => quietly(() => api.ptaskList(archived)).then((l) => { if (!off) setTasks(l); }).catch(() => {});
     const soon = () => { if (!timer) timer = setTimeout(() => { timer = null; load(); }, 150); };
     load();
     const offs = [on('pptProc', (d) => { if (d.tick) setTasks((l) => l.map((t) => (t.id === d.tick ? { ...t, log: d.log } : t))); else soon(); }), on('pptFix', soon), on('jobs', (d) => { if (d.changed) soon(); else { const m = new Map((d.live || []).map((j) => [j.id, j])); setTasks((l) => l.map((t) => { const j = t.job && m.get(t.job); return j ? { ...t, status: j.status, done: j.done, total: j.total, label: j.label } : t; })); } })];
@@ -30,7 +30,17 @@ export function Steps({ t }) {
   return <span className="pt-steps">{t.steps.map((k, i) => { const s = t.status === 'done' || i < t.step ? 'ok' : i === t.step && t.status !== 'queued' ? (t.status === 'failed' ? 'bad' : 'now') : ''; return <React.Fragment key={k}>{i > 0 && <i>→</i>}<span className={`pt-step ${s}`}>{s === 'ok' ? '✓ ' : ''}{STEP_LABEL[k]}</span></React.Fragment>; })}</span>;
 }
 
-export default function TasksView({ tasks, again, onResult, onFix }) {
+/** 未归档 / 已归档 */
+export const ArcTabs = ({ on: arc, onChange }) => <div className="seg small arc-tabs"><button className={!arc ? 'on' : ''} onClick={() => onChange(false)}>未归档</button><button className={arc ? 'on' : ''} onClick={() => onChange(true)}>📦 已归档</button></div>;
+const canArc = (t) => ['done', 'failed', 'stopped'].includes(t.status);
+
+export default function TasksView(p) {
+  const [arc, setArc] = useState(false); const tabs = <ArcTabs on={arc} onChange={setArc} />;
+  return arc ? <Archived {...p} tabs={tabs} /> : <List {...p} tabs={tabs} />;
+}
+function Archived(p) { return <List {...p} tasks={useTasks(true)} arc />; }
+
+function List({ tasks, again, onResult, onFix, tabs, arc = false }) {
   const app = useApp();
   const [sel, setSel] = useState(() => new Set()); const [open, setOpen] = useState(OPEN.set);
   const run = (p) => p.catch((e) => app.toast(e.message, 'error', CAT));
@@ -57,14 +67,18 @@ export default function TasksView({ tasks, again, onResult, onFix }) {
       {t.draft && <button className="btn tiny" title={t.draft} onClick={() => api.openPath(t.draft)}>打开翻译稿</button>}
       {t.out && <button className="btn tiny" title={t.out} disabled={!t.exists} onClick={() => api.openPath(t.out)}>打开{t.draft ? '最终稿' : ''}</button>}
       {!isLive(t) && t.files.length > 0 && <button className="btn tiny" onClick={() => run(api.ptaskRedo(t.id))}>↻ 重新执行</button>}
+      {(arc || canArc(t)) && <button className="btn tiny" onClick={() => archive([t.id])}>{arc ? '取消归档' : '📦 归档'}</button>}
     </> },
   ];
+  const archive = async (ids) => { try { await api.ptaskArchive({ tasks: ids }, !arc); setSel(new Set()); } catch (e) { app.toast(e.message, 'error', CAT); } };
+  const ended = tasks.filter(canArc).map((t) => t.id), picked = arc ? [...sel] : ended.filter((id) => sel.has(id));
   const live = [...sel].map((id) => tasks.find((t) => t.id === id)).filter((t) => t && isLive(t) && t.job), idle = [...sel].filter((id) => { const t = tasks.find((x) => x.id === id); return t && !isLive(t); });
   const del = async () => { if (!confirm(`删除 ${idle.length} 个任务？（移到回收站，可还原；生成的文件不受影响）`)) return; try { await api.ptaskRemove(idle); setSel(new Set()); } catch (e) { app.toast(e.message, 'error', CAT); } };
   return (
     <div className="tab-body pad flex-col">
-      <DataTable id="procTasks" columns={cols} rows={tasks} rowKey={(t) => t.id} defaultSort={{ k: 'at', d: -1 }} empty="还没有任务" expand={(t) => (open.has(t.id) ? <StepList t={t} /> : null)} selectable selected={sel} onSelect={setSel}
-        actions={<><button className="btn small" disabled={!live.length} onClick={() => run(api.jobsAct(live.map((t) => t.job), 'stop'))}>⏹ 中止所选</button><button className="btn small" disabled={!idle.length} onClick={del}>删除所选</button></>} />
+      <DataTable id="procTasks" sessionKey={arc ? 'procTasksArc' : 'procTasks'} toolbar={tabs} columns={cols} rows={tasks} rowKey={(t) => t.id} defaultSort={{ k: 'at', d: -1 }} empty={arc ? '还没有归档的任务' : '没有未归档的任务'} expand={(t) => (open.has(t.id) ? <StepList t={t} /> : null)} selectable selected={sel} onSelect={setSel}
+        actions={<><button className="btn small" disabled={!picked.length} onClick={() => archive(picked)}>{arc ? '取消归档所选' : '📦 归档所选'}</button>{!arc && <button className="btn small" disabled={!ended.length} onClick={() => archive(ended)}>归档全部已结束（{ended.length}）</button>}
+          <button className="btn small" disabled={!live.length} onClick={() => run(api.jobsAct(live.map((t) => t.job), 'stop'))}>⏹ 中止所选</button><button className="btn small" disabled={!idle.length} onClick={del}>删除所选</button></>} />
     </div>
   );
 }

@@ -2,14 +2,16 @@
 
 把电脑上的 PPT（以及 Word、PDF 文档） **按页解析 → 归档入库 → 中英文智能检索（RAG）→ 多选页面编排导出新 PPT** 的桌面工具（Windows 便携版 exe，Electron 构建）。
 
-> 下载：[`download/PPT-Agent-v261228-4.7.0-win-x64-portable.exe`](download/PPT-Agent-v261228-4.7.0-win-x64-portable.exe)（免安装，双击运行）。
-> 直接下载链接：<https://github.com/webergithub/weber-hello-world/raw/claude/trusting-dijkstra-6yrvoy/ppt-agent/download/PPT-Agent-v261228-4.7.0-win-x64-portable.exe>
+> 下载：[`download/PPT-Agent-v261228-4.8.0-win-x64-portable.exe`](download/PPT-Agent-v261228-4.8.0-win-x64-portable.exe)（免安装，双击运行）。
+> 直接下载链接：<https://github.com/webergithub/weber-hello-world/raw/claude/trusting-dijkstra-6yrvoy/ppt-agent/download/PPT-Agent-v261228-4.8.0-win-x64-portable.exe>
 > 也可在 GitHub Actions 的 **PPT Agent Windows Build** 工作流里下载在 Windows 上构建的同版本产物。
 
 > 历史版本统称 **v261223**（1.0 – 3.42.0），最后一版：[`download/PPT-Agent-v261223-3.42.0-win-x64-portable.exe`](download/PPT-Agent-v261223-3.42.0-win-x64-portable.exe)。
 
-## v261228（4.7.0）
+## v261228（4.8.0）
 
+- PPT 处理的任务和处理历史可以归档，归档后在“已归档”中查看、取消归档。
+- 新增“📁 上传过的文件”：列出以前用过的 PPT，点文件名即可再次处理，不用重新上传。
 - 选了翻译时先翻译，并单独输出一份翻译稿；字体统一、黑白底互转、AI 校验都在翻译稿上做，最后输出最终稿。
 - 点“开始处理”后按钮变为“处理中”，并打开处理详情页，实时显示每一步的进度。
 - 任务清单可以展开，查看每一步的状态、用时、设置、结果和处理详情。
@@ -18,7 +20,7 @@
 ## v261227（4.6.0）
 
 - 每个 PPT 有自己的一套设置：处理步骤、顺序、参数、输出方式互相独立，改一个不影响其他。
-- 应用名下方同时显示两套版本号，如“v261228 · v4.7.0”。
+- 应用名下方同时显示两套版本号，如“v261228 · v4.8.0”。
 - 每个 PPT 是一个单独的任务，各有各的进度、暂停、中止；一个失败不影响其他。
 - 翻译、黑白底互转、字体统一、AI 校验可以多选，上下拖动排顺序，按顺序一步接一步执行。
 - AI 校验后可以自动用新版继续，也可以等你逐页选用后再继续；做完以后还能改选，重新生成。
@@ -157,7 +159,7 @@ Electron 主进程 (electron/main.js)
 
 ## 使用
 
-1. 运行 `PPT-Agent-v261228-4.7.0-win-x64-portable.exe`（未签名，第一次运行时 Windows SmartScreen 提示请选择“更多信息 → 仍要运行”；之后程序会自动解除下载锁定，不再每次提示）。
+1. 运行 `PPT-Agent-v261228-4.8.0-win-x64-portable.exe`（未签名，第一次运行时 Windows SmartScreen 提示请选择“更多信息 → 仍要运行”；之后程序会自动解除下载锁定，不再每次提示）。
 2. 点击左上角 **＋ 添加目录解析**（可多选目录），任务在左侧列表中显示进度。
 3. 解析完成后在任务的三个页签中查看页面 / 文件统计 / 日志；或进入「智能搜索」「资料库浏览」「相似分组」。
 4. 多选页面 → **导出为新 PPT** 或加入 **导出篮**。

@@ -16,12 +16,13 @@ class ProcTasks {
     this.db.exec(`CREATE TABLE IF NOT EXISTS proc_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, title TEXT, opts TEXT, steps TEXT, status TEXT, step INTEGER DEFAULT 0, chain TEXT, fix INTEGER, history INTEGER, out TEXT, note TEXT, error TEXT, job INTEGER, ended INTEGER)`);
     // v4.7：draft = 翻译稿 { path, name, size, mtime }；log = 每一步的进展与详情（proclog.js）
     const has = this.db.prepare('PRAGMA table_info(proc_tasks)').all().map((c) => c.name); for (const c of ['draft', 'log']) if (!has.includes(c)) this.db.exec(`ALTER TABLE proc_tasks ADD COLUMN ${c} TEXT`);
+    if (!has.includes('archived')) this.db.exec('ALTER TABLE proc_tasks ADD COLUMN archived INTEGER'); // 归档时间（v4.8）
     this.logs = new Map(); // 正在做的任务：最新的进展（库里只存每步开始、结束时的）
     // 4.4.0 单独做的 AI 校验（没有任务）：补一条任务，仍可查看、选用
     for (const r of this.db.prepare('SELECT f.id, f.at, f.title FROM fix_runs f WHERE NOT EXISTS (SELECT 1 FROM proc_tasks t WHERE t.fix = f.id)').all()) this.db.prepare("INSERT INTO proc_tasks(at, title, opts, steps, status, fix) VALUES (?, ?, '{}', '[\"fix\"]', 'choose', ?)").run(r.at, r.title, r.id);
   }
   get db() { return this.svc.store.db; }
-  emit(id) { this.svc.emit('pptProc', { task: Number(id) }); }
+  emit(id) { this.svc.emit('pptProc', { task: Number(id) || -1 }); } // -1 = 不止一个任务变了
   row(id) { const r = this.db.prepare('SELECT * FROM proc_tasks WHERE id = ?').get(Number(id)); if (!r) throw new Error('任务不存在'); return { ...r, opts: J(r.opts, {}), steps: J(r.steps, []), chain: J(r.chain, null), draft: J(r.draft, null), log: this.logs.get(r.id) || J(r.log, null), status: this.status(r) }; }
   set(id, o) { const k = Object.keys(o); this.db.prepare(`UPDATE proc_tasks SET ${k.map((x) => `${x} = ?`).join(', ')} WHERE id = ?`).run(...k.map((x) => (o[x] === undefined ? null : o[x])), Number(id)); this.emit(id); }
   /** 排队 / 执行中的以任务中心为准：从任务中心暂停、关闭，或程序退出，这里都一致 */
@@ -42,7 +43,7 @@ class ProcTasks {
     const list = (o.out || {}).mode === 'merge' ? [{ ...base, items, seq: o.seq || [] }] : items.map((x) => ({ ...base, items: [x] }));
     return list.map((x) => {
       const old = !force && this.svc.last.find('proc', x);
-      if (old) return { id: old.data.task, again: true };
+      if (old) { if (this.row(old.data.task).archived) this.archive({ tasks: [old.data.task] }, false); return { id: old.data.task, again: true }; }
       const n = path.basename(items[0].path); const title = x.items.length > 1 ? `${n} 等 ${x.items.length} 个文件` : path.basename(x.items[0].path);
       const id = Number(this.db.prepare("INSERT INTO proc_tasks(at, title, opts, steps, status) VALUES (?, ?, ?, ?, 'queued')").run(Date.now(), title, JSON.stringify(x), JSON.stringify(one.steps)).lastInsertRowid);
       this.svc.last.save('proc', x, { task: id });
@@ -52,7 +53,7 @@ class ProcTasks {
   enqueue(id, cont) {
     const r = this.row(id);
     const job = this.svc.jobs.enqueue('pptProc', { title: `${this.svc.proc.opsText(r.opts, r.steps)}：${r.title}`, args: { task: r.id, cont }, key: `task-${r.id}` });
-    this.set(r.id, { job, status: 'queued', error: null, ended: null });
+    this.set(r.id, { job, status: 'queued', error: null, ended: null, archived: null }); // 又开始做了：不再算归档
   }
   /** 上次的结果还能不能直接用（LastRun） */
   usable(id) { let r; try { r = this.row(id); } catch { return false; } return LIVE.includes(r.status) || r.status === 'choose' || (r.status === 'done' && !!r.out && fs.existsSync(r.out) && (!r.steps.includes('translate') || r.steps.length === 1 || (!!r.draft && fs.existsSync(r.draft.path)))); }
@@ -87,9 +88,23 @@ class ProcTasks {
   view(r) {
     const h = r.job && this.svc.jobs.live.get(r.job); const fix = r.fix ? this.svc.fix.brief(r.fix) : null;
     return { id: r.id, at: r.at, title: r.title, files: (r.opts.items || []).map((x) => x.path), pages: (r.opts.items || []).reduce((n, x) => n + (Array.isArray(x.pages) ? x.pages.length : 0), 0) || null, merge: (r.opts.out || {}).mode === 'merge', steps: r.steps, step: r.step, log: this.steps(r, r.log), status: r.status, job: LIVE.includes(r.status) ? r.job : null,
-      done: h ? h.done : 0, total: h ? h.total : 0, label: h ? h.label : '', fix: r.fix, fixStat: fix, chain: !!r.chain, history: r.history, out: r.out, exists: !!r.out && fs.existsSync(r.out), draft: r.draft && fs.existsSync(r.draft.path) ? r.draft.path : '', note: r.note || '', error: r.error || '', ended: r.ended };
+      done: h ? h.done : 0, total: h ? h.total : 0, label: h ? h.label : '', fix: r.fix, fixStat: fix, chain: !!r.chain, history: r.history, out: r.out, exists: !!r.out && fs.existsSync(r.out), draft: r.draft && fs.existsSync(r.draft.path) ? r.draft.path : '', note: r.note || '', error: r.error || '', ended: r.ended, archived: r.archived || null };
   }
-  list() { return this.db.prepare('SELECT id FROM proc_tasks ORDER BY id DESC LIMIT 500').all().map((x) => this.view(this.row(x.id))); }
+  /** archived = 只列已归档的；否则只列没归档的 */
+  list(archived = false) { return this.db.prepare(`SELECT id FROM proc_tasks WHERE archived IS ${archived ? 'NOT NULL' : 'NULL'} ORDER BY id DESC LIMIT ${archived ? 5000 : 500}`).all().map((x) => this.view(this.row(x.id))); }
+  /**
+   * 归档 / 取消归档（v4.8）：只是从当前清单移到“已归档”，记录和文件都不变。任务和它生成的处理历史一起归档。
+   * 还在进行的、等选用的任务不归档。返回归档了几条（任务或历史）
+   */
+  archive({ tasks = [], history = [] } = {}, on = true) {
+    const T = new Set(), H = new Set(history.map(Number)); const now = on ? Date.now() : null;
+    for (const id of tasks) { const r = this.row(id); if (!on || ['done', 'failed', 'stopped'].includes(r.status)) { T.add(r.id); if (r.history) H.add(r.history); } }
+    const byHist = this.db.prepare('SELECT id FROM proc_tasks WHERE history = ?');
+    for (const h of history) for (const t of byHist.all(Number(h))) if (!on || ['done', 'failed', 'stopped'].includes(this.row(t.id).status)) T.add(t.id);
+    const a = this.db.prepare('UPDATE proc_tasks SET archived = ? WHERE id = ?'), b = this.db.prepare('UPDATE convert_history SET archived = ? WHERE id = ?');
+    this.svc.store.tx(() => { for (const x of T) a.run(now, x); for (const x of H) b.run(now, x); });
+    this.emit(0); return tasks.length ? T.size : H.size;
+  }
   /** 重新执行：同样的文件和设置再做一遍，另成一个任务 */
   redo(id) { const r = this.row(id); if (!r.opts.items) throw new Error('这条记录请在“处理”中重新选择文件'); return this.submit(r.opts, { force: true })[0]; }
   /** 继续：没做完 / 失败的。做到 AI 校验以后的从那里接着做，否则从头开始 */

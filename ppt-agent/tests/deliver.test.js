@@ -616,3 +616,25 @@ test('翻译稿（v4.7）：先翻译并另存翻译稿，其他步骤在翻译�
     const [m] = svc.ptasks.submit({ ...o, out: { mode: 'merge', file: path.join(dir, '合并.pptx') } }); await settle(svc, m.id); assert.deepStrictEqual([T(m.id).status, path.basename(T(m.id).draft.path)], ['done', '合并_翻译稿.pptx']);
   } finally { if (fake === undefined) delete process.env.PPTA_FAKE_LLM; else process.env.PPTA_FAKE_LLM = fake; svc.close(); }
 });
+
+test('归档与上传过的文件（v4.8）：任务和它的历史一起归档，可取消；重新做时回到清单；用过的文件列出并可移除、还原', async () => {
+  const svc = service('arc-data'); svc.setConfig({ thumbnails: 'off' }); const dir = path.join(tmp, 'arc-src'); fs.mkdirSync(dir, { recursive: true });
+  const [f, g] = ['甲', '乙'].map((n) => { const p = path.join(dir, `${n}.pptx`); fs.copyFileSync(P('机场运营', '航班过站保障Turnaround_白底.pptx'), p); return p; });
+  const o = (p) => ({ items: [{ path: p }], convert: { direction: 'toDark' } }); const ids = (l) => l.map((x) => x.id);
+  try {
+    const [a] = svc.ptasks.submit(o(f)); const [b] = svc.ptasks.submit(o(g)); await settle(svc, a.id); await settle(svc, b.id); const h = (x) => svc.ptasks.row(x.id).history;
+    assert.strictEqual(svc.ptasks.archive({ tasks: [a.id] }), 1); assert.deepStrictEqual([ids(svc.ptasks.list()), ids(svc.ptasks.list(true)), ids(svc.convertHistory()), ids(svc.convertHistory(true))], [[b.id], [a.id], [h(b)], [h(a)]]);
+    svc.ptasks.archive({ history: [h(b)] }); assert.deepStrictEqual([ids(svc.ptasks.list()), svc.convertHistory().length, svc.convertHistory(true).length], [[], 0, 2]); assert.ok(svc.convertHistoryResult(h(b)).path);
+    svc.ptasks.archive({ history: [h(b)] }, false); assert.deepStrictEqual([ids(svc.ptasks.list()), ids(svc.convertHistory())], [[b.id], [h(b)]]);
+    // 同样的设置再开始：用上次的任务，并回到清单
+    assert.deepStrictEqual(svc.ptasks.submit(o(f)), [{ id: a.id, again: true }]); assert.ok(ids(svc.ptasks.list()).includes(a.id) && !svc.convertHistory(true).length);
+    // 正在进行的不归档
+    const [c] = svc.ptasks.submit(o(f), { force: true }); assert.strictEqual(svc.ptasks.archive({ tasks: [c.id] }), 0); await settle(svc, c.id);
+    // 上传过的文件
+    svc.procFiles.use({ path: f, size: 1, slides: 5 }); await new Promise((r) => setTimeout(r, 5)); svc.procFiles.use({ path: g, slides: 5 }); svc.procFiles.use({ path: g, slides: 6 }); fs.rmSync(g);
+    const l = await svc.procFiles.list(); assert.deepStrictEqual(l.map((x) => [x.name, x.exists, x.times, x.slides]), [['乙.pptx', false, 1, 6], ['甲.pptx', true, 2, 5]]); assert.strictEqual(l[1].size, fs.statSync(f).size);
+    svc.procFiles.remove([f]); assert.strictEqual((await svc.procFiles.list()).length, 1); assert.ok(fs.existsSync(f)); await svc.trash.restore([svc.trash.list()[0].id]); assert.strictEqual((await svc.procFiles.list()).length, 2);
+    // 升级：从以前的任务与历史中补出来
+    svc.store.db.exec('DROP TABLE proc_files'); const { ProcFiles } = require('../electron/core/deliver/procfiles'); assert.deepStrictEqual((await new ProcFiles(svc).list()).map((x) => x.name).sort(), ['乙.pptx', '甲.pptx'].sort());
+  } finally { svc.close(); }
+});
