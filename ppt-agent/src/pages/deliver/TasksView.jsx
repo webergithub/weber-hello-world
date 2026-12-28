@@ -27,7 +27,7 @@ export function useTasks(archived = false) {
 
 /** ① 翻译 → ② AI 校验 → …：做完的、正在做的、还没做的 */
 export function Steps({ t }) {
-  return <span className="pt-steps">{t.steps.map((k, i) => { const s = t.status === 'done' || i < t.step ? 'ok' : i === t.step && t.status !== 'queued' ? (t.status === 'failed' ? 'bad' : 'now') : ''; return <React.Fragment key={k}>{i > 0 && <i>→</i>}<span className={`pt-step ${s}`}>{s === 'ok' ? '✓ ' : ''}{STEP_LABEL[k]}</span></React.Fragment>; })}</span>;
+  return <span className="pt-steps">{t.steps.map((k, i) => { const x = t.log.find((q) => q.k === k) || {}; const s = { done: 'ok', failed: 'bad', running: 'now', choose: 'now', stopped: 'now' }[x.status] || ''; return <React.Fragment key={k}>{i > 0 && <i>→</i>}<span className={`pt-step ${s}`}>{s === 'ok' ? '✓ ' : ''}{STEP_LABEL[k]}</span></React.Fragment>; })}</span>;
 }
 
 /** 未归档 / 已归档 */
@@ -63,6 +63,7 @@ function List({ tasks, again, onResult, onFix, tabs, arc = false }) {
       {t.history && t.status !== 'choose' && !isLive(t) && <button className={`btn tiny ${t.status === 'done' ? 'primary' : ''}`} onClick={() => onResult(t)}>查看结果</button>}
       {t.fix && t.status !== 'choose' && <button className="btn tiny" onClick={() => onFix(t)}>🪄 新旧对照</button>}
       {['stopped', 'failed'].includes(t.status) && <button className="btn tiny primary" onClick={() => run(api.ptaskResume(t.id))}>▶ 继续</button>}
+      {t.status === 'done' && t.log.some((x) => x.bad) && <button className="btn tiny primary" onClick={() => run(api.ptaskResume(t.id))}>↻ 重做没完成的页</button>}
       {t.out && <button className="btn tiny ghost" title="在资源管理器中显示" disabled={!t.exists} onClick={() => api.showItem(t.out)}>📂</button>}
       {t.draft && <button className="btn tiny" title={t.draft} onClick={() => api.openPath(t.draft)}>打开翻译稿</button>}
       {t.out && <button className="btn tiny" title={t.out} disabled={!t.exists} onClick={() => api.openPath(t.out)}>打开{t.draft ? '最终稿' : ''}</button>}

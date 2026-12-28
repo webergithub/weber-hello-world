@@ -5,6 +5,7 @@
 //   每页互不影响：一页失败 / 超时只标记这一页，可单独重做；关闭程序后没做完的页可以继续。
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { openZip } = require('../base/zip');
 const { saveEdited } = require('../base/zipwriter');
 const { pausable, StopError } = require('../base/jobs');
@@ -13,16 +14,17 @@ const { Deck, partsOf, analyzeFonts } = require('./fontunify');
 const { Page } = require('./pageedit');
 const { parsePptx } = require('../collect/pptx');
 
-const PARALLEL = 3;      // 同一次校验同时发几页
-const TIMEOUT = 240000;  // 一页的时限
+const PARALLEL = 3;      // 单独重做几页时同时发几页（任务中是一页一页来）
+const TIMEOUT = 240;     // 一页最多等多少秒（设置里的超时更长时按设置）
 const ROLE_NAME = { title: '标题', sub: '小标题', body: '内容' };
 
 class AiFix {
   constructor(svc) {
-    this.svc = svc; this.log = svc.log; this.cache = new Map();
+    this.svc = svc; this.log = svc.log; this.cache = new Map(); this.live = new Map(); // live：正在做的校验 → 还没存成文件的内容
     this.db.exec(`CREATE TABLE IF NOT EXISTS fix_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, title TEXT, opts TEXT, files TEXT, job INTEGER, outs TEXT);
       CREATE TABLE IF NOT EXISTS fix_pages (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER, file INTEGER, no INTEGER, title TEXT, theme TEXT, status TEXT, choice TEXT, summary TEXT, issues TEXT, changes TEXT, found INTEGER, remain INTEGER, note TEXT, error TEXT, xml TEXT, shot_old TEXT, shot_new TEXT, at INTEGER);
       CREATE INDEX IF NOT EXISTS idx_fix_pages ON fix_pages(run_id);`);
+    if (!this.db.prepare('PRAGMA table_info(fix_pages)').all().some((c) => c.name === 'sig')) this.db.exec('ALTER TABLE fix_pages ADD COLUMN sig TEXT'); // 校验前这一页内容的指纹（v4.9）
     this.db.prepare("UPDATE fix_pages SET status = 'stopped' WHERE status IN ('queued', 'running')").run(); // 上次退出时没做完的
   }
   get db() { return this.svc.store.db; }
@@ -30,27 +32,56 @@ class AiFix {
   row(id) { const r = this.db.prepare('SELECT * FROM fix_runs WHERE id = ?').get(Number(id)); if (!r) throw new Error('校验记录不存在'); return { ...r, opts: J(r.opts, {}), files: J(r.files, []), outs: J(r.outs, []) }; }
   pageRow(id) { const p = this.db.prepare('SELECT * FROM fix_pages WHERE id = ?').get(Number(id)); if (!p) throw new Error('页面不存在'); return p; }
 
-  /** PPT 处理做到 AI 校验这一步：file = 这一步拿到的文件；keep = 前面的步骤改过，留一份（原文件没改过就直接用原文件）→ 校验编号 */
-  async create({ file, keep, name, path: src, pages, opts }) {
-    const st = fs.statSync(file); const x = await parsePptx(file, { mediaKey: 'probe', log: this.log }); const want = new Set(pages);
-    const f = { path: src, real: file, keep, name, size: st.size, mtime: Math.round(st.mtimeMs), total: x.slides.length };
-    const id = Number(this.db.prepare('INSERT INTO fix_runs(at, title, opts, files) VALUES (?, ?, ?, ?)').run(Date.now(), name, JSON.stringify({ font: opts.font, layout: opts.layout, note: clip(tidy(opts.note), 1000) }), '[]').lastInsertRowid);
-    if (keep) { f.real = path.join(this.svc.dataDir, 'pptfix', `${id}${path.extname(file)}`); fs.mkdirSync(path.dirname(f.real), { recursive: true }); fs.copyFileSync(file, f.real); f.mtime = Math.round(fs.statSync(f.real).mtimeMs); }
-    this.db.prepare('UPDATE fix_runs SET files = ? WHERE id = ?').run(JSON.stringify([f]), id);
+  // ---------- 在 PPT 处理任务中逐页校验（v4.9，pptproc.js 调用）：open → 每页 pageNow → 各页都轮到后 keep ----------
+  /**
+   * 建一次校验 → 编号。list = [{ no, title, theme }]；real = 还没改动过的文件（正好就是这一步的输入时，直接用它）；
+   * old = 同一个任务上次的校验：设置和页面都没变时接着用，做完的页不再重做。
+   */
+  open({ name, path: src, list, total, real = null, opts, old = null }) {
+    const o = JSON.stringify({ font: opts.font, layout: opts.layout, note: clip(tidy(opts.note), 1000) });
+    const st = real && fs.statSync(real); const files = JSON.stringify([{ path: src, real, keep: false, name, size: st ? st.size : 0, mtime: st ? Math.round(st.mtimeMs) : 0, total }]);
+    const r = old && this.db.prepare('SELECT id, opts FROM fix_runs WHERE id = ?').get(Number(old));
+    if (r && r.opts === o && this.db.prepare('SELECT no FROM fix_pages WHERE run_id = ? ORDER BY id').all(r.id).map((x) => x.no).join() === list.map((x) => x.no).join()) {
+      this.db.prepare("UPDATE fix_pages SET status = 'queued', error = NULL WHERE run_id = ? AND status NOT IN ('done', 'same')").run(r.id);
+      this.db.prepare('UPDATE fix_runs SET files = ? WHERE id = ?').run(files, r.id); return r.id;
+    }
+    const id = Number(this.db.prepare('INSERT INTO fix_runs(at, title, opts, files) VALUES (?, ?, ?, ?)').run(Date.now(), name, o, files).lastInsertRowid);
     const add = this.db.prepare("INSERT INTO fix_pages(run_id, file, no, title, theme, status, choice) VALUES (?, 0, ?, ?, ?, 'queued', 'old')");
-    this.svc.store.tx(() => { for (const s of x.slides) if (want.has(s.index)) add.run(id, s.index, s.title || '', s.theme); });
+    this.svc.store.tx(() => { for (const s of list) add.run(id, s.no, s.title || '', s.theme || 'light'); });
     return id;
   }
+  /** 校验一页：zip = 前面的步骤做完后的内容（没存成文件的一层修改）→ 这一页的记录；失败时标记并抛出 */
+  async pageNow(id, no, { zip, media, base, tell = () => {} }, h) {
+    const r = this.row(id); const p = this.db.prepare('SELECT * FROM fix_pages WHERE run_id = ? AND no = ?').get(r.id, no); if (!p) throw new Error(`没有第 ${no} 页`);
+    this.live.set(r.id, { zip, media });
+    const deck = new Deck(zip), parts = await partsOf(zip, deck); const sig = crypto.createHash('sha1').update(await zip.text(parts.slides[no - 1])).digest('hex');
+    if (['done', 'same'].includes(p.status) && p.sig === sig) return p; // 继续时：这一页上次已经校验过，内容也没变
+    const x = (await parsePptx(zip, { mediaKey: 'probe', log: this.log, only: new Set([no]) })).slides[0];
+    this.set(p.id, { status: 'running', error: null, sig, title: x.title || p.title, theme: x.theme }); this.emit({ run: r.id, page: p.id });
+    const abort = new AbortController(); h.onStop = () => abort.abort();
+    try { this.set(p.id, { ...(await this.page1({ zip, deck, parts, base }, p, r, h, abort.signal, tell)), at: Date.now() }); } catch (e) {
+      const stop = h.cancelled || (e && e.stopped);
+      this.set(p.id, stop ? { status: 'stopped' } : { status: 'failed', error: clip(String((e && e.message) || e), 300), at: Date.now() }); throw stop ? new StopError() : e;
+    } finally { h.onStop = null; this.emit({ run: r.id, page: p.id }); }
+    return this.pageRow(p.id);
+  }
+  /** 把校验前的内容留成文件：以后对照、重做、改选都用它 */
+  async keep(id, zip) {
+    const r = this.row(id), f = r.files[0]; this.live.delete(r.id);
+    if (!f.real) { f.keep = true; f.real = path.join(this.svc.dataDir, 'pptfix', `${r.id}${path.extname(zip.file)}`); await saveEdited(zip, new Map(), f.real); const st = fs.statSync(f.real); f.size = st.size; f.mtime = Math.round(st.mtimeMs); }
+    this.db.prepare('UPDATE fix_runs SET files = ? WHERE id = ?').run(JSON.stringify([f]), r.id);
+    this.db.prepare("UPDATE fix_pages SET status = 'stopped' WHERE run_id = ? AND status IN ('queued', 'running')").run(r.id); this.emit({ run: r.id });
+  }
+  /** 某页选用的新版 XML；用原版时为 null */
+  pick(id, no) { const p = this.db.prepare("SELECT xml FROM fix_pages WHERE run_id = ? AND no = ? AND status = 'done' AND choice = 'new'").get(Number(id), no); return p ? p.xml : null; }
   /** 这次校验用的文件（没有改动过） */
   source(id) { const f = this.row(id).files[0]; this.fresh(f); return f.real; }
   /** 留的那份文件（跟任务一起进回收站） */
   snapFile(id) { const f = this.row(id).files[0]; return f && f.keep ? f.real : null; }
-  /** 选用新版的页写进去 → { run, pages: [{ page, summary, changes }], failed }；没有选用的不写 out */
-  async apply(id, out) {
-    const r = this.row(id), f = r.files[0]; this.fresh(f);
-    const l = this.db.prepare("SELECT * FROM fix_pages WHERE run_id = ? AND status = 'done' AND choice = 'new' ORDER BY no").all(r.id);
-    if (l.length) await this.save(f, l, out);
-    return { run: r.id, pages: l.map((p) => ({ page: p.no, summary: p.summary, changes: J(p.changes, []) })), failed: this.stats(r.id).failed };
+  /** 选用了新版的页 → { run, pages: [{ page, summary, changes }], failed } */
+  picked(id) {
+    const l = this.db.prepare("SELECT * FROM fix_pages WHERE run_id = ? AND status = 'done' AND choice = 'new' ORDER BY no").all(Number(id));
+    return { run: Number(id), pages: l.map((p) => ({ page: p.no, summary: p.summary, changes: J(p.changes, []) })), failed: this.stats(id).failed };
   }
   brief(id) { return { ...this.stats(id), busy: this.busy(id) }; }
   busy(id) { const r = this.db.prepare('SELECT job FROM fix_runs WHERE id = ?').get(Number(id)); return !!(r && r.job && (this.svc.jobs.live.has(r.job) || this.db.prepare("SELECT 1 FROM bg_jobs WHERE id = ? AND status IN ('queued', 'paused')").get(r.job))); }
@@ -109,7 +140,7 @@ class AiFix {
       return { zip, deck, parts, base: await this.deckStyle(f, r, i) };
     } catch (e) { zip.close(); throw e; }
   }
-  fresh(f) { let st = null; const p = f.keep ? f.real : f.path; try { st = fs.statSync(p); } catch { throw new Error(`文件不存在：${p}`); } if (st.size !== f.size || Math.round(st.mtimeMs) !== f.mtime) throw new Error(`《${f.name}》在校验之后改动过，请重新校验`); }
+  fresh(f) { if (!f.real) throw new Error('这个任务还没有做完，请先继续任务'); let st = null; const p = f.keep ? f.real : f.path; try { st = fs.statSync(p); } catch { throw new Error(`文件不存在：${p}`); } if (st.size !== f.size || Math.round(st.mtimeMs) !== f.mtime) throw new Error(`《${f.name}》在校验之后改动过，请重新校验`); }
   /** 整份 PPT 最常用的字体与字号：每页单独发给大模型，用它保证各页改完仍然一致 */
   async deckStyle(f) {
     const a = await analyzeFonts(f.real); const out = {};
@@ -118,7 +149,7 @@ class AiFix {
     const th = a.theme || {}; out['主题字体'] = { 标题: [th.major && th.major.ea, th.major && th.major.latin].filter(Boolean).join(' / '), 正文: [th.minor && th.minor.ea, th.minor && th.minor.latin].filter(Boolean).join(' / ') };
     return out;
   }
-  async page1(F, p, r, h, signal) {
+  async page1(F, p, r, h, signal, tell = () => {}) {
     const part = F.parts.slides[p.no - 1]; if (!part) throw new Error(`没有第 ${p.no} 页`);
     const src = await F.zip.text(part); const chain = await F.deck.chain(part);
     const pg = new Page(src, chain); const first = pg.describe();
@@ -126,14 +157,14 @@ class AiFix {
     if (!first.items.some((x) => x.paras || x.rows)) return { ...none, summary: '这一页没有可以调整的文字', found: 0, remain: 0 };
     const scope = { font: r.opts.font !== false, layout: r.opts.layout !== false };
     const ask = { deck: F.base, scope, note: [r.opts.note, p.note].filter(Boolean).join('；'), no: p.no, total: F.parts.slides.length };
-    const got = await this.ask({ ...ask, page: first }, h, signal);
+    const got = await this.ask({ ...ask, page: first }, h, signal, tell);
     const start = pg.snapshot(); if (got.edits.length) pg.apply(got.edits, scope); // 大模型认为不用改的页，程序也不动
     // 改完再量一遍：还有放不下 / 重叠 / 超出的，把剩下的问题再发一次
     const hard = () => pg.problems().filter((x) => ['放不下', '重叠', '超出页面'].includes(x.kind));
     if (got.edits.length && hard().length) {
       const keep = pg.xml(), n = hard().length;
       try {
-        const again = await this.ask({ ...ask, page: pg.describe(), left: hard() }, h, signal);
+        const again = await this.ask({ ...ask, page: pg.describe(), left: hard() }, h, signal, (t) => tell(`再调整一次，${t}`));
         pg.apply(again.edits, scope);
         if (hard().length > n) throw new Error('第二次修改没有改善');
       } catch (e) { if (h.cancelled || (e && e.stopped)) throw e; return this.outcome(new Page(keep, chain), null, got, first, p, new Page(src, chain)); }
@@ -149,8 +180,9 @@ class AiFix {
     const base = { summary: plain(got.summary), issues: JSON.stringify(issues), changes: JSON.stringify(changes), found: first.problems.length, remain, shot_new: null };
     return changes.length ? { ...base, status: 'done', choice: 'new', xml: pg.xml() } : { ...base, status: 'same', choice: 'old', xml: null, summary: got.edits.length ? '大模型的建议不适用，保持原样' : plain(got.summary) || '不需要修改' };
   }
-  async ask(input, h, signal) {
-    const r = await pausable(h, signal, (sg) => this.svc.ai.require('pptFix', input, { signal: sg, timeoutMs: TIMEOUT }));
+  async ask(input, h, signal, tell = () => {}) {
+    let n = 0; tell('等待大模型回复');
+    const r = await pausable(h, signal, (sg) => this.svc.ai.require('pptFix', input, { signal: sg, timeoutMs: this.svc.ai.waitMs(TIMEOUT), onDelta: (d) => { n += String(d || '').length; tell(`大模型正在回复，已收到 ${n} 字`); } }));
     if (r.aborted) throw new StopError();
     const j = require('../ai/ai').parseJson(r.text);
     if (!j || Array.isArray(j) || !(Array.isArray(j.edits) || Array.isArray(j.issues))) throw new Error('大模型返回的不是要求的 JSON 格式');
@@ -164,19 +196,19 @@ class AiFix {
   get(id) {
     const r = this.row(id); const h = r.job && this.svc.jobs.live.get(r.job);
     const q = r.job && !h ? this.db.prepare("SELECT status FROM bg_jobs WHERE id = ? AND status IN ('queued', 'paused')").get(r.job) : null;
-    const t = this.db.prepare('SELECT id, steps, step, chain, status FROM proc_tasks WHERE fix = ?').get(r.id); const steps = t ? J(t.steps, []) : [];
-    return { id: r.id, at: r.at, title: r.title, opts: r.opts, task: t && t.chain ? { id: t.id, status: this.svc.ptasks.row(t.id).status, rest: steps.slice(steps.indexOf('fix') + 1) } : null, files: r.files.map((f) => ({ path: f.path, name: f.name, total: f.total })), outs: r.outs, job: h || q ? { id: r.job, status: h ? h.status : q.status } : null, stats: this.stats(id),
+    const t = this.db.prepare('SELECT id, steps, step, chain, status, opts FROM proc_tasks WHERE fix = ?').get(r.id); const steps = t ? J(t.steps, []) : [];
+    return { id: r.id, at: r.at, title: r.title, opts: r.opts, task: t && (t.chain || J(t.opts, {}).items) ? { id: t.id, ready: !!t.chain, status: this.svc.ptasks.row(t.id).status, rest: steps.slice(steps.indexOf('fix') + 1) } : null, files: r.files.map((f) => ({ path: f.path, name: f.name, total: f.total })), outs: r.outs, job: h || q ? { id: r.job, status: h ? h.status : q.status } : null, stats: this.stats(id),
       pages: this.db.prepare('SELECT id, file, no, title, theme, status, choice, summary, issues, changes, found, remain, note, error, shot_old, shot_new, at FROM fix_pages WHERE run_id = ? ORDER BY id').all(r.id).map((p) => ({ ...p, issues: J(p.issues, []), changes: J(p.changes, []) })) };
   }
   /** 一页的预览版式：which = old | new（还没保存成文件，用改过的 XML 代替原页面解析） */
   async page(id, which = 'new') {
     const p = this.pageRow(id); const f = this.row(p.run_id).files[p.file]; const nw = which === 'new' && p.xml;
-    const k = `${p.id}|${nw ? p.at : 'old'}`; if (this.cache.has(k)) return this.cache.get(k);
-    this.fresh(f);
+    const k = `${p.id}|${nw ? p.at : `old${p.sig || ''}`}`; if (this.cache.has(k)) return this.cache.get(k);
+    const L = this.live.get(p.run_id); const src = L ? L.zip : f.real, media = L ? L.media : f.real; if (!L) this.fresh(f);
     let overlay = null;
-    if (nw) { const zip = await openZip(f.real); try { overlay = new Map([[(await partsOf(zip)).slides[p.no - 1], p.xml]]); } finally { zip.close(); } }
-    const key = this.svc.work.mediaKeyOf(f.real); if (!this.svc.work.mediaKeys) this.svc.work.mediaKeys = new Map(); this.svc.work.mediaKeys.set(key, f.real);
-    const x = await parsePptx(f.real, { mediaDir: this.svc.mediaDir || true, mediaKey: key, log: this.log, only: new Set([p.no]), overlay });
+    if (nw) { const zip = await openZip(src); try { overlay = new Map([[(await partsOf(zip)).slides[p.no - 1], p.xml]]); } finally { zip.close(); } }
+    const key = this.svc.work.mediaKeyOf(media); if (!this.svc.work.mediaKeys) this.svc.work.mediaKeys = new Map(); this.svc.work.mediaKeys.set(key, media);
+    const x = await parsePptx(src, { mediaDir: this.svc.mediaDir || true, mediaKey: key, log: this.log, only: new Set([p.no]), overlay });
     const s = x.slides[0]; const out = { no: p.no, title: s.title, theme: s.theme, layout: s.layout };
     this.cache.set(k, out); if (this.cache.size > 60) this.cache.delete(this.cache.keys().next().value);
     return out;
@@ -185,7 +217,12 @@ class AiFix {
   choose(ids, choice) { const q = this.db.prepare(choice === 'new' ? "UPDATE fix_pages SET choice = 'new' WHERE id = ? AND status = 'done'" : "UPDATE fix_pages SET choice = 'old' WHERE id = ?"); this.svc.store.tx(() => { for (const id of ids || []) q.run(Number(id)); }); return true; }
   /** 重做几页（可以补充要求）；没做完的页继续 */
   redo(runId, ids = null, note = '') {
-    const r = this.row(runId); for (const f of r.files) this.fresh(f);
+    const r = this.row(runId); const T = this.db.prepare('SELECT id, chain, opts FROM proc_tasks WHERE fix = ?').get(r.id);
+    if (T && !T.chain && J(T.opts, {}).items && ['stopped', 'failed'].includes(this.svc.ptasks.row(T.id).status)) { // 任务停在半路：连同其他步骤一起接着做
+      if (ids) for (const x of ids) { const p = this.pageRow(x); if (p.run_id === r.id) this.set(p.id, { status: 'queued', note: clip(tidy(note), 500) }); }
+      this.svc.ptasks.resume(T.id); return ids ? ids.length : 1;
+    }
+    for (const f of r.files) this.fresh(f);
     if (this.db.prepare('SELECT id FROM proc_tasks WHERE fix = ?').all(r.id).some((t) => ['queued', 'running', 'pausing', 'paused', 'stopping'].includes(this.svc.ptasks.row(t.id).status))) throw new Error('任务正在进行，请等它停下来再重做');
     const l = ids && ids.length ? ids.map((x) => this.pageRow(x)).filter((p) => p.run_id === r.id && p.status !== 'running') : this.db.prepare("SELECT * FROM fix_pages WHERE run_id = ? AND status IN ('stopped', 'failed')").all(r.id);
     if (!l.length) throw new Error('没有需要重做的页面');

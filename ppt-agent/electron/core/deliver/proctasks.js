@@ -1,13 +1,15 @@
 'use strict';
 // PPT 处理的任务（v4.5，用户要求）：每个 PPT 各是一个任务，互不影响；一个任务里勾选的几步按用户拖好的顺序串行执行，前一步的结果交给下一步。
 //   steps = ['translate' | 'convert' | 'font' | 'fix'] 的一个排列；step = 正在做第几步。
-//   做到 AI 校验时把当时的文件和前几步的结果记在 chain 里：等用户选用（choose）、中止后继续、改选后重新生成，都从这里接着往下做，不重做前面的步骤。
+//   一页一页来，每一页走完全部步骤（v4.9）。做到 AI 校验时把校验前的文件和前几步的结果记在 chain 里：等用户选用（choose）、改选后重新生成，都从这里接着往下做，不重做前面的步骤。
+//   中止后继续（retry）从第一页走一遍：译文（ppt_tm）和校验过的页（fix_pages）都有记录，不再请求大模型。
 // 执行在 pptproc.js（runNow），这里只管任务的登记、状态与操作。状态以任务中心（bg_jobs）为准，程序退出时没做完的显示“已中止”，可以继续。
 const fs = require('fs');
 const path = require('path');
 const { J } = require('../base/util');
 const { ProcLog, logOf, settingOf } = require('./proclog');
 
+const NAME = { translate: '翻译', convert: '黑白底互转', font: '字体统一', fix: 'AI 校验' };
 const LIVE = ['queued', 'running', 'pausing', 'paused', 'stopping'];
 
 class ProcTasks {
@@ -17,13 +19,14 @@ class ProcTasks {
     // v4.7：draft = 翻译稿 { path, name, size, mtime }；log = 每一步的进展与详情（proclog.js）
     const has = this.db.prepare('PRAGMA table_info(proc_tasks)').all().map((c) => c.name); for (const c of ['draft', 'log']) if (!has.includes(c)) this.db.exec(`ALTER TABLE proc_tasks ADD COLUMN ${c} TEXT`);
     if (!has.includes('archived')) this.db.exec('ALTER TABLE proc_tasks ADD COLUMN archived INTEGER'); // 归档时间（v4.8）
-    this.logs = new Map(); // 正在做的任务：最新的进展（库里只存每步开始、结束时的）
+    if (!has.includes('pages')) this.db.exec('ALTER TABLE proc_tasks ADD COLUMN pages TEXT'); // 每一页每一步的进度（v4.9，proclog.js）
+    this.logs = new Map(); this.pgs = new Map(); // 正在做的任务：最新的进展（库里只存每步开始、结束时的）
     // 4.4.0 单独做的 AI 校验（没有任务）：补一条任务，仍可查看、选用
     for (const r of this.db.prepare('SELECT f.id, f.at, f.title FROM fix_runs f WHERE NOT EXISTS (SELECT 1 FROM proc_tasks t WHERE t.fix = f.id)').all()) this.db.prepare("INSERT INTO proc_tasks(at, title, opts, steps, status, fix) VALUES (?, ?, '{}', '[\"fix\"]', 'choose', ?)").run(r.at, r.title, r.id);
   }
   get db() { return this.svc.store.db; }
   emit(id) { this.svc.emit('pptProc', { task: Number(id) || -1 }); } // -1 = 不止一个任务变了
-  row(id) { const r = this.db.prepare('SELECT * FROM proc_tasks WHERE id = ?').get(Number(id)); if (!r) throw new Error('任务不存在'); return { ...r, opts: J(r.opts, {}), steps: J(r.steps, []), chain: J(r.chain, null), draft: J(r.draft, null), log: this.logs.get(r.id) || J(r.log, null), status: this.status(r) }; }
+  row(id) { const r = this.db.prepare('SELECT * FROM proc_tasks WHERE id = ?').get(Number(id)); if (!r) throw new Error('任务不存在'); delete r.pages; return { ...r, opts: J(r.opts, {}), steps: J(r.steps, []), chain: J(r.chain, null), draft: J(r.draft, null), log: this.logs.get(r.id) || J(r.log, null), status: this.status(r) }; }
   set(id, o) { const k = Object.keys(o); this.db.prepare(`UPDATE proc_tasks SET ${k.map((x) => `${x} = ?`).join(', ')} WHERE id = ?`).run(...k.map((x) => (o[x] === undefined ? null : o[x])), Number(id)); this.emit(id); }
   /** 排队 / 执行中的以任务中心为准：从任务中心暂停、关闭，或程序退出，这里都一致 */
   status(r) {
@@ -61,17 +64,22 @@ class ProcTasks {
   /** 任务中心执行：cont = '' 从头；retry 从 AI 校验那一步接着做；choose 用户选好了，做后面的步骤 */
   async work({ task, cont = '' }, h) {
     let r; try { r = this.row(task); } catch { return '任务已删除'; }
-    this.set(r.id, { status: 'running', job: h.id, error: null, ...(cont ? {} : { step: 0, chain: null }) });
-    const chain = cont ? r.chain : null;
-    const log = new ProcLog({ steps: r.steps, old: r.log, from: chain ? chain.k : null, save: (l) => { this.logs.set(r.id, l); this.set(r.id, { log: JSON.stringify(l) }); }, tick: (l) => { this.logs.set(r.id, l); this.svc.emit('pptProc', { tick: r.id, log: this.steps(r, l) }); } });
+    let chain = cont ? r.chain : null; if (chain && cont === 'choose') { chain = { ...chain, chosen: true }; this.set(r.id, { chain: JSON.stringify(chain) }); }
+    const go = !!chain && chain.chosen; // 用户已经选好了：从 AI 校验接着做；否则从第一页走一遍（做过的有记录，不重复请求大模型）
+    this.set(r.id, { status: 'running', job: h.id, error: null, ...(go ? {} : { step: 0, chain: null }) });
+    const log = new ProcLog({ steps: r.steps, old: r.log, from: go ? chain.k + 1 : null, pages: go ? this.pages(r.id) : null, save: (l) => { this.logs.set(r.id, l); this.set(r.id, { log: JSON.stringify(l) }); },
+      savePages: (p, l) => { this.pgs.set(r.id, p); this.db.prepare('UPDATE proc_tasks SET pages = ?, log = ? WHERE id = ?').run(JSON.stringify(p), JSON.stringify(l), r.id); },
+      tick: (l, page) => { this.logs.set(r.id, l); this.svc.emit('pptProc', { tick: r.id, log: this.steps(r, l), ...(page ? { page } : {}) }); } });
+    let step = -1;
     try {
-      const got = await this.svc.proc.runNow({ ...r.opts, steps: r.steps }, h, { id: r.id, cont, log, chain, draft: r.draft, saveDraft: (d) => this.set(r.id, { draft: JSON.stringify(d) }), at: (step) => this.set(r.id, { step }), save: (c, fix) => this.set(r.id, { chain: JSON.stringify(c), fix }) });
+      const got = await this.svc.proc.runNow({ ...r.opts, steps: r.steps }, h, { id: r.id, cont, log, chain, fix: r.fix, since: r.at, draft: r.draft, saveDraft: (d) => this.set(r.id, { draft: JSON.stringify(d) }), at: (k) => { if (k !== step) { step = k; this.db.prepare('UPDATE proc_tasks SET step = ? WHERE id = ?').run(k, r.id); } }, setFix: (fix) => this.set(r.id, { fix }), save: (c, fix) => this.set(r.id, { chain: JSON.stringify(c), fix }) });
       if (got.waiting) { this.set(r.id, { status: 'choose', ended: Date.now() }); this.told('choose', r); return '等待选用新版'; }
       const x = got.rows[0];
-      this.set(r.id, { status: 'done', step: r.steps.length, out: x.path, history: x.historyId, ended: Date.now(), note: x.fix && x.fix.failed ? `AI 校验有 ${x.fix.failed} 页没有完成，用了原来的页面` : '' });
+      this.set(r.id, { status: 'done', step: r.steps.length, out: x.path, history: x.historyId, ended: Date.now(), note: this.badText(log) });
       this.told('done', r, x.path); return x.path;
-    } catch (e) { const stop = h.cancelled || (e && e.stopped); log.halt(stop ? 'stopped' : 'failed', stop ? '' : String((e && e.message) || e)); this.set(r.id, { status: stop ? 'stopped' : 'failed', error: stop ? '' : String((e && e.message) || e), ended: Date.now() }); this.told(stop ? 'stopped' : 'failed', r); throw e; } finally { this.logs.delete(r.id); }
+    } catch (e) { const stop = h.cancelled || (e && e.stopped); log.halt(stop ? 'stopped' : 'failed', stop ? '' : String((e && e.message) || e)); this.set(r.id, { status: stop ? 'stopped' : 'failed', error: stop ? '' : String((e && e.message) || e), ended: Date.now() }); this.told(stop ? 'stopped' : 'failed', r); throw e; } finally { this.logs.delete(r.id); this.pgs.delete(r.id); }
   }
+  badText(log) { return log.steps.map((k) => { const l = log.pages.filter((p) => ['failed', 'part'].includes(p.cells[k].s)).map((p) => p.no); return l.length && `第 ${l.join('、')} 页的${NAME[k]}没有全部完成`; }).filter(Boolean).join('；'); }
 
   /** 这一批都做完了才提醒一次 */
   told(what, r, out = '') {
@@ -85,6 +93,8 @@ class ProcTasks {
   // ---------- 界面 ----------
   /** 每一步，带上这一步用的设置；程序中途退出的，正在做的那一步显示已中止 */
   steps(r, log) { const dead = !LIVE.includes(r.status); return logOf({ ...r, log }).map((x) => ({ ...x, set: settingOf(x.k, r.opts), ...(dead && x.status === 'running' ? { status: 'stopped' } : {}) })); }
+  /** 每一页的进度（只给详情页和展开的任务用，清单里不带） */
+  pages(id) { const l = this.pgs.get(Number(id)); if (l) return l; const r = this.db.prepare('SELECT pages FROM proc_tasks WHERE id = ?').get(Number(id)); return J(r && r.pages, []); }
   view(r) {
     const h = r.job && this.svc.jobs.live.get(r.job); const fix = r.fix ? this.svc.fix.brief(r.fix) : null;
     return { id: r.id, at: r.at, title: r.title, files: (r.opts.items || []).map((x) => x.path), pages: (r.opts.items || []).reduce((n, x) => n + (Array.isArray(x.pages) ? x.pages.length : 0), 0) || null, merge: (r.opts.out || {}).mode === 'merge', steps: r.steps, step: r.step, log: this.steps(r, r.log), status: r.status, job: LIVE.includes(r.status) ? r.job : null,
@@ -107,8 +117,8 @@ class ProcTasks {
   }
   /** 重新执行：同样的文件和设置再做一遍，另成一个任务 */
   redo(id) { const r = this.row(id); if (!r.opts.items) throw new Error('这条记录请在“处理”中重新选择文件'); return this.submit(r.opts, { force: true })[0]; }
-  /** 继续：没做完 / 失败的。做到 AI 校验以后的从那里接着做，否则从头开始 */
-  resume(id) { const r = this.row(id); if (!['stopped', 'failed'].includes(r.status)) throw new Error('这个任务不需要继续'); this.enqueue(r.id, r.chain ? 'retry' : ''); return true; }
+  /** 继续：没做完 / 失败的，或者做完了但有几页没完成的。译过的句子、校验过的页直接沿用，等于从没做完的那一页接着做 */
+  resume(id) { const r = this.row(id); if (!['stopped', 'failed'].includes(r.status) && !(r.status === 'done' && r.log.some((x) => x.bad))) throw new Error('这个任务不需要继续'); this.enqueue(r.id, 'retry'); return true; }
   /** AI 校验选好了：按选择生成，再做后面的步骤（做完之后改选，也可以再生成一份） */
   choose(id) { const r = this.row(id); if (LIVE.includes(r.status)) throw new Error('任务正在进行，请等它完成'); if (this.svc.fix.busy(r.fix)) throw new Error('还有页面正在校验，请等它完成'); if (!r.chain) throw new Error('没有可以接着做的 AI 校验结果'); this.enqueue(r.id, 'choose'); return true; }
   remove(ids = []) {

@@ -68,7 +68,7 @@ app.whenReady().then(async () => {
 /** 打开资料库，并接上只有主进程才有的能力 */
 function openLibrary(dataDir) {
   const { AgentService } = require('./core/service');
-  const service = new AgentService(dataDir);
+  const service = new AgentService(dataDir, { userDir: process.env.PPTA_DATA_DIR ? process.env.PPTA_USER_DIR : app.getPath('userData') }); // 测试、开发用的目录不影响用户自己的大模型设置
   service.appVersion = app.getVersion();
   // 大模型接入层（v3.11）：API Key 用系统加密保存（Windows DPAPI）；请求走 Electron 网络栈（使用系统代理）
   service.ai.llm.box = safeStorage;

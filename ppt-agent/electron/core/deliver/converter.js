@@ -300,6 +300,7 @@ function themeColors(doc) {
 /**
  * directions: 数组，按幻灯片顺序给出 'toLight' | 'toDark' | null
  */
+// opts.only（逐页处理，v4.9）：'shared' = 只改母版 / 版式 / 主题；页码 = 只改这一页，opts.colors = 'shared' 那次返回的原主题配色
 async function convertTheme(inPath, outPath, directions, opts = {}) {
   const log = opts.log || { info() {}, warn() {} };
   const zip = await openZip(inPath);
@@ -319,9 +320,9 @@ async function convertTheme(inPath, outPath, directions, opts = {}) {
     const slideArea = sz ? Number(sz.getAttribute('cx')) * Number(sz.getAttribute('cy')) : 9144000 * 5143500;
 
     // 收集每个部件的转换方向
-    const plan = new Map();
+    const plan = new Map(); const page = Number(opts.only) || 0, OWN = ['slide', 'chart', 'diagram'];
     const want = (part, dir, kind) => {
-      if (!part || !zip.has(part)) return;
+      if (!part || !zip.has(part) || (opts.only && OWN.includes(kind) !== !!page)) return;
       const cur = plan.get(part);
       if (cur && cur.dir !== dir) { log.warn(`部件 ${part} 同时被要求转为两种底色，保留 ${cur.dir}`); return; }
       plan.set(part, { dir, kind });
@@ -330,7 +331,7 @@ async function convertTheme(inPath, outPath, directions, opts = {}) {
     for (let i = 0; i < slides.length; i++) {
       { const w = tk(); if (w) await w; }
       const dir = directions[i];
-      if (!dir) continue;
+      if (!dir || (page && page !== i + 1)) continue;
       want(slides[i], dir, 'slide');
       const sRels = await rels(slides[i]);
       for (const r of sRels) {
@@ -353,7 +354,7 @@ async function convertTheme(inPath, outPath, directions, opts = {}) {
     const out = new Map();
     // 先读主题原色（用于判断“彩色文字”），再改主题
     for (const [part, p] of plan) if (p.kind === 'theme') themeOf.set(part, themeColors(await parse(part)));
-    const anyTheme = themeOf.values().next().value || themeColors(null);
+    const anyTheme = opts.colors || themeOf.values().next().value || themeColors(null);
     const rules = normalizeRules(opts.rules);
     let nPart = 0; const job = jobCtx.getStore();
     for (const [part, p] of plan) {
@@ -372,8 +373,8 @@ async function convertTheme(inPath, outPath, directions, opts = {}) {
     }
     // 写出：替换转换过的部件，其余原样拷贝
     await saveEdited(zip, out, outPath);
-    log.info(`黑白底转换完成：${outPath}（${directions.filter(Boolean).length} 页，改写部件 ${stats.parts} 个，文字 ${stats.text} 处，图形 ${stats.shapes} 个，表格 ${stats.tables} 个，logo ${stats.logos} 个，图表 ${stats.charts || 0} 个，SmartArt ${stats.diagrams || 0} 个，移除整页背景图 ${stats.bgPictures} 张）`);
-    return { path: outPath, slides: slides.length, stats };
+    if (!opts.only) log.info(`黑白底转换完成：${outPath}（${directions.filter(Boolean).length} 页，改写部件 ${stats.parts} 个，文字 ${stats.text} 处，图形 ${stats.shapes} 个，表格 ${stats.tables} 个，logo ${stats.logos} 个，图表 ${stats.charts || 0} 个，SmartArt ${stats.diagrams || 0} 个，移除整页背景图 ${stats.bgPictures} 张）`);
+    return { path: outPath, slides: slides.length, stats, colors: anyTheme };
   } finally { zip.close(); }
 }
 

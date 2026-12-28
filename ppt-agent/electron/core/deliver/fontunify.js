@@ -286,6 +286,7 @@ function applyChart(doc, spec, stats) {
  *   pages   只处理这些页（1 起，按演示顺序）；不填 = 全部
  *   roles   { 页码: { 段落 key: 归类 } } 手工改的归类
  *   tables（默认 true）表格文字按内容处理；masters（默认 true）同时修改母版 / 版式文字样式与主题字体（只处理部分页时不改，避免影响其他页）
+ *   only    （逐页处理，v4.9）'shared' = 只改母版 / 版式 / 主题；'pages' = 只改 pages 里的页
  */
 async function unifyFonts(inPath, outPath, opts = {}) {
   const title = opts.title || {}, body = opts.body || {};
@@ -306,7 +307,7 @@ async function unifyFonts(inPath, outPath, opts = {}) {
     const add = (role, f) => { const n = stats.runs; f(); stats.byRole[role] += stats.runs - n; };
     const tk = ticker(); const job = opts.job || jobCtx.getStore();
     for (let i = 0; i < parts.slides.length; i++) {
-      if (want && !want.has(i + 1)) continue;
+      if (opts.only === 'shared' || (want && !want.has(i + 1))) continue;
       const part = parts.slides[i];
       { const w = tk(); if (w) await w; }
       if (job) job.update(stats.slides, want ? want.size : parts.slides.length, '改写字体');
@@ -330,7 +331,7 @@ async function unifyFonts(inPath, outPath, opts = {}) {
         }
       }
     }
-    if (opts.masters !== false && whole) {
+    if (opts.masters !== false && whole && opts.only !== 'pages') {
       const roleOf = (sp) => { const ph = phOf(sp); const t = ph ? ph.getAttribute('type') || 'body' : ''; return TITLE_PH.has(t) ? title : t === 'subTitle' ? spec.sub : FOOT_PH.has(t) ? spec.foot : body; };
       // 母版文字样式：titleStyle → 标题，bodyStyle / otherStyle → 内容
       for (const part of parts.masters) {

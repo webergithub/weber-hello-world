@@ -15,7 +15,9 @@ const { forward } = require('./forward');
 const { selectDir, selectFiles, saveFile } = require('./dialogs');
 
 module.exports = (service) => ({
-  ...forward(service, 'getConfig setConfig userActivity feedbackStatus testMail logClear trashPut'),
+  ...forward(service, 'getConfig userActivity feedbackStatus testMail logClear trashPut'),
+  // 大模型设置只能由 pptAgentSetConfig 修改：别的页面带来的旧设置不能盖掉它（v4.9）
+  setConfig: (patch) => { const { pptAgent, llmAt, ai, ...rest } = patch || {}; return service.setConfig(rest); },
   ...forward(service.trash, 'list restore purge', 'trash'),
   ...forward(service.jobs, 'list remove', 'jobs'),
   jobsAct: (ids, action) => service.jobs.actAll([].concat(ids || []), action),

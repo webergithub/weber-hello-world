@@ -86,6 +86,8 @@ class ZipWriter {
 
 /** 把 zip（已打开的源包）另存为 outPath，edits（Map：部件 → 字符串 / Buffer）中的部件用新内容，其余原样拷贝 */
 async function saveEdited(zip, edits, outPath) {
+  if (outPath.isLayer) { for (const [n, x] of edits) outPath.put(n, x); return; } // 只记到这一层（ziplayer.js）
+  if (zip.isLayer) { edits = new Map([...zip.all(), ...edits]); zip = zip.root; }
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const tmp = outPath + '.part';
   const zw = new ZipWriter(tmp);

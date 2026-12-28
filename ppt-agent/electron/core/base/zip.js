@@ -5,6 +5,7 @@ const yauzl = require('yauzl');
 const { decodeXml } = require('./textfix');
 
 function openZip(file) {
+  if (file && file.isLayer) return Promise.resolve(file); // 叠在文件上的修改（ziplayer.js）
   return new Promise((resolve, reject) => {
     yauzl.open(file, { lazyEntries: true, autoClose: false, decodeStrings: true, strictFileNames: false }, (err, zip) => {
       if (err) return reject(err);

@@ -78,6 +78,7 @@ export default function SettingsView({ focus }) {
   const types = usePageData('set.types', () => api.docTypes(), { light: true }).data || NO_ROWS;
   const di = usePageData('set.datadir', () => api.dataDirInfo(), { light: true });
   const dd = di.data, setDd = di.setData;
+  const llmForm = useRef(null); // 大模型设置表单里没保存的内容，由“保存设置”一起保存
   const [newDir, setNewDir] = useState('');
   useEffect(() => { if (!cfg) api.getConfig().then(setCfg); }, []);
   // 导航：focus 定位到条目；滚动时高亮当前条目（scroll spy），点击后保持高亮直到用户再次滚动
@@ -122,7 +123,14 @@ export default function SettingsView({ focus }) {
   if (!cfg) return null;
   const sec = (k) => ({ 'data-sec': k, className: focus === k ? 'flash-sec' : '' });
   const set = (patch) => setCfg({ ...cfg, ...patch });
-  const save = async () => { const c = await api.setConfig(cfg); setCfg(c); app.setConfig(c); app.toast('设置已保存'); };
+  // 只提交在这一页改过的项（v4.9）：整份提交会用打开页面时的旧内容盖掉别处刚保存的设置
+  const save = async () => {
+    try {
+      if (llmForm.current) await llmForm.current();
+      const base = app.config || {}; const c = await api.setConfig(Object.fromEntries(Object.entries(cfg).filter(([k, v]) => k !== 'pptAgent' && k !== 'ai' && JSON.stringify(v) !== JSON.stringify(base[k]))));
+      setCfg(c); app.setConfig(c); app.toast('设置已保存');
+    } catch (e) { app.toast(e.message, 'error'); }
+  };
   // 立即生效的小项（鼠标滚轮）：保存后同步本页状态，避免之后“保存设置”用旧值覆盖
   const saveNow = async (patch, msg) => { const c = await api.setConfig(patch); setCfg((cur) => ({ ...cur, ...patch, ...c })); app.setConfig(c); if (msg) app.toast(msg); };
   const wheel = cfg.wheel || { page: true, ctrlZoom: true };
@@ -253,7 +261,7 @@ export default function SettingsView({ focus }) {
         </section>
         <section {...sec('agent')}>
           <h3>🤖 PPT_Agent · 大模型接入</h3>
-          <PptAgentSettings />
+          <PptAgentSettings saver={llmForm} />
         </section>
         <section {...sec('plugin')}>
           <h3>AI 调用脚本（不联网时可用自己的脚本代替内网大模型）</h3>

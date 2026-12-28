@@ -86,7 +86,11 @@ class ModelConnection {
     const t0 = Date.now();
     this.log.info(`[模型连接] 请求 ${hostOf(opts.baseURL)}（${opts.protocol}，模型 ${opts.model}）`);
     try {
-      const r = await transport.complete(opts, { system, messages: messages || [{ role: 'user', text: String(user || '') }], tools: tools && tools.length ? tools : undefined, onDelta, maxTokens, signal: AbortSignal.any(sigs) });
+      // 到了时限一定返回：有的网络环境里请求被中断后不会马上结束
+      const stop = AbortSignal.any(sigs); let off = null; const cut = new Promise((_, rej) => { off = () => rej(stop.reason || new Error('已中止')); if (stop.aborted) off(); else stop.addEventListener('abort', off, { once: true }); });
+      const job = transport.complete(opts, { system, messages: messages || [{ role: 'user', text: String(user || '') }], tools: tools && tools.length ? tools : undefined, onDelta, maxTokens, signal: stop });
+      job.catch(() => {}); cut.catch(() => {});
+      const r = await Promise.race([job, cut]).finally(() => stop.removeEventListener('abort', off));
       this.calls.ok++;
       if (r.usage) { this.calls.inputTokens += r.usage.inputTokens || 0; this.calls.outputTokens += r.usage.outputTokens || 0; }
       return { ok: true, text: r.text, toolCalls: r.toolCalls || [], finish: r.finish, ms: Date.now() - t0, usage: r.usage, attempts: r.attempts, model: opts.model };

@@ -52,6 +52,8 @@ class AiGateway extends am.TaskGateway {
   }
 
   cfg() { return ((this.svc.config.plugins || {}).summary) || {}; }
+  /** 一次请求最多等多久：至少 sec 秒；设置里的“超时”更长时按设置（推理模型、内网小机器回复慢） */
+  waitMs(sec) { return Math.max(sec, Number(((this.svc.config.pptAgent || {}).llm || {}).timeoutSec) || 0) * 1000; }
 
   scriptEngine() {
     const c = this.cfg();

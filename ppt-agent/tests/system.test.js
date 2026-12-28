@@ -512,3 +512,26 @@ test('v261224 菜单布局：旧布局换成新的默认分组、隐藏的仍隐
   assert.deepStrictEqual(M.normalizeMenu(r2({ hidden: true }, ['ask'])).hidden, ['ask'], '合并前的都隐藏过');
   const own = M.normalizeMenu(r2({}, [], '做汇报')); assert.deepStrictEqual(own.groups[1].title, '做汇报'); assert.deepStrictEqual(all(own), keys, '改过名称的分组保留');
 });
+
+test('大模型设置（v4.9）：不被别的设置盖掉；换数据目录仍用最近保存的；config.json 损坏时用备份；请求到时限一定返回', async () => {
+  const { AgentService } = require('../electron/core/service'); const http = require('http');
+  const user = path.join(tmp, 'llm-user'), A = path.join(tmp, 'llm-a'), B = path.join(tmp, 'llm-b'), C = path.join(tmp, 'llm-c'); const open = (d) => new AgentService(d, { userDir: user }); const llm = (s) => s.getConfig().pptAgent.llm;
+  let s = open(A); const old = s.getConfig(); s.pptAgentSetConfig({ llm: { provider: 'custom', protocol: 'openai', baseURL: 'http://127.0.0.1:1/v1', model: 'new', apiKey: 'sk-secret' }, allowNetwork: true });
+  // 界面的 setConfig 带着旧的大模型设置：忽略
+  const src = fs.readFileSync(path.join(__dirname, '../electron/ipc/system.js'), 'utf8'); assert.match(src, /setConfig: \(patch\) => \{ const \{ pptAgent, llmAt, ai, \.\.\.rest \}/);
+  { const { pptAgent, llmAt, ai, ...rest } = old; s.setConfig({ ...rest, closeAction: 'quit' }); assert.ok(pptAgent); } assert.deepStrictEqual([llm(s).model, llm(s).hasApiKey, s.config.closeAction], ['new', true, 'quit']); s.close();
+  assert.ok(!fs.readFileSync(path.join(user, 'llm.json'), 'utf8').includes('sk-secret'), 'Key 加密保存');
+  s = open(A); assert.strictEqual(llm(s).model, 'new'); s.close();
+  // 另一个数据目录：直接能用；在那里改了，回来也是新的
+  s = open(B); assert.deepStrictEqual([llm(s).model, llm(s).hasApiKey, s.getConfig().pptAgent.allowNetwork], ['new', true, true]); s.pptAgentSetConfig({ llm: { model: 'newer' } }); s.close(); s = open(A); assert.strictEqual(llm(s).model, 'newer');
+  // 写坏了：用备份
+  s.setConfig({ closeAction: 'tray' }); s.close(); fs.writeFileSync(path.join(A, 'config.json'), '{"closeAc'); s = open(A); assert.deepStrictEqual([llm(s).model, s.config.closeAction], ['newer', 'quit']); s.close();
+  // 没有用户目录（单独使用）时只存在数据目录
+  s = new AgentService(C); assert.strictEqual(llm(s).model, '');
+  // 服务器一直不回复：到时限返回错误
+  const srv = http.createServer(() => {}); await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  try {
+    s.pptAgentSetConfig({ llm: { provider: 'custom', protocol: 'openai', baseURL: `http://127.0.0.1:${srv.address().port}/v1`, model: 'm', apiKey: 'k' }, allowNetwork: true }); s.ai.llm.fetchImpl = () => new Promise((r, no) => setTimeout(() => no(new Error('晚到的结果')), 1500)); // 不理会中断的请求
+    const t = Date.now(); const r = await s.ai.llm.chat({ user: 'x', timeoutMs: 400 }); assert.ok(!r.ok && r.code === 'TIMEOUT' && Date.now() - t < 3000, JSON.stringify(r));
+  } finally { srv.closeAllConnections(); srv.close(); s.close(); }
+});

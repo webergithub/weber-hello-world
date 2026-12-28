@@ -113,7 +113,7 @@ export default function FixView({ id, onBack, onMade, onGo }) {
         <button className="btn small" disabled={!s.changed} onClick={() => choose(r.pages.filter((p) => p.status === 'done').map((p) => p.id), 'new')}>全部用新版</button>
         <button className="btn small" disabled={!picked} onClick={() => choose(r.pages.map((p) => p.id), 'old')}>全部用原版</button>
         <div className="spacer" />
-        <button className="btn primary" disabled={(!picked && !(rest.length && r.task.status === 'choose')) || making || !!job || taskLive} onClick={make}>{making ? '正在生成…' : taskLive && !job ? '后面的步骤正在进行…' : makeText}</button>
+        <button className="btn primary" disabled={(!picked && !(rest.length && r.task.status === 'choose')) || making || !!job || taskLive || (r.task && !r.task.ready)} onClick={make}>{making ? '正在生成…' : taskLive && !job ? '后面的步骤正在进行…' : makeText}</button>
       </div>
       <div className="fx-list" data-noopen>
         {items.map((p) => (

@@ -26,9 +26,10 @@ const { DOC_TYPES, DEFAULT_CONFIG, localRoots } = require('./common');
 const PARTS = [require('./tasks'), require('./parse'), require('./library'), require('./organize'), require('./refine'), require('./find'), require('./make'), require('./deliver'), require('./stats'), require('./system')];
 
 class AgentService extends EventEmitter {
-  constructor(dataDir) {
+  /** userDir = 用户目录：大模型设置在那里也存一份，各数据目录通用 */
+  constructor(dataDir, { userDir = null } = {}) {
     super();
-    this.dataDir = dataDir;
+    this.dataDir = dataDir; this.userLlm = userDir ? path.join(userDir, 'llm.json') : null;
     fs.mkdirSync(dataDir, { recursive: true });
     if (!logger.file) logger.init(dataDir); // 程序运行时由 main 先把日志放到 exe 同级目录（v3.25）；单元测试时放数据目录
     this.log = logger.child('service');

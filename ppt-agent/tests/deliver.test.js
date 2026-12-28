@@ -601,15 +601,15 @@ test('翻译稿（v4.7）：先翻译并另存翻译稿，其他步骤在翻译�
     // 每一步的记录：状态、用时、设置、结果、输出文件
     const g = V(a.id).log; assert.deepStrictEqual(g.map((x) => [x.k, x.status]), ['prep', 'translate', 'font', 'convert', 'save'].map((k) => [k, 'done']));
     assert.ok(g.every((x) => x.start && x.end >= x.start && x.facts.length) && /英文/.test(g[1].set) && /Georgia/.test(g[2].set) && g[3].set === '统一黑底'); assert.deepStrictEqual([g[1].out.path, g[4].out.path], [d, r.out]);
-    assert.ok(g[1].lines.some(([, s]) => /翻译 \d+ \/ \d+ 段/.test(s)) && g[1].facts.some((s) => /检查排版/.test(s)), JSON.stringify(g[1]));
+    assert.ok(g[1].facts.some((s) => /检查排版/.test(s)), JSON.stringify(g[1]));
     // 翻译稿不在了：再次开始时重新做；没变时用上次的
     assert.strictEqual(svc.ptasks.submit(o)[0].again, true); fs.rmSync(d); assert.strictEqual(svc.ptasks.view(T(a.id)).draft, '');
     const [b] = svc.ptasks.submit(o); assert.strictEqual(b.again, false); await settle(svc, b.id); assert.strictEqual(T(b.id).draft.path, d);
     // 后面的步骤失败：翻译稿留着；继续时覆盖自己写的；用户改过的不动
-    const real = svc.getConvertRules.bind(svc); svc.getConvertRules = () => { throw new Error('规则坏了'); };
-    const [c] = svc.ptasks.submit(o, { force: true }); await settle(svc, c.id); const d1 = T(c.id).draft.path; assert.ok(T(c.id).status === 'failed' && d1 !== d && fs.existsSync(d1)); assert.deepStrictEqual(V(c.id).log.map((x) => [x.status, x.error]).slice(1), [['done', ''], ['done', ''], ['failed', '规则坏了'], ['wait', '']]);
+    const sd = svc.proc.saveDraft.bind(svc.proc); let broken = true; svc.proc.saveDraft = (...x) => { const r = sd(...x); if (broken) throw new Error('后面坏了'); return r; };
+    const [c] = svc.ptasks.submit(o, { force: true }); await settle(svc, c.id); const d1 = T(c.id).draft.path; assert.ok(T(c.id).status === 'failed' && T(c.id).error === '后面坏了' && d1 !== d && fs.existsSync(d1)); assert.strictEqual(V(c.id).log[4].status, 'wait');
     svc.ptasks.resume(c.id); await settle(svc, c.id); assert.strictEqual(T(c.id).draft.path, d1);
-    fs.appendFileSync(d1, 'x'); const mine = fs.readFileSync(d1); svc.getConvertRules = real; svc.ptasks.resume(c.id); await settle(svc, c.id);
+    fs.appendFileSync(d1, 'x'); const mine = fs.readFileSync(d1); broken = false; svc.ptasks.resume(c.id); await settle(svc, c.id);
     assert.ok(T(c.id).status === 'done' && T(c.id).draft.path !== d1 && fs.readFileSync(d1).equals(mine));
     // 只翻译：结果就是翻译稿，不另存；合并为一个 PPT 也有翻译稿
     const [e] = svc.ptasks.submit({ items: o.items, translate: o.translate }); await settle(svc, e.id); assert.ok(T(e.id).status === 'done' && !T(e.id).draft);
@@ -637,4 +637,33 @@ test('归档与上传过的文件（v4.8）：任务和它的历史一起归档�
     // 升级：从以前的任务与历史中补出来
     svc.store.db.exec('DROP TABLE proc_files'); const { ProcFiles } = require('../electron/core/deliver/procfiles'); assert.deepStrictEqual((await new ProcFiles(svc).list()).map((x) => x.name).sort(), ['乙.pptx', '甲.pptx'].sort());
   } finally { svc.close(); }
+});
+
+test('逐页处理（v4.9）：一页走完全部步骤再做下一页；某页失败保留原内容并可只重做；中止后不重复请求；大模型连着失败时停下来', async () => {
+  const { parsePptx } = require('../electron/core/collect/pptx');
+  const svc = service('page-data'); svc.setConfig({ thumbnails: 'off' }); const dir = path.join(tmp, 'page-src'); fs.mkdirSync(dir, { recursive: true }); const f = path.join(dir, '洞察.pptx'); fs.copyFileSync(path.join(__dirname, 'fixtures', 'tpl-insight.pptx'), f); const before = fs.readFileSync(f);
+  const fake = process.env.PPTA_FAKE_LLM; process.env.PPTA_FAKE_LLM = '1'; const han = /[\u3400-\u9fff]/;
+  const T = (id) => svc.ptasks.row(id), cells = (id) => svc.ptasks.pages(id).map((p) => Object.values(p.cells).map((c) => c.s).join()); const texts = async (p) => (await parsePptx(p, {})).slides.map((s) => s.text);
+  const req = svc.ai.require.bind(svc.ai); let calls = [], fail = () => false; svc.ai.require = async (t, i, o) => { const no = t === 'pptTranslate' ? i.items[0].page : t === 'pptFix' ? i.no : 0; if (t !== 'pptShorten') calls.push([t, no]); if (fail(t, no)) throw new Error('请求超时'); return req(t, i, o); };
+  const o = { items: [{ path: f }], steps: ['translate', 'fix', 'convert'], translate: { to: 'en', fresh: true }, fix: {}, convert: { direction: 'toDark' } };
+  try {
+    // 第 3 页翻译失败、第 5 页校验失败：其他页照常，这两页可以只重做
+    fail = (t, no) => (t === 'pptTranslate' && no === 3) || (t === 'pptFix' && no === 5); const [a] = svc.ptasks.submit(o); await settle(svc, a.id); let r = T(a.id);
+    assert.strictEqual(r.status, 'done', r.error); assert.deepStrictEqual(cells(a.id), ['done,done,done', 'done,done,done', 'failed,done,done', 'done,done,done', 'done,failed,done', 'done,done,done', 'done,done,done', 'done,done,done']);
+    const seq = calls.filter(([, n]) => n).map(([t, n]) => `${n}${t === 'pptFix' ? 'x' : 't'}`); assert.deepStrictEqual([...seq].sort((x, y) => parseInt(x, 10) - parseInt(y, 10)), seq, `一页一页来：${seq}`); assert.ok(seq.indexOf('2t') > seq.indexOf('1x'), '第 1 页全部做完才翻译第 2 页');
+    let l = await texts(r.out); assert.ok(l.every((s, i) => han.test(s) === (i === 2)), '只有第 3 页保留原文'); assert.ok(/第 3 页的翻译/.test(r.note) && /第 5 页的AI 校验/.test(r.note), r.note);
+    assert.ok((await parsePptx(r.out, {})).slides.every((s) => s.theme === 'dark')); assert.ok(han.test((await texts(r.draft.path))[2]) && !han.test((await texts(r.draft.path))[0]), '翻译稿照常输出');
+    const bad = svc.ptasks.view(r).log; assert.deepStrictEqual([bad[1].bad, bad[2].bad, bad[1].status], [1, 1, 'done']); assert.ok(bad[1].lines.some(([, s]) => /第 3 页：请求超时/.test(s)));
+    fail = () => false; calls = []; svc.ptasks.resume(a.id); await settle(svc, a.id); r = T(a.id); assert.deepStrictEqual([r.status, r.note], ['done', '']);
+    assert.deepStrictEqual([...new Set(calls.filter(([, n]) => n).map((x) => x.join()))].sort(), ['pptFix,3', 'pptFix,5', 'pptTranslate,3'], '只重做没完成的'); assert.ok((await texts(r.out)).every((s) => !han.test(s))); assert.throws(() => svc.ptasks.resume(a.id), /不需要继续/);
+    // 第 4 页等待时中止：前 3 页留着，继续时从第 4 页接着做；没做完时也能看已经校验过的页
+    let hang = true; const old = svc.ai.require; svc.ai.require = (t, i, x) => (hang && t === 'pptTranslate' && i.items[0].page === 4 ? new Promise(() => {}) : old(t, i, x));
+    const [b] = svc.ptasks.submit(o, { force: true }); await until(() => { const p = svc.ptasks.pages(b.id)[3]; return p && p.cells.translate.s === 'running'; }, '第 4 页');
+    const v = svc.ptasks.view(T(b.id)); assert.ok(v.log[1].status === 'running' && Math.round(v.log[1].pct * 8) === 3, JSON.stringify(v.log[1])); const fx = svc.fix.get(T(b.id).fix); assert.ok(fx.task && !fx.task.ready && (await svc.fix.page(fx.pages[1].id, 'old')).layout, '进行中也能看原版');
+    svc.jobs.act(T(b.id).job, 'stop'); await settle(svc, b.id); assert.deepStrictEqual([T(b.id).status, ...cells(b.id).slice(2, 5)], ['stopped', 'done,done,done', 'stopped,wait,wait', 'wait,wait,wait']); assert.ok((await svc.fix.page(fx.pages[1].id, 'old')).layout, '停下后仍能对照');
+    hang = false; calls = []; svc.ptasks.resume(b.id); await settle(svc, b.id); assert.strictEqual(T(b.id).status, 'done'); assert.ok(calls.every(([, n]) => n === 0 || n >= 4), `前 3 页不再请求：${calls}`);
+    // 大模型连着 3 页不成功：停下来，不再一页一页等
+    fail = (t) => t === 'pptTranslate'; calls = []; const [c] = svc.ptasks.submit(o, { force: true }); await settle(svc, c.id); assert.ok(T(c.id).status === 'failed' && /连着 3 次.*请求超时/.test(T(c.id).error), T(c.id).error); assert.strictEqual(calls.filter(([t]) => t === 'pptTranslate').length <= 4, true); assert.strictEqual(svc.ptasks.view(T(c.id)).log[1].status, 'failed');
+    assert.ok(fs.readFileSync(f).equals(before), '原文件不变');
+  } finally { if (fake === undefined) delete process.env.PPTA_FAKE_LLM; else process.env.PPTA_FAKE_LLM = fake; svc.close(); }
 });

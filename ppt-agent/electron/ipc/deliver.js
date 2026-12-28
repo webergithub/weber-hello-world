@@ -7,7 +7,7 @@ module.exports = (service) => ({
   ...forward(service, 'exportSlides mdExportFiles mdExportResolve mdExport'),
   // PPT 处理
   ...forward(service.proc, 'file page resolve fonts texts pairs importNow', 'proc'),
-  ...forward(service.ptasks, 'submit list redo resume choose remove archive', 'ptask'), // PPT 处理的任务
+  ...forward(service.ptasks, 'submit list pages redo resume choose remove archive', 'ptask'), // PPT 处理的任务
   ...forward(service.procFiles, 'list use remove', 'procFiles'), // 上传过的文件
   ...forward(service.fix, 'get page choose redo make', 'fix'), // AI 校验字体和排版
   ...forward(service, 'listPptx convertHistory convertHistoryResult convertHistoryDelete getConvertRules setConvertRules resetConvertRules'),

@@ -14,6 +14,8 @@ function mergeAgent(cur, patch) {
   const d = DEFAULT_CONFIG.pptAgent, c = cur || {}, p = patch || {};
   return { ...d, ...c, ...p, llm: { ...d.llm, ...(c.llm || {}), ...(p.llm || {}) }, scopes: (p.scopes || c.scopes || d.scopes).map(Number).filter(Boolean) };
 }
+/** 先写临时文件再改名：写到一半退出不会留下半个文件 */
+function writeSafe(f, text) { const t = `${f}.tmp`; try { fs.writeFileSync(t, text); fs.renameSync(t, f); } catch { fs.rmSync(t, { force: true }); fs.writeFileSync(f, text); } }
 const MIN_FREE_BYTES = 512 * 1024 * 1024; // 数据目录所在磁盘至少保留 512MB，低于时暂停解析任务
 // 主动回收内存（内存超过上限时用）：运行时打开 gc 接口，10 秒内最多一次
 let gcFn = null, gcAt = 0;
@@ -25,7 +27,8 @@ const FEEDBACK_TO = 'weber.liuweibo@huawei.com';
 class System {
   loadConfig() {
     try {
-      const c = JSON.parse(fs.readFileSync(this.configFile, 'utf8'));
+      const c = this.readConfig();
+      if (!c) return this.shareLlm(JSON.parse(JSON.stringify(DEFAULT_CONFIG)));
       // 3.1 新增 PDF：旧配置升级时默认一并启用 PDF（之后用户可在设置中取消）
       if (Array.isArray(c.docTypes) && (c.docTypesRev || 1) < 2) { if (!c.docTypes.includes('pdf')) c.docTypes = [...c.docTypes, 'pdf']; c.docTypesRev = 2; }
       // 3.24：统计先显示上次的快照、点“刷新”才重算——“每次打开”升级为“仅手动”一次
@@ -36,9 +39,32 @@ class System {
         if (!l.apiKeyEnc && l.baseURL === 'https://api.deepseek.com/anthropic' && ['deepseek-flash', 'deepseek-v4-pro'].includes(l.model)) { l.baseURL = ''; l.model = ''; }
         else if (l.baseURL) { l.protocol = /anthropic/i.test(l.baseURL) ? 'messages' : 'openai'; if (/api\.deepseek\.com/.test(l.baseURL)) l.provider = 'deepseek'; }
       }
-      return { ...DEFAULT_CONFIG, ...c, watch: { ...DEFAULT_CONFIG.watch, ...(c.watch || {}) }, wheel: { ...DEFAULT_CONFIG.wheel, ...(c.wheel || {}) }, mail: { ...DEFAULT_CONFIG.mail, ...(c.mail || {}) }, split: { ...DEFAULT_CONFIG.split, ...(c.split || {}) }, plugins: { ...(c.plugins || {}), summary: { ...DEFAULT_CONFIG.plugins.summary, ...((c.plugins || {}).summary || {}) } } };
+      return this.shareLlm({ ...DEFAULT_CONFIG, ...c, watch: { ...DEFAULT_CONFIG.watch, ...(c.watch || {}) }, wheel: { ...DEFAULT_CONFIG.wheel, ...(c.wheel || {}) }, mail: { ...DEFAULT_CONFIG.mail, ...(c.mail || {}) }, split: { ...DEFAULT_CONFIG.split, ...(c.split || {}) }, plugins: { ...(c.plugins || {}), summary: { ...DEFAULT_CONFIG.plugins.summary, ...((c.plugins || {}).summary || {}) } } });
     } catch { return JSON.parse(JSON.stringify(DEFAULT_CONFIG)); }
   }
+
+  /** config.json；读不出来（写到一半断电、文件损坏）时用上一次的备份 */
+  readConfig() {
+    for (const f of [this.configFile, `${this.configFile}.bak`]) {
+      try { const c = JSON.parse(fs.readFileSync(f, 'utf8')); if (c && typeof c === 'object') { if (f !== this.configFile) this.log.warn('config.json 无法读取，已用备份恢复设置'); return c; } } catch { /* 试下一个 */ }
+    }
+    return null;
+  }
+  writeConfig() { try { JSON.parse(fs.readFileSync(this.configFile, 'utf8')); fs.copyFileSync(this.configFile, `${this.configFile}.bak`); } catch { /* 第一次保存，或当前文件已损坏：不覆盖备份 */ } writeSafe(this.configFile, JSON.stringify(this.config, null, 2)); }
+
+  /**
+   * 大模型设置跟着用户走（v4.9）：config.json 在数据目录里，换数据目录、把新版 exe 放到别的文件夹都会“变回以前的”。
+   * 保存时在用户目录另存一份 llm.json（Key 仍是加密的），打开哪个数据目录都用最近保存的那份；llmAt = 保存时间。
+   */
+  shareLlm(c) {
+    if (!this.userLlm) return c;
+    const pa = mergeAgent(c.pptAgent), set = !!(pa.llm.baseURL && pa.llm.model); const own = c.llmAt || (set ? 1 : 0);
+    let u = null; try { u = JSON.parse(fs.readFileSync(this.userLlm, 'utf8')); } catch { /* 还没有 */ }
+    if (u && u.llm && u.at > own) return { ...c, llmAt: u.at, pptAgent: mergeAgent(pa, Object.fromEntries(['llm', 'allowNetwork', 'engine'].filter((k) => u[k] !== undefined).map((k) => [k, u[k]]))) };
+    if (set && !u) this.keepLlm(pa, own);
+    return c;
+  }
+  keepLlm(pa, at) { try { fs.mkdirSync(path.dirname(this.userLlm), { recursive: true }); writeSafe(this.userLlm, JSON.stringify({ at, llm: pa.llm, allowNetwork: !!pa.allowNetwork, ...(pa.engine ? { engine: pa.engine } : {}) }, null, 2)); } catch (e) { this.log.warn(`大模型设置没有同步到用户目录：${e.message}`); } }
 
   getConfig() {
     const pa = mergeAgent(this.config.pptAgent);
@@ -56,7 +82,9 @@ class System {
     if (patch.watch && (watch.enabled !== w0.enabled || watch.time !== w0.time) && patch.watch.since === undefined) watch.since = Date.now();
     this.config = { ...this.config, ...patch, watch, wheel: { ...(this.config.wheel || DEFAULT_CONFIG.wheel), ...(patch.wheel || {}) }, mail: { ...(this.config.mail || DEFAULT_CONFIG.mail), ...(patch.mail || {}) }, split: { ...(this.config.split || DEFAULT_CONFIG.split), ...(patch.split || {}) }, perf: { ...DEFAULT_CONFIG.perf, ...(this.config.perf || {}), ...(patch.perf || {}) }, pptAgent: mergeAgent(this.config.pptAgent, patch.pptAgent), plugins: { ...(this.config.plugins || {}), ...(patch.plugins || {}), summary: { ...DEFAULT_CONFIG.plugins.summary, ...((this.config.plugins || {}).summary || {}), ...((patch.plugins || {}).summary || {}) } } };
     if (patch.mail) setImmediate(() => this.flushFeedback().catch(() => {}));
-    fs.writeFileSync(this.configFile, JSON.stringify(this.config, null, 2));
+    const p = patch.pptAgent;
+    if (p && (p.llm || p.allowNetwork !== undefined || p.engine)) { this.config.llmAt = Date.now(); if (this.userLlm) this.keepLlm(this.config.pptAgent, this.config.llmAt); }
+    this.writeConfig();
     // 文档类型变化会影响是否关联 Word 内容：后台重算页面关联
     if (patch.docTypes && this.store) setImmediate(() => this.computeRelations().catch((e) => this.log.warn('重算页面关联失败', e)));
     this.log.info('配置已更新', { thumbnails: this.config.thumbnails });
