@@ -1,0 +1,106 @@
+{
+  "name": "ppt-agent",
+  "productName": "PPT智能体",
+  "version": "4.9.0",
+  "release": "v261228",
+  "description": "PPT 智能解析、归档、搜索与编排工具（Electron）",
+  "author": "weber",
+  "license": "MIT",
+  "main": "electron/main.js",
+  "scripts": {
+    "dev": "vite",
+    "build:ui": "vite build",
+    "start": "vite build && electron .",
+    "test": "node scripts/run-tests.js",
+    "make:testdata": "python3 scripts/make_test_ppts.py test-ppts",
+    "dist:win": "vite build && electron-builder --win portable --x64",
+    "dist:linux": "vite build && electron-builder --linux dir",
+    "build:dsh": "node scripts/build-dsh-llm.mjs"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "0.9.12",
+    "fast-xml-parser": "5.11.2",
+    "jieba-wasm": "2.4.0",
+    "jpeg-js": "0.4.4",
+    "pdfjs-dist": "6.4.299",
+    "pngjs": "7.0.0",
+    "yauzl": "3.2.0"
+  },
+  "devDependencies": {
+    "@joplin/turndown-plugin-gfm": "^1.0.67",
+    "@vitejs/plugin-react": "6.1.1",
+    "electron": "44.5.1",
+    "electron-builder": "26.15.3",
+    "eventsource-parser": "^3.1.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "turndown": "^7.2.4",
+    "vite": "8.3.2"
+  },
+  "build": {
+    "appId": "com.weber.pptagent",
+    "productName": "PPT智能体",
+    "copyright": "MIT",
+    "artifactName": "PPT-Agent-v261228-${version}-win-${arch}-portable.${ext}",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "docs/需求文档.docx",
+      "docs/需求文档.md",
+      "package.json",
+      "!**/*.map",
+      "!node_modules/pdfjs-dist/{legacy,web,types,image_decoders}/**",
+      "!node_modules/pdfjs-dist/build/*.min.mjs",
+      "!node_modules/pdfjs-dist/build/*sandbox*",
+      "!node_modules/@napi-rs/**",
+      "vendor/dsh-llm/LICENSE",
+      "vendor/dsh-llm/SOURCE.md",
+      "vendor/dsh-agent/LICENSE",
+      "vendor/dsh-agent/SOURCE.md"
+    ],
+    "extraResources": [
+      {
+        "from": "plugins",
+        "to": "plugins"
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/jieba-wasm/pkg/nodejs/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signExecutable": false
+    },
+    "portable": {
+      "artifactName": "PPT-Agent-v261228-${version}-win-${arch}-portable.${ext}",
+      "unpackDirName": "PPT-Agent"
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "icon": "build/icon.png"
+    },
+    "compression": "maximum",
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/webergithub/weber-hello-world.git"
+  }
+}
